@@ -42,7 +42,7 @@ describe('Jarvis : exécution', () => {
     await A.captureInbox({ kind: 'text', text: 'Jarvis truc incompréhensible', source: 'reminders' })
     await A.captureInbox({ kind: 'text', text: 'Idée normale', source: 'reminders' })
     const out = await runPendingJarvisInbox()
-    expect(out.map((o) => o.ok)).toEqual([true, false])
+    expect(out.map((o) => o.ok).sort()).toEqual([false, true])
     expect(await db.listItems.count()).toBe(1)
     const inbox = await db.inbox.where('status').equals('new').toArray()
     expect(inbox.map((i) => i.text).sort()).toEqual(['Idée normale', 'truc incompréhensible'])

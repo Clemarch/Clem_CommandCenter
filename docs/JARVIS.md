@@ -1,4 +1,4 @@
-# Jarvis : l'assistant du Cockpit (V0.3, local)
+# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA)
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
@@ -62,7 +62,42 @@ La phrase attend dans Rappels jusqu'au prochain passage du Raccourci « Rappels 
 
 ## 4. Limites (local)
 
-- Une commande par phrase. « Pour samedi : pain, appeler maman et l'escalade » mélange trois actions : ce sera pour Jarvis IA (V0.4).
+- Une commande par phrase. « Pour samedi : pain, appeler maman et l'escalade » mélange trois actions : c'est Jarvis IA qui s'en charge (section 5).
 - Les tâches sont retrouvées par leurs mots (« plombier » trouve « Appeler le plombier »). Si deux tâches se ressemblent, la plus proche gagne : vérifie le bandeau, et Annuler si besoin.
 - Pas de suppression par la voix : supprimer reste un geste dans l'app.
 - Chaque commande est journalisée localement (comprise ou non) : c'est ce qui servira à mesurer l'usage avant de choisir une IA en V0.4.
+
+## 5. Jarvis IA (gratuit)
+
+Jarvis local comprend vite et sans réseau les phrases « carrées ». Pour le reste, une IA gratuite prend le relais :
+
+- **Phrases floues** : « faudrait que je voie le dentiste un de ces jours » devient « Prendre rendez-vous chez le dentiste ».
+- **Plusieurs demandes d'un coup** : « ajoute du pain aux courses et rappelle-moi d'appeler maman demain » donne un élément de liste et une tâche datée, avec un seul Annuler.
+- **Mémos vocaux** : ceux de la capture sont transcrits (en français), puis rangés comme une phrase tapée.
+- **Captures de Rappels** : celles que Jarvis local ne comprend pas sont rangées par l'IA (type, projet, tags, date).
+
+Comment elle décide :
+
+1. Jarvis local essaie toujours en premier. S'il comprend, rien ne part sur Internet.
+2. Sinon, ou si la phrase enchaîne plusieurs demandes, l'IA propose des actions et une note de confiance.
+3. **Sûre d'elle** : elle agit, et le bandeau affiche « Jarvis IA · … » avec **Annuler**.
+4. **Pas sûre** : rien n'est fait. La phrase reste dans l'Inbox avec un bouton « Jarvis propose : … ». Un appui l'applique.
+5. Hors ligne, ou si l'IA est en panne : Jarvis local fait comme avant, rien n'est perdu.
+
+Ce qui est envoyé : la phrase, l'heure, et les **noms** de tes listes, suivis, projets et tâches en cours (pour que l'IA puisse dire « coche Lait » ou « ajoute au projet Déménagement »). **Jamais tes notes.** Le Worker ne garde rien, à part un compteur d'appels par jour.
+
+### Activer l'IA (2 minutes, une fois)
+
+Il faut que la synchro automatique (boîte aux lettres) soit déjà installée : voir [le guide de la synchro](SYNCHRO_BOITE_AUX_LETTRES.md).
+
+1. **Créer une clé Groq gratuite** : dans Safari, ouvre [console.groq.com/keys](https://console.groq.com/keys) et connecte-toi (compte Google ou e-mail, aucune carte bancaire). Touche **Create API Key**, nomme-la `cockpit`, puis **Copier**. Elle commence par `gsk_`.
+2. **La donner au Worker** : tableau de bord Cloudflare › Worker `cockpit-mailbox` › **Settings** › **Variables and Secrets** › **+ Add**. **Type** : **Secret**. **Variable name** : `GROQ_KEY`. **Value** : appui long › Coller. Touche **Deploy**.
+3. **Tester** : Cockpit › **Réglages** › **Jarvis IA** › **Tester l'IA**. Le message « IA prête » confirme. « Clé Groq absente » veut dire que l'étape 2 n'est pas enregistrée ; « Worker trop ancien » que le Worker n'a pas encore reçu la mise à jour V0.4 (elle se déploie toute seule depuis GitHub, sinon recolle `worker/mailbox.js`).
+
+La clé Groq reste dans Cloudflare : elle n'est jamais dans l'app ni sur l'iPhone.
+
+### Limites gratuites
+
+Groq offre, par jour, environ **1 000 phrases** et **2 000 mémos vocaux** (30 phrases par minute). Réglages › Jarvis IA affiche ton usage du jour. Si une limite est atteinte, l'IA se met en pause une heure et Jarvis local continue seul. Ces chiffres serviront à décider, en V0.5, s'il faut une IA payante (par exemple pour lire tes notes).
+
+On peut couper l'IA à tout moment : Réglages › Jarvis IA › « Utiliser Jarvis IA ».

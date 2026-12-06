@@ -9,7 +9,7 @@ import { compressImage } from '../../lib/image'
 import { startRecording, type Recording } from '../../lib/audio'
 import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
-import { runJarvis, runPendingJarvisInbox } from '../../domain/jarvis/run'
+import { runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 
 export function CaptureSheet() {
@@ -92,6 +92,8 @@ export function CaptureSheet() {
       await captureInbox({ kind: 'audio', blob, text: text.trim() || undefined, meta: { durationMs } })
       setText('')
       done('Mémo vocal capturé')
+      // Transcrit puis rangé par Jarvis IA si elle est activée (sinon il attend dans l'Inbox)
+      void runPendingAndAnnounce().catch(() => {})
       return
     }
     try {

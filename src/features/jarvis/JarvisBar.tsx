@@ -10,10 +10,12 @@ import { listen, speechSupported, type Listening } from '../../lib/speech'
 export function useJarvisToast() {
   const toast = useToast()
   const { push } = useNav()
-  return (r: JarvisResult, prefix = '') => toast.show(`${prefix}${r.message}`, {
+  const show = (r: JarvisResult, prefix = ''): void => toast.show(`${prefix}${r.message}`, {
     undo: r.undo,
-    action: !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
+    action: r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
+      : !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
   })
+  return show
 }
 
 /** Annonce les commandes Siri exécutées à l'ouverture. */

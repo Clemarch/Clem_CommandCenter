@@ -16,7 +16,7 @@ export function useBoot(): { ready: boolean; error?: string } {
       await trackAppUsage()
       await sweepTasks()
       // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
-      await runPendingAndAnnounce().catch(() => {})
+      void runPendingAndAnnounce().catch(() => {}).then(() => refreshBadge())
       await refreshBadge()
       // Boîte aux lettres Rappels (sans effet si elle n'est pas configurée)
       // puis exécution des commandes Jarvis qu'elle a apportées

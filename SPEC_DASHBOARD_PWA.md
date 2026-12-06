@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v9 — V0.3 construite (Jarvis local). Les sections [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v10 — V0.4 construite (Jarvis IA gratuit). Les sections [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,16 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v10] V0.4 : Jarvis IA (0 €)
+
+- **Relais IA dans la boîte aux lettres** (`worker/mailbox.js`) : `/ai/status`, `/ai/chat` (JSON), `/ai/transcribe` (Whisper, fr). Fournisseur : Groq, offre gratuite (≈ 1 000 phrases et 2 000 mémos par jour). La clé `GROQ_KEY` est un secret du Worker, jamais dans l'app. Le Worker ne garde qu'un compteur par jour (`ai_usage`).
+- **Jarvis IA dans l'app** (`src/domain/jarvis/ai.ts`) : local d'abord ; l'IA seulement si la phrase n'est pas comprise ou enchaîne plusieurs demandes. Contexte envoyé : noms des listes, éléments non cochés, suivis, projets, tâches en cours, avec des identifiants courts (L1, T3…) vérifiés au retour. Jamais les notes.
+- **Décision 2 appliquée** : confiance ≥ 0,75 → exécution avec un seul Annuler ; sinon proposition gardée sur la capture (« Jarvis propose : … » dans l'Inbox, bouton Appliquer).
+- **Mémos vocaux** : transcrits puis rangés comme du texte.
+- **Pannes** : hors ligne, la capture est réessayée plus tard ; clé absente ou quota atteint, l'IA se met en pause (6 h / 1 h) et Jarvis local continue.
+- **Mesure** (décision 4) : compteur du jour dans Réglages › Jarvis IA, événements `jarvis.*` marqués `ai`.
+- Guide d'activation : `docs/JARVIS.md` section 5.
 
 ## [v9] V0.3 : Jarvis local (0 €, hors ligne)
 

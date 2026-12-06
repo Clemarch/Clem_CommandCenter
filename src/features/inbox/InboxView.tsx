@@ -9,6 +9,7 @@ import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { dismissInbox, triageInbox } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
+import { applyInboxPlan } from '../../domain/jarvis/run'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
@@ -53,12 +54,21 @@ export function InboxView() {
                 {it.text && it.text !== it.url && <p className="text-[16px] leading-snug whitespace-pre-wrap break-words">{it.text}</p>}
                 {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[14px] text-urg">{domainOf(it.url)}</a>}
                 {!it.text && !it.url && <p className="text-ink-2">{it.kind === 'photo' ? 'Photo' : 'Mémo vocal'}</p>}
+                {it.kind === 'audio' && it.text && <p className="mt-0.5 text-[12px] text-ink-3">Transcription du mémo</p>}
               </div>
               {it.kind === 'photo' && it.attachmentId && <AttachmentView id={it.attachmentId} compact />}
             </div>
             {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
             <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
-            {it.suggestion && (
+            {it.aiPlan && (
+              <Button variant="primary" className="mt-3 w-full !justify-start text-left" onClick={async () => {
+                const r = await applyInboxPlan(it.id)
+                toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
+              }}>
+                <span className="min-w-0"><span className="block text-[12px] font-normal opacity-80">Jarvis propose</span>{it.aiPlan.summary}</span>
+              </Button>
+            )}
+            {!it.aiPlan && it.suggestion && (
               <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, it.suggestion!.target, it.suggestion!.refId)}>
                 {it.suggestion.label}<span className="text-[12px] font-normal opacity-70">· {it.suggestion.reason}</span>
               </Button>

@@ -32,6 +32,10 @@ export interface InboxItem extends Base {
   triagedTo?: { type: TriageTarget; id: ID }
   /** Déjà passé par le rangement automatique (pour ne pas le refaire après un Annuler). */
   autoTried?: boolean
+  /** Mémo vocal : transcription déjà tentée. */
+  transcribeTried?: boolean
+  /** Proposition de Jarvis IA quand elle n'était pas assez sûre pour agir seule (commandes Jarvis). */
+  aiPlan?: { commands: unknown[]; summary: string; confidence: number }
 }
 
 export type Recurrence =
