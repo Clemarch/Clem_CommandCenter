@@ -229,6 +229,24 @@ Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la li
 
 ---
 
+### 3.4 Notifications, relance et vraie sonnerie (réveil)
+
+**Notifications** : à chaque synchro, Cockpit Sync programme une notification Scriptable à l'échéance de chaque tâche du Cockpit, plus une « Relance : … » N minutes après si la tâche a une relance. Une tâche cochée (dans Rappels ou dans le Cockpit) perd ses notifications. Si tu reçois les rappels en double avec ceux de l'app Rappels, ouvre le script (**⋯** sur la carte) et remplace `const NOTIFY = true` par `const NOTIFY = false`.
+
+**Sonnerie type réveil** : seules les alarmes de l'app **Horloge** sonnent vraiment. Le script ne peut pas les créer lui-même, mais il donne la liste à un Raccourci. Transforme tes 3 automatisations horaires (7:00, 13:00, 19:00) ainsi :
+
+1. Ouvre l'automatisation, touche l'action **Run Script** et mets **Parameter** = `alarmes`.
+2. Sous l'action, **Ajouter une action** (ou la barre de recherche en bas), tape `Répéter` et choisis **Répéter avec chaque élément**. Vérifie que le bloc dit « Répéter avec chaque élément de **Résultat du script** » (sinon touche le mot bleu et choisis cette variable).
+3. Glisse dans la boucle (entre « Répéter » et « Terminer la répétition ») l'action **Obtenir la valeur du dictionnaire** : « Obtenir la **Valeur** pour **heure** dans **Élément de répétition** ». Tape `heure` dans le champ clé.
+4. Juste après, toujours dans la boucle, cherche `alarme` et ajoute **Créer une alarme** (app Horloge). Touche le champ de l'heure et choisis la variable **Valeur du dictionnaire**. Dans **Afficher plus**, le libellé peut rester vide ou recevoir une seconde **Obtenir la valeur du dictionnaire** avec la clé `libelle`.
+5. **OK**.
+
+Le script ne renvoie que les sonneries des 24 prochaines heures, chacune une seule fois. Les alarmes passées restent désactivées dans Horloge : tu peux les supprimer de temps en temps.
+
+Sur iOS 26.2 ou plus, l'option **Urgent** d'un rappel (à activer à la main dans Rappels) fait aussi sonner comme un réveil.
+
+---
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.

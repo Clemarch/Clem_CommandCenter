@@ -32,6 +32,7 @@ let cals: Cal[]
 let store: Rem[]
 let keychain: Record<string, string>
 let notes: string[]
+let pending: Array<{ identifier: string; title: string; sound: string; nextTriggerDate: Date }>
 const norm = (t: string) => t.replace(/[^\p{L}]+/gu, '').toLowerCase()
 
 function makeReminder(init: Partial<Rem> & { title: string; calendar: Cal }): Rem {
@@ -50,9 +51,14 @@ async function run(param?: string) {
     config: { runsInApp: false },
     Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
     Alert: class {},
-    Notification: class { title = ''; body = ''; async schedule() { notes.push(this.body) } },
+    Notification: class {
+      identifier = ''; title = ''; body = ''; sound = ''; threadIdentifier = ''; openURL = ''; nextTriggerDate?: Date
+      setTriggerDate(d: Date) { this.nextTriggerDate = d }
+      async schedule() { if (this.nextTriggerDate) pending.push(this as never); else notes.push(this.body) }
+      static async allPending() { return [...pending] }
+      static removePending(ids: string[]) { pending = pending.filter((n) => !ids.includes(n.identifier)) }
+    },
     Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
-    Alarm: { fromDate: (d: Date) => d },
     Calendar: {
       forReminders: async () => [...cals],
       createForReminders: async (t: string) => { const c = { title: t }; cals.push(c); return c },
@@ -85,6 +91,7 @@ beforeEach(() => {
   store = []
   keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
   notes = []
+  pending = []
 })
 
 describe('Scriptable « Cockpit Sync »', () => {
@@ -113,7 +120,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(t.calendar.title).toBe('Tâches')
     expect(t.priority).toBe(1)
     expect(t.dueDate!.getHours()).toBe(9)
-    expect(t.alarms).toHaveLength(1)
+    expect(pending.map((n) => n.identifier)).toEqual(['cc-ccid:t1'])
     expect(store.filter((r) => r.title === 'Lait')).toHaveLength(1)
     expect(store.find((r) => r.title === 'Lait')!.notes).toContain('ccid:l1')
     expect((await (await box('/box/to-reminders?format=json')).json()).entries).toHaveLength(0)
@@ -152,6 +159,20 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(out).toContain('Inbox (0)')
     expect(cals.filter((c) => norm(c.title) === 'inbox')).toHaveLength(1)
     expect(await (await box('/box/to-cockpit')).text()).toMatch(/\nInbox\|0\|ccin:sc[a-z0-9]+\|Mettre mes lentilles \(le 07\/12 à 08:30\)/)
+  })
+
+  it('programme notification, relance et sonnerie ; renvoie les alarmes Horloge des 24 h', async () => {
+    const soon = new Date(Date.now() + 3 * 3600e3)
+    const p = (n: number) => String(n).padStart(2, '0')
+    const due = `${soon.getFullYear()}-${p(soon.getMonth() + 1)}-${p(soon.getDate())} ${p(soon.getHours())}:${p(soon.getMinutes())}`
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS a\nccid:l1|Tâches|Aucune;r5;alarme|${due}|0|Lentilles` })
+    const out = (await run('alarmes')) as unknown as Array<{ heure: string; libelle: string }>
+    expect(out).toEqual([{ heure: `${p(soon.getHours())}:${p(soon.getMinutes())}`, libelle: 'Lentilles' }])
+    expect(pending.map((n) => [n.identifier, n.sound])).toEqual([['cc-ccid:l1', 'alert'], ['cc-ccid:l1-r', 'alert']])
+    expect(await run('alarmes')).toEqual([]) // une seule fois
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS b\nccid:l1|Tâches|Aucune|${due}|1|Lentilles` })
+    await run('pull')
+    expect(pending).toHaveLength(0)
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {
