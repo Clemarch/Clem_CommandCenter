@@ -84,7 +84,7 @@ Si la liste montre un autre Worker créé par un import GitHub (par exemple `cle
 #### Étape 7. Tester
 
 1. Dans Safari, ouvre l'adresse du Worker suivie de `/health`, par exemple `https://cockpit-mailbox.<ton-compte>.workers.dev/health`. L'adresse exacte est sous le nom du Worker dans la liste.
-2. La page doit afficher `ok cockpit-mailbox 1`. Si elle affiche une erreur Cloudflare, le déploiement de l'étape 4 n'est pas terminé ou a échoué.
+2. La page doit afficher `ok cockpit-mailbox 2 · base OK · clé OK`. Si elle affiche une erreur Cloudflare, le déploiement de l'étape 4 n'est pas terminé ou a échoué.
 
 #### Étape 8. Activer dans le Cockpit
 
@@ -172,6 +172,7 @@ Ajoute d'autres heures si tu veux des relances plus fraîches : chaque passage c
 | Réglages › Synchro affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
 | « Adresse injoignable » | Adresse mal copiée, ou `/health` ajouté à la fin. |
 | « Boîte aux lettres : erreur 500 » | La liaison D1 `DB` ou le secret `TOKEN` manque : vérifie l'onglet Bindings (méthode A, étape 4) et le secret (étape 6). |
+| `/health` affiche « Hello World! » | Le code de la boîte aux lettres n'est pas encore déployé : vérifie l'étape 3 (Settings › Build › Git repository doit afficher `Clem_CommandCenter`) puis l'étape 4 (un build vert dans Deployments). Un build ne part qu'au changement suivant sur `main`. |
 | Build rouge dans Deployments | Le nom du Worker doit être exactement `cockpit-mailbox` et le Root directory `worker`. Ouvre le build pour lire l'erreur, ou envoie-moi une capture. |
 | Rien n'arrive dans Rappels | Lance « Cockpit → Rappels » à la main depuis Raccourcis pour voir l'erreur. Les automatisations n'affichent rien. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |

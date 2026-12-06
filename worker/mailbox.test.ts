@@ -26,7 +26,8 @@ const call = (path: string, init: RequestInit = {}, auth = true) =>
 
 describe('boîte aux lettres', () => {
   it('répond à /health sans clé et refuse une mauvaise clé', async () => {
-    expect(await (await call('/health', {}, false)).text()).toContain('ok')
+    expect(await (await call('/health', {}, false)).text()).toBe('ok cockpit-mailbox 2 · base OK · clé OK')
+    expect(await (await handle(new Request('https://box.example/health'), {})).text()).toContain('clé manquante')
     expect((await call('/box/to-cockpit', {}, false)).status).toBe(401)
     expect((await handle(new Request('https://box.example/box/to-cockpit?key=faux'), env)).status).toBe(401)
     expect((await handle(new Request('https://box.example/box/to-cockpit?key=secret-de-test'), env)).status).toBe(200)
