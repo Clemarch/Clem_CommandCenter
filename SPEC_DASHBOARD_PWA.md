@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v7 — revue par Claude Code (Étape 1). Base validée pour construire la V0.1 après « Go ».
+> **Statut :** v7.1 — V0.1 construite (voir `docs/TESTER_SUR_IPHONE.md`). Les écarts entre la v7 et le code sont reportés ici.
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -58,7 +58,7 @@ Barre basse fixe, respectant `safe-area-inset-bottom`, avec 4 destinations + bou
 
 - **Cockpit** : la vue du jour. En haut, compteur Inbox (« 3 à trier ») ; puis sections *Maintenant* (Imp.+Urg.), *Aujourd'hui*, *Bientôt*, *À la dérive* (repliée).
 - **Listes** : Courses, Cadeaux, Inoushka (+ créer une liste).
-- **＋ Capture** : feuille basse qui s'ouvre clavier actif. Boutons : texte (défaut), photo, audio, coller lien. Long-press = capture photo directe.
+- **＋ Capture** : feuille basse qui s'ouvre clavier actif. Boutons : texte (défaut), photo, audio, coller.
 - **Notes** : liste + recherche + notes liées.
 - **Suivi** : les 5 résolutions avec gros bouton `+1`.
 - **Réglages** (icône engrenage en haut du Cockpit) : version, mise à jour, sauvegarde, pont Rappels, aide installation.
@@ -213,7 +213,7 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 ### 5.1 Sens PWA → Rappels (relances natives, Lock Screen, Watch)
 1. Dans l'app : bouton « Envoyer vers Rappels » (Réglages ou carte) → copie un paquet JSON dans le presse-papier.
 2. Raccourci « Cockpit → Rappels » (à installer une fois) : lit le presse-papier, et pour chaque élément cherche un rappel existant dont les notes contiennent `ccid:<id>` ; le met à jour, ou le crée sinon (titre, date, alarme, priorité, liste).
-3. Listes miroirs : `Cockpit · Maintenant`, `Cockpit · Courses`, `Cockpit · Cadeaux`, `Cockpit · Inoushka`.
+3. Listes miroirs : `Cockpit · Tâches` (toutes les tâches envoyées, la priorité Rappels reflète le quadrant), `Cockpit · Courses`, `Cockpit · Cadeaux`, `Cockpit · Inoushka`.
 
 ### 5.2 Sens Rappels → PWA (capture rapide hors de l'app)
 1. Raccourci « Vers Cockpit » (feuille de partage, widget, Lock Screen, bouton Action, Siri) : ajoute le texte/lien dans la liste Rappels `Cockpit · Inbox`, avec une note `ccin:<uuid>`.
@@ -222,21 +222,17 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 
 ### 5.3 Format d'échange (`src/bridge/remindersBridge.ts`)
 
-```json
-{
-  "format": "cockpit-reminders",
-  "v": 1,
-  "direction": "toReminders" | "toCockpit",
-  "exportedAt": "2026-12-06T09:00:00+01:00",
-  "items": [
-    { "ccid": "uuid", "kind": "task"|"listItem"|"inbox", "list": "Cockpit · Maintenant",
-      "title": "…", "notes": "…\nccid:uuid", "dueAt": "…", "alarms": ["…"],
-      "priority": "high"|"medium"|"low"|"none", "done": false, "hash": "sha1-court" }
-  ]
-}
+**[v7.1]** Le format retenu est du **texte ligne à ligne** plutôt que du JSON : les Raccourcis iOS découpent très bien du texte (par lignes puis par `|`), alors que fabriquer du JSON y est fragile (guillemets dans les titres). Le JSON reste accepté en import.
+
+```
+COCKPIT/1 TO_REMINDERS 2026-12-06T09:00:00.000Z
+ccid:<uuid>|Cockpit · Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts
+
+COCKPIT/1 TO_COCKPIT
+Cockpit · Inbox|Non|ccin:20261206093012-4821|Rappeler le plombier
 ```
 - Anti-doublons : `ccid` (objets du Cockpit) et `ccin` (captures venues de Rappels) ; `hash` évite de réécrire un rappel inchangé.
-- Le module expose des fonctions pures (`buildExportPacket`, `parseImportPacket`, `mergeImport`), testées unitairement.
+- Le module expose des fonctions pures (`selectForExport`, `buildExportPacket`, `parseImportPacket`, `planImport`), testées unitairement.
 - `docs/IOS_REMINDERS_BRIDGE.md` : mode d'emploi pas à pas pour créer les 3 Raccourcis, les placer sur l'écran verrouillé, le widget, l'écran d'apps et le bouton Action. Les Raccourcis iCloud partageables seront fournis si possible ; sinon, recette détaillée action par action.
 - **Risque à valider sur ton iPhone :** comportement exact du presse-papier entre Raccourcis et PWA (autorisation « Coller »). Plan B : partage via fichier `.json` (feuille de partage → Fichiers → import dans l'app).
 
@@ -262,13 +258,13 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 
 ## 8. Stack & architecture V0.1
 
-- **Front :** React 18 + Vite + TypeScript strict.
+- **Front :** React 19 + Vite + TypeScript strict.
 - **Données :** Dexie 4 (IndexedDB) + `dexie-react-hooks` (`useLiveQuery`) pour un affichage réactif sans store global.
-- **Style :** Tailwind CSS configuré sur les design tokens du §1 (variables CSS).
+- **Style :** Tailwind CSS 4 configuré sur les design tokens du §1 (`@theme`).
 - **PWA :** `vite-plugin-pwa` (Workbox), stratégie `prompt` pour les mises à jour, précache de toute l'app (fonctionne 100 % hors ligne après la 1re visite). Manifest `display: standalone`, icônes `apple-touch-icon`, `viewport-fit=cover`, barre d'état `black-translucent`, `100dvh`.
 - **Dates :** `date-fns` (calculs en jours calendaires, locale `fr`).
 - **Tests :** Vitest sur toute la logique métier (matrice, garde-fou Important, reports, récurrences, auto-liaison, pont Rappels).
-- **Hébergement 0 € :** GitHub Pages (dépôt public) déployé par GitHub Actions à chaque push sur `main`. URL : `https://clemarch.github.io/Clem_CommandCenter/`.
+- **Hébergement 0 € :** GitHub Pages (dépôt public) déployé par GitHub Actions à chaque push sur `main`, après les tests. URL : `https://clemarch.github.io/Clem_CommandCenter/`. Prérequis unique : *Settings › Pages › Source : GitHub Actions*.
 
 ### Arborescence
 ```
@@ -303,7 +299,7 @@ docs/
 
 ---
 
-## 10. [v7] Plan d'exécution V0.1 (après « Go »)
+## 10. [v7] Plan d'exécution V0.1 (réalisé)
 
 Chaque étape est un commit testable ; la PR V0.1 est déployée en préversion dès l'étape 1.
 

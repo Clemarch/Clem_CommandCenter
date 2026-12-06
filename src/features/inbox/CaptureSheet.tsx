@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from 'react'
+import { Sheet } from '../../ui/Sheet'
+import { Button } from '../../ui/primitives'
+import { IconCamera, IconLink, IconMic } from '../../ui/icons'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { captureInbox } from '../../domain/actions'
+import { compressImage } from '../../lib/image'
+import { startRecording, type Recording } from '../../lib/audio'
+import { extractUrl } from '../../lib/text'
+
+export function CaptureSheet() {
+  const { captureOpen, setCaptureOpen, push } = useNav()
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [rec, setRec] = useState<Recording | null>(null)
+  const [recMs, setRecMs] = useState(0)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const taRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (captureOpen) setTimeout(() => taRef.current?.focus(), 50)
+    else { setText(''); rec?.cancel(); setRec(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureOpen])
+
+  useEffect(() => {
+    if (!rec) return
+    const start = Date.now()
+    const iv = setInterval(() => setRecMs(Date.now() - start), 250)
+    return () => clearInterval(iv)
+  }, [rec])
+
+  const close = () => setCaptureOpen(false)
+  const done = (label = 'Capturé dans l’Inbox') => {
+    close()
+    toast.show(label, { action: { label: 'Trier', run: () => push({ kind: 'inbox' }) } })
+  }
+
+  const submitText = async () => {
+    const t = text.trim()
+    if (!t) return
+    setBusy(true)
+    try {
+      await captureInbox({ kind: extractUrl(t) === t ? 'link' : 'text', text: t })
+      done()
+    } finally { setBusy(false) }
+  }
+
+  const onPhoto = async (f?: File) => {
+    if (!f) return
+    setBusy(true)
+    try {
+      const { blob, width, height } = await compressImage(f)
+      await captureInbox({ kind: 'photo', blob, text: text.trim() || undefined, meta: { width, height } })
+      done('Photo capturée')
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Photo impossible')
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const toggleRec = async () => {
+    if (rec) {
+      const { blob, durationMs } = await rec.stop()
+      setRec(null)
+      await captureInbox({ kind: 'audio', blob, text: text.trim() || undefined, meta: { durationMs } })
+      done('Mémo vocal capturé')
+      return
+    }
+    try {
+      setRecMs(0)
+      setRec(await startRecording())
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Micro indisponible')
+    }
+  }
+
+  const paste = async () => {
+    try {
+      const t = await navigator.clipboard.readText()
+      if (t) setText((cur) => (cur ? `${cur}\n${t}` : t))
+    } catch {
+      toast.show('Presse-papier refusé : fais un appui long → Coller')
+    }
+  }
+
+  const s = Math.floor(recMs / 1000)
+  return (
+    <Sheet open={captureOpen} onClose={close} title="Capture">
+      <textarea
+        ref={taRef}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={3}
+        placeholder="Une idée, une tâche, un lien… (dictée : 🎙 du clavier)"
+        className="field resize-none text-[17px] leading-snug"
+        enterKeyHint="send"
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitText() } }}
+      />
+      <div className="mt-3 flex items-center gap-2">
+        <Button aria-label="Photo" onClick={() => fileRef.current?.click()} disabled={busy || !!rec}><IconCamera /></Button>
+        <Button aria-label={rec ? 'Arrêter' : 'Mémo vocal'} onClick={toggleRec} disabled={busy} className={rec ? '!bg-accent !text-accent-ink' : ''}>
+          <IconMic />{rec && <span className="num text-[14px]">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>}
+        </Button>
+        <Button aria-label="Coller" onClick={paste} disabled={busy || !!rec}><IconLink /></Button>
+        <div className="flex-1" />
+        <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>Capturer</Button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox.</p>
+    </Sheet>
+  )
+}

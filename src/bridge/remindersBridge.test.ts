@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import { buildExportPacket, parseImportPacket, planImport, selectForExport, INBOX_LIST } from './remindersBridge'
+import type { List, ListItem, Task } from '../db/types'
+
+const NOW = new Date(2026, 11, 6, 10)
+const iso = NOW.toISOString()
+const task = (p: Partial<Task>): Task => ({ id: 'x', title: 'T', status: 'active', important: false, importantSource: 'rule', urgent: false, urgentSource: 'rule', snoozeCount: 0, createdAt: iso, updatedAt: iso, ...p })
+const courses: List = { id: 'L1', name: 'Courses', slug: 'courses', order: 0, builtIn: true, mirrorToReminders: true, createdAt: iso, updatedAt: iso }
+const item = (p: Partial<ListItem>): ListItem => ({ id: 'i', listId: 'L1', text: 'Lait', done: false, order: 0, createdAt: iso, updatedAt: iso, ...p })
+
+describe('export vers Rappels', () => {
+  it('exporte les tâches importantes/urgentes et les items de listes miroirs', () => {
+    const out = selectForExport({
+      tasks: [task({ id: 'a', title: 'Impôts | urgent', important: true, urgent: true }), task({ id: 'b', title: 'Rien' })],
+      lists: [courses],
+      listItems: [item({ id: 'i1' }), item({ id: 'i2', done: true })],
+    }, NOW)
+    expect(out.map((o) => o.ccid)).toEqual(['a', 'i1'])
+    expect(out[0].priority).toBe('Haute')
+    const packet = buildExportPacket(out, NOW)
+    expect(packet.split('\n')[1]).toMatch(/^ccid:a\|Cockpit · Tâches\|Haute\|.+\|0\|Impôts ¦ urgent$/)
+    expect(packet.split('\n')[2]).toBe('ccid:i1|Cockpit · Courses|Aucune||0|Lait')
+  })
+  it('renvoie une tâche faite déjà exportée pour la cocher dans Rappels', () => {
+    const out = selectForExport({ tasks: [task({ id: 'a', status: 'done', remindersHash: 'h' })], lists: [], listItems: [] }, NOW)
+    expect(out[0].done).toBe(true)
+  })
+})
+
+describe('import depuis Rappels', () => {
+  const ctx = () => ({
+    knownExternalIds: new Set(['ccin:old']),
+    tasks: new Map([['t1', { id: 't1', status: 'active' as const }]]),
+    listItems: new Map([['i1', { id: 'i1', done: false }]]),
+    listsByReminderName: new Map([['Cockpit · Courses', 'L1']]),
+  })
+  it('lit le format ligne à ligne et évite les doublons', () => {
+    const packet = [
+      'COCKPIT/1 TO_COCKPIT',
+      `${INBOX_LIST}|Non|ccin:new1|Rappeler le plombier`,
+      `${INBOX_LIST}|Non|ccin:new1|Rappeler le plombier`,
+      `${INBOX_LIST}|Oui|ccin:old|Déjà importé`,
+      'Cockpit · Tâches|Oui|ccid:t1|Impôts',
+      'Cockpit · Courses|1|ccid:i1|Lait',
+      'Cockpit · Courses|0||Beurre | doux',
+    ].join('\n')
+    const parsed = parseImportPacket(packet)
+    expect(parsed.kind).toBe('packet')
+    const plan = planImport(parsed.items, ctx())
+    expect(plan.captures).toEqual([{ text: 'Rappeler le plombier', externalId: 'ccin:new1' }])
+    expect(plan.completeTasks).toEqual(['t1'])
+    expect(plan.checkItems).toEqual(['i1'])
+    expect(plan.newListItems).toEqual([{ listId: 'L1', text: 'Beurre | doux', externalId: 'Cockpit · Courses|Beurre | doux' }])
+    expect(plan.skipped).toBe(2)
+  })
+  it('accepte du texte libre (une capture par ligne)', () => {
+    const p = parseImportPacket('acheter du pain\n\nidée cadeau')
+    expect(p.kind).toBe('plain')
+    expect(p.items).toHaveLength(2)
+  })
+  it('accepte le JSON', () => {
+    const p = parseImportPacket(JSON.stringify({ format: 'cockpit-reminders', v: 1, items: [{ title: 'A', list: INBOX_LIST, notes: 'x\nccin:abc', done: false }] }))
+    expect(p.items[0]).toMatchObject({ title: 'A', ccin: 'abc' })
+  })
+})

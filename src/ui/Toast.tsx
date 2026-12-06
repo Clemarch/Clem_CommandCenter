@@ -1,0 +1,36 @@
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+
+interface ToastData { id: number; message: string; undo?: () => Promise<void> | void; action?: { label: string; run: () => void } }
+interface ToastApi { show: (message: string, opts?: { undo?: ToastData['undo']; action?: ToastData['action'] }) => void }
+
+const Ctx = createContext<ToastApi>({ show: () => {} })
+export const useToast = () => useContext(Ctx)
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toast, setToast] = useState<ToastData | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const show = useCallback<ToastApi['show']>((message, opts) => {
+    window.clearTimeout(timer.current)
+    const id = Date.now()
+    setToast({ id, message, ...opts })
+    timer.current = window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), opts?.undo || opts?.action ? 5000 : 2500)
+  }, [])
+  return (
+    <Ctx.Provider value={{ show }}>
+      {children}
+      {toast && (
+        <div className="fixed inset-x-3 z-50 anim-fade" style={{ bottom: 'calc(var(--nav-h) + var(--sab) + 14px)' }} role="status">
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-bg-3 px-4 py-3 shadow-2xl shadow-black/40">
+            <span className="flex-1 text-[15px] text-ink-1">{toast.message}</span>
+            {toast.action && (
+              <button className="tap -my-2 px-2 font-semibold text-accent" onClick={() => { toast.action!.run(); setToast(null) }}>{toast.action.label}</button>
+            )}
+            {toast.undo && (
+              <button className="tap -my-2 px-2 font-semibold text-accent" onClick={async () => { await toast.undo!(); setToast(null) }}>Annuler</button>
+            )}
+          </div>
+        </div>
+      )}
+    </Ctx.Provider>
+  )
+}

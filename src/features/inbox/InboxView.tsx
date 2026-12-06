@@ -1,0 +1,72 @@
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../../db/schema'
+import type { InboxItem, TriageTarget } from '../../db/types'
+import { Header, Button, Empty } from '../../ui/primitives'
+import { Sheet } from '../../ui/Sheet'
+import { AttachmentView } from '../../ui/Attachment'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { dismissInbox, triageInbox } from '../../domain/actions'
+import { ago } from '../../lib/format'
+import { domainOf } from '../../lib/text'
+
+const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
+
+export function InboxView() {
+  const { pop } = useNav()
+  const toast = useToast()
+  const items = useLiveQuery(() => db.inbox.where('status').equals('new').reverse().sortBy('createdAt'), [], [] as InboxItem[])
+  const lists = useLiveQuery(() => db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray(), [], [])
+  const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
+  const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
+
+  const triage = async (item: InboxItem, target: TriageTarget, refId?: string) => {
+    setPicker(null)
+    const r = await triageInbox(item.id, target, refId)
+    toast.show(LABEL[target], { undo: r.undo })
+  }
+  const dismiss = async (item: InboxItem) => toast.show('Jeté', { undo: await dismissInbox(item.id) })
+
+  return (
+    <>
+      <Header title="Inbox" kicker={`${items.length} à trier`} onBack={pop} />
+      <div className="space-y-3 px-4">
+        {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
+        {items.map((it) => (
+          <article key={it.id} className="card p-4">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                {it.text && it.text !== it.url && <p className="text-[16px] leading-snug whitespace-pre-wrap break-words">{it.text}</p>}
+                {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[14px] text-urg">{domainOf(it.url)}</a>}
+                {!it.text && !it.url && <p className="text-ink-2">{it.kind === 'photo' ? 'Photo' : 'Mémo vocal'}</p>}
+              </div>
+              {it.kind === 'photo' && it.attachmentId && <AttachmentView id={it.attachmentId} compact />}
+            </div>
+            {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
+            <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
+            {it.suggestion && (
+              <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, it.suggestion!.target, it.suggestion!.refId)}>
+                {it.suggestion.label}<span className="text-[12px] font-normal opacity-70">· {it.suggestion.reason}</span>
+              </Button>
+            )}
+            <div className="mt-2 grid grid-cols-5 gap-1.5 text-[13px]">
+              <Button className="!px-1" onClick={() => triage(it, 'task')}>Tâche</Button>
+              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'list' })}>Liste</Button>
+              <Button className="!px-1" onClick={() => triage(it, 'note')}>Note</Button>
+              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'resolution' })}>Suivi</Button>
+              <Button className="!px-1" variant="ghost" onClick={() => dismiss(it)}>Jeter</Button>
+            </div>
+          </article>
+        ))}
+      </div>
+      <Sheet open={!!picker} onClose={() => setPicker(null)} title={picker?.kind === 'list' ? 'Vers quelle liste ?' : 'Quel suivi ?'}>
+        <div className="grid gap-2 pb-2">
+          {(picker?.kind === 'list' ? lists : resolutions).map((x) => (
+            <Button key={x.id} className="justify-start" onClick={() => picker && triage(picker.item, picker.kind, x.id)}>{x.name}</Button>
+          ))}
+        </div>
+      </Sheet>
+    </>
+  )
+}

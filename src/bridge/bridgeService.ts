@@ -1,0 +1,49 @@
+import { currentDb, captureInbox, completeTask, addListItem } from '../domain/actions'
+import { nowIso } from '../lib/ids'
+import { buildExportPacket, LIST_PREFIX, parseImportPacket, planImport, selectForExport, type ImportPlan } from './remindersBridge'
+
+/** Prépare le paquet Cockpit → Rappels et mémorise ce qui a été exporté. */
+export async function exportForReminders(now = new Date()): Promise<{ text: string; count: number }> {
+  const db = currentDb()
+  const [tasks, lists, listItems] = await Promise.all([db.tasks.toArray(), db.lists.toArray(), db.listItems.toArray()])
+  const items = selectForExport({ tasks, lists, listItems }, now)
+  const text = buildExportPacket(items, now)
+  await db.transaction('rw', db.tasks, db.listItems, db.meta, async () => {
+    for (const r of items) {
+      if (tasks.some((t) => t.id === r.ccid)) await db.tasks.update(r.ccid, { remindersHash: r.hash })
+      else await db.listItems.update(r.ccid, { externalId: `ccid:${r.ccid}` })
+    }
+    await db.meta.put({ key: 'lastRemindersExportAt', value: nowIso(now) })
+  })
+  return { text, count: items.length }
+}
+
+export interface ImportReport extends Omit<ImportPlan, 'captures' | 'newListItems'> {
+  captured: number
+  added: number
+}
+
+/** Applique un paquet Rappels → Cockpit (idempotent grâce aux identifiants). */
+export async function importFromReminders(text: string): Promise<ImportReport> {
+  const db = currentDb()
+  const parsed = parseImportPacket(text)
+  const [inbox, items, tasks, lists] = await Promise.all([db.inbox.toArray(), db.listItems.toArray(), db.tasks.toArray(), db.lists.toArray()])
+  const known = new Set<string>()
+  for (const i of inbox) if (i.externalId) known.add(i.externalId)
+  for (const i of items) if (i.externalId) known.add(i.externalId)
+  const plan = planImport(parsed.items, {
+    knownExternalIds: known,
+    tasks: new Map(tasks.map((t) => [t.id, t])),
+    listItems: new Map(items.map((i) => [i.id, i])),
+    listsByReminderName: new Map(lists.filter((l) => !l.deletedAt).map((l) => [LIST_PREFIX + l.name, l.id])),
+  })
+  for (const c of plan.captures) await captureInbox({ kind: 'text', text: c.text, source: parsed.kind === 'packet' ? 'reminders' : 'clipboard', externalId: c.externalId })
+  for (const id of plan.completeTasks) await completeTask(id)
+  for (const id of plan.checkItems) await db.listItems.update(id, { done: true, doneAt: nowIso(), updatedAt: nowIso() })
+  for (const n of plan.newListItems) await addListItem(n.listId, n.text, { externalId: n.externalId })
+  return { captured: plan.captures.length, added: plan.newListItems.length, completeTasks: plan.completeTasks, checkItems: plan.checkItems, skipped: plan.skipped }
+}
+
+export function looksLikeCockpitPacket(text: string): boolean {
+  return text.trimStart().startsWith('COCKPIT/1 TO_COCKPIT')
+}
