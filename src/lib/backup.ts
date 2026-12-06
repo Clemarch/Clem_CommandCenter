@@ -1,8 +1,9 @@
 import { currentDb } from '../domain/actions'
 import { nowIso } from './ids'
 import { SCHEMA_VERSION } from '../db/schema'
+import { migrateNoteV1, migrateTaskV1 } from '../db/migrations'
 
-const TABLES = ['inbox', 'tasks', 'lists', 'listItems', 'notes', 'noteLinks', 'resolutions', 'resolutionEntries', 'events', 'meta'] as const
+const TABLES = ['inbox', 'tasks', 'lists', 'listItems', 'notes', 'noteLinks', 'resolutions', 'resolutionEntries', 'events', 'meta', 'projects', 'threadSessions'] as const
 type TableName = (typeof TABLES)[number] | 'attachments'
 
 export interface BackupFile {
@@ -41,7 +42,7 @@ export async function exportBackup(withAttachments: boolean): Promise<Blob> {
 
 export function summarizeBackup(file: BackupFile): string {
   const n = (k: TableName) => file.tables[k]?.length ?? 0
-  return `${n('tasks')} tâches · ${n('listItems')} éléments de liste · ${n('notes')} notes · ${n('resolutionEntries')} suivis · ${n('inbox')} captures${file.withAttachments ? ` · ${n('attachments')} pièces jointes` : ''}`
+  return `${n('projects')} projets · ${n('tasks')} tâches · ${n('listItems')} éléments de liste · ${n('notes')} notes · ${n('resolutionEntries')} suivis · ${n('inbox')} captures${file.withAttachments ? ` · ${n('attachments')} pièces jointes` : ''}`
 }
 
 export function parseBackup(text: string): BackupFile {
@@ -59,7 +60,9 @@ export async function importBackup(file: BackupFile): Promise<number> {
     const rows = file.tables[t] as Array<Record<string, unknown>> | undefined
     if (!rows) continue
     const table = db.table(t)
-    for (const row of rows) {
+    for (const raw of rows) {
+      // Une sauvegarde d'une version antérieure est migrée à la volée.
+      const row = file.schema < 2 && t === 'tasks' ? migrateTaskV1({ ...raw }) : file.schema < 2 && t === 'notes' ? migrateNoteV1({ ...raw }) : raw
       const key = (t === 'meta' ? row.key : row.id) as string
       const existing = (await table.get(key)) as Record<string, unknown> | undefined
       if (existing && t !== 'meta' && String(existing.updatedAt ?? '') >= String(row.updatedAt ?? '')) continue

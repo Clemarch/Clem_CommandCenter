@@ -4,11 +4,12 @@ export type Tab = 'cockpit' | 'lists' | 'notes' | 'suivi'
 export type Screen =
   | { kind: 'inbox' }
   | { kind: 'list'; id: string }
-  | { kind: 'note'; id?: string }
+  | { kind: 'note'; id?: string; projectId?: string }
   | { kind: 'task'; id: string }
   | { kind: 'settings' }
   | { kind: 'archive' }
-  | { kind: 'search' }
+  | { kind: 'search'; q?: string }
+  | { kind: 'project'; id: string }
 
 interface NavApi {
   tab: Tab

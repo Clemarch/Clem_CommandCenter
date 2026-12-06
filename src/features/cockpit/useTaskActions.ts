@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { Task } from '../../db/types'
-import { completeTask, snoozeTask, toggleTaskFlag } from '../../domain/actions'
+import type { Level, Task } from '../../db/types'
+import { completeTask, logThreadSession, setTaskLevel, snoozeTask } from '../../domain/actions'
 import type { SnoozeKind } from '../../domain/rules/snooze'
 import { useToast } from '../../ui/Toast'
 import { useNav } from '../../app/nav'
@@ -13,6 +13,10 @@ export function useTaskActions() {
     snoozing,
     setSnoozing,
     complete: async (t: Task) => {
+      if (t.kind === 'thread') {
+        toast.show('Séance notée · le fil repart', { undo: await logThreadSession(t.id) })
+        return
+      }
       const r = await completeTask(t.id)
       toast.show(r.nextId ? 'Fait · prochaine occurrence planifiée' : 'Fait', { undo: r.undo })
     },
@@ -25,7 +29,7 @@ export function useTaskActions() {
       else if (r.askSplit) toast.show('5e report : la découper en plus petit ?', { action: { label: 'Ouvrir', run: () => push({ kind: 'task', id: t.id }) } })
       else toast.show('Reportée', { undo: r.undo })
     },
-    flag: (t: Task, f: 'important' | 'urgent') => toggleTaskFlag(t.id, f),
+    level: (t: Task, axis: 'importance' | 'urgency', l: Level) => setTaskLevel(t.id, axis, l),
     open: (t: Task) => push({ kind: 'task', id: t.id }),
   }
 }

@@ -89,7 +89,7 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
   const out: OutgoingReminder[] = []
   for (const t of input.tasks) {
     const exported = Boolean(t.remindersHash)
-    const live = t.status === 'active' && !t.deletedAt && (t.important || t.urgent || Boolean(t.dueAt))
+    const live = t.status === 'active' && !t.deletedAt && t.kind !== 'thread' && (t.importance >= 2 || t.urgency >= 2 || Boolean(t.dueAt))
     if (live) out.push(taskReminder(t, now))
     else if (exported) out.push({ ...taskReminder({ ...t, status: 'done' }, now) })
   }

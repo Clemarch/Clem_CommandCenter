@@ -1,12 +1,32 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v7.1 — V0.1 construite (voir `docs/TESTER_SUR_IPHONE.md`). Les écarts entre la v7 et le code sont reportés ici.
+> **Statut :** v8 — V0.2 construite. La section [v8] ci-dessous résume les changements depuis la V0.1.
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
 > **Contrainte budget / IA :** aucun budget, aucun LLM imposé. Pas de modèle lourd dans Safari iOS. Règles locales déterministes, architecture prête à brancher une IA plus tard.
 
 Les ajouts de la v7 sont signalés par **[v7]**.
+
+---
+
+## [v8] V0.2 : ce qui change (retours après les premiers tests)
+
+Cette section prime sur le reste du document quand ils divergent.
+
+1. **Importance et urgence sur 4 niveaux (0 à 3)** au lieu de deux interrupteurs.
+   - Importance : Mineure, Utile, Importante, Critique. Toujours ton choix ; une deadline obligatoire la monte à « Importante » ; **aucune règle ne la baisse jamais**.
+   - Urgence : Pas pressé, Bientôt, Urgent, Immédiat. **Calculée depuis l'échéance** (passée ou < 24 h → 3 ; < 72 h → 2 ; < 7 j → 1 ; fenêtre ouverte → au moins 2), forçable à la main, avec « Revenir au calcul auto ».
+   - Sur la carte : deux pastilles à 3 points ; un tap fait monter d'un cran (3 → 0). Dans la fiche : contrôle segmenté.
+   - Relance selon le croisement (16 cases) : seuil « fort » = niveau 2 pour les 4 grands quadrants (Maintenant, Aujourd'hui, export Rappels), et une « pression » 0–15 (importance × 3 + urgence × 2) pour trier finement.
+2. **Fil continu** (type de tâche) pour les activités sans fin : trier les photos, avancer un sujet. Ni date ni fin ; une séance se note en 1 tap (avec note facultative et historique) ; le fil remonte dans « Fils à relancer » après N jours sans séance (réglable, 7 par défaut) ; il peut compter pour un suivi (+1 par séance).
+3. **Projets** (objet à part entière) : nom, emoji, statut (Idée, En cours, En pause, Terminé), date cible, description, progression. La page d'un projet regroupe ses tâches et fils, ses notes, ses listes, et les notes liées automatiquement. Supprimer un projet garde tout son contenu.
+   **Tags** en complément, pour les thèmes transversaux (#santé, #admin) : sur les tâches et les notes, saisis à la main ou détectés dans le texte d'une note ; recherche « #tag ».
+4. **Design « Verre clair »** façon iOS : fond lumineux avec halos doux, cartes en verre dépoli, coins arrondis (20 px), ombres légères, barre d'onglets flottante, accent bleu système, nouveau logo (anneau + coche sur dégradé bleu). Mode sombre en option : Clair (défaut), Auto, Sombre.
+5. **Réglages expliqués** : chaque section commence par une phrase qui dit à quoi elle sert. Nouveau réglage : nombre de reports avant « À la dérive ».
+6. **Migration** v1 → v2 automatique (et pour les sauvegardes importées) : Important → importance 2, Urgent → urgence 2, la source (ton choix / règle) est conservée.
+
+Hors de ce fil (traités à part) : assistant vocal, synchronisation Rappels plus poussée, analyse et pondération des notes.
 
 ---
 
