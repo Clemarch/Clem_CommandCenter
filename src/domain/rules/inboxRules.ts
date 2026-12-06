@@ -21,8 +21,7 @@ const toResolution = (slug: string, reason: string) => ({ resolutions }: { resol
 export const INBOX_RULES: Rule[] = [
   { test: /^(acheter|racheter|prendre|courses?|il faut du|il faut des|plus de)\b/, build: toList('courses', 'commence par un verbe d’achat') },
   { test: /\b(lait|pain|oeufs?|beurre|fromage|pates|riz|cafe|the|fruits?|legumes?|yaourts?|papier toilette|lessive|savon)\b/, build: toList('courses', 'ressemble à un produit de courses') },
-  { test: /\b(cadeau|offrir|idee pour|anniversaire|noel)\b/, build: toList('cadeaux', 'parle de cadeau') },
-  { test: /\b(inoushka|croquettes|veto|veterinaire|litiere|vermifuge)\b/, build: toList('inoushka', 'concerne Inoushka') },
+  { test: /\b(cadeaux?|offrir|idee pour|anniversaire|noel|inoushka)\b/, build: toList('cadeaux-inoushka', 'idée de cadeau') },
   { test: /\b(couru|course a pied|footing|running|escalade|grimpe|bloc|salle|sport|velo|natation|nage|yoga|seance)\b/, build: toResolution('sport', 'activité sportive') },
   { test: /\b(cinema|cine|film|theatre|musee|expo|exposition|concert|spectacle|opera)\b/, build: toResolution('culture', 'sortie culturelle') },
   { test: /\b(appele|eu au telephone|vu|revu|dine avec|dejeune avec|bu un verre avec|pris des nouvelles)\b/, build: toResolution('liens-proches', 'contact avec un proche') },

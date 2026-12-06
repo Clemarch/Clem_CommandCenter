@@ -4,8 +4,7 @@ import type { List, Resolution } from './types'
 
 export const BUILTIN_LISTS: Array<Pick<List, 'name' | 'slug'>> = [
   { name: 'Courses', slug: 'courses' },
-  { name: 'Cadeaux', slug: 'cadeaux' },
-  { name: 'Inoushka', slug: 'inoushka' },
+  { name: 'Cadeaux Inoushka', slug: 'cadeaux-inoushka' },
 ]
 
 export const BUILTIN_RESOLUTIONS: Array<Pick<Resolution, 'name' | 'slug' | 'description' | 'autoTrack'>> = [
@@ -16,10 +15,35 @@ export const BUILTIN_RESOLUTIONS: Array<Pick<Resolution, 'name' | 'slug' | 'desc
   { name: 'Lecture', slug: 'lecture', description: 'Livres, articles longs…' },
 ]
 
+/**
+ * Migration v0.1.0 → v0.1.1 : les listes « Cadeaux » et « Inoushka » n'en font qu'une,
+ * « Cadeaux Inoushka ». On renomme « Cadeaux », on y déplace les éléments d'« Inoushka »,
+ * puis on retire « Inoushka » (suppression douce). Idempotent.
+ */
+async function mergeGiftLists(db: CockpitDB, now: string): Promise<void> {
+  const target = await db.lists.where('slug').equals('cadeaux-inoushka').first()
+  const cadeaux = await db.lists.where('slug').equals('cadeaux').first()
+  const inoushka = await db.lists.where('slug').equals('inoushka').first()
+  let targetId = target?.id
+  if (!targetId && cadeaux?.builtIn) {
+    await db.lists.update(cadeaux.id, { name: 'Cadeaux Inoushka', slug: 'cadeaux-inoushka', updatedAt: now })
+    targetId = cadeaux.id
+  }
+  if (!targetId && inoushka?.builtIn) {
+    await db.lists.update(inoushka.id, { name: 'Cadeaux Inoushka', slug: 'cadeaux-inoushka', updatedAt: now })
+    return
+  }
+  if (targetId && inoushka?.builtIn && inoushka.id !== targetId) {
+    await db.listItems.where('listId').equals(inoushka.id).modify({ listId: targetId, updatedAt: now })
+    await db.lists.update(inoushka.id, { slug: `inoushka-fusionnee-${inoushka.id.slice(0, 8)}`, deletedAt: now, updatedAt: now })
+  }
+}
+
 /** Idempotent : ne crée que ce qui manque (par slug). */
 export async function seed(db: CockpitDB): Promise<void> {
-  await db.transaction('rw', db.lists, db.resolutions, async () => {
+  await db.transaction('rw', db.lists, db.listItems, db.resolutions, async () => {
     const now = nowIso()
+    await mergeGiftLists(db, now)
     for (const [i, l] of BUILTIN_LISTS.entries()) {
       if (!(await db.lists.where('slug').equals(l.slug).first())) {
         await db.lists.add({ ...l, id: uid(), order: i, builtIn: true, mirrorToReminders: true, createdAt: now, updatedAt: now })

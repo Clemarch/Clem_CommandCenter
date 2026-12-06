@@ -24,8 +24,7 @@ Crée ces listes dans Rappels (le nom doit être **exact**, avec le point média
 | `Cockpit · Inbox` | Captures faites hors de l'app |
 | `Cockpit · Tâches` | Tâches importantes, urgentes ou datées, avec alarmes |
 | `Cockpit · Courses` | Miroir de la liste Courses |
-| `Cockpit · Cadeaux` | Miroir de la liste Cadeaux |
-| `Cockpit · Inoushka` | Miroir de la liste Inoushka |
+| `Cockpit · Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka |
 
 Une nouvelle liste créée dans le Cockpit se mirore sous le nom `Cockpit · <Nom>`.
 
