@@ -12,6 +12,8 @@ import {
   logThreadSession, saveNote, setNoteMeta, snoozeTask, updateTask,
 } from '../actions'
 import { parseCommand, stripWake, isJarvisText, type Command, type Ctx } from './parse'
+import { askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
+import { getSyncConfig } from '../../bridge/mailbox'
 
 export interface JarvisResult {
   ok: boolean
@@ -20,6 +22,10 @@ export interface JarvisResult {
   undo?: Undo
   screen?: Screen
   command?: Command
+  /** Proposition de l'IA (pas assez sûre pour agir seule) : un bouton « Appliquer ». */
+  apply?: () => Promise<JarvisResult>
+  /** Vrai si l'IA a servi. */
+  ai?: boolean
 }
 
 export async function buildCtx(): Promise<Ctx> {
@@ -109,25 +115,113 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
 }
 
 async function logJarvis(text: string, source: string, result: JarvisResult) {
-  await currentDb().events.add({ id: uid(), at: nowIso(), type: result.ok ? 'jarvis.done' : 'jarvis.missed', entityType: 'jarvis', entityId: result.command?.kind ?? 'none', payload: { text, source } })
+  await currentDb().events.add({ id: uid(), at: nowIso(), type: result.ok ? 'jarvis.done' : 'jarvis.missed', entityType: 'jarvis', entityId: result.command?.kind ?? 'none', payload: { text, source, ...(result.ai ? { ai: true } : {}) } })
 }
 
-/** Comprend et exécute une phrase. Incomprise : elle part dans l'Inbox (sauf `keepIfMissed: false`). */
+/** Réglage « Jarvis IA » (activé par défaut, effectif seulement si la boîte aux lettres est configurée). */
+export async function aiEnabled(): Promise<boolean> {
+  return ((await currentDb().meta.get('aiEnabled'))?.value as boolean | undefined) !== false
+}
+
+/** Adresse de l'IA, ou null : réglage coupé, pas de boîte aux lettres, hors ligne, ou IA en pause après un refus. */
+export async function aiEndpoint(): Promise<AiEndpoint | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+  if (!(await aiEnabled())) return null
+  const until = (await currentDb().meta.get('aiPausedUntil'))?.value as string | undefined
+  if (until && until > nowIso()) return null
+  return getSyncConfig()
+}
+
+/** Après un refus du serveur, on laisse l'IA tranquille un moment (clé absente : 6 h, quota : 1 h). */
+async function noteAiError(e: unknown) {
+  const status = e instanceof AiError ? e.status : 0
+  const db = currentDb()
+  await db.meta.put({ key: 'aiLastError', value: e instanceof Error ? e.message : String(e) })
+  if (status === 503 || status === 429 || status === 401) {
+    const h = status === 503 || status === 401 ? 6 : 1
+    await db.meta.put({ key: 'aiPausedUntil', value: new Date(Date.now() + h * 3600_000).toISOString() })
+  }
+}
+
+/** Exécute toutes les actions d'un plan IA, avec un seul Annuler pour l'ensemble. */
+export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
+  const results: JarvisResult[] = []
+  for (const c of plan.commands) results.push(await execute(c))
+  const ok = results.filter((r) => r.ok)
+  if (!ok.length) return { ok: false, message: 'Rien à faire', ai: true }
+  const undo = async () => { for (const r of [...ok].reverse()) await r.undo?.() }
+  const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
+  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true }
+}
+
+/** Applique la proposition IA gardée sur une capture de l'Inbox. */
+export async function applyInboxPlan(itemId: string): Promise<JarvisResult> {
+  const db = currentDb()
+  const item = await db.inbox.get(itemId)
+  if (!item?.aiPlan) return { ok: false, message: 'Plus de proposition' }
+  const r = await executePlan({ commands: item.aiPlan.commands as Command[] })
+  if (!r.ok) return r
+  await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
+  const u = r.undo
+  r.undo = async () => { await u?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
+  await logJarvis(item.text ?? '', 'inbox', r)
+  return r
+}
+
+/** Demande à l'IA ; null si pas d'IA, échec réseau ou rien d'actionnable. */
+async function tryAi(text: string, ctx: Ctx, now?: Date): Promise<AiPlan | null> {
+  const ep = await aiEndpoint()
+  if (!ep) return null
+  try {
+    const plan = await askAi(ep, text, ctx, now)
+    await bumpAiCount()
+    return plan.commands.length ? plan : null
+  } catch (e) {
+    await noteAiError(e)
+    return null
+  }
+}
+
+async function bumpAiCount() {
+  const db = currentDb()
+  const day = nowIso().slice(0, 10)
+  const cur = (await db.meta.get('aiUsage'))?.value as { day: string; n: number } | undefined
+  await db.meta.put({ key: 'aiUsage', value: { day, n: cur?.day === day ? cur.n + 1 : 1 } })
+}
+
+/**
+ * Comprend et exécute une phrase.
+ * 1. Jarvis local (hors ligne, instantané) ;
+ * 2. s'il ne comprend pas, ou si la phrase enchaîne plusieurs demandes : Jarvis IA.
+ *    Sûre d'elle, l'IA agit (avec Annuler) ; sinon elle propose et la phrase attend dans l'Inbox.
+ * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
+ */
 export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date } = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
-  const cmd = clean ? parseCommand(clean, await buildCtx(), opts.now) : null
-  let result: JarvisResult
-  if (!cmd && clean && opts.fallback === 'task') {
+  const ctx = await buildCtx()
+  const cmd = clean ? parseCommand(clean, ctx, opts.now) : null
+  let result: JarvisResult | null = null
+  if (clean && (!cmd || looksMulti(clean))) {
+    const plan = await tryAi(clean, ctx, opts.now)
+    if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+    else if (plan && !cmd) {
+      const id = await captureInbox({ kind: 'text', text: clean })
+      await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
+      result = {
+        ok: false, ai: true, message: `Pas sûr : « ${plan.summary} » ? (gardé dans l’Inbox)`, screen: { kind: 'inbox' },
+        apply: () => applyInboxPlan(id),
+      }
+    }
+  }
+  if (result) { /* déjà traité par l'IA */ }
+  else if (cmd) result = await execute(cmd)
+  else if (clean && opts.fallback === 'task') {
     // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
     result = await execute({ kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
-  } else if (!cmd) {
-    if (opts.keepIfMissed !== false && clean) {
-      const id = await captureInbox({ kind: 'text', text: clean })
-      result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
-    } else result = { ok: false, message: 'Pas compris' }
-  } else {
-    result = await execute(cmd)
-  }
+  } else if (opts.keepIfMissed !== false && clean) {
+    const id = await captureInbox({ kind: 'text', text: clean })
+    result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
+  } else result = { ok: false, message: 'Pas compris' }
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
 }
@@ -159,32 +253,88 @@ export async function autoFileEnabled(): Promise<boolean> {
  *   exécutée si le réglage est activé, avec Annuler qui la remet dans l'Inbox ;
  * - le reste attend dans l'Inbox, avec une suggestion.
  */
-export async function runPendingJarvisInbox(onlyId?: string): Promise<JarvisResult[]> {
+let queue: Promise<unknown> = Promise.resolve()
+/** Un seul passage à la fois (ouverture, synchro et capture peuvent se croiser). */
+export function runPendingJarvisInbox(onlyId?: string): Promise<JarvisResult[]> {
+  const run = queue.then(() => runPendingOnce(onlyId))
+  queue = run.catch(() => {})
+  return run
+}
+
+async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   const db = currentDb()
   const auto = await autoFileEnabled()
+  // Mémos vocaux : transcrits d'abord (si l'IA est là), puis traités comme du texte
+  await transcribePendingAudio(onlyId)
   const pending = await db.inbox.filter((i) => i.status === 'new' && !i.autoTried && Boolean(i.text) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const jarvis = isJarvisText(item.text)
     const clean = stripWake(item.text!)
-    if (!jarvis && (!auto || item.kind !== 'text' || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
-    const cmd = clean ? parseCommand(clean, await buildCtx(), new Date()) : null
-    if (!cmd) {
+    const fileable = item.kind === 'text' || item.kind === 'audio'
+    if (!jarvis && (!auto || !fileable || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
+    const ctx = await buildCtx()
+    const cmd = clean ? parseCommand(clean, ctx, new Date()) : null
+    let r: JarvisResult | null = null
+    if (clean && (!cmd || looksMulti(clean))) {
+      const ep = await aiEndpoint()
+      if (ep) {
+        let plan: AiPlan | null = null
+        try { plan = await askAi(ep, clean, ctx); await bumpAiCount() } catch (e) {
+          await noteAiError(e)
+          // Réseau coupé : on réessaiera au prochain passage, sans rien annoncer
+          if (!cmd && !(e instanceof AiError && e.status)) continue
+        }
+        if (plan?.commands.length && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
+        else if (plan?.commands.length && !cmd) {
+          await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence }, updatedAt: nowIso() })
+          const p: JarvisResult = { ok: false, ai: true, message: `À valider dans l’Inbox : ${plan.summary}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(item.id) }
+          await logJarvis(clean, 'inbox', p)
+          out.push(p)
+          continue
+        }
+      }
+    }
+    if (!r && cmd) r = await execute(cmd)
+    if (!r) {
       await db.inbox.update(item.id, { autoTried: true, text: jarvis ? clean || item.text : item.text, updatedAt: nowIso() })
       if (jarvis) {
-        const r: JarvisResult = { ok: false, message: `Pas compris : « ${clean} » reste dans l’Inbox`, screen: { kind: 'inbox' } }
-        await logJarvis(clean, 'siri', r)
-        out.push(r)
+        const m: JarvisResult = { ok: false, message: `Pas compris : « ${clean} » reste dans l’Inbox`, screen: { kind: 'inbox' } }
+        await logJarvis(clean, 'siri', m)
+        out.push(m)
       }
       continue
     }
-    const r = await execute(cmd)
     await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
     const undoCmd = r.undo
     r.undo = async () => { await undoCmd?.(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
-    r.message = `${jarvis ? '' : 'Rangé · '}${r.message}`
+    if (!jarvis) r.message = r.ai ? r.message.replace('Jarvis IA · ', 'Rangé par l’IA · ') : `Rangé · ${r.message}`
     await logJarvis(clean, item.source === 'app' ? 'capture' : 'siri', r)
     out.push(r)
   }
   return out
+}
+
+/** Transcrit les mémos vocaux de l'Inbox qui n'ont pas encore de texte. */
+export async function transcribePendingAudio(onlyId?: string): Promise<number> {
+  const db = currentDb()
+  const items = await db.inbox.filter((i) => i.status === 'new' && i.kind === 'audio' && !i.text && !!i.attachmentId && !i.transcribeTried && (!onlyId || i.id === onlyId)).toArray()
+  if (!items.length) return 0
+  const ep = await aiEndpoint()
+  if (!ep) return 0
+  let n = 0
+  for (const item of items) {
+    const att = await db.attachments.get(item.attachmentId!)
+    if (!att) { await db.inbox.update(item.id, { transcribeTried: true }); continue }
+    try {
+      const text = await transcribeAudio(ep, att.blob)
+      await db.inbox.update(item.id, { text: text || undefined, transcribeTried: true, updatedAt: nowIso() })
+      if (text) n++
+    } catch (e) {
+      await noteAiError(e)
+      if (e instanceof AiError && e.status && e.status !== 429 && e.status !== 503) await db.inbox.update(item.id, { transcribeTried: true })
+      break
+    }
+  }
+  return n
 }

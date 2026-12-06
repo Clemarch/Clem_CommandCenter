@@ -1,0 +1,254 @@
+/**
+ * Jarvis IA (V0.4) : pour les phrases floues ou à plusieurs actions.
+ *
+ * - L'app envoie à la boîte aux lettres (Worker) la phrase + un contexte court
+ *   (noms des listes, suivis, projets, titres des tâches en cours). Jamais les notes.
+ * - Le Worker relaie vers Groq (gratuit) avec sa clé cachée, et renvoie du JSON.
+ * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
+ *   Une référence inconnue fait tomber l'action et baisse la confiance.
+ */
+import type { Command, Ctx } from './parse'
+import type { Level } from './types'
+
+export interface AiPlan {
+  commands: Command[]
+  /** 0 à 1 : sous 0,75 (ou si une action a été écartée), on propose au lieu d'agir seul. */
+  confidence: number
+  /** Résumé lisible, ex. « Tâche : Appeler maman (demain 9h) + Courses : lait ». */
+  summary: string
+  dropped: number
+}
+
+export const SURE = 0.75
+const MAX_TASKS = 60
+const MAX_ITEMS = 80
+
+type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[] }
+
+function localIso(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  const days = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi']
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())} (${days[d.getDay()]})`
+}
+
+/** Contexte compact avec des identifiants courts (L1, R2, T3…) que le modèle recopie. */
+export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
+  const refs: Refs = { L: [], I: [], R: [], P: [], T: [] }
+  const lines: string[] = []
+  const add = (k: keyof Refs, id: string) => { refs[k].push(id); return `${k}${refs[k].length}` }
+  if (ctx.lists.length) lines.push('Listes : ' + ctx.lists.map((l) => `${add('L', l.id)}=${l.name}`).join(' ; '))
+  const items = ctx.listItems.slice(0, MAX_ITEMS)
+  if (items.length) {
+    const listName = new Map(ctx.lists.map((l) => [l.id, l.name]))
+    lines.push('Éléments non cochés : ' + items.map((i) => `${add('I', i.id)}=${i.text} (${listName.get(i.listId) ?? '?'})`).join(' ; '))
+  }
+  if (ctx.resolutions.length) lines.push('Suivis : ' + ctx.resolutions.map((r) => `${add('R', r.id)}=${r.name}${r.description ? ` (${r.description.slice(0, 40)})` : ''}`).join(' ; '))
+  if (ctx.projects.length) lines.push('Projets : ' + ctx.projects.map((p) => `${add('P', p.id)}=${p.name}`).join(' ; '))
+  const tasks = ctx.tasks.slice(0, MAX_TASKS)
+  if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
+  return { text: lines.join('\n'), refs }
+}
+
+const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
+Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0}
+Types d'action (champs optionnels entre crochets) :
+- {"type":"task","title":"Verbe + objet, sans la date","due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
+- {"type":"listAdd","list":"L1","items":["lait","œufs"]}
+- {"type":"listCheck","item":"I1"}
+- {"type":"complete","task":"T1"}
+- {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"}
+- {"type":"increment","resolution":"R1","n":1,"comment":"texte"?}
+- {"type":"session","task":"T1","note":"texte"?}
+- {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
+- {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
+Règles :
+- Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
+- Une phrase peut contenir plusieurs actions : une action par chose demandée.
+- "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
+- "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
+- "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
+- Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
+- importance/urgency : 3 seulement si "critique"/"immédiat", 2 pour "important"/"urgent".
+- confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
+
+export function buildMessages(text: string, ctx: Ctx, now: Date): { messages: Array<{ role: string; content: string }>; refs: Refs } {
+  const { text: context, refs } = buildContext(ctx)
+  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${text.slice(0, 600)} »`
+  return { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], refs }
+}
+
+const LEVEL = (v: unknown): Level | undefined => (typeof v === 'number' && v >= 0 && v <= 3 ? (Math.round(v) as Level) : undefined)
+const str = (v: unknown, max = 200): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
+const tagsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => t.trim().replace(/^#/, '').toLowerCase()).slice(0, 5) : [])
+
+/** « 2026-12-07T08:30 » (heure locale) → ISO. Rejette ce qui n'est pas une date plausible. */
+export function dateOf(v: unknown, now: Date): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const m = v.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/)
+  if (!m) return undefined
+  const d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 9, m[5] ? +m[5] : 0)
+  if (isNaN(d.getTime()) || d.getMonth() !== +m[2] - 1) return undefined
+  const days = (d.getTime() - now.getTime()) / 86400000
+  if (days < -2 || days > 3 * 366) return undefined
+  return d.toISOString()
+}
+
+function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const m = v.trim().toUpperCase().match(/^([LIRPT])(\d+)$/)
+  if (!m || m[1] !== kind) return undefined
+  return refs[kind][+m[2] - 1]
+}
+
+function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Command | null {
+  switch (a.type) {
+    case 'task': {
+      const title = str(a.title, 140)
+      if (!title) return null
+      const followUp = typeof a.followUpMin === 'number' && a.followUpMin > 0 && a.followUpMin <= 240 ? Math.round(a.followUpMin) : undefined
+      return {
+        kind: 'task', title: title[0].toUpperCase() + title.slice(1), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
+        importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
+        ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
+      }
+    }
+    case 'listAdd': {
+      const listId = ref(refs, 'L', a.list)
+      const items = Array.isArray(a.items) ? a.items.map((i) => str(i, 80)).filter((i): i is string => !!i).slice(0, 20) : []
+      return listId && items.length ? { kind: 'listAdd', listId, items } : null
+    }
+    case 'listCheck': {
+      const itemId = ref(refs, 'I', a.item)
+      return itemId ? { kind: 'listCheck', itemId } : null
+    }
+    case 'complete': {
+      const taskId = ref(refs, 'T', a.task)
+      return taskId ? { kind: 'complete', taskId } : null
+    }
+    case 'snooze': {
+      const taskId = ref(refs, 'T', a.task)
+      const to = a.to === '+1h' || a.to === 'tomorrow' || a.to === 'later' ? a.to : dateOf(a.to, now)
+      return taskId && to ? { kind: 'snooze', taskId, to } : null
+    }
+    case 'increment': {
+      const resolutionId = ref(refs, 'R', a.resolution)
+      const n = typeof a.n === 'number' && a.n >= 1 && a.n <= 20 ? Math.round(a.n) : 1
+      return resolutionId ? { kind: 'increment', resolutionId, n, ...(str(a.comment) ? { comment: str(a.comment) } : {}) } : null
+    }
+    case 'session': {
+      const taskId = ref(refs, 'T', a.task)
+      return taskId ? { kind: 'session', taskId, ...(str(a.note) ? { note: str(a.note, 500) } : {}) } : null
+    }
+    case 'note': {
+      const title = str(a.title, 120)
+      if (!title) return null
+      return { kind: 'note', title, body: str(a.body, 4000) ?? '', projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags) }
+    }
+    case 'project': {
+      const name = str(a.name, 80)
+      if (!name) return null
+      return { kind: 'project', name, startDate: dateOf(a.startDate, now) }
+    }
+  }
+  return null
+}
+
+/** Lit la réponse du modèle (JSON, éventuellement entouré de texte) et la valide. */
+export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx): AiPlan {
+  let data: unknown
+  try {
+    const s = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
+    data = JSON.parse(s)
+  } catch { return { commands: [], confidence: 0, summary: '', dropped: 1 } }
+  const obj = (data ?? {}) as { actions?: unknown; confidence?: unknown }
+  const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, 8) : []
+  const commands: Command[] = []
+  let dropped = 0
+  for (const a of raw) {
+    const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now) : null
+    if (c) commands.push(c)
+    else dropped++
+  }
+  let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
+  if (dropped) confidence = Math.min(confidence, 0.5)
+  return { commands, confidence, summary: summarize(commands, ctx), dropped }
+}
+
+function fmt(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return ` (${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}h${p(d.getMinutes())})`
+}
+
+export function summarize(cmds: Command[], ctx?: Ctx): string {
+  const name = (arr: Array<{ id: string }> | undefined, id: string, key: 'name' | 'title' | 'text') =>
+    ((arr?.find((x) => x.id === id) as Record<string, string> | undefined)?.[key]) ?? '…'
+  return cmds.map((c) => {
+    switch (c.kind) {
+      case 'task': return `${c.thread ? 'Fil' : 'Tâche'} : ${c.title}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
+      case 'listAdd': return `${name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
+      case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`
+      case 'complete': return `Fait : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'snooze': return `Reporter : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'increment': return `${name(ctx?.resolutions, c.resolutionId, 'name')} +${c.n}`
+      case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'note': return `Note : ${c.title}`
+      case 'project': return `Projet : ${c.name}`
+    }
+  }).join(' + ')
+}
+
+export interface AiEndpoint { url: string; token: string }
+
+export class AiError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
+async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, fetchImpl: typeof fetch): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 20000)
+  try {
+    const res = await fetchImpl(ep.url + path, { method: 'POST', body, cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': type } })
+    if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Groq manquante)' : res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
+    return res
+  } catch (e) {
+    if (e instanceof AiError) throw e
+    throw new AiError('IA injoignable (hors ligne ?)', 0)
+  } finally { clearTimeout(timer) }
+}
+
+/** Demande au modèle de comprendre une phrase. */
+export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<AiPlan> {
+  const { messages, refs } = buildMessages(text, ctx, now)
+  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
+  const { content } = (await res.json()) as { content: string }
+  return parseAiReply(content ?? '', refs, now, ctx)
+}
+
+/** Transcrit un mémo vocal (Whisper, français). */
+export async function transcribeAudio(ep: AiEndpoint, blob: Blob, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await post(ep, '/ai/transcribe', blob, blob.type || 'audio/mp4', fetchImpl)
+  const { text } = (await res.json()) as { text: string }
+  return (text ?? '').trim()
+}
+
+/** Une phrase qui enchaîne plusieurs demandes : on la confie à l'IA en priorité. */
+export function looksMulti(text: string): boolean {
+  const t = text.toLowerCase()
+  const verbs = "rappelle|ajoute|mets|met|note|cr[ée]e|coche|reporte|d[ée]cale|j'ai|il faut|pense|penser|appelle|ach[eè]te|prends|prendre"
+  return new RegExp(`(?:\\b(?:et|puis|ensuite|aussi)\\b|[.;])\\s*(?:aussi\\s+)?(?:${verbs})`).test(t)
+}
+
+/** État côté serveur : clé Groq présente ? combien d'appels aujourd'hui ? */
+export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number> }> {
+  try {
+    const res = await fetchImpl(`${ep.url}/ai/status`, { cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}` } })
+    if (res.status === 503) return { ok: false, message: 'Clé Groq absente du Worker (secret GROQ_KEY)' }
+    if (res.status === 401) return { ok: false, message: 'Clé de la boîte aux lettres refusée' }
+    if (res.status === 404) return { ok: false, message: 'Worker trop ancien : redéploie la boîte aux lettres' }
+    if (!res.ok) return { ok: false, message: `Erreur ${res.status}` }
+    const j = (await res.json()) as { today?: Record<string, number> }
+    return { ok: true, message: 'IA prête', today: j.today ?? {} }
+  } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
+}

@@ -17,6 +17,7 @@ import { badgeSupported, enableBadge } from '../../lib/badge'
 import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 import { SyncSection } from './SyncSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
+import { AiSection } from './AiSection'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
@@ -173,6 +174,8 @@ export function SettingsView() {
           <p className="text-[13.5px] text-ink-2">Commandes comprises : <span className="num">{jarvisStats.ok}</span> · non comprises : <span className="num">{jarvisStats.missed}</span> (ces dernières sont gardées dans l’Inbox).</p>
           <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">Créer le Raccourci « Jarvis » pour Siri</a>
         </Block>
+
+        <AiSection />
 
         <SectionTitle>Tags</SectionTitle>
         <Why>Les tags regroupent des tâches et notes de projets différents (#santé, #admin). Ici tu fusionnes les doublons et tu ajoutes des synonymes.</Why>
