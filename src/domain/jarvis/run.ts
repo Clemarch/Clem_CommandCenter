@@ -12,7 +12,7 @@ import {
   logThreadSession, saveNote, setNoteMeta, snoozeTask, updateTask,
 } from '../actions'
 import { parseCommand, stripWake, isJarvisText, type Command, type Ctx } from './parse'
-import { askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
+import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 
 export interface JarvisResult {
@@ -337,4 +337,27 @@ export async function transcribePendingAudio(onlyId?: string): Promise<number> {
     }
   }
   return n
+}
+
+/**
+ * Briefing IA du tableau de bord, mis en cache par moment de la journée (matin, journée, soir) :
+ * au plus 3 appels par jour. Renvoie null sans IA ; le briefing local s'affiche alors.
+ */
+export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 'evening', day: string): Promise<string | null> {
+  const db = currentDb()
+  const key = `${day}:${part}`
+  const cached = (await db.meta.get('aiBriefing'))?.value as { key: string; text: string } | undefined
+  if (cached?.key === key) return cached.text
+  const ep = await aiEndpoint()
+  if (!ep) return null
+  try {
+    const text = await aiBriefing(ep, facts, part)
+    await bumpAiCount()
+    if (!text) return null
+    await db.meta.put({ key: 'aiBriefing', value: { key, text } })
+    return text
+  } catch (e) {
+    await noteAiError(e)
+    return null
+  }
 }

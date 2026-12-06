@@ -3,7 +3,7 @@ import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
 import { buildContext, buildMessages, dateOf, looksMulti, parseAiReply } from './ai'
-import { buildCtx, runJarvis, runPendingJarvisInbox, applyInboxPlan } from './run'
+import { buildCtx, runJarvis, runPendingJarvisInbox, applyInboxPlan, cachedAiBriefing } from './run'
 
 const NOW = new Date(2026, 11, 6, 17, 0)
 
@@ -170,5 +170,27 @@ describe('Jarvis IA : dans l’app', () => {
     await ok.undo!()
     expect(await db.notes.count()).toBe(0)
     expect((await db.inbox.get(id))!.status).toBe('new')
+  })
+
+  it('briefing IA : un appel par moment de la journée, sans IA → null', async () => {
+    reply = new Response(JSON.stringify({ content: '« Trois choses comptent, commence par les impôts. »' }), { status: 200 })
+    const t1 = await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')
+    expect(t1).toBe('Trois choses comptent, commence par les impôts.')
+    const t2 = await cachedAiBriefing('Focus : autre', 'morning', '2026-12-07')
+    expect(t2).toBe(t1)
+    expect(calls).toHaveLength(1)
+    await db.meta.put({ key: 'aiEnabled', value: false })
+    expect(await cachedAiBriefing('x', 'evening', '2026-12-07')).toBeNull()
+  })
+
+  it('tout reporter à demain : un seul Annuler', async () => {
+    const a = await A.createTask({ title: 'A', dueAt: new Date().toISOString() })
+    const b = await A.createTask({ title: 'B', dueAt: new Date().toISOString() })
+    const r = await A.snoozeMany([a, b])
+    expect(r.count).toBe(2)
+    expect((await db.tasks.get(a))!.snoozeCount).toBe(1)
+    await r.undo()
+    expect((await db.tasks.get(a))!.snoozeCount).toBe(0)
+    expect((await db.tasks.get(b))!.snoozeCount).toBe(0)
   })
 })

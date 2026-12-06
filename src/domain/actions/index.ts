@@ -296,6 +296,18 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
 }
 
+/** Bilan du soir : « Tout reporter à demain » en un geste, avec un seul Annuler. */
+export async function snoozeMany(ids: string[], kind: SnoozeKind = 'tomorrow'): Promise<{ count: number; drifted: number; undo: Undo }> {
+  const undos: Undo[] = []
+  let drifted = 0
+  for (const id of ids) {
+    const r = await snoozeTask(id, kind)
+    undos.push(r.undo)
+    if (r.drifted) drifted++
+  }
+  return { count: ids.length, drifted, undo: async () => { for (const u of undos.reverse()) await u() } }
+}
+
 export async function reviveTask(id: string): Promise<void> {
   await DB.tasks.update(id, { status: 'active', dueAt: undefined, updatedAt: nowIso() })
   await logEvent('task.revived', 'task', id)
