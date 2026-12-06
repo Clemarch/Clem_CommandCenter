@@ -1,21 +1,32 @@
 import { currentDb, captureInbox, completeTask, addListItem } from '../domain/actions'
 import { nowIso } from '../lib/ids'
-import { buildExportPacket, LIST_PREFIX, parseImportPacket, planImport, selectForExport, type ImportPlan } from './remindersBridge'
+import { buildExportPacket, LIST_PREFIX, parseImportPacket, planImport, selectForExport, type ImportPlan, type OutgoingReminder } from './remindersBridge'
 
-/** Prépare le paquet Cockpit → Rappels et mémorise ce qui a été exporté. */
-export async function exportForReminders(now = new Date()): Promise<{ text: string; count: number }> {
+/** Prépare le paquet Cockpit → Rappels, sans rien marquer. */
+export async function prepareExport(now = new Date()): Promise<{ text: string; items: OutgoingReminder[]; taskIds: Set<string> }> {
   const db = currentDb()
   const [tasks, lists, listItems] = await Promise.all([db.tasks.toArray(), db.lists.toArray(), db.listItems.toArray()])
   const items = selectForExport({ tasks, lists, listItems }, now)
-  const text = buildExportPacket(items, now)
+  return { text: buildExportPacket(items, now), items, taskIds: new Set(tasks.map((t) => t.id)) }
+}
+
+/** Mémorise ce qui a été exporté (après une copie ou un dépôt réussi). */
+export async function commitExport(prep: { items: OutgoingReminder[]; taskIds: Set<string> }, now = new Date()): Promise<void> {
+  const db = currentDb()
   await db.transaction('rw', db.tasks, db.listItems, db.meta, async () => {
-    for (const r of items) {
-      if (tasks.some((t) => t.id === r.ccid)) await db.tasks.update(r.ccid, { remindersHash: r.hash })
+    for (const r of prep.items) {
+      if (prep.taskIds.has(r.ccid)) await db.tasks.update(r.ccid, { remindersHash: r.hash })
       else await db.listItems.update(r.ccid, { externalId: `ccid:${r.ccid}` })
     }
     await db.meta.put({ key: 'lastRemindersExportAt', value: nowIso(now) })
   })
-  return { text, count: items.length }
+}
+
+/** Prépare le paquet Cockpit → Rappels et mémorise ce qui a été exporté. */
+export async function exportForReminders(now = new Date()): Promise<{ text: string; count: number }> {
+  const prep = await prepareExport(now)
+  await commitExport(prep, now)
+  return { text: prep.text, count: prep.items.length }
 }
 
 export interface ImportReport extends Omit<ImportPlan, 'captures' | 'newListItems'> {
