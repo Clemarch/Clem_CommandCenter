@@ -87,7 +87,7 @@ export function JarvisBar() {
         <input
           ref={input}
           className="field !pr-11"
-          placeholder={listening ? 'Je t’écoute…' : 'Tâche ou commande pour Jarvis…'}
+          placeholder={listening ? 'Je t’écoute…' : 'Tâche ou commande…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           enterKeyHint="send"
