@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v8 — V0.2 construite. La section [v8] ci-dessous résume les changements depuis la V0.1.
+> **Statut :** v8.1 — V0.2.1 construite. Les sections [v8.1] et [v8] ci-dessous résument les changements depuis la V0.1.
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,13 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v8.1] V0.2.1 : retours sur la V0.2
+
+- **Fils continus :** section « Fils continus » toujours ouverte dans le Cockpit. Le rôle d'une séance est expliqué dans l'éditeur : une séance = « j'ai avancé dessus », elle remet le compteur de relance à zéro et ajoute +1 au suivi lié. Chaque séance peut être retirée (avec Annuler) : son +1 de suivi part avec et la « dernière séance » est recalculée (`deleteThreadSession`, la séance garde `resolutionEntryId`).
+- **Séries 🔥 :** `Resolution.streak = { every, unit: 'day' | 'week' }`, réglable dans la fiche d'un suivi (aucune, chaque jour, tous les 2 ou 3 jours, chaque semaine, toutes les 2 semaines). Règle pure `computeStreak` : une période compte si son total est positif ; la série tient tant que l'écart entre deux périodes comptées ne dépasse pas N ; record conservé ; indication « avant ce soir / avant mercredi soir ». « Le Fil du Cockpit » démarre en quotidien.
+- **Projets :** date de début (`startDate`) et de fin (`targetDate`), avec « Commence dans… / Jour X sur Y ». Rattacher une tâche, une note ou une liste existante depuis le projet (feuille de choix filtrable) ; une liste se range aussi dans un projet depuis son écran. Couverture : recherche Wikimedia Commons (API publique, sans clé, `origin=*`) lancée seulement à la demande, image compressée et gardée en local, crédit auteur/licence affiché ; ou photo de la galerie.
+- **Tags :** forme canonique unique. Accents et casse ignorés (#Sante → #santé, la première orthographe gagne) ; synonymes en `meta.tagAliases` (#health → #santé) ; fusion et renommage dans Réglages › Tags, avec détection des doublons hérités ; suggestions des tags existants pendant la saisie ; la recherche `#tag` suit les alias. Règles déterministes ; l'IA (V0.4+) pourra proposer des fusions, mais via les mêmes actions.
 
 ## [v8] V0.2 : ce qui change (retours après les premiers tests)
 

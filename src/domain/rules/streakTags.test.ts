@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest'
+import { computeStreak } from './streak'
+import { canonicalTag, canonicalTags, suggestTags } from './tags'
+
+const at = (d: string) => ({ at: new Date(`${d}T12:00:00`).toISOString(), delta: 1 })
+
+describe('série 🔥', () => {
+  const day = { every: 1, unit: 'day' as const }
+  it('compte les jours d’affilée et reste vivante tant que la journée n’est pas finie', () => {
+    const e = [at('2026-12-01'), at('2026-12-02'), at('2026-12-03')]
+    const s = computeStreak(e, day, new Date('2026-12-04T10:00:00'))
+    expect(s.current).toBe(3)
+    expect(s.doneThisPeriod).toBe(false)
+    expect(s.dueBy?.getDate()).toBe(5) // à faire avant la fin du 4
+  })
+  it('casse après un jour manqué, garde le record', () => {
+    const e = [at('2026-11-20'), at('2026-11-21'), at('2026-11-22'), at('2026-12-01')]
+    const s = computeStreak(e, day, new Date('2026-12-03T10:00:00'))
+    expect(s.current).toBe(0)
+    expect(s.best).toBe(3)
+  })
+  it('plusieurs entrées le même jour comptent pour 1, un −1 qui annule ne compte pas', () => {
+    const e = [at('2026-12-01'), at('2026-12-01'), at('2026-12-02'), { ...at('2026-12-02'), delta: -1 }]
+    const s = computeStreak(e, day, new Date('2026-12-02T20:00:00'))
+    expect(s.current).toBe(1)
+    expect(s.doneThisPeriod).toBe(false)
+  })
+  it('tous les 2 jours : un jour de trou ne casse pas', () => {
+    const e = [at('2026-12-01'), at('2026-12-03'), at('2026-12-05')]
+    expect(computeStreak(e, { every: 2, unit: 'day' }, new Date('2026-12-07T09:00:00')).current).toBe(3)
+    expect(computeStreak(e, { every: 2, unit: 'day' }, new Date('2026-12-08T09:00:00')).current).toBe(0)
+  })
+  it('chaque semaine (lundi → dimanche)', () => {
+    const e = [at('2026-11-17'), at('2026-11-27'), at('2026-12-06')] // 3 semaines consécutives
+    const s = computeStreak(e, { every: 1, unit: 'week' }, new Date('2026-12-09T09:00:00'))
+    expect(s.current).toBe(3)
+    expect(s.doneThisPeriod).toBe(false)
+  })
+})
+
+describe('tags', () => {
+  it('accents et casse : la première orthographe gagne', () => {
+    expect(canonicalTag('#Sante', ['santé'])).toBe('santé')
+    expect(canonicalTag('SANTÉ', ['sante'])).toBe('sante')
+    expect(canonicalTags(['Santé', 'sante', '#SANTE'], [])).toEqual(['santé'])
+  })
+  it('les alias renvoient vers le tag canonique', () => {
+    expect(canonicalTag('#Health', ['santé'], { health: 'santé' })).toBe('santé')
+  })
+  it('suggestions : préfixe sans accent, puis alias', () => {
+    const known = [{ tag: 'santé', count: 4 }, { tag: 'sport', count: 9 }, { tag: 'voyage-thaïlande', count: 2 }]
+    expect(suggestTags('sa', known)).toEqual(['santé'])
+    expect(suggestTags('s', known)[0]).toBe('sport')
+    expect(suggestTags('thai', known)).toEqual(['voyage-thaïlande'])
+    expect(suggestTags('heal', known, { health: 'santé' })).toEqual(['santé'])
+    expect(suggestTags('sa', known, {}, ['santé'])).toEqual([])
+  })
+})
+
+import { coverQuery, parseCommons } from '../../lib/covers'
+describe('couverture Wikimedia', () => {
+  it('nettoie le nom du projet', () => {
+    expect(coverQuery('Roadtrip Asie 26-27')).toBe('Roadtrip Asie')
+    expect(coverQuery('🌴 Thaïlande 2026')).toBe('Thaïlande')
+  })
+  it('lit la réponse de l’API (ordre, crédit sans HTML)', () => {
+    const json = { query: { pages: {
+      '2': { index: 2, title: 'File:B.jpg', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/b.jpg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:B.jpg', extmetadata: { Artist: { value: '<a href="x">Jane</a>' }, LicenseShortName: { value: 'CC BY-SA 4.0' } } }] },
+      '1': { index: 1, title: 'File:A plage.png', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/a.png', descriptionurl: 'https://commons.wikimedia.org/wiki/File:A.png' }] },
+      '3': { index: 3, title: 'File:C.pdf' },
+    } } }
+    const hits = parseCommons(json)
+    expect(hits.map((h) => h.title)).toEqual(['A plage', 'B'])
+    expect(hits[1].credit).toBe('Jane · CC BY-SA 4.0')
+    expect(hits[0].credit).toBe('Wikimedia Commons')
+  })
+})
