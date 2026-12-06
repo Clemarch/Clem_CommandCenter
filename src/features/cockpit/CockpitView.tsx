@@ -21,7 +21,7 @@ const SECTIONS: Array<{ key: Section; label: string; collapsible?: boolean }> = 
   { key: 'threads', label: 'Fils à relancer' },
   { key: 'soon', label: 'Bientôt' },
   { key: 'planned', label: 'Prévu plus tard', collapsible: true },
-  { key: 'threadsIdle', label: 'Fils continus', collapsible: true },
+  { key: 'threadsIdle', label: 'Fils continus' },
   { key: 'drift', label: 'À la dérive', collapsible: true },
 ]
 

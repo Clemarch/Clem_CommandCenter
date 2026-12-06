@@ -7,8 +7,8 @@ export const BUILTIN_LISTS: Array<Pick<List, 'name' | 'slug'>> = [
   { name: 'Cadeaux Inoushka', slug: 'cadeaux-inoushka' },
 ]
 
-export const BUILTIN_RESOLUTIONS: Array<Pick<Resolution, 'name' | 'slug' | 'description' | 'autoTrack'>> = [
-  { name: 'Le Fil du Cockpit', slug: 'fil-du-cockpit', description: "Jours d'utilisation de l'app", autoTrack: 'appUsage' },
+export const BUILTIN_RESOLUTIONS: Array<Pick<Resolution, 'name' | 'slug' | 'description' | 'autoTrack' | 'streak'>> = [
+  { name: 'Le Fil du Cockpit', slug: 'fil-du-cockpit', description: "Jours d'utilisation de l'app", autoTrack: 'appUsage', streak: { every: 1, unit: 'day' } },
   { name: 'Sport', slug: 'sport', description: 'Course, escalade…' },
   { name: 'Culture', slug: 'culture', description: 'Cinéma, théâtre, musées…' },
   { name: 'Liens & Proches', slug: 'liens-proches', description: 'Contacter ou voir les personnes que je ne vois pas assez' },
@@ -41,7 +41,7 @@ async function mergeGiftLists(db: CockpitDB, now: string): Promise<void> {
 
 /** Idempotent : ne crée que ce qui manque (par slug). */
 export async function seed(db: CockpitDB): Promise<void> {
-  await db.transaction('rw', db.lists, db.listItems, db.resolutions, async () => {
+  await db.transaction('rw', db.lists, db.listItems, db.resolutions, db.meta, async () => {
     const now = nowIso()
     await mergeGiftLists(db, now)
     for (const [i, l] of BUILTIN_LISTS.entries()) {
@@ -53,6 +53,12 @@ export async function seed(db: CockpitDB): Promise<void> {
       if (!(await db.resolutions.where('slug').equals(r.slug).first())) {
         await db.resolutions.add({ ...r, id: uid(), order: i, createdAt: now, updatedAt: now })
       }
+    }
+    // v0.2.1 : la série 🔥 quotidienne est activée une fois pour « Le Fil du Cockpit » (modifiable ensuite).
+    if (!(await db.meta.get('streakDefaults'))) {
+      const fil = await db.resolutions.where('slug').equals('fil-du-cockpit').first()
+      if (fil && !fil.streak) await db.resolutions.update(fil.id, { streak: { every: 1, unit: 'day' } })
+      await db.meta.put({ key: 'streakDefaults', value: true })
     }
   })
 }

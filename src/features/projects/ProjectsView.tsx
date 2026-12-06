@@ -8,6 +8,21 @@ import { Header, Button, SectionTitle, Empty } from '../../ui/primitives'
 import { IconChevron } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { createList, createProject } from '../../domain/actions'
+import { useAttachmentUrl } from '../../ui/Attachment'
+
+function ProjectThumb({ p }: { p: Project }) {
+  const { url } = useAttachmentUrl(p.coverAttachmentId)
+  if (url) return <img src={url} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+  return <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bg-3 text-[22px]">{p.emoji ?? '◆'}</span>
+}
+
+const d = (iso: string) => format(new Date(iso), 'd MMM yy', { locale: fr })
+export function projectDates(p: Project): string {
+  if (p.startDate && p.targetDate) return `${d(p.startDate)} → ${d(p.targetDate)}`
+  if (p.startDate) return `dès le ${d(p.startDate)}`
+  if (p.targetDate) return `fin ${d(p.targetDate)}`
+  return ''
+}
 
 export const STATUS_LABEL: Record<Project['status'], string> = { idea: 'Idée', active: 'En cours', paused: 'En pause', done: 'Terminé' }
 
@@ -56,10 +71,10 @@ export function ProjectsView() {
           {live.length === 0 && !adding && <Empty>Un projet regroupe tâches, notes et listes autour d’un sujet (un voyage, un déménagement…).</Empty>}
           {live.map((p) => (
             <button key={p.id} onClick={() => push({ kind: 'project', id: p.id })} className="card flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-bg-3 text-[20px]">{p.emoji ?? '◆'}</span>
+              <ProjectThumb p={p} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[17px] font-semibold tracking-tight">{p.name}</span>
-                <span className="num block text-[13px] text-ink-3">{STATUS_LABEL[p.status]}{p.targetDate && ` · ${format(new Date(p.targetDate), 'd MMM yyyy', { locale: fr })}`}{p.total > 0 && ` · ${p.done}/${p.total} tâches`}</span>
+                <span className="num block text-[13px] text-ink-3">{STATUS_LABEL[p.status]}{projectDates(p) && ` · ${projectDates(p)}`}{p.total > 0 && ` · ${p.done}/${p.total} tâches`}</span>
                 {p.total > 0 && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-bg-3"><span className="block h-full rounded-full bg-accent" style={{ width: `${Math.round((p.done / p.total) * 100)}%` }} /></span>}
               </span>
               <IconChevron className="text-ink-3" />

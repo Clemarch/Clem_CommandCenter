@@ -7,10 +7,10 @@ import type { Recurrence, Task, ThreadSession } from '../../db/types'
 import { Header, Button, SectionTitle, LevelPicker } from '../../ui/primitives'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { deleteTask, logThreadSession, resetTaskUrgency, reviveTask, setTaskLevel, setTaskStatus, setTaskTags, updateTask } from '../../domain/actions'
+import { deleteTask, deleteThreadSession, logThreadSession, resetTaskUrgency, reviveTask, setTaskLevel, setTaskStatus, setTaskTags, updateTask } from '../../domain/actions'
 import { nudgeProfile, urgencyFromDates } from '../../domain/rules/matrix'
 import { describeRecurrence } from '../../domain/rules/recurrence'
-import { parseTagInput } from '../../domain/rules/tags'
+import { TagInput } from '../../ui/TagInput'
 import { fromLocalInput, toLocalInput } from '../../lib/format'
 import { AttachmentView } from '../../ui/Attachment'
 import { SnoozeSheet } from './SnoozeSheet'
@@ -38,7 +38,7 @@ function Group({ children }: { children: React.ReactNode }) {
 }
 
 export function TaskEditor({ id }: { id: string }) {
-  const { pop } = useNav()
+  const { pop, push } = useNav()
   const toast = useToast()
   const a = useTaskActions()
   const task = useLiveQuery(() => db.tasks.get(id), [id])
@@ -53,11 +53,10 @@ export function TaskEditor({ id }: { id: string }) {
   const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt && p.status !== 'done').toArray(), [], [])
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
-  const [tags, setTags] = useState('')
   const [sessionNote, setSessionNote] = useState('')
 
   useEffect(() => {
-    if (task) { setTitle(task.title); setDetails(task.details ?? ''); setTags(task.tags.map((t) => `#${t}`).join(' ')) }
+    if (task) { setTitle(task.title); setDetails(task.details ?? '') }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task?.id])
 
@@ -94,13 +93,18 @@ export function TaskEditor({ id }: { id: string }) {
           <button type="button" aria-pressed={!isThread} onClick={() => save({ kind: 'task' })}>Tâche</button>
           <button type="button" aria-pressed={isThread} onClick={() => save({ kind: 'thread', recurrence: undefined, nudgeEveryDays: task.nudgeEveryDays ?? 7, lastSessionAt: task.lastSessionAt ?? new Date().toISOString(), urgency: 0, urgencySource: 'rule' })}>Fil continu</button>
         </div>
-        {isThread && <p className="px-1 text-[13px] text-ink-3">Un fil continu n’a pas de fin ni de date : chaque séance se note en 1 tap, et il remonte doucement dans le Cockpit si tu ne l’as pas touché depuis un moment.</p>}
+        {isThread && (
+          <div className="px-1 text-[13px] leading-snug text-ink-3">
+            <p>Un fil continu n’a ni fin ni date : c’est un sujet que tu fais avancer par petits bouts (trier les photos, apprendre une langue).</p>
+            <p className="mt-1"><span className="font-semibold text-ink-2">Une séance = « j’ai avancé dessus aujourd’hui ».</span> Ça remet le compteur à zéro : le fil quitte « Fils à relancer » et ne revient que si tu passes {task.nudgeEveryDays ?? 7} jours sans séance. Si le fil compte pour un suivi, chaque séance y ajoute +1.</p>
+          </div>
+        )}
 
         {isThread ? (
           <Group>
             <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); const undo = await logThreadSession(id, sessionNote); setSessionNote(''); toast.show('Séance notée', { undo }) }}>
               <input className="field" placeholder="Note de séance (facultatif)" value={sessionNote} onChange={(e) => setSessionNote(e.target.value)} />
-              <Button variant="primary" type="submit">+ Séance</Button>
+              <Button variant="primary" type="submit" className="shrink-0 whitespace-nowrap">+ Séance</Button>
             </form>
             <label className="flex items-center justify-between gap-3">
               <span className="text-[14px] text-ink-2">Me le rappeler après</span>
@@ -111,11 +115,15 @@ export function TaskEditor({ id }: { id: string }) {
             {sessions.length > 0 && (
               <div>
                 <div className="kicker mb-1">Séances · {sessions.length}</div>
-                <ul className="num space-y-0.5 text-[14px] text-ink-2">
-                  {sessions.slice(0, 10).map((s) => (
-                    <li key={s.id}>{format(new Date(s.at), 'EEE d MMM HH:mm', { locale: fr })}{s.note && <span className="text-ink-3"> · {s.note}</span>}</li>
+                <ul className="divide-y divide-line text-[14px] text-ink-2">
+                  {sessions.slice(0, 15).map((s) => (
+                    <li key={s.id} className="flex items-center gap-2 py-1.5">
+                      <span className="num min-w-0 flex-1 truncate">{format(new Date(s.at), 'EEE d MMM HH:mm', { locale: fr })}{s.note && <span className="text-ink-3"> · {s.note}</span>}</span>
+                      <button className="tap -my-2 shrink-0 text-[12.5px] text-ink-3" onClick={async () => toast.show('Séance retirée', { undo: await deleteThreadSession(s.id) })}>Retirer</button>
+                    </li>
                   ))}
                 </ul>
+                {sessions.length > 15 && <p className="mt-1 text-[12.5px] text-ink-3">et {sessions.length - 15} plus anciennes</p>}
               </div>
             )}
           </Group>
@@ -151,10 +159,10 @@ export function TaskEditor({ id }: { id: string }) {
               {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
             </select>
           </label>
-          <label className="flex items-center gap-3">
-            <span className="w-24 shrink-0 text-[14px] text-ink-2">Tags</span>
-            <input className="field" placeholder="#santé #admin" value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => setTaskTags(id, parseTagInput(tags))} autoCapitalize="none" />
-          </label>
+          <div className="flex items-start gap-3">
+            <span className="w-24 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>
+            <TagInput tags={task.tags} onChange={(t) => setTaskTags(id, t)} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#santé #admin" />
+          </div>
           <label className="flex items-center gap-3">
             <span className="w-24 shrink-0 text-[14px] text-ink-2">Compte pour</span>
             <select className="field" value={task.resolutionId ?? ''} onChange={(e) => save({ resolutionId: e.target.value || undefined })}>
