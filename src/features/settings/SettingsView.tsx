@@ -14,6 +14,7 @@ import { copyAsync, shareOrDownload } from '../../lib/clipboard'
 import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
 import { badgeSupported, enableBadge } from '../../lib/badge'
+import { SyncSection } from './SyncSection'
 
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
 
@@ -139,6 +140,8 @@ export function SettingsView() {
           <Button variant="ghost" className="w-full" onClick={() => fileRef.current?.click()}>Restaurer une sauvegarde…</Button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => onFile(e.target.files?.[0])} />
         </Block>
+
+        <SyncSection />
 
         <SectionTitle>Pont app Rappels</SectionTitle>
         <Block>

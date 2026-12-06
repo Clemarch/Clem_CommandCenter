@@ -5,6 +5,8 @@ Le Cockpit est une PWA. Sur iPhone, une PWA **ne peut pas** :
 - lire ou écrire dans l'app Rappels ;
 - être ouverte par un Raccourci (un Raccourci « Ouvrir l'URL » ouvre Safari, dont les données sont séparées de l'app installée).
 
+> **Nouveau : synchro automatique.** Avec la boîte aux lettres gratuite décrite dans [SYNCHRO_BOITE_AUX_LETTRES.md](SYNCHRO_BOITE_AUX_LETTRES.md), plus besoin de copier-coller. Ce document reste la référence des formats et des Raccourcis ; le presse-papier sert de secours.
+
 Le pont contourne ces limites avec **le presse-papier** et **trois Raccourcis**. L'app Rappels se charge de ce qu'elle fait très bien : les alarmes, l'écran verrouillé, l'Apple Watch, Siri et les widgets.
 
 ```
@@ -139,7 +141,7 @@ Ensuite, dans le Cockpit : **Réglages › Pont app Rappels › Depuis Rappels**
 
 ## 5. Limites connues (V0.1)
 
-- Chaque transfert demande un tap : aucune synchronisation automatique n'est possible sans serveur.
+- Sans la boîte aux lettres, chaque transfert demande un tap.
 - Les noms d'actions Raccourcis varient selon la version d'iOS ; la logique reste la même.
 - La relance « toutes les 2 h » d'une tâche Important + Urgent est déclenchée par tes reports `+1h` puis un nouvel envoi ; Rappels ne sait pas répéter une alarme toutes les 2 h tout seul.
 - Phase 2 envisagée : notifications Web Push (serveur gratuit), Raccourcis iCloud prêts à installer.

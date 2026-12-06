@@ -1,0 +1,12 @@
+# Déploiement en ligne de commande (optionnel : le tableau de bord Cloudflare suffit).
+#   npx wrangler d1 create cockpit-mailbox   → recopie l'id ci-dessous
+#   npx wrangler secret put TOKEN
+#   npx wrangler deploy
+name = "cockpit-mailbox"
+main = "mailbox.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cockpit-mailbox"
+database_id = "REMPLACE-MOI"
