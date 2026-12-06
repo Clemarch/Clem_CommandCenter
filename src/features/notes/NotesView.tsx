@@ -1,0 +1,46 @@
+import { useMemo, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../../db/schema'
+import type { Note } from '../../db/types'
+import { Header, Button, Empty } from '../../ui/primitives'
+import { IconSearch } from '../../ui/icons'
+import { useNav } from '../../app/nav'
+import { ago } from '../../lib/format'
+import { normalizePhrase } from '../../lib/text'
+
+export function NotesView() {
+  const { push } = useNav()
+  const [q, setQ] = useState('')
+  const notes = useLiveQuery(async () => (await db.notes.filter((n) => !n.deletedAt).toArray()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [], [] as Note[])
+  const linkCounts = useLiveQuery(async () => {
+    const m = new Map<string, number>()
+    for (const l of await db.noteLinks.toArray()) m.set(l.fromId, (m.get(l.fromId) ?? 0) + 1)
+    return m
+  }, [], new Map<string, number>())
+  const shown = useMemo(() => {
+    const nq = normalizePhrase(q)
+    if (!nq) return notes
+    return notes.filter((n) => normalizePhrase(`${n.title} ${n.body}`).includes(nq))
+  }, [notes, q])
+  return (
+    <>
+      <Header title="Notes" kicker="Reliées automatiquement" right={<Button variant="ghost" onClick={() => push({ kind: 'note' })}>＋ Note</Button>} />
+      <div className="px-4">
+        <label className="relative block">
+          <IconSearch className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" width={18} height={18} />
+          <input type="search" className="field !pl-9" placeholder="Rechercher" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <div className="mt-3 space-y-2">
+          {shown.length === 0 && <Empty>{q ? 'Aucun résultat.' : 'Pas encore de note. Capture une idée, puis « Note » dans l’Inbox.'}</Empty>}
+          {shown.map((n) => (
+            <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card block w-full px-4 py-3 text-left active:opacity-70">
+              <div className="truncate text-[16px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
+              <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-2">{n.body}</div>
+              <div className="num mt-1 text-[12px] text-ink-3">{ago(n.updatedAt)}{(linkCounts.get(n.id) ?? 0) > 0 && ` · ${linkCounts.get(n.id)} liens`}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}

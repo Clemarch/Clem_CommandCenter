@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+/* Design tokens — Cockpit Éditorial Sombre */
+@theme {
+  --color-bg-0: #111417;
+  --color-bg-1: #171b20;
+  --color-bg-2: #1e242b;
+  --color-bg-3: #262d35;
+  --color-line: #2a323b;
+  --color-ink-1: #e8ecef;
+  --color-ink-2: #a3adb8;
+  --color-ink-3: #6b7682;
+  --color-accent: #e0a458;
+  --color-accent-ink: #1a1408;
+  --color-imp: #d98e6b;
+  --color-urg: #6fa8dc;
+  --color-ok: #7fb58a;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --radius-card: 14px;
+}
+
+:root {
+  color-scheme: dark;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --nav-h: 64px;
+}
+
+@layer base {
+html, body, #root {
+  height: 100%;
+  background: var(--color-bg-0);
+  color: var(--color-ink-1);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+body { margin: 0; }
+
+input, textarea, select, button { font: inherit; color: inherit; }
+/* ≥ 16 px sinon iOS zoome au focus */
+input, textarea, select { font-size: 16px; }
+
+}
+
+@layer components {
+.num { font-variant-numeric: tabular-nums; }
+
+.kicker {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+  font-weight: 600;
+}
+
+.title-xl {
+  font-size: 30px;
+  line-height: 1.1;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.card {
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+}
+
+.field {
+  width: 100%;
+  background: var(--color-bg-2);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  outline: none;
+}
+.field:focus { border-color: var(--color-accent); }
+
+.tap { min-height: 44px; min-width: 44px; }
+
+.safe-top { padding-top: calc(var(--sat) + 8px); }
+.pb-nav { padding-bottom: calc(var(--nav-h) + var(--sab) + 24px); }
+
+}
+
+@keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes screen-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.anim-sheet { animation: sheet-in 180ms ease-out; }
+.anim-fade { animation: fade-in 150ms ease-out; }
+.anim-screen { animation: screen-in 160ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-sheet, .anim-fade, .anim-screen { animation: none; }
+}
+
+::-webkit-scrollbar { display: none; }

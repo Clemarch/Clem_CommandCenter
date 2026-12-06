@@ -1,0 +1,314 @@
+# Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
+
+> **Statut :** v7.1 — V0.1 construite (voir `docs/TESTER_SUR_IPHONE.md`). Les écarts entre la v7 et le code sont reportés ici.
+> **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
+> **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
+> **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
+> **Contrainte budget / IA :** aucun budget, aucun LLM imposé. Pas de modèle lourd dans Safari iOS. Règles locales déterministes, architecture prête à brancher une IA plus tard.
+
+Les ajouts de la v7 sont signalés par **[v7]**.
+
+---
+
+## 0. [v7] Ce que l'iPhone permet vraiment (contraintes qui structurent tout)
+
+Ces limites de Safari iOS en PWA changent la conception. Elles sont listées d'abord parce que plusieurs promesses du brouillon en dépendent.
+
+| Sujet | Réalité iOS (PWA installée) | Conséquence pour le Cockpit |
+|---|---|---|
+| **Notifications locales programmées** | Une PWA ne peut pas se réveiller seule pour envoyer une notification à une heure donnée. Les notifications web passent uniquement par Web Push, qui exige un serveur d'envoi. | En V0.1, **les relances sonnantes sont déléguées à l'app Rappels** (alarmes natives fiables, Lock Screen, Apple Watch) via le pont. Dans l'app, la « relance » = ordre d'affichage, mise en avant et badge. Web Push = Phase 2 (serveur gratuit type Cloudflare Worker à évaluer). |
+| **Ouvrir la PWA depuis un Raccourci** | Un Raccourci qui « ouvre une URL » ouvre **Safari**, pas la PWA installée. Or Safari et la PWA installée ont **des stockages séparés**. | On ne fait **jamais** transiter de données par une URL vers Safari. Le pont passe par le **presse-papier** + l'app Rappels (voir §5). |
+| **Partager vers l'app (Share Target)** | Non supporté sur iOS. La PWA n'apparaît pas dans la feuille de partage. | Capture depuis la feuille de partage = Raccourci « Vers Cockpit » qui dépose dans une liste Rappels `Cockpit · Inbox`, importée ensuite dans l'app en 1 tap. |
+| **Persistance IndexedDB** | Les apps installées sur l'écran d'accueil ne subissent pas l'effacement « 7 jours sans visite » de Safari, mais supprimer l'icône supprime **toutes les données**. Aucune sauvegarde iCloud automatique. | `navigator.storage.persist()` demandé au premier lancement + **export/import de sauvegarde JSON** dès la V0.1 + rappel doux de sauvegarde (toutes les 2 semaines). |
+| **Données Safari ≠ données PWA** | Tester dans Safari puis installer = deux bases différentes. | Écran d'accueil de l'app : si l'app tourne dans Safari (non installée), bandeau « Installe-moi » avec les étapes. |
+| **Mise à jour du service worker** | iOS garde parfois l'ancienne version en cache. | Version de build affichée + bouton « Mettre à jour » + bouton de secours « Forcer le rechargement » (désinscrit le SW et vide les caches, **sans toucher aux données**). |
+| **Audio** | `MediaRecorder` fonctionne (format `audio/mp4`/AAC). La reconnaissance vocale web est peu fiable en PWA et nécessite le réseau. | V0.1 : audio brut stocké localement, sans transcription. Pour dicter du texte : la **dictée du clavier iOS** (gratuite, sur l'appareil). Transcription = Phase 2. |
+| **Photos / screenshots** | Les photos HEIC sont décodées par Safari. | Compression locale via canvas → JPEG ~1600 px max, qualité 0,8 (~200–400 Ko). Original non conservé. |
+| **Badge d'icône** | Badging API supportée pour les PWA installées, après autorisation des notifications. | Optionnel V0.1 : badge = nombre de tâches « Important + Urgent » en retard. |
+
+---
+
+## 1. Vision, UX/UI & Direction Artistique
+
+### Principes clés
+- **iPhone & Offline-First d'abord :** toute capture (texte, lien, photo/screenshot, audio) s'enregistre immédiatement en local (IndexedDB via Dexie), sans réseau, dans l'**Inbox**.
+- **0 € / pas de LLM lourd :** tri, récurrences, compteurs, relances et liaisons de notes tournent en règles locales.
+- **Reports fréquents assumés :** reporter souvent est normal. Trace discrète (`snoozeCount`), jamais de rouge punitif. La matrice `Important × Urgent` pilote l'intensité des relances.
+- **Zéro liaison manuelle des notes :** liens calculés automatiquement.
+- **[v7] Capture < 3 secondes :** depuis l'ouverture de l'app, un tap sur le bouton central, on tape, on valide. Le tri vient après.
+- **[v7] Tout est réversible :** chaque action destructrice ou de tri affiche un toast `Annuler` (5 s). Suppression = corbeille (soft delete), purge après 30 jours.
+- **[v7] Une seule porte d'écriture :** toutes les modifications passent par une couche d'« actions » typées (`captureInbox`, `completeTask`, `snoozeTask`, `incrementResolution`…). C'est elle que Jarvis appellera plus tard, sans réécrire l'app.
+
+### Direction artistique : *Cockpit Éditorial Sombre / Tactile*
+- **[v7] Palette (design tokens) :**
+  - Fonds gradués : `--bg-0 #111417` (fond), `--bg-1 #171B20` (carte), `--bg-2 #1E242B` (carte active / feuille), `--line #2A323B` (séparateurs).
+  - Texte : `--ink-1 #E8ECEF` (principal), `--ink-2 #A3ADB8` (secondaire), `--ink-3 #6B7682` (méta).
+  - Accent unique : ambre cockpit `--accent #E0A458` (actions, focus).
+  - Signaux non punitifs : `--imp #D98E6B` (cuivre, Important), `--urg #6FA8DC` (bleu acier, Urgent), `--ok #7FB58A` (sauge, fait). **Pas de rouge vif.**
+- **Typographie :** pile système (`-apple-system`, SF Pro), donc 0 Ko de police et rendu natif. Titres éditoriaux en graisse 600 avec interlettrage resserré ; méta en petites capitales espacées. `font-variant-numeric: tabular-nums` sur tous les chiffres. Taille ≥ 16 px dans les champs (sinon iOS zoome).
+- **Mouvement :** transitions courtes (150–200 ms) en fondu/glissement, respect de `prefers-reduced-motion`. Pas de bulles ni de gravité.
+- **Carte au repos = 3 infos max :** titre, 1 ligne de contexte (échéance ou fenêtre ou liste), 1 zone de signaux (pastilles `Imp.` / `Urg.` + `↻` si récurrente + `×3` discret si reportée). Le reste s'affiche en dépliant la carte.
+
+### [v7] Navigation à une main
+Barre basse fixe, respectant `safe-area-inset-bottom`, avec 4 destinations + bouton de capture central :
+
+```
+[ Cockpit ]  [ Listes ]  ( ＋ )  [ Notes ]  [ Suivi ]
+```
+
+- **Cockpit** : la vue du jour. En haut, compteur Inbox (« 3 à trier ») ; puis sections *Maintenant* (Imp.+Urg.), *Aujourd'hui*, *Bientôt*, *À la dérive* (repliée).
+- **Listes** : Courses, Cadeaux, Inoushka (+ créer une liste).
+- **＋ Capture** : feuille basse qui s'ouvre clavier actif. Boutons : texte (défaut), photo, audio, coller.
+- **Notes** : liste + recherche + notes liées.
+- **Suivi** : les 5 résolutions avec gros bouton `+1`.
+- **Réglages** (icône engrenage en haut du Cockpit) : version, mise à jour, sauvegarde, pont Rappels, aide installation.
+- Gestes : swipe droite sur une tâche = fait ; swipe gauche = menu report (`+1h`, `Demain`, `Plus tard`). Chaque geste a aussi un bouton visible (accessibilité, découvrabilité).
+- Zones de tap ≥ 44 × 44 pt. Actions principales dans le tiers bas de l'écran.
+
+### Mises à jour PWA sur iOS
+- Version affichée dans Réglages et en pied du Cockpit : `v0.1.0 · a1b2c3d · 2026-12-06` (semver + hash git + date de build, injectés par Vite).
+- Quand une nouvelle version est disponible : bandeau discret « Nouvelle version prête · Mettre à jour ».
+- Bouton de secours « Forcer le rechargement » (désinscrit le service worker, vide le Cache Storage, recharge ; IndexedDB intact).
+
+---
+
+## 2. Modèle d'objets & Inbox
+
+### [v7] Conventions communes à tous les objets
+- `id` : `crypto.randomUUID()` (stable, sert aussi d'identifiant anti-doublon pour Rappels).
+- `createdAt`, `updatedAt` : ISO 8601 avec fuseau. `deletedAt?` : soft delete (corbeille, et utile pour une future sync).
+- Dates « métier » (échéances, fenêtres) en heure locale, calculées en **jours calendaires** (pas en multiples de 24 h, pour survivre aux changements d'heure).
+- Base Dexie versionnée (`db.version(n)`) avec migrations écrites dès la v1.
+- **Journal d'événements** (`events`) : chaque fait marquant (capture, tri, fait, report, incrément, import) est consigné. Il alimente les historiques, les futures métriques de Phase 2 et le contexte de Jarvis.
+
+### Tables Dexie (V0.1)
+
+```ts
+inbox        { id, kind: 'text'|'link'|'photo'|'audio', text?, url?, attachmentId?,
+               source: 'app'|'reminders'|'clipboard', status: 'new'|'triaged'|'dismissed',
+               suggestion?: { target: 'task'|'list'|'note'|'resolution', refId?, reason },
+               triagedTo?: { type, id }, createdAt, updatedAt, deletedAt? }
+
+tasks        { id, title, details?, status: 'active'|'done'|'drift'|'ghost',
+               important: boolean, importantSource: 'user'|'rule',
+               urgent: boolean, urgentSource: 'user'|'rule',
+               hardDeadline?: date,            // deadline obligatoire → Important
+               windowStart?: datetime, windowEnd?: datetime,  // fenêtre utile → Urgent
+               dueAt?: datetime,               // prochaine apparition (après report)
+               snoozeCount: number, lastSnoozedAt?,
+               recurrence?: Recurrence, seriesId?,
+               links: { notes: id[], listItemId?, resolutionId? },
+               remindersSync?: { exportedAt, hash },
+               completedAt?, createdAt, updatedAt, deletedAt? }
+
+Recurrence = { mode: 'fixed', rule: { every: n, unit: 'day'|'week'|'month', weekdays?: number[] } }
+           | { mode: 'afterCompletion', every: n, unit: 'day'|'week' }
+
+lists        { id, name, slug, icon?, order, builtIn: boolean, mirrorToReminders: boolean }
+listItems    { id, listId, text, url?, attachmentId?, done: boolean, doneAt?,
+               promotedTaskId?, order, createdAt, updatedAt, deletedAt? }
+
+notes        { id, title, body (markdown léger), attachmentIds: id[], keywords: string[],
+               createdAt, updatedAt, deletedAt? }
+noteLinks    { id, fromId, toType: 'note'|'task'|'list'|'resolution', toId, score, reason }
+               // score interne, jamais affiché ni modifiable
+
+resolutions  { id, name, slug, description, order, autoTrack?: 'appUsage' }
+resolutionEntries { id, resolutionId, at, delta: +1|-1, comment? }
+
+attachments  { id, blob: Blob, mime, bytes, width?, height?, durationMs? }
+events       { id, at, type, entityType, entityId, payload }
+meta         { key, value }   // schemaVersion, lastBackupAt, lastUsageDay, installId…
+```
+
+### Inbox
+- Point d'entrée unique, hors ligne : texte, lien, photo/screenshot compressée, audio brut.
+- **[v7] Tri en 1 tap** : chaque élément affiche une **suggestion locale** (ex. « → Courses » si le texte commence par *acheter, prendre, racheter* ; « → Lecture +1 » si *lu, fini le livre* ; « → Note » pour un lien seul ou un texte long ; « → Tâche » par défaut). Boutons : `✓ suggestion`, `Tâche`, `Liste…`, `Note`, `Suivi…`, `Jeter`.
+- Statuts : `new` → `triaged` / `dismissed`. Toast `Annuler` après chaque tri ; `Ajuster` = ouvrir l'objet créé.
+- Les règles de suggestion sont un simple tableau de motifs (`src/domain/rules/inboxRules.ts`), facile à enrichir sans IA.
+
+### Tâches
+Champs principaux : voir table. Points précisés en v7 :
+- **Important** = deadline obligatoire **ou** conséquence forte. Si `hardDeadline` est renseignée, `important` est pré-coché (`importantSource: 'rule'`).
+- **Urgent** = fenêtre de temps. Une tâche est pré-marquée urgente si sa fenêtre ou sa deadline tombe dans les **48 h**.
+- `dueAt` = moment où la tâche réapparaît dans le Cockpit (modifié par les reports).
+
+### Listes V0.1
+`Courses`, `Cadeaux`, `Inoushka` (créées au premier lancement, renommables, extensibles).
+- Ajout rapide en haut de liste (champ toujours visible, Entrée = ajouter et garder le focus).
+- Item : texte, lien ou photo. Cocher = barré + descend en bas ; « Vider les cochés ».
+- **Promotion en tâche** : l'item garde un lien vers la tâche créée, et se coche quand la tâche est faite.
+
+### Résolutions V0.1 (compteurs de suivi)
+Compteur « où j'en suis » + historique horodaté, `+1` en un tap, `−1` possible (correction), commentaire optionnel.
+1. **Le Fil du Cockpit** *(utilisation de l'app)* — **[v7] automatique** : +1 par jour où l'app est ouverte (au premier lancement du jour). Pas de saisie manuelle.
+2. **Sport** *(course, escalade…)*
+3. **Culture** *(cinéma, théâtre, musées…)*
+4. **Liens & Proches** *(contacter / voir les personnes que je ne vois pas assez)*
+5. **Lecture**
+
+Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Objectifs et graphiques = Phase 2.
+
+### Notes
+- Contenu libre (titre facultatif, corps markdown léger, pièces jointes).
+- **[v7] Auto-liaison locale, sans IA :**
+  1. Normalisation : minuscules, accents retirés, mots vides français retirés, racinisation légère (suffixes courants : *-ment, -tion, -ations, -euses, -s…*).
+  2. Mots-clés de la note = termes les plus significatifs (TF-IDF sur le corpus local).
+  3. Similarité cosinus avec les autres notes, tâches, items de liste et résolutions ; plus correspondance exacte d'un titre ou d'un nom de liste/résolution cité dans le texte.
+  4. On garde les 5 meilleurs liens au-dessus d'un seuil. Le score est interne (jamais affiché ni éditable).
+  5. Recalcul à l'enregistrement, en tâche de fond (`requestIdleCallback` ou `setTimeout`), en < 50 ms pour quelques milliers de notes.
+- Affichage : section « Liée à » en bas de la note (puces cliquables), et « Notes liées » sur les tâches/listes/résolutions concernées.
+- Recherche plein texte locale sur notes, tâches et items.
+
+---
+
+## 3. Règles métier
+
+### 3.1 Matrice `Important × Urgent` & intensité de relance
+- Pré-remplissage léger (règles du §2) + **2 toggles en 1 tap** sur la carte (`Imp.` / `Urg.`).
+- **Garde-fou absolu :** si `importantSource === 'user'` et `important === true`, aucune règle ne peut le désactiver. Testé unitairement. Plus largement, une règle ne modifie jamais un champ dont la source est `user`.
+- **[v7] Intensité de relance**, chiffrée (indépendante de la récurrence) :
+
+| Quadrant | Place dans le Cockpit | Relance dans Rappels (exportée) | Après N reports | Fenêtre passée |
+|---|---|---|---|---|
+| **Imp. + Urg.** | Section *Maintenant*, en tête | Alarme à l'échéance + relance toutes les 2 h (via « +1h » rapide), priorité haute | Jamais de dérive automatique | Reste visible en tête, ton neutre « échéance passée » |
+| **Imp. seul** | *Aujourd'hui* ou *Bientôt* | 1 alarme / jour à 9 h | Après 5 reports : question douce « La découper ? La planifier ? » | Reste active |
+| **Urg. seul** | *Aujourd'hui* pendant la fenêtre | 1 alarme au début de la fenêtre | — | Archivage doux en `ghost` (restaurable), toast d'information |
+| **Ni l'un ni l'autre** | *Bientôt*, puis *À la dérive* | Pas d'alarme (liste Rappels sans heure) | Après 3 reports : passe en `drift` (section repliée) ; proposition « → liste » | — |
+
+- **Drift** (à la dérive) = tâche toujours vivante, hors du champ de vision principal, revue en 1 geste.
+- **Ghost** = archivée en douceur, invisible sauf filtre « Fantômes », restaurable à tout moment.
+
+### 3.2 Reports (sans culpabilité)
+- Actions rapides : **`+1h`**, **`Demain`** (demain 9 h), **`Plus tard`** (dans 3 jours à 9 h ; réglable).
+- Chaque report : `snoozeCount += 1`, `lastSnoozedAt`, événement journalisé.
+- Affichage : petit `×N` gris en chiffres tabulaires, seulement à partir de 2 reports. Jamais de rouge, jamais de message culpabilisant.
+- `snoozeCount` est remis à 0 quand la tâche est faite (l'historique reste dans `events`).
+
+### 3.3 Récurrences
+- **Fixe** : tous les N jours/semaines/mois, ou jours de la semaine précis. L'occurrence suivante est calculée depuis la **date prévue**, pas la date de validation.
+- **Après validation** : `prochaine = date(completedAt) + N jours/semaines`, à 9 h (ou à l'heure de l'occurrence d'origine).
+- **[v7] Règles de cas limites :**
+  - Une seule occurrence active par série. Les occurrences fixes manquées **ne s'empilent pas** : en validant tard, on saute directement à la prochaine date future (pas de « dette » de 5 passages).
+  - Reporter une occurrence ne décale que cette occurrence, pas la série.
+  - Valider = la tâche passe en `done` (conservée en historique) + création de l'occurrence suivante avec un nouvel `id` et le même `seriesId`. Annuler la validation supprime l'occurrence créée.
+  - Les 31 du mois → dernier jour du mois quand il n'existe pas.
+  - Historique de la série consultable sur la carte dépliée (dates prévues vs réelles).
+
+---
+
+## 4. Capture hors ligne
+- Texte : enregistré à chaque frappe validée, jamais perdu (même si l'app est tuée).
+- Lien : détection automatique d'URL ; bouton « Coller » qui lit le presse-papier (autorisation iOS au tap). Pas de récupération du titre de page en V0.1 (pas de serveur) : on garde l'URL et le domaine.
+- Photo/screenshot : `<input type="file" accept="image/*">` (appareil photo ou photothèque), compression locale (§0).
+- Audio : enregistrement `MediaRecorder` (maximum 5 min), lecture dans l'Inbox. Pas de transcription en V0.1.
+- Quota : affichage de l'espace utilisé dans Réglages.
+
+---
+
+## 5. Pont PWA ↔ App Rappels & Raccourcis iOS
+
+**[v7] Principe :** la PWA ne peut ni lire ni écrire dans Rappels, et un Raccourci ne peut pas parler directement à la PWA installée. Le **presse-papier** sert de canal, avec un format JSON versionné et des identifiants stables. Chaque transfert se déclenche par un tap explicite.
+
+### 5.1 Sens PWA → Rappels (relances natives, Lock Screen, Watch)
+1. Dans l'app : bouton « Envoyer vers Rappels » (Réglages ou carte) → copie un paquet JSON dans le presse-papier.
+2. Raccourci « Cockpit → Rappels » (à installer une fois) : lit le presse-papier, et pour chaque élément cherche un rappel existant dont les notes contiennent `ccid:<id>` ; le met à jour, ou le crée sinon (titre, date, alarme, priorité, liste).
+3. Listes miroirs : `Cockpit · Tâches` (toutes les tâches envoyées, la priorité Rappels reflète le quadrant), `Cockpit · Courses`, `Cockpit · Cadeaux`, `Cockpit · Inoushka`.
+
+### 5.2 Sens Rappels → PWA (capture rapide hors de l'app)
+1. Raccourci « Vers Cockpit » (feuille de partage, widget, Lock Screen, bouton Action, Siri) : ajoute le texte/lien dans la liste Rappels `Cockpit · Inbox`, avec une note `ccin:<uuid>`.
+2. Raccourci « Rappels → Cockpit » : lit `Cockpit · Inbox` et les éléments cochés des listes miroirs, produit le paquet JSON dans le presse-papier, puis on ouvre le Cockpit.
+3. Dans l'app : bouton « Importer depuis Rappels » (et détection au premier plan : « Un paquet Cockpit est dans le presse-papier · Importer ? »). Les doublons sont ignorés grâce aux identifiants. Après import, le Raccourci peut marquer les rappels comme traités.
+
+### 5.3 Format d'échange (`src/bridge/remindersBridge.ts`)
+
+**[v7.1]** Le format retenu est du **texte ligne à ligne** plutôt que du JSON : les Raccourcis iOS découpent très bien du texte (par lignes puis par `|`), alors que fabriquer du JSON y est fragile (guillemets dans les titres). Le JSON reste accepté en import.
+
+```
+COCKPIT/1 TO_REMINDERS 2026-12-06T09:00:00.000Z
+ccid:<uuid>|Cockpit · Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts
+
+COCKPIT/1 TO_COCKPIT
+Cockpit · Inbox|Non|ccin:20261206093012-4821|Rappeler le plombier
+```
+- Anti-doublons : `ccid` (objets du Cockpit) et `ccin` (captures venues de Rappels) ; `hash` évite de réécrire un rappel inchangé.
+- Le module expose des fonctions pures (`selectForExport`, `buildExportPacket`, `parseImportPacket`, `planImport`), testées unitairement.
+- `docs/IOS_REMINDERS_BRIDGE.md` : mode d'emploi pas à pas pour créer les 3 Raccourcis, les placer sur l'écran verrouillé, le widget, l'écran d'apps et le bouton Action. Les Raccourcis iCloud partageables seront fournis si possible ; sinon, recette détaillée action par action.
+- **Risque à valider sur ton iPhone :** comportement exact du presse-papier entre Raccourcis et PWA (autorisation « Coller »). Plan B : partage via fichier `.json` (feuille de partage → Fichiers → import dans l'app).
+
+---
+
+## 6. [v7] Sauvegarde & sécurité des données
+- Export complet en JSON (+ pièces jointes en base64, ou sans pièces jointes pour un fichier léger) via la feuille de partage iOS → Fichiers/iCloud Drive.
+- Import avec aperçu (« 124 tâches, 37 notes… ») puis fusion par `id` (la plus récente gagne).
+- Rappel doux tous les 14 jours dans le Cockpit si aucune sauvegarde.
+- Aucune donnée ne quitte l'iPhone sans action explicite.
+
+---
+
+## 7. Calendrier & Jarvis (préparation, hors V0.1)
+- **Calendrier :** à préciser après explication dédiée. Piste : export `.ics` des tâches datées (0 €).
+- **Jarvis :** en V0.1, uniquement des fondations :
+  - la couche d'actions typées (§1) = futur « jeu d'outils » de l'assistant ;
+  - le journal `events` = sa mémoire de contexte ;
+  - l'Inbox accepte déjà audio et texte hors ligne = sa file d'entrée.
+  - Phase 2 : un interpréteur de commandes en langage naturel simple et local (« ajoute du lait aux courses », « +1 sport »), puis branchement optionnel d'un LLM distant quand un budget/outil sera choisi.
+
+---
+
+## 8. Stack & architecture V0.1
+
+- **Front :** React 19 + Vite + TypeScript strict.
+- **Données :** Dexie 4 (IndexedDB) + `dexie-react-hooks` (`useLiveQuery`) pour un affichage réactif sans store global.
+- **Style :** Tailwind CSS 4 configuré sur les design tokens du §1 (`@theme`).
+- **PWA :** `vite-plugin-pwa` (Workbox), stratégie `prompt` pour les mises à jour, précache de toute l'app (fonctionne 100 % hors ligne après la 1re visite). Manifest `display: standalone`, icônes `apple-touch-icon`, `viewport-fit=cover`, barre d'état `black-translucent`, `100dvh`.
+- **Dates :** `date-fns` (calculs en jours calendaires, locale `fr`).
+- **Tests :** Vitest sur toute la logique métier (matrice, garde-fou Important, reports, récurrences, auto-liaison, pont Rappels).
+- **Hébergement 0 € :** GitHub Pages (dépôt public) déployé par GitHub Actions à chaque push sur `main`, après les tests. URL : `https://clemarch.github.io/Clem_CommandCenter/`. Prérequis unique : *Settings › Pages › Source : GitHub Actions*.
+
+### Arborescence
+```
+src/
+  app/          App.tsx, routes, BottomNav, UpdateBanner, InstallHint
+  features/
+    cockpit/    vue du jour, sections, TaskCard, SnoozeSheet
+    inbox/      CaptureSheet, InboxList, TriageBar
+    lists/      ListsView, ListView, QuickAdd
+    notes/      NotesView, NoteEditor, RelatedNotes
+    resolutions/ ResolutionsView, CounterCard
+    settings/   Settings, Backup, BridgePanel, Version
+  domain/
+    actions/    seule porte d'écriture (captureInbox, completeTask, snoozeTask…)
+    rules/      matrix.ts, snooze.ts, recurrence.ts, inboxRules.ts, linking.ts
+  db/           schema.ts (Dexie, migrations), seed.ts
+  bridge/       remindersBridge.ts
+  lib/          image.ts (compression), audio.ts, text.ts (normalisation FR), version.ts
+  ui/           composants de base (Button, Sheet, Toast, Toggle, Chip)
+docs/
+  IOS_REMINDERS_BRIDGE.md
+  TESTER_SUR_IPHONE.md
+```
+
+---
+
+## 9. [v7] Périmètre V0.1 (fait / pas fait)
+
+**Dans la V0.1 :** Cockpit du jour, capture (texte, lien, photo, audio), Inbox avec tri suggéré, tâches avec matrice, reports, récurrences (fixe + après validation), Drift/Ghost, 3 listes + promotion en tâche, 5 compteurs de résolutions (dont Fil du Cockpit automatique), notes avec auto-liaison et recherche, sauvegarde JSON, pont Rappels (module + doc + Raccourcis), version + mise à jour, aide à l'installation.
+
+**Hors V0.1 :** notifications push, sync multi-appareils, desktop dédié, transcription audio, récupération du titre des liens, objectifs/graphiques de résolutions, calendrier, Jarvis vocal, IA.
+
+---
+
+## 10. [v7] Plan d'exécution V0.1 (réalisé)
+
+Chaque étape est un commit testable ; la PR V0.1 est déployée en préversion dès l'étape 1.
+
+1. **Socle** : Vite + React + TS + Tailwind + tokens + vite-plugin-pwa + déploiement GitHub Pages + version affichée + bouton de mise à jour + aide installation. *Test iPhone : installer l'app, voir la version, couper le réseau, relancer.*
+2. **Données** : schéma Dexie, migrations, seed (3 listes, 5 résolutions), couche d'actions, journal d'événements, `storage.persist()`.
+3. **Règles métier + tests** : matrice et garde-fou, reports, récurrences, suggestions d'Inbox, auto-liaison.
+4. **Capture & Inbox** : feuille de capture (texte, lien, photo compressée, audio), tri en 1 tap, toast Annuler.
+5. **Cockpit & tâches** : sections, cartes 3 infos, toggles Imp./Urg., swipe fait/report, Drift/Ghost, récurrences.
+6. **Listes & Suivi** : ajout rapide, cochage, promotion en tâche, compteurs `+1`, Fil du Cockpit automatique.
+7. **Notes** : éditeur, recherche, liens automatiques.
+8. **Sauvegarde & pont Rappels** : export/import JSON, `remindersBridge.ts`, `docs/IOS_REMINDERS_BRIDGE.md`.
+9. **Finition** : passe accessibilité et une main, safe areas, `docs/TESTER_SUR_IPHONE.md`.
