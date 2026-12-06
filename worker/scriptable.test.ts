@@ -25,7 +25,7 @@ function fakeD1() {
 }
 
 interface Cal { title: string }
-interface Rem { title: string; notes?: string; calendar: Cal; priority: number; dueDate?: Date; dueDateIncludesTime?: boolean; isCompleted: boolean; completionDate?: Date; alarms: Date[]; save(): void; addAlarm(a: Date): void }
+interface Rem { identifier?: string; title: string; notes?: string; calendar: Cal; priority: number; dueDate?: Date; dueDateIncludesTime?: boolean; isCompleted: boolean; completionDate?: Date; alarms: Date[]; save(): void; addAlarm(a: Date): void }
 
 let env: { TOKEN: string; DB: ReturnType<typeof fakeD1> }
 let cals: Cal[]
@@ -33,12 +33,17 @@ let store: Rem[]
 let keychain: Record<string, string>
 let notes: string[]
 let pending: Array<{ identifier: string; title: string; sound: string; nextTriggerDate: Date }>
+let files: Record<string, string>
+let seq = 0
+const ids = (): Record<string, string> => JSON.parse(files['/docs/cockpit-ids.json'] ?? '{}')
+/** Rappel relié à un identifiant Cockpit (fichier d'identifiants, ou ancienne ligne dans les notes). */
+const byCc = (id: string) => store.find((r) => ids()[r.identifier ?? ''] === id || r.notes?.includes(id))
 const norm = (t: string) => t.replace(/[^\p{L}]+/gu, '').toLowerCase()
 
 function makeReminder(init: Partial<Rem> & { title: string; calendar: Cal }): Rem {
   const r: Rem = {
     priority: 0, isCompleted: false, alarms: [], ...init,
-    save() { if (r.isCompleted && !r.completionDate) r.completionDate = new Date(); if (!store.includes(r)) store.push(r) },
+    save() { if (!r.identifier) r.identifier = `R${++seq}`; if (r.isCompleted && !r.completionDate) r.completionDate = new Date(); if (!store.includes(r)) store.push(r) },
     addAlarm(a: Date) { r.alarms.push(a) },
   }
   return r
@@ -51,6 +56,13 @@ async function run(param?: string) {
     config: { runsInApp: false },
     Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
     Alert: class {},
+    FileManager: { local: () => ({
+      documentsDirectory: () => '/docs',
+      joinPath: (a: string, b: string) => `${a}/${b}`,
+      fileExists: (f: string) => f in files,
+      readString: (f: string) => files[f],
+      writeString: (f: string, v: string) => { files[f] = v },
+    }) },
     Notification: class {
       identifier = ''; title = ''; body = ''; sound = ''; threadIdentifier = ''; openURL = ''; nextTriggerDate?: Date
       setTriggerDate(d: Date) { this.nextTriggerDate = d }
@@ -92,6 +104,7 @@ beforeEach(() => {
   keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
   notes = []
   pending = []
+  files = {}
 })
 
 describe('Scriptable « Cockpit Sync »', () => {
@@ -116,19 +129,20 @@ describe('Scriptable « Cockpit Sync »', () => {
     store.push(makeReminder({ title: 'Lait', calendar: cals[1] })) // ajouté à la main, déjà importé dans le Cockpit
     await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS x\n#lists:Inbox|Tâches|Courses\nccid:t1|Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts\nccid:l1|Courses|Aucune||0|Lait' })
     expect(await run('pull')).toContain('2 rappel')
-    const t = store.find((r) => r.notes === 'ccid:t1')!
+    const t = byCc('ccid:t1')!
     expect(t.calendar.title).toBe('Tâches')
     expect(t.priority).toBe(1)
     expect(t.dueDate!.getHours()).toBe(9)
-    expect(pending.map((n) => n.identifier)).toEqual(['cc-ccid:t1'])
+    expect(t.notes ?? '').not.toContain('ccid') // identifiant rangé à part, notes propres
+    expect(pending).toEqual([]) // l'heure d'échéance est notifiée par Rappels lui-même
     expect(store.filter((r) => r.title === 'Lait')).toHaveLength(1)
-    expect(store.find((r) => r.title === 'Lait')!.notes).toContain('ccid:l1')
+    expect(byCc('ccid:l1')!.title).toBe('Lait')
     expect((await (await box('/box/to-reminders?format=json')).json()).entries).toHaveLength(0)
 
     await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS y\nccid:t1|Tâches|Haute|2026-12-07 09:00|1|Déclarer les impôts' })
     await run('pull')
     expect(t.isCompleted).toBe(true)
-    expect(store.filter((r) => r.notes?.includes('ccid:t1'))).toHaveLength(1)
+    expect(store.filter((r) => r.title === 'Déclarer les impôts')).toHaveLength(1)
 
     // Le cochage fait côté Rappels repart vers le Cockpit avec son ccid.
     await run('push')
@@ -142,7 +156,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(await run('push')).toContain('0 envoyé') // liste encore inconnue : ignorée
     await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS z\n#lists:Inbox|Tâches|Bricolage\nccid:t9|Cockpit · Tâches|Aucune||0|Ancien format' })
     await run('pull')
-    expect(store.find((r) => r.notes === 'ccid:t9')!.calendar.title).toBe('Tâches')
+    expect(byCc('ccid:t9')!.calendar.title).toBe('Tâches')
     expect(cals.some((c) => c.title.startsWith('Cockpit'))).toBe(false)
     expect(JSON.parse(keychain['cockpit.lists'])).toContain('Bricolage')
     expect(await run('push')).toContain('1 envoyé')
@@ -168,11 +182,30 @@ describe('Scriptable « Cockpit Sync »', () => {
     await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS a\nccid:l1|Tâches|Aucune;r5;alarme|${due}|0|Lentilles` })
     const out = (await run('alarmes')) as unknown as Array<{ heure: string; libelle: string }>
     expect(out).toEqual([{ heure: `${p(soon.getHours())}:${p(soon.getMinutes())}`, libelle: 'Lentilles' }])
-    expect(pending.map((n) => [n.identifier, n.sound])).toEqual([['cc-ccid:l1', 'alert'], ['cc-ccid:l1-r', 'alert']])
+    expect(pending.map((n) => [n.identifier, n.sound, n.title])).toEqual([['cc-ccid:l1-r', 'alert', 'Relance : Lentilles']])
     expect(await run('alarmes')).toEqual([]) // une seule fois
     await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS b\nccid:l1|Tâches|Aucune|${due}|1|Lentilles` })
     await run('pull')
     expect(pending).toHaveLength(0)
+  })
+
+  it('range les anciens identifiants des notes à part et lit la liste « Cockpit · Inbox » comme l’Inbox', async () => {
+    const taches = { title: 'Tâches' }
+    const old = { title: 'Cockpit · Inbox' }
+    cals.push(taches, old)
+    const r = makeReminder({ title: 'Lentilles', calendar: taches, notes: 'perso\nccid:t5' })
+    r.save()
+    store.push(makeReminder({ title: 'Jarvis ajoute du pain aux courses', calendar: old }))
+    const out = await run('push')
+    expect(r.notes).toBe('perso')
+    expect(ids()[r.identifier!]).toBe('ccid:t5')
+    expect(out).toContain('1 envoyé')
+    expect(await (await box('/box/to-cockpit')).text()).toMatch(/\nInbox\|0\|ccin:sc[a-z0-9]+\|Jarvis ajoute du pain aux courses/)
+    // Le Cockpit renvoie la tâche : pas de doublon, le rappel existant est mis à jour
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS q\nccid:t5|Tâches|Aucune||0|Mettre les lentilles' })
+    await run('pull')
+    expect(store.filter((x) => x.calendar === taches)).toHaveLength(1)
+    expect(r.title).toBe('Mettre les lentilles')
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {

@@ -61,12 +61,15 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"session","task":"T1","note":"texte"?}
 - {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
 - {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
+- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance)
+- {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
 - Une phrase peut contenir plusieurs actions : une action par chose demandée.
 - "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
 - "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
 - "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
+- Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
 - importance/urgency : 3 seulement si "critique"/"immédiat", 2 pour "important"/"urgent".
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
@@ -144,6 +147,18 @@ function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Command |
       if (!title) return null
       return { kind: 'note', title, body: str(a.body, 4000) ?? '', projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags) }
     }
+    case 'edit': {
+      const taskId = ref(refs, 'T', a.task)
+      if (!taskId) return null
+      const patch: Extract<Command, { kind: 'edit' }>['patch'] = {}
+      if (typeof a.followUpMin === 'number') patch.followUpMin = a.followUpMin > 0 ? Math.min(240, Math.round(a.followUpMin)) : null
+      if (typeof a.alarm === 'boolean') patch.alarm = a.alarm
+      if (LEVEL(a.importance) !== undefined) patch.importance = LEVEL(a.importance)
+      if (LEVEL(a.urgency) !== undefined) patch.urgency = LEVEL(a.urgency)
+      if (str(a.title, 140)) patch.title = str(a.title, 140)
+      return Object.keys(patch).length ? { kind: 'edit', taskId, patch } : null
+    }
+    case 'tidy': return { kind: 'tidy' }
     case 'project': {
       const name = str(a.name, 80)
       if (!name) return null
@@ -195,6 +210,8 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'note': return `Note : ${c.title}`
       case 'project': return `Projet : ${c.name}`
+      case 'edit': return `Modifier : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'tidy': return 'Ranger les doublons'
     }
   }).join(' + ')
 }

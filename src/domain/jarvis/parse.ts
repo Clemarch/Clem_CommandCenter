@@ -28,6 +28,17 @@ export type Command =
   | { kind: 'session'; taskId: string; note?: string }
   | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[] }
   | { kind: 'project'; name: string; startDate?: string }
+  | { kind: 'edit'; taskId: string; patch: TaskPatch }
+  | { kind: 'tidy' }
+
+/** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
+export interface TaskPatch {
+  followUpMin?: number | null
+  alarm?: boolean
+  importance?: Level
+  urgency?: Level
+  title?: string
+}
 
 // Mots qui renvoient à un suivi, en plus de son nom et de sa description
 const RES_WORDS: Record<string, string[]> = {
@@ -96,6 +107,19 @@ function findResolution(query: string, ctx: Ctx) {
 
 const findTask = (q: string, ctx: Ctx, kind?: 'task' | 'thread') => bestMatch(q, ctx.tasks.filter((t) => !kind || t.kind === kind), (t) => [t.title])
 
+/**
+ * Pour modifier ou reporter, un mot-clé suffit (« lentilles ») : si tous les mots de la demande
+ * sont dans le titre d'une seule tâche, c'est elle. Sinon, la recherche habituelle.
+ */
+function findTaskByWords(q: string, ctx: Ctx, kind?: 'task' | 'thread') {
+  const exact = findTask(q, ctx, kind)
+  if (exact) return exact
+  const words = tokenize(q.replace(ARTICLE, ''))
+  if (!words.length) return undefined
+  const hits = ctx.tasks.filter((t) => (!kind || t.kind === kind) && words.every((w) => tokenize(t.title).some((x) => x === w || (w.length >= 4 && x.startsWith(w)))))
+  return hits.length === 1 ? hits[0] : undefined
+}
+
 function levels(text: string): { text: string; importance?: Level; urgency?: Level } {
   let importance: Level | undefined
   let urgency: Level | undefined
@@ -127,19 +151,28 @@ function splitItems(s: string): string[] {
 }
 
 /** « relance 5 min après », « avec alarme », « sonnerie » : options de rappel, retirées du titre. */
-function reminderOptions(text: string): { text: string; followUpMin?: number; alarm?: boolean } {
+export function extractReminderOptions(text: string): { text: string; followUpMin?: number; alarm?: boolean; earlyMin?: number } {
   let t = text
   let followUpMin: number | undefined
   let alarm: boolean | undefined
-  const f = simple(t).match(/[,\s]*(?:et |avec )?(?:une )?(?:relance|relance-moi|relancer|rappelle-moi encore|re-?rappel(?:le)?(?:-moi)?)\s*(?:dans |apres |au bout de )?(\d{1,3}|cinq|dix|quinze|trente)\s*(?:min(?:ute)?s?|mn)(?:\s*(?:apres|plus tard))?/)
-  if (f) {
-    const n = ({ cinq: 5, dix: 10, quinze: 15, trente: 30 } as Record<string, number>)[f[1]] ?? Number(f[1])
-    followUpMin = Math.max(1, Math.min(240, n))
+  let earlyMin: number | undefined
+  const NUM = '(\\d{1,3}|cinq|dix|quinze|vingt|trente)\\s*(?:min(?:ute)?s?|mn)'
+  const num = (x: string) => ({ cinq: 5, dix: 10, quinze: 15, vingt: 20, trente: 30 } as Record<string, number>)[x] ?? Number(x)
+  // « relance 5 min après », « rappel 5min après », « un 2e rappel 10 minutes plus tard »
+  const f = simple(t).match(new RegExp(`[,\\s]*(?:et |avec )?(?:une |un )?(?:(?:second|deuxieme|2e|nouveau|autre) )?(?:relance|relance-moi|relancer|rappelle-moi encore|re-?rappel(?:le)?(?:-moi)?|rappel)\\s*(?:de |dans |apres |au bout de )?${NUM}(?:\\s*(?:apres|plus tard|d'intervalle))?(?![\\p{L}])`, 'u'))
+  if (f && !/^\s*(?:avant|en avance|plus tot)/.test(simple(t).slice((f.index ?? 0) + f[0].length))) {
+    followUpMin = Math.max(1, Math.min(240, num(f[1])))
     t = t.slice(0, f.index) + ' ' + t.slice((f.index ?? 0) + f[0].length)
+  }
+  // « rappel 5 min avant » : la notification arrive N minutes plus tôt
+  const e = simple(t).match(new RegExp(`[,\\s]*(?:et |avec )?(?:une |un )?(?:rappel|relance|alerte|notification|previens-moi)\\s*(?:de )?${NUM}\\s*(?:avant|en avance|plus tot)`, 'u'))
+  if (e) {
+    earlyMin = Math.max(1, Math.min(240, num(e[1])))
+    t = t.slice(0, e.index) + ' ' + t.slice((e.index ?? 0) + e[0].length)
   }
   const a = simple(t).match(/[,\s]*(?:et |avec )?(?:une |un )?(?:alarme|sonnerie|reveil|qui sonne)\b/)
   if (a) { alarm = true; t = t.slice(0, a.index) + ' ' + t.slice((a.index ?? 0) + a[0].length) }
-  return { text: clean(t), followUpMin, alarm }
+  return { text: clean(t), followUpMin, alarm, earlyMin }
 }
 
 /** Phrase → tâche (titre, date, deadline, niveaux, tags, projet, relance, alarme). Exporté pour le tri de l'Inbox. */
@@ -149,7 +182,7 @@ export function parseTask(raw: string, ctx: Ctx, now: Date = new Date()) {
 }
 
 function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | null {
-  const opts = reminderOptions(raw)
+  const opts = extractReminderOptions(raw)
   let text = opts.text
   const tags = hashtagsIn(` ${text}`)
   text = text.replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
@@ -162,7 +195,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   return {
     kind: 'task', title, tags, projectId: proj.projectId, importance: lv.importance, urgency: lv.urgency, thread,
     followUpMin: opts.followUpMin, alarm: opts.alarm,
-    dueAt: d && !d.deadline ? d.date.toISOString() : undefined,
+    dueAt: d && !d.deadline ? new Date(d.date.getTime() - (opts.earlyMin ?? 0) * 60_000).toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
   }
 }
@@ -219,6 +252,37 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     }
   }
 
+  // Ranger : doublons et titres à corriger
+  if (/^(?:supprime[rz]?|enl[eè]ve[rz]?|retire[rz]?|fusionne[rz]?|nettoie[rz]?|range[rz]?|corrige[rz]?|r[ée]pare[rz]?)\s+(?:les |mes )?(?:doublons?|t[âa]ches? en double|rappels?|relances?|t[âa]ches?)(?:\s+en double)?$/i.test(text)
+    || /^(?:fais (?:le |un )?m[ée]nage|range (?:le )?cockpit|nettoie (?:le )?cockpit)$/i.test(text)) return { kind: 'tidy' }
+
+  // Modifier une tâche : relance, sonnerie, niveaux, titre
+  if ((m = text.match(/^(?:ajoute[rz]?|rajoute[rz]?|mets|met|mettre|programme[rz]?)\s+(?:une |un )?(?:(?:second|deuxi[eè]me|2e|autre) )?(relance|rappel|sonnerie|alarme|r[ée]veil)\s*(?:de\s*)?(?:(\d{1,3})\s*(?:min\w*|mn))?(?:\s*(?:apr[eè]s|plus tard))?\s+(?:à|a|sur|pour|au|aux|dans)\s+(?:la t[âa]che\s+)?(.+)$/i))) {
+    const t = findTaskByWords(m[3], ctx, 'task')
+    if (t) {
+      const kind = simple(m[1])
+      if (kind === 'relance' || kind === 'rappel') return { kind: 'edit', taskId: t.id, patch: { followUpMin: Math.max(1, Math.min(240, Number(m[2] ?? 5))) } }
+      return { kind: 'edit', taskId: t.id, patch: { alarm: true } }
+    }
+  }
+  if ((m = text.match(/^(?:enl[eè]ve[rz]?|retire[rz]?|supprime[rz]?|annule[rz]?|coupe[rz]?)\s+(?:la |le |l'|les )?(relances?|rappels?|sonneries?|alarmes?|r[ée]veils?)\s+(?:de|du|des|sur|à|a|pour|d')\s*(?:la t[âa]che\s+)?(.+)$/i))) {
+    const t = findTaskByWords(m[2], ctx, 'task')
+    if (t) return { kind: 'edit', taskId: t.id, patch: /^(relance|rappel)/.test(simple(m[1])) ? { followUpMin: null } : { alarm: false } }
+  }
+  if ((m = text.match(/^(?:mets?|passe[rz]?)\s+(.+?)\s+en\s+(tr[eè]s important|critique|important|pas important|tr[eè]s urgent|urgent|pas urgent)e?$/i))
+    || (m = text.match(/^(.+?)\s+(?:est|c'est)\s+(tr[eè]s important|critique|important|tr[eè]s urgent|urgent|pas urgent|pas important)e?$/i))) {
+    const t = findTaskByWords(m[1], ctx, 'task')
+    if (t) {
+      const w = simple(m[2])
+      const patch: TaskPatch = /urgent/.test(w) ? { urgency: (w.startsWith('pas') ? 0 : w.startsWith('tres') ? 3 : 2) as Level } : { importance: (w.startsWith('pas') ? 0 : w === 'critique' || w.startsWith('tres') ? 3 : 2) as Level }
+      return { kind: 'edit', taskId: t.id, patch }
+    }
+  }
+  if ((m = text.match(/^(?:renomme[rz]?|appelle[rz]?(?! moi))\s+(?:la t[âa]che\s+)?(.+?)\s+(?:en|par|comme)\s+[«"]?(.+?)[»"]?$/i))) {
+    const t = findTaskByWords(m[1], ctx)
+    if (t) return { kind: 'edit', taskId: t.id, patch: { title: cap(clean(m[2])) } }
+  }
+
   // Reporter
   if ((m = text.match(/^(?:reporte[rz]?|repousse[rz]?|d[ée]cale[rz]?|remets?|d[ée]place[rz]?)\s+(.+)$/i))) {
     let rest = m[1]
@@ -230,7 +294,7 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
       if (d) { to = d.date.toISOString(); rest = d.rest }
     }
     rest = rest.replace(/\s+(?:à|a|au|pour|de)\s*$/i, '')
-    const t = findTask(rest, ctx)
+    const t = findTaskByWords(rest, ctx)
     if (t) return { kind: 'snooze', taskId: t.id, to: to ?? 'tomorrow' }
   }
 

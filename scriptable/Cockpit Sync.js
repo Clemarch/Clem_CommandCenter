@@ -29,9 +29,10 @@ const TASKS = 'Tâches'
 const DEFAULT_LISTS = [INBOX, TASKS, 'Courses', 'Cadeaux Inoushka']
 const LEGACY = 'Cockpit · '
 const K_LISTS = 'cockpit.lists'
-// Notifications de Scriptable à l'échéance des tâches du Cockpit (et relance).
-// Mets false si tu reçois des notifications en double avec celles de Rappels.
+// Notifications de Scriptable pour les relances (« relance 5 min après »).
+// L'app Rappels notifie déjà à l'heure de l'échéance : Scriptable ne s'en charge que si NOTIFY_AT_DUE vaut true.
 const NOTIFY = true
+const NOTIFY_AT_DUE = false
 const K_ALARMS = 'cockpit.alarms'
 const K_ALARMS_DONE = 'cockpit.alarms.done'
 const HEADER = 'COCKPIT/1 TO_COCKPIT'
@@ -40,9 +41,53 @@ const ID_RE = /cc(id|in):[A-Za-z0-9._-]+/
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
+// Identifiants Cockpit rangés à part (fichier local de Scriptable), plus dans les notes des rappels.
+const ID_FILE = 'cockpit-ids.json'
+const fm = FileManager.local()
+const idPath = fm.joinPath(fm.documentsDirectory(), ID_FILE)
+let IDS = {}
+try { IDS = fm.fileExists(idPath) ? JSON.parse(fm.readString(idPath)) : {} } catch (e) { IDS = {} }
+let idsDirty = false
+function saveIds() { if (idsDirty) { fm.writeString(idPath, JSON.stringify(IDS)); idsDirty = false } }
+
 function ccIdOf(r) {
+  if (r.identifier && IDS[r.identifier]) return IDS[r.identifier]
   const m = (r.notes || '').match(ID_RE)
   return m ? m[0] : ''
+}
+
+/** Notes sans la ligne technique « ccid:… ». */
+const stripId = (notes) => String(notes || '').replace(new RegExp('\\n?' + ID_RE.source + '\\s*', 'g'), '').trim()
+
+/**
+ * Relie un rappel à son identifiant Cockpit. Le rappel est enregistré au passage.
+ * Si iOS ne donne pas d'identifiant au rappel, on garde l'ancienne méthode (ligne dans les notes).
+ */
+function setId(r, id) {
+  r.save()
+  if (r.identifier) {
+    IDS[r.identifier] = id
+    idsDirty = true
+    const tidy = stripId(r.notes)
+    if (tidy !== (r.notes || '')) { r.notes = tidy; r.save() }
+  } else if (!(r.notes || '').includes(id)) {
+    r.notes = (r.notes ? r.notes + '\n' : '') + id
+    r.save()
+  }
+}
+
+/** Migration : les identifiants écrits dans les notes passent dans le fichier, les notes redeviennent propres. */
+function migrateIds(reminders) {
+  let n = 0
+  for (const r of reminders) {
+    const m = (r.notes || '').match(ID_RE)
+    if (!m || !r.identifier) continue
+    if (!IDS[r.identifier]) { IDS[r.identifier] = m[0]; idsDirty = true }
+    r.notes = stripId(r.notes)
+    r.save()
+    n++
+  }
+  return n
 }
 const clean = (s) => String(s || '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦').trim()
 
@@ -127,11 +172,16 @@ async function cockpitLists() {
   for (const n of knownNames()) canon[norm(n)] = n
   const mine = []
   const byTitle = {}
+  // Les anciennes listes « Cockpit · Inbox », « Cockpit · Courses »… sont lues comme « Inbox », « Courses ».
+  const nameOf = (title) => canon[norm(title)] || canon[norm(listName(title))]
   for (const c of all) {
-    const name = canon[norm(c.title)]
-    if (name && !byTitle[name]) { byTitle[name] = c; mine.push(c) }
+    const name = nameOf(c.title)
+    if (!name) continue
+    mine.push(c)
+    const exact = canon[norm(c.title)] === name
+    if (!byTitle[name] || exact) byTitle[name] = c
   }
-  const canonOf = (cal) => canon[norm(cal.title)] || cal.title
+  const canonOf = (cal) => nameOf(cal.title) || cal.title
   return { all, mine, byTitle, canon, canonOf, created: [] }
 }
 
@@ -169,8 +219,7 @@ async function push(cfg, lists) {
     if (list === INBOX) {
       if (!id) {
         id = 'ccin:sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
-        r.notes = (r.notes ? r.notes + '\n' : '') + id
-        r.save()
+        setId(r, id)
       }
       lines.push([list, '0', id, clean(r.title) + dueText(r)].join('|'))
       inbox.push(r)
@@ -234,7 +283,7 @@ async function pull(cfg, lists) {
       // Rappel ajouté à la main dans Rappels puis importé dans le Cockpit : on l'adopte.
       r = existing.find((x) => !ccIdOf(x) && lists.canonOf(x.calendar) === list && x.title.trim() === title)
       if (r) {
-        r.notes = (r.notes ? r.notes + '\n' : '') + id
+        setId(r, id)
         byId[id] = r
         adopted = true
       }
@@ -243,7 +292,6 @@ async function pull(cfg, lists) {
       if (done) continue
       r = new Reminder()
       r.title = title
-      r.notes = id
       r.calendar = await listNamed(lists, list)
       r.priority = prio.level
       const d = parseDue(due)
@@ -251,7 +299,7 @@ async function pull(cfg, lists) {
         r.dueDate = d
         r.dueDateIncludesTime = true
       }
-      r.save()
+      setId(r, id)
       byId[id] = r
       changed++
       continue
@@ -291,7 +339,7 @@ async function planNotifications(items) {
   const want = {}
   for (const it of items) {
     if (it.done || !it.due) continue
-    if (it.due.getTime() > now) want['cc-' + it.id] = { date: it.due, title: it.title, alarm: it.alarm }
+    if (NOTIFY_AT_DUE && it.due.getTime() > now) want['cc-' + it.id] = { date: it.due, title: it.title, alarm: it.alarm }
     const again = new Date(it.due.getTime() + it.follow * 60000)
     if (it.follow && again.getTime() > now) want['cc-' + it.id + '-r'] = { date: again, title: 'Relance : ' + it.title, alarm: it.alarm }
   }
@@ -342,10 +390,13 @@ async function main() {
   const mode = String(args.shortcutParameter || (args.queryParameters || {}).mode || 'tout').toLowerCase()
   const cfg = await settings(mode === 'reglages')
   const lists = await cockpitLists()
+  migrateIds(await Reminder.all(lists.mine))
+  saveIds()
   let sent = 0
   let applied = 0
   if (mode !== 'pull') sent = await push(cfg, lists)
   if (mode !== 'push') applied = await pull(cfg, lists)
+  saveIds()
   if (mode === 'alarmes') return alarmsToCreate()
   const open = await Reminder.allIncomplete(lists.mine)
   const count = {}
@@ -366,6 +417,7 @@ async function main() {
 try {
   Script.setShortcutOutput(await main())
 } catch (e) {
+  try { saveIds() } catch (e2) { /* rien */ }
   const n = new Notification()
   n.title = 'Cockpit Sync : échec'
   n.body = String((e && e.message) || e)

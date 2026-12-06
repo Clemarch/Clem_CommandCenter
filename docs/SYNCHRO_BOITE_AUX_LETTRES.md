@@ -231,7 +231,9 @@ Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la li
 
 ### 3.4 Notifications, relance et vraie sonnerie (réveil)
 
-**Notifications** : à chaque synchro, Cockpit Sync programme une notification Scriptable à l'échéance de chaque tâche du Cockpit, plus une « Relance : … » N minutes après si la tâche a une relance. Une tâche cochée (dans Rappels ou dans le Cockpit) perd ses notifications. Si tu reçois les rappels en double avec ceux de l'app Rappels, ouvre le script (**⋯** sur la carte) et remplace `const NOTIFY = true` par `const NOTIFY = false`.
+**Notifications** : à l'heure de l'échéance, c'est l'app **Rappels** qui te notifie (le rappel est daté avec l'heure). Si la tâche a une relance, Cockpit Sync programme en plus une notification Scriptable « Relance : … » N minutes après. Une tâche cochée (dans Rappels ou dans le Cockpit) perd sa relance. Pour que Scriptable notifie aussi à l'échéance (ancien comportement), remplace `const NOTIFY_AT_DUE = false` par `true` en haut du script ; pour couper ses relances, `const NOTIFY = false`.
+
+**Identifiants** : depuis la V0.5.1, le lien entre un rappel et sa tâche du Cockpit est gardé dans un petit fichier de Scriptable (`cockpit-ids.json`), plus dans les notes du rappel. Au premier passage, les lignes `ccid:…` déjà présentes dans les notes sont retirées automatiquement. Si tu réinstalles Scriptable, rien n'est perdu : un rappel au même titre dans la même liste est reconnu et réutilisé.
 
 **Sonnerie type réveil** : seules les alarmes de l'app **Horloge** sonnent vraiment. Le script ne peut pas les créer lui-même, mais il donne la liste à un Raccourci. Transforme tes 3 automatisations horaires (7:00, 13:00, 19:00) ainsi :
 

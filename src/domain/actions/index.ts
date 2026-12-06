@@ -13,6 +13,8 @@ import { domainOf, extractUrl } from '../../lib/text'
 import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
+import { findDuplicates } from '../rules/duplicates'
+import { extractReminderOptions } from '../jarvis/parse'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
 import { computeLinks, keywordsOf, buildIdf, type LinkDoc } from '../rules/linking'
@@ -294,6 +296,43 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   await DB.tasks.put({ ...r.task, updatedAt: nowIso() })
   await logEvent('task.snoozed', 'task', id, { kind, count: r.task.snoozeCount, drifted: r.drifted })
   return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
+}
+
+/**
+ * « Range le Cockpit » : corrige les titres qui contiennent encore un réglage
+ * (« …, rappel 5 min après » devient une vraie relance), puis fusionne les doublons
+ * (la première formulation est gardée et reprend les réglages des autres). Un seul Annuler.
+ */
+export async function tidyTasks(): Promise<{ repaired: number; removed: number; titles: string[]; undo: Undo }> {
+  const log = new UndoLog()
+  let repaired = 0
+  const tasks = await DB.tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.kind === 'task').toArray()
+  for (const t of tasks) {
+    const o = extractReminderOptions(t.title)
+    if (!o.followUpMin && !o.alarm && !o.earlyMin) continue
+    if (!o.text || o.text === t.title) continue
+    await log.track(DB.tasks, t.id)
+    const patch: Partial<Task> = { title: o.text[0].toUpperCase() + o.text.slice(1), updatedAt: nowIso() }
+    if (o.followUpMin && !t.followUpMin) patch.followUpMin = o.followUpMin
+    if (o.alarm) patch.alarm = true
+    await DB.tasks.update(t.id, patch)
+    repaired++
+  }
+  const fresh = await DB.tasks.filter((t) => !t.deletedAt && t.status === 'active').toArray()
+  let removed = 0
+  const titles: string[] = []
+  for (const g of findDuplicates(fresh)) {
+    await log.track(DB.tasks, g.keep.id)
+    if (Object.keys(g.merged).length) await DB.tasks.update(g.keep.id, { ...g.merged, updatedAt: nowIso() })
+    for (const d of g.drop) {
+      await log.track(DB.tasks, d.id)
+      await DB.tasks.update(d.id, { deletedAt: nowIso(), updatedAt: nowIso() })
+      removed++
+    }
+    titles.push(g.keep.title)
+  }
+  if (repaired || removed) await logEvent('tasks.tidied', 'task', 'many', { repaired, removed })
+  return { repaired, removed, titles, undo: () => log.undo() }
 }
 
 /** Bilan du soir : « Tout reporter à demain » en un geste, avec un seul Annuler. */

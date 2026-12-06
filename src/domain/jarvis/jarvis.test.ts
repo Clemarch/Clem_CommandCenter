@@ -136,3 +136,28 @@ describe('niveaux dans la phrase', () => {
     expect(p('rappelle-moi de payer le loyer le 1er, c’est très important')).toMatchObject({ title: 'Payer le loyer', importance: 3 })
   })
 })
+
+describe('relances et nuit', () => {
+  const ctx = { lists: [], listItems: [], resolutions: [], projects: [], tasks: [] }
+  it('« rappel 5min après » devient une relance, « rappel 5 min avant » avance l’heure', async () => {
+    const { parseCommand } = await import('./parse')
+    const now = new Date(2026, 11, 6, 20, 0)
+    const a = parseCommand('Mette lentilles de vue demain 8h30, rappel 5min après', ctx, now) as { title: string; followUpMin?: number; dueAt?: string }
+    expect(a.title).toBe('Mette lentilles de vue')
+    expect(a.followUpMin).toBe(5)
+    const b = parseCommand('mettre lentilles demain 8h30 rappel 5 min avant', ctx, now) as { title: string; dueAt?: string }
+    expect(b.title).toBe('Mettre lentilles')
+    expect(new Date(b.dueAt!).getMinutes()).toBe(25)
+    const c = parseCommand('rappelle moi dans 10 min de sortir le linge', ctx, now) as { followUpMin?: number; dueAt?: string }
+    expect(c.followUpMin).toBeUndefined()
+    expect(new Date(c.dueAt!).getMinutes()).toBe(10)
+  })
+  it('après minuit, « demain matin » veut dire ce matin', async () => {
+    const { parseCommand } = await import('./parse')
+    const night = new Date(2026, 11, 7, 1, 30)
+    const t = parseCommand('rappelle moi de mettre mes lentilles demain matin 8h30', ctx, night) as { dueAt?: string }
+    expect(new Date(t.dueAt!).getDate()).toBe(7)
+    const day = parseCommand('rappelle moi de mettre mes lentilles demain matin 8h30', ctx, new Date(2026, 11, 7, 10)) as { dueAt?: string }
+    expect(new Date(day.dueAt!).getDate()).toBe(8)
+  })
+})

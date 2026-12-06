@@ -32,23 +32,26 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 | Cocher un élément | « j'ai acheté le lait », « coche pain complet dans les courses » |
 | Créer une tâche | « appeler le plombier demain 18h », « rappelle-moi de payer les impôts avant le 15, c'est important », « réserver l'hôtel pour le projet roadtrip asie #voyage » |
 | Cocher une tâche | « plombier c'est fait », « j'ai fini de déclarer les impôts » |
-| Reporter | « reporte les impôts à lundi », « repousse le dentiste à plus tard », « décale le plombier d'une heure » |
+| Reporter | « reporte les impôts à lundi », « repousse le dentiste à plus tard », « décale le plombier d'une heure », « reporte lentilles à 8h30 » |
+| Relance et sonnerie à la création | « mettre mes lentilles demain 8h30, rappel 5 min après », « … avec une relance de 10 min et une sonnerie », « … rappel 5 min avant » (l'heure est avancée de 5 min) |
+| Modifier une tâche | « ajoute une relance de 5 min à lentilles », « mets une sonnerie sur lentilles », « enlève la relance des lentilles », « mets impôts en critique », « plombier c'est urgent », « renomme lentilles en Mettre les lentilles » |
+| Ranger | « supprime les doublons », « corrige les rappels », « range le Cockpit » : fusionne les tâches en double (la première est gardée et reprend les réglages des autres) et transforme « …, rappel 5 min après » resté dans un titre en vraie relance. Un seul Annuler. |
 | Suivis | « +1 sport », « +1 escalade en salle », « +2 lecture », « j'ai fait de l'escalade », « un point en culture » |
 | Fils continus | « nouveau fil : apprendre le thaï », « séance photos : album 2019 », « j'ai avancé sur le tri des photos » |
 | Notes | « note : le code du portail est 1234 » |
 | Projets | « nouveau projet déménagement » |
 
-Dates comprises : aujourd'hui, ce soir, demain (matin, soir), après-demain, lundi… dimanche, ce week-end, la semaine prochaine, dans 3 jours / 2 heures, le 15, le 20 décembre, 12/01, à 18h, 14h30, midi. « Avant le… » ou « d'ici… » posent une **deadline** (l'importance monte à « Importante »). « Important », « critique », « urgent » règlent les niveaux ; `#tag` ajoute un tag ; « pour le projet X » range la tâche dans le projet.
+Dates comprises : aujourd'hui, demain (avant 4 h du matin, « demain » veut dire le matin qui vient), ce soir, demain (matin, soir), après-demain, lundi… dimanche, ce week-end, la semaine prochaine, dans 3 jours / 2 heures, le 15, le 20 décembre, 12/01, à 18h, 14h30, midi. « Avant le… » ou « d'ici… » posent une **deadline** (l'importance monte à « Importante »). « Important », « critique », « urgent » règlent les niveaux ; `#tag` ajoute un tag ; « pour le projet X » range la tâche dans le projet.
 
 ## 3. « Dis Siri, Jarvis » (hors de l'app)
 
-Une PWA ne peut pas être ouverte ni écrite par Siri. Jarvis passe donc par l'app Rappels : Siri dépose ta phrase dans la liste `Cockpit · Inbox`, et le Cockpit l'exécute **à sa prochaine ouverture** (un bandeau « Siri · … » le confirme, avec Annuler).
+Une PWA ne peut pas être ouverte ni écrite par Siri. Jarvis passe donc par l'app Rappels : Siri dépose ta phrase dans la liste `Inbox`, et le Cockpit l'exécute **à sa prochaine ouverture** (un bandeau « Siri · … » le confirme, avec Annuler).
 
 ### Créer le Raccourci « Jarvis » (2 minutes)
 
 1. App **Raccourcis** › **＋**. Nomme-le **Jarvis** (c'est la phrase que Siri reconnaîtra).
 2. Action **Dicter le texte** : langue *Français*, *Arrêter l'écoute* : *Après une pause*.
-3. Action **Ajouter un nouveau rappel** : titre = `Jarvis ` puis la variable *Texte dicté* (garde l'espace après Jarvis) ; liste = `Cockpit · Inbox`.
+3. Action **Ajouter un nouveau rappel** : titre = `Jarvis ` puis la variable *Texte dicté* (garde l'espace après Jarvis) ; liste = `Inbox` (une ancienne liste `Cockpit · Inbox` est lue aussi, depuis la V0.5.1).
 4. Action **Énoncer le texte** (facultatif) : « C'est noté ».
 5. Si tu as installé la [synchro automatique](SYNCHRO_BOITE_AUX_LETTRES.md) : ajoute à la fin **Exécuter le raccourci** › « Rappels → Cockpit », pour que la commande parte tout de suite vers la boîte aux lettres.
 

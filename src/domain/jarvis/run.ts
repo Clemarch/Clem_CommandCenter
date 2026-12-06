@@ -9,9 +9,9 @@ import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { UndoLog, type Undo } from '../actions/undo'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, incrementResolution,
-  logThreadSession, saveNote, setNoteMeta, snoozeTask, updateTask,
+  logThreadSession, saveNote, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, stripWake, isJarvisText, type Command, type Ctx } from './parse'
+import { parseCommand, parseTask, stripWake, isJarvisText, type Command, type Ctx } from './parse'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 
@@ -109,6 +109,27 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const id = await createProject({ name: cmd.name, startDate: cmd.startDate })
       log.created(db.projects, id)
       return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd }
+    }
+    case 'edit': {
+      const t = await db.tasks.get(cmd.taskId)
+      if (!t) break
+      const p = cmd.patch
+      const patch: Record<string, unknown> = {}
+      const said: string[] = []
+      if (p.followUpMin !== undefined) { patch.followUpMin = p.followUpMin ?? undefined; said.push(p.followUpMin ? `relance +${p.followUpMin} min` : 'relance retirée') }
+      if (p.alarm !== undefined) { patch.alarm = p.alarm; said.push(p.alarm ? 'sonnerie' : 'sonnerie retirée') }
+      if (p.importance !== undefined) { patch.importance = p.importance; patch.importanceSource = 'user'; said.push(['importance mineure', 'utile', 'importante', 'critique'][p.importance]) }
+      if (p.urgency !== undefined) { patch.urgency = p.urgency; patch.urgencySource = 'user'; said.push(['pas pressé', 'bientôt', 'urgent', 'immédiat'][p.urgency]) }
+      if (p.title) { patch.title = p.title; said.push(`renommée « ${p.title} »`) }
+      const u = await updateTask(cmd.taskId, patch)
+      const warn = p.followUpMin && !t.dueAt ? ' (ajoute une heure pour que la relance sonne)' : ''
+      return { ok: true, message: `Modifié : ${t.title} · ${said.join(', ')}${warn}`, undo: u, screen: { kind: 'task', id: t.id }, command: cmd }
+    }
+    case 'tidy': {
+      const r = await tidyTasks()
+      if (!r.repaired && !r.removed) return { ok: true, message: 'Rien à ranger : pas de doublon ni de titre à corriger', command: cmd }
+      const parts = [r.removed ? `${r.removed} doublon${r.removed > 1 ? 's' : ''} retiré${r.removed > 1 ? 's' : ''}` : '', r.repaired ? `${r.repaired} titre${r.repaired > 1 ? 's' : ''} corrigé${r.repaired > 1 ? 's' : ''} (relance ou sonnerie réglée)` : ''].filter(Boolean)
+      return { ok: true, message: `Rangé : ${parts.join(', ')}${r.titles.length ? ` · gardé : ${r.titles.slice(0, 2).join(', ')}` : ''}`, undo: r.undo, command: cmd }
     }
   }
   return { ok: false, message: 'Élément introuvable' }
@@ -217,7 +238,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   else if (cmd) result = await execute(cmd)
   else if (clean && opts.fallback === 'task') {
     // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
-    result = await execute({ kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
+    result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
   } else if (opts.keepIfMissed !== false && clean) {
     const id = await captureInbox({ kind: 'text', text: clean })
     result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }

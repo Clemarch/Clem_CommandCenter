@@ -126,4 +126,9 @@ describe('projets, suivis, bilan', () => {
     const text = localBriefing({ part: 'morning', focus, radar: r, agenda: agendaOfDay(tasks, NOW), review: dayReview(tasks, [], [], NOW), now: NOW })
     expect(text).toBe('1 chose compte aujourd\'hui, dont déclarer les impôts (deadline demain). Prochain créneau libre : 10 h–20 h.')
   })
+  it('après minuit, « tout reporter » ne touche pas aux tâches du matin qui vient', () => {
+    const night = new Date(2026, 11, 7, 1, 30)
+    const tasks = [task({ title: 'Lentilles', dueAt: at(7, 8, 30) }), task({ title: 'Hier soir', dueAt: at(6, 20) })]
+    expect(leftForToday(tasks, night).map((t) => t.title)).toEqual(['Hier soir'])
+  })
 })
