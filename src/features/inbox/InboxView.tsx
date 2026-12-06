@@ -8,13 +8,15 @@ import { AttachmentView } from '../../ui/Attachment'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { dismissInbox, triageInbox } from '../../domain/actions'
+import { importFromReminders } from '../../bridge/bridgeService'
+import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 
 export function InboxView() {
-  const { pop } = useNav()
+  const { pop, push } = useNav()
   const toast = useToast()
   const items = useLiveQuery(() => db.inbox.where('status').equals('new').reverse().sortBy('createdAt'), [], [] as InboxItem[])
   const lists = useLiveQuery(() => db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray(), [], [])
@@ -24,13 +26,24 @@ export function InboxView() {
   const triage = async (item: InboxItem, target: TriageTarget, refId?: string) => {
     setPicker(null)
     const r = await triageInbox(item.id, target, refId)
-    toast.show(LABEL[target], { undo: r.undo })
+    const screen: Screen | undefined = target === 'task' ? { kind: 'task', id: r.id } : target === 'note' ? { kind: 'note', id: r.id } : target === 'list' && refId ? { kind: 'list', id: refId } : undefined
+    toast.show(LABEL[target], { undo: r.undo, action: screen ? { label: 'Ouvrir', run: () => push(screen) } : undefined })
   }
   const dismiss = async (item: InboxItem) => toast.show('Jeté', { undo: await dismissInbox(item.id) })
 
   return (
     <>
-      <Header title="Inbox" kicker={`${items.length} à trier`} onBack={pop} />
+      <Header
+        title="Inbox"
+        kicker={`${items.length} à trier`}
+        onBack={pop}
+        right={<Button variant="ghost" className="text-[14px]" onClick={async () => {
+          try {
+            const r = await importFromReminders(await navigator.clipboard.readText())
+            toast.show(`Depuis Rappels : ${r.captured} captures, ${r.added} éléments, ${r.skipped} déjà connus`)
+          } catch { toast.show('Lecture du presse-papier refusée : passe par Réglages') }
+        }}>Depuis Rappels</Button>}
+      />
       <div className="space-y-3 px-4">
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
         {items.map((it) => (

@@ -14,6 +14,7 @@ import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
 import { SettingsView } from '../features/settings/SettingsView'
+import { SearchView } from '../features/search/SearchView'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -27,6 +28,7 @@ function Screens() {
       case 'task': content = <TaskEditor id={top.id} />; break
       case 'settings': content = <SettingsView />; break
       case 'archive': content = <ArchiveView />; break
+      case 'search': content = <SearchView />; break
     }
   } else {
     content = tab === 'cockpit' ? <CockpitView /> : tab === 'lists' ? <ListsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />

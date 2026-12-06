@@ -13,6 +13,8 @@ import { describeRecurrence } from '../../domain/rules/recurrence'
 import { fromLocalInput, toLocalInput } from '../../lib/format'
 import { AttachmentView } from '../../ui/Attachment'
 import { SnoozeSheet } from './SnoozeSheet'
+import { RelatedNotes } from '../../ui/RelatedNotes'
+import { LinksIn } from '../../ui/Links'
 import { useTaskActions } from './useTaskActions'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
@@ -41,6 +43,7 @@ export function TaskEditor({ id }: { id: string }) {
     return (await db.tasks.where('seriesId').equals(t.seriesId).filter((x) => x.status === 'done').toArray())
       .sort((x, y) => (y.completedAt ?? '').localeCompare(x.completedAt ?? ''))
   }, [id], [] as Task[])
+  const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack && !r.deletedAt).toArray(), [], [])
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
 
@@ -86,7 +89,16 @@ export function TaskEditor({ id }: { id: string }) {
 
         <textarea className="field min-h-24" placeholder="Détails, lien, contexte…" value={details} onChange={(e) => setDetails(e.target.value)} onBlur={() => details !== (task.details ?? '') && save({ details: details || undefined })} />
 
+        <LinksIn text={task.details} />
         {task.attachmentIds?.map((aid) => <AttachmentView key={aid} id={aid} />)}
+
+        <label className="flex items-center gap-3">
+          <span className="shrink-0 text-[13px] text-ink-2">Compte pour</span>
+          <select className="field" value={task.resolutionId ?? ''} onChange={(e) => save({ resolutionId: e.target.value || undefined })}>
+            <option value="">Aucun suivi</option>
+            {resolutions.map((r) => <option key={r.id} value={r.id}>{r.name} (+1 quand c’est fait)</option>)}
+          </select>
+        </label>
 
         <SectionTitle>Temps</SectionTitle>
         <div className="card space-y-4 p-4">
@@ -124,6 +136,8 @@ export function TaskEditor({ id }: { id: string }) {
             </div>
           )}
         </div>
+
+        <RelatedNotes type="task" id={id} />
 
         {task.snoozeCount > 0 && <p className="num px-1 text-[13px] text-ink-3">Reportée {task.snoozeCount} fois{task.lastSnoozedAt && `, la dernière ${format(new Date(task.lastSnoozedAt), 'd MMM', { locale: fr })}`}.</p>}
 

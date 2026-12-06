@@ -12,7 +12,15 @@ import { extractUrl } from '../../lib/text'
 export function CaptureSheet() {
   const { captureOpen, setCaptureOpen, push } = useNav()
   const toast = useToast()
-  const [text, setText] = useState('')
+  const DRAFT = 'cockpit.captureDraft'
+  // Brouillon gardé à chaque frappe : rien n'est perdu si l'app est fermée en pleine saisie.
+  const [text, setTextState] = useState(() => localStorage.getItem(DRAFT) ?? '')
+  const setText = (v: string | ((cur: string) => string)) => setTextState((cur) => {
+    const next = typeof v === 'function' ? v(cur) : v
+    if (next) localStorage.setItem(DRAFT, next)
+    else localStorage.removeItem(DRAFT)
+    return next
+  })
   const [busy, setBusy] = useState(false)
   const [rec, setRec] = useState<Recording | null>(null)
   const [recMs, setRecMs] = useState(0)
@@ -21,7 +29,7 @@ export function CaptureSheet() {
 
   useEffect(() => {
     if (captureOpen) setTimeout(() => taRef.current?.focus(), 50)
-    else { setText(''); rec?.cancel(); setRec(null) }
+    else { rec?.cancel(); setRec(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [captureOpen])
 
@@ -44,6 +52,7 @@ export function CaptureSheet() {
     setBusy(true)
     try {
       await captureInbox({ kind: extractUrl(t) === t ? 'link' : 'text', text: t })
+      setText('')
       done()
     } finally { setBusy(false) }
   }
@@ -54,6 +63,7 @@ export function CaptureSheet() {
     try {
       const { blob, width, height } = await compressImage(f)
       await captureInbox({ kind: 'photo', blob, text: text.trim() || undefined, meta: { width, height } })
+      setText('')
       done('Photo capturée')
     } catch (e) {
       toast.show(e instanceof Error ? e.message : 'Photo impossible')
@@ -68,6 +78,7 @@ export function CaptureSheet() {
       const { blob, durationMs } = await rec.stop()
       setRec(null)
       await captureInbox({ kind: 'audio', blob, text: text.trim() || undefined, meta: { durationMs } })
+      setText('')
       done('Mémo vocal capturé')
       return
     }

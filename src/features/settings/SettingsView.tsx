@@ -13,6 +13,7 @@ import { exportBackup, importBackup, parseBackup, summarizeBackup, type BackupFi
 import { copyAsync, shareOrDownload } from '../../lib/clipboard'
 import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
+import { badgeSupported, enableBadge } from '../../lib/badge'
 
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
 
@@ -26,7 +27,7 @@ export function SettingsView() {
   const { pop } = useNav()
   const toast = useToast()
   const pwa = usePwa()
-  const meta = useLiveQuery(async () => Object.fromEntries((await db.meta.toArray()).map((m) => [m.key, m.value])) as Record<string, string | boolean | undefined>, [], {} as Record<string, string | boolean | undefined>)
+  const meta = useLiveQuery(async () => Object.fromEntries((await db.meta.toArray()).map((m) => [m.key, m.value])) as Record<string, string | number | boolean | undefined>, [], {} as Record<string, string | number | boolean | undefined>)
   const [storage, setStorage] = useState<{ usage?: number; quota?: number; persisted?: boolean }>({})
   const [pending, setPending] = useState<BackupFile | null>(null)
   const [paste, setPaste] = useState('')
@@ -105,6 +106,28 @@ export function SettingsView() {
             </Block>
           </>
         )}
+
+        {badgeSupported() && isStandalone() && (
+          <>
+            <SectionTitle>Badge sur l’icône</SectionTitle>
+            <Block>
+              <p className="text-[13.5px] text-ink-2">Affiche sur l’icône le nombre de tâches « Maintenant » et d’éléments à trier. iOS demande d’autoriser les notifications pour cela (l’app n’en envoie aucune).</p>
+              {typeof Notification !== 'undefined' && Notification.permission === 'granted'
+                ? <p className="text-[13.5px] text-ok">Badge actif ✓</p>
+                : <Button className="w-full" onClick={async () => toast.show((await enableBadge()) ? 'Badge activé' : 'Autorisation refusée (Réglages iOS › Notifications › Cockpit)')}>Activer le badge</Button>}
+            </Block>
+          </>
+        )}
+
+        <SectionTitle>Reports</SectionTitle>
+        <Block>
+          <label className="flex items-center justify-between gap-3">
+            <span className="text-[14px] text-ink-2">« Plus tard » repousse de</span>
+            <select className="field !w-auto" value={String(meta.laterDays ?? 3)} onChange={(e) => db.meta.put({ key: 'laterDays', value: Number(e.target.value) })}>
+              {[2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d} jours</option>)}
+            </select>
+          </label>
+        </Block>
 
         <SectionTitle>Sauvegarde</SectionTitle>
         <Block>

@@ -9,6 +9,7 @@ import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { incrementResolution, undoEntry } from '../../domain/actions'
 import { useNow } from '../../app/lifecycle'
+import { RelatedNotes } from '../../ui/RelatedNotes'
 
 interface Row extends Resolution { total: number; week: number; month: number; entries: ResolutionEntry[] }
 
@@ -74,6 +75,7 @@ export function ResolutionsView() {
               ))}
               {current.entries.length === 0 && <li className="py-2 text-ink-3">Pas encore d’entrée.</li>}
             </ul>
+            <RelatedNotes type="resolution" id={current.id} onNavigate={() => setDetail(null)} />
           </div>
         )}
       </Sheet>

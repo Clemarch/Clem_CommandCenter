@@ -9,11 +9,11 @@ import { createTask } from '../../domain/actions'
 import { useNow } from '../../app/lifecycle'
 import { useNav } from '../../app/nav'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
-import { IconGear, IconInbox, IconChevron } from '../../ui/icons'
+import { IconGear, IconInbox, IconChevron, IconSearch } from '../../ui/icons'
 import { TaskCard } from './TaskCard'
 import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
-import { versionLabel } from '../../lib/version'
+import { versionLabel, isStandalone } from '../../lib/version'
 
 const SECTIONS: Array<{ key: Section; label: string; collapsible?: boolean }> = [
   { key: 'now', label: 'Maintenant' },
@@ -54,9 +54,18 @@ export function CockpitView() {
       <Header
         kicker={format(now, 'EEEE d MMMM', { locale: fr })}
         title="Cockpit"
-        right={<button className="tap flex items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>}
+        right={<>
+          <button className="tap flex items-center justify-center text-ink-2" aria-label="Rechercher" onClick={() => push({ kind: 'search' })}><IconSearch /></button>
+          <button className="tap flex items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>
+        </>}
       />
       <div className="px-4">
+        {!isStandalone() && (
+          <button onClick={() => push({ kind: 'settings' })} className="mb-2 w-full rounded-xl border border-accent/40 bg-bg-1 px-4 py-3 text-left text-[14px]">
+            <span className="font-semibold text-accent">Installe le Cockpit</span>
+            <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
+          </button>
+        )}
         {inboxCount > 0 && (
           <button onClick={() => push({ kind: 'inbox' })} className="card mb-2 flex w-full items-center gap-3 px-4 py-3 text-left active:opacity-70">
             <IconInbox className="text-accent" />

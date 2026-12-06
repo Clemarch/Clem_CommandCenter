@@ -295,6 +295,8 @@ docs/
 
 **Dans la V0.1 :** Cockpit du jour, capture (texte, lien, photo, audio), Inbox avec tri suggéré, tâches avec matrice, reports, récurrences (fixe + après validation), Drift/Ghost, 3 listes + promotion en tâche, 5 compteurs de résolutions (dont Fil du Cockpit automatique), notes avec auto-liaison et recherche, sauvegarde JSON, pont Rappels (module + doc + Raccourcis), version + mise à jour, aide à l'installation.
 
+**[v7.1] Ajouté pendant la construction :** recherche globale (tâches, éléments, notes), « Notes liées » sur tâches/listes/suivis, tâche « qui compte pour » un suivi (+1 automatique à la validation), brouillon de capture conservé, bandeau d'installation, badge d'icône (après autorisation des notifications), purge de la corbeille à 30 jours (avec pièces jointes orphelines), délai de « Plus tard » réglable (2 à 14 jours), suppression des listes personnelles.
+
 **Hors V0.1 :** notifications push, sync multi-appareils, desktop dédié, transcription audio, récupération du titre des liens, objectifs/graphiques de résolutions, calendrier, Jarvis vocal, IA.
 
 ---

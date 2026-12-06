@@ -8,6 +8,7 @@ export type Screen =
   | { kind: 'task'; id: string }
   | { kind: 'settings' }
   | { kind: 'archive' }
+  | { kind: 'search' }
 
 interface NavApi {
   tab: Tab
