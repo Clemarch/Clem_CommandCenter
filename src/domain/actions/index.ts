@@ -6,11 +6,12 @@
 import { format } from 'date-fns'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
-  AppEvent, InboxItem, InboxKind, ListItem, Note, Recurrence, Task, TriageTarget,
+  AppEvent, InboxItem, InboxKind, Level, ListItem, Note, Project, Recurrence, Task, TaskKind, TriageTarget,
 } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
 import { domainOf, extractUrl } from '../../lib/text'
-import { applyMatrixRules, toggleImportant as tImp, toggleUrgent as tUrg } from '../rules/matrix'
+import { applyMatrixRules, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
+import { hashtagsIn, normalizeTags } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
@@ -123,8 +124,12 @@ export async function dismissInbox(inboxId: string): Promise<Undo> {
 export interface TaskInput {
   title: string
   details?: string
-  important?: boolean
-  urgent?: boolean
+  kind?: TaskKind
+  importance?: Level
+  urgency?: Level
+  projectId?: string
+  tags?: string[]
+  nudgeEveryDays?: number
   hardDeadline?: string
   windowStart?: string
   windowEnd?: string
@@ -137,15 +142,21 @@ export interface TaskInput {
 export async function createTask(input: TaskInput, log?: UndoLog): Promise<string> {
   const now = new Date()
   const id = uid()
+  const kind = input.kind ?? 'task'
   let task: Task = {
     id,
+    kind,
     title: input.title.trim() || 'Sans titre',
     details: input.details,
     status: 'active',
-    important: input.important ?? false,
-    importantSource: input.important !== undefined ? 'user' : 'rule',
-    urgent: input.urgent ?? false,
-    urgentSource: input.urgent !== undefined ? 'user' : 'rule',
+    importance: input.importance ?? 0,
+    importanceSource: input.importance !== undefined ? 'user' : 'rule',
+    urgency: input.urgency ?? 0,
+    urgencySource: input.urgency !== undefined ? 'user' : 'rule',
+    projectId: input.projectId,
+    tags: normalizeTags(input.tags ?? []),
+    nudgeEveryDays: kind === 'thread' ? input.nudgeEveryDays ?? 7 : undefined,
+    lastSessionAt: kind === 'thread' ? now.toISOString() : undefined,
     hardDeadline: input.hardDeadline,
     windowStart: input.windowStart,
     windowEnd: input.windowEnd,
@@ -181,12 +192,35 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Undo
   return () => log.undo()
 }
 
-export async function toggleTaskFlag(id: string, flag: 'important' | 'urgent'): Promise<void> {
+/** Règle un niveau (0–3) à la main : la source devient « user ». */
+export async function setTaskLevel(id: string, axis: 'importance' | 'urgency', level: Level): Promise<void> {
   const t = await DB.tasks.get(id)
   if (!t) return
-  const next = flag === 'important' ? tImp(t) : tUrg(t)
+  const next = axis === 'importance' ? setImportance(t, level) : setUrgency(t, level)
   await DB.tasks.put({ ...next, updatedAt: nowIso() })
-  await logEvent(`task.${flag}`, 'task', id, { value: next[flag] })
+  await logEvent(`task.${axis}`, 'task', id, { level })
+}
+
+/** Rend l'urgence au calcul automatique (depuis l'échéance). */
+export async function resetTaskUrgency(id: string): Promise<void> {
+  const t = await DB.tasks.get(id)
+  if (!t) return
+  await DB.tasks.put({ ...rUrg(t, new Date()), updatedAt: nowIso() })
+}
+
+/** Fil continu : une séance notée en 1 tap. Le fil repart pour un cycle ; +1 au suivi lié. */
+export async function logThreadSession(taskId: string, note?: string, at: Date = new Date()): Promise<Undo> {
+  const t = await DB.tasks.get(taskId)
+  if (!t) throw new Error('Fil introuvable')
+  const log = new UndoLog()
+  await log.track(DB.tasks, taskId)
+  const id = uid()
+  await DB.threadSessions.add({ id, taskId, at: at.toISOString(), note: note?.trim() || undefined })
+  log.created(DB.threadSessions, id)
+  await DB.tasks.update(taskId, { lastSessionAt: at.toISOString(), dueAt: undefined, snoozeCount: 0, updatedAt: at.toISOString() })
+  if (t.resolutionId) await incrementResolution(t.resolutionId, 1, t.title, log, at)
+  await logEvent('thread.session', 'task', taskId)
+  return () => log.undo()
 }
 
 export async function completeTask(id: string, at: Date = new Date()): Promise<{ nextId?: string; undo: Undo }> {
@@ -219,7 +253,8 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   const t = await DB.tasks.get(id)
   if (!t) throw new Error('Tâche introuvable')
   const laterDays = (await DB.meta.get('laterDays'))?.value as number | undefined
-  const r = applySnooze(t, kind, new Date(), laterDays)
+  const driftAfter = (await DB.meta.get('driftAfter'))?.value as number | undefined
+  const r = applySnooze(t, kind, new Date(), laterDays, driftAfter)
   await DB.tasks.put({ ...r.task, updatedAt: nowIso() })
   await logEvent('task.snoozed', 'task', id, { kind, count: r.task.snoozeCount, drifted: r.drifted })
   return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
@@ -263,16 +298,62 @@ export async function sweepTasks(now: Date = new Date()): Promise<{ ghosted: num
   return { ghosted }
 }
 
+// ───────────────────────── Projets & tags ─────────────────────────
+
+export async function createProject(input: { name: string; emoji?: string; targetDate?: string; description?: string }): Promise<string> {
+  const now = nowIso()
+  const id = uid()
+  const order = await DB.projects.count()
+  const p: Project = { id, name: input.name.trim() || 'Projet', emoji: input.emoji, status: 'active', targetDate: input.targetDate, description: input.description ?? '', order, createdAt: now, updatedAt: now }
+  await DB.projects.add(p)
+  await logEvent('project.created', 'project', id)
+  return id
+}
+
+export async function updateProject(id: string, patch: Partial<Project>): Promise<void> {
+  await DB.projects.update(id, { ...patch, updatedAt: nowIso() })
+  await logEvent('project.updated', 'project', id, Object.keys(patch))
+}
+
+/** Suppression douce : les tâches, notes et listes du projet restent, sans projet. */
+export async function deleteProject(id: string): Promise<Undo> {
+  const log = new UndoLog()
+  await log.track(DB.projects, id)
+  const now = nowIso()
+  for (const table of [DB.tasks, DB.notes, DB.lists] as const) {
+    const rows = await (table as typeof DB.tasks).where('projectId').equals(id).toArray()
+    for (const r of rows) { await log.track(table as typeof DB.tasks, r.id); await (table as typeof DB.tasks).update(r.id, { projectId: undefined, updatedAt: now }) }
+  }
+  await DB.projects.update(id, { deletedAt: now, updatedAt: now })
+  await logEvent('project.deleted', 'project', id)
+  return () => log.undo()
+}
+
+export async function setTaskTags(id: string, tags: string[]): Promise<void> {
+  await DB.tasks.update(id, { tags: normalizeTags(tags), updatedAt: nowIso() })
+}
+
+export async function setNoteMeta(id: string, patch: { tags?: string[]; projectId?: string | null }): Promise<void> {
+  const upd: Partial<Note> = { updatedAt: nowIso() }
+  if (patch.tags) upd.tags = normalizeTags(patch.tags)
+  if (patch.projectId !== undefined) upd.projectId = patch.projectId ?? undefined
+  await DB.notes.update(id, upd)
+}
+
+export async function setListProject(id: string, projectId?: string): Promise<void> {
+  await DB.lists.update(id, { projectId, updatedAt: nowIso() })
+}
+
 // ───────────────────────── Listes ─────────────────────────
 
-export async function createList(name: string): Promise<string> {
+export async function createList(name: string, projectId?: string): Promise<string> {
   const now = nowIso()
   const id = uid()
   const base = name.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'liste'
   let slug = base
   for (let i = 2; await DB.lists.where('slug').equals(slug).first(); i++) slug = `${base}-${i}`
   const order = await DB.lists.count()
-  await DB.lists.add({ id, name: name.trim(), slug, order, builtIn: false, mirrorToReminders: true, createdAt: now, updatedAt: now })
+  await DB.lists.add({ id, name: name.trim(), slug, order, builtIn: false, mirrorToReminders: true, projectId, createdAt: now, updatedAt: now })
   await logEvent('list.created', 'list', id)
   return id
 }
@@ -376,7 +457,7 @@ export async function trackAppUsage(now: Date = new Date()): Promise<boolean> {
 
 // ───────────────────────── Notes ─────────────────────────
 
-export async function saveNote(input: { id?: string; title: string; body: string; attachmentIds?: string[] }, log?: UndoLog): Promise<Note> {
+export async function saveNote(input: { id?: string; title: string; body: string; attachmentIds?: string[]; projectId?: string }, log?: UndoLog): Promise<Note> {
   const now = nowIso()
   const existing = input.id ? await DB.notes.get(input.id) : undefined
   const note: Note = {
@@ -385,6 +466,8 @@ export async function saveNote(input: { id?: string; title: string; body: string
     body: input.body,
     attachmentIds: input.attachmentIds ?? existing?.attachmentIds ?? [],
     keywords: existing?.keywords ?? [],
+    projectId: existing ? existing.projectId : input.projectId,
+    tags: normalizeTags([...(existing?.tags ?? []), ...hashtagsIn(input.body)]),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   }
@@ -409,8 +492,8 @@ export async function deleteNote(id: string): Promise<Undo> {
 }
 
 export async function buildLinkCorpus(): Promise<LinkDoc[]> {
-  const [notes, tasks, lists, items, resolutions] = await Promise.all([
-    DB.notes.toArray(), DB.tasks.toArray(), DB.lists.toArray(), DB.listItems.toArray(), DB.resolutions.toArray(),
+  const [notes, tasks, lists, items, resolutions, projects] = await Promise.all([
+    DB.notes.toArray(), DB.tasks.toArray(), DB.lists.toArray(), DB.listItems.toArray(), DB.resolutions.toArray(), DB.projects.toArray(),
   ])
   return [
     ...notes.filter((n) => !n.deletedAt).map((n) => ({ type: 'note' as const, id: n.id, name: n.title, text: n.body })),
@@ -418,6 +501,7 @@ export async function buildLinkCorpus(): Promise<LinkDoc[]> {
     ...lists.filter((l) => !l.deletedAt).map((l) => ({ type: 'list' as const, id: l.id, name: l.name, text: '' })),
     ...items.filter((i) => !i.deletedAt && !i.done).map((i) => ({ type: 'listItem' as const, id: i.id, name: i.text, text: '' })),
     ...resolutions.filter((r) => !r.deletedAt).map((r) => ({ type: 'resolution' as const, id: r.id, name: r.name, text: r.description })),
+    ...projects.filter((p) => !p.deletedAt).map((p) => ({ type: 'project' as const, id: p.id, name: p.name, text: p.description })),
   ]
 }
 

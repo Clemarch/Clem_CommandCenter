@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../db/types'
-import { applyMatrixRules, quadrant, sectionOf, toggleImportant } from './matrix'
+import { applyMatrixRules, sectionOf, setImportance, urgencyFromDates, nudgeProfile, threadIsDue, compareTasks } from './matrix'
 import { applySnooze, shouldGhost, snoozeTarget } from './snooze'
 import { nextOccurrence, buildNextOccurrence } from './recurrence'
 import { computeLinks } from './linking'
@@ -10,36 +10,57 @@ const NOW = new Date(2026, 11, 6, 10, 0) // 6 déc. 2026 10:00 locale
 
 function task(p: Partial<Task> = {}): Task {
   return {
-    id: 't1', title: 'Test', status: 'active', important: false, importantSource: 'rule',
-    urgent: false, urgentSource: 'rule', snoozeCount: 0,
+    id: 't1', kind: 'task', title: 'Test', status: 'active', importance: 0, importanceSource: 'rule',
+    urgency: 0, urgencySource: 'rule', snoozeCount: 0, tags: [],
     createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), ...p,
   }
 }
 
 describe('matrice Important × Urgent', () => {
-  it('pré-coche Important quand une deadline obligatoire existe', () => {
+  it('une deadline obligatoire monte l’importance à 2 au moins', () => {
     const t = applyMatrixRules(task({ hardDeadline: new Date(2026, 11, 20).toISOString() }), NOW)
-    expect(t.important).toBe(true)
-    expect(t.urgent).toBe(false)
+    expect(t.importance).toBe(2)
+    expect(t.urgency).toBe(0)
   })
-  it('pré-coche Urgent si la deadline est dans les 48 h', () => {
-    const t = applyMatrixRules(task({ hardDeadline: new Date(2026, 11, 7, 18).toISOString() }), NOW)
-    expect(quadrant(t)).toBe('IU')
+  it('urgence calculée depuis l’échéance : < 24 h → 3, < 72 h → 2, < 7 j → 1', () => {
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 7, 8).toISOString() }, NOW)).toBe(3)
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 8, 18).toISOString() }, NOW)).toBe(2)
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 11).toISOString() }, NOW)).toBe(1)
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 30).toISOString() }, NOW)).toBe(0)
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 1).toISOString() }, NOW)).toBe(3)
   })
-  it('ne retire JAMAIS Important posé par l’utilisateur', () => {
-    const t = toggleImportant(task())
-    expect(t.important).toBe(true)
-    expect(t.importantSource).toBe('user')
-    const after = applyMatrixRules(t, NOW)
-    expect(after.important).toBe(true)
+  it('ne baisse JAMAIS l’importance, même posée par une règle', () => {
+    const t = applyMatrixRules(task({ importance: 3, importanceSource: 'rule' }), NOW)
+    expect(t.importance).toBe(3)
+    const user = applyMatrixRules(setImportance(task(), 3), NOW)
+    expect([user.importance, user.importanceSource]).toEqual([3, 'user'])
   })
-  it('ne touche pas Urgent posé par l’utilisateur', () => {
-    const t = task({ urgent: true, urgentSource: 'user' })
-    expect(applyMatrixRules(t, NOW).urgent).toBe(true)
+  it('ne touche pas une urgence posée par l’utilisateur', () => {
+    const t = task({ urgency: 3, urgencySource: 'user', hardDeadline: new Date(2027, 0, 1).toISOString() })
+    expect(applyMatrixRules(t, NOW).urgency).toBe(3)
+  })
+  it('16 cases : profil de relance et tri par pression', () => {
+    expect(nudgeProfile({ importance: 3, urgency: 3 }).priority).toBe('high')
+    expect(nudgeProfile({ importance: 2, urgency: 1 }).priority).toBe('medium')
+    expect(nudgeProfile({ importance: 1, urgency: 2 }).priority).toBe('low')
+    expect(nudgeProfile({ importance: 1, urgency: 1 }).label).toBe('Relance légère')
+    const a = task({ id: 'a', importance: 3, urgency: 1 })
+    const b = task({ id: 'b', importance: 1, urgency: 3 })
+    expect([b, a].sort(compareTasks)[0].id).toBe('a')
+  })
+  it('fil continu : remonte seulement après N jours sans séance', () => {
+    const th = task({ kind: 'thread', nudgeEveryDays: 7, lastSessionAt: new Date(2026, 11, 1).toISOString() })
+    expect(threadIsDue(th, NOW)).toBe(false)
+    expect(sectionOf(th, NOW)).toBe('threadsIdle')
+    const old = { ...th, lastSessionAt: new Date(2026, 10, 20).toISOString() }
+    expect(sectionOf(old, NOW)).toBe('threads')
+    expect(applyMatrixRules({ ...old, hardDeadline: new Date(2026, 11, 6, 12).toISOString() }, NOW).urgency).toBe(0)
   })
   it('range les tâches dans les bonnes sections', () => {
-    expect(sectionOf(task({ important: true, urgent: true }), NOW)).toBe('now')
-    expect(sectionOf(task({ important: true }), NOW)).toBe('today')
+    expect(sectionOf(task({ importance: 2, urgency: 2 }), NOW)).toBe('now')
+    expect(sectionOf(task({ importance: 1, urgency: 3 }), NOW)).toBe('now')
+    expect(sectionOf(task({ importance: 2 }), NOW)).toBe('today')
+    expect(sectionOf(task({ importance: 1 }), NOW)).toBe('today')
     expect(sectionOf(task(), NOW)).toBe('soon')
     expect(sectionOf(task({ dueAt: new Date(2026, 11, 6, 15).toISOString() }), NOW)).toBe('today')
     expect(sectionOf(task({ dueAt: new Date(2026, 11, 8).toISOString() }), NOW)).toBe('soon')
@@ -67,16 +88,16 @@ describe('reports', () => {
     expect(r.task.status).toBe('drift')
   })
   it('une tâche importante ne dérive jamais, et propose de la découper au 5e report', () => {
-    let t = task({ important: true, importantSource: 'user' })
+    let t = task({ importance: 2, importanceSource: 'user' })
     let ask = false
     for (let i = 0; i < 5; i++) { const r = applySnooze(t, '+1h', NOW); t = r.task; ask = r.askSplit }
     expect(t.status).toBe('active')
     expect(ask).toBe(true)
   })
   it('archive en douceur une tâche seulement urgente dont la fenêtre est passée', () => {
-    const t = task({ urgent: true, windowEnd: new Date(2026, 11, 5).toISOString() })
+    const t = task({ urgency: 2, windowEnd: new Date(2026, 11, 5).toISOString() })
     expect(shouldGhost(t, NOW)).toBe(true)
-    expect(shouldGhost({ ...t, important: true }, NOW)).toBe(false)
+    expect(shouldGhost({ ...t, importance: 2 }, NOW)).toBe(false)
   })
 })
 

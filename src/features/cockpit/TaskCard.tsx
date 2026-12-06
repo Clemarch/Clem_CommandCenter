@@ -1,11 +1,16 @@
 import { useRef, useState } from 'react'
-import type { Task } from '../../db/types'
-import { FlagChip } from '../../ui/primitives'
-import { IconCheck, IconClock, IconRepeat } from '../../ui/icons'
+import { formatDistanceToNowStrict } from 'date-fns'
+import { fr } from 'date-fns/locale'
+import type { Level, Task } from '../../db/types'
+import { LevelChip } from '../../ui/primitives'
+import { IconCheck, IconClock, IconRepeat, IconThread, IconPlus } from '../../ui/icons'
 import { relDay } from '../../lib/format'
 import { describeRecurrence } from '../../domain/rules/recurrence'
 
 export function contextLine(t: Task, now: Date): string | undefined {
+  if (t.kind === 'thread') {
+    return t.lastSessionAt ? `Dernière séance ${formatDistanceToNowStrict(new Date(t.lastSessionAt), { locale: fr, addSuffix: true })}` : 'Pas encore de séance'
+  }
   if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
   if (t.hardDeadline) return `${new Date(t.hardDeadline) < now ? 'Échéance passée' : 'Échéance'} ${relDay(t.hardDeadline, now)}`
   if (t.windowStart && new Date(t.windowStart) > now) return `Fenêtre dès ${relDay(t.windowStart, now)}`
@@ -16,17 +21,21 @@ export function contextLine(t: Task, now: Date): string | undefined {
 
 const THRESHOLD = 84
 
-export function TaskCard({ task, now, onOpen, onComplete, onSnooze, onFlag }: {
+export interface TaskCardProps {
   task: Task
   now: Date
+  projectName?: string
   onOpen: () => void
   onComplete: () => void
   onSnooze: () => void
-  onFlag: (f: 'important' | 'urgent') => void
-}) {
+  onLevel: (axis: 'importance' | 'urgency', l: Level) => void
+}
+
+export function TaskCard({ task, now, projectName, onOpen, onComplete, onSnooze, onLevel }: TaskCardProps) {
   const [dx, setDx] = useState(0)
   const start = useRef<{ x: number; y: number; locked?: 'h' | 'v' } | null>(null)
   const moved = useRef(false)
+  const isThread = task.kind === 'thread'
 
   const onTouchStart = (e: React.TouchEvent) => {
     start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
@@ -47,35 +56,42 @@ export function TaskCard({ task, now, onOpen, onComplete, onSnooze, onFlag }: {
     start.current = null
   }
 
-  const ctx = contextLine(task, now)
+  const ctx = [projectName, contextLine(task, now)].filter(Boolean).join(' · ')
   const progress = Math.min(1, Math.abs(dx) / THRESHOLD)
   return (
     <div className="relative overflow-hidden rounded-[var(--radius-card)]">
       {dx !== 0 && (
-        <div className="absolute inset-0 flex items-center justify-between px-5" style={{ background: dx > 0 ? `rgba(127,181,138,${0.15 + progress * 0.35})` : `rgba(224,164,88,${0.15 + progress * 0.35})` }}>
-          <span className="flex items-center gap-2 text-ok">{dx > 0 && <><IconCheck /> Fait</>}</span>
-          <span className="flex items-center gap-2 text-accent">{dx < 0 && <>Reporter <IconClock /></>}</span>
+        <div className="absolute inset-0 flex items-center justify-between px-5 font-semibold text-white" style={{ background: dx > 0 ? `color-mix(in srgb, var(--c-ok) ${40 + progress * 60}%, transparent)` : `color-mix(in srgb, var(--c-imp) ${40 + progress * 60}%, transparent)` }}>
+          <span className="flex items-center gap-2">{dx > 0 && <><IconCheck /> {isThread ? 'Séance' : 'Fait'}</>}</span>
+          <span className="flex items-center gap-2">{dx < 0 && <>Reporter <IconClock /></>}</span>
         </div>
       )}
       <div
         className="card relative flex items-stretch"
-        style={{ transform: `translateX(${dx}px)`, transition: start.current ? 'none' : 'transform 160ms ease-out' }}
+        style={{ transform: `translateX(${dx}px)`, transition: start.current ? 'none' : 'transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1)' }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
       >
-        <button aria-label="Marquer comme fait" onClick={onComplete} className="tap flex w-12 shrink-0 items-start justify-center pt-4">
-          <span className="block h-[22px] w-[22px] rounded-full border-2 border-ink-3" />
+        <button aria-label={isThread ? 'Noter une séance' : 'Marquer comme fait'} onClick={onComplete} className="tap flex w-12 shrink-0 items-start justify-center pt-[15px]">
+          {isThread
+            ? <span className="flex h-[24px] w-[24px] items-center justify-center rounded-full bg-accent/12 text-accent"><IconPlus width={16} height={16} strokeWidth={2.6} /></span>
+            : <span className="block h-[24px] w-[24px] rounded-full border-[1.8px] border-ink-3/70" />}
         </button>
         <div className="min-w-0 flex-1 py-3 pr-1" onClick={() => !moved.current && onOpen()}>
-          <div className="text-[16.5px] leading-snug font-medium break-words">{task.title}</div>
-          {ctx && <div className="mt-0.5 truncate text-[13px] text-ink-2">{ctx}</div>}
-          <div className="mt-2 flex items-center gap-2">
-            <FlagChip small kind="imp" on={task.important} onClick={() => onFlag('important')} />
-            <FlagChip small kind="urg" on={task.urgent} onClick={() => onFlag('urgent')} />
-            {task.recurrence && <IconRepeat width={15} height={15} className="text-ink-3" aria-label="Récurrente" />}
-            {task.snoozeCount >= 2 && <span className="num text-[12px] text-ink-3" title="Reports">×{task.snoozeCount}</span>}
+          <div className="flex items-start gap-1.5 text-[17px] leading-snug font-semibold tracking-tight break-words">
+            {isThread && <IconThread width={18} height={18} className="mt-[3px] shrink-0 text-accent" aria-label="Fil continu" />}
+            <span>{task.title}</span>
           </div>
+          {ctx && <div className="mt-0.5 truncate text-[13.5px] text-ink-3">{ctx}</div>}
+          {!isThread && (
+            <div className="mt-2 flex items-center gap-2">
+              <LevelChip axis="importance" level={task.importance} onChange={(l) => onLevel('importance', l)} />
+              <LevelChip axis="urgency" level={task.urgency} auto={task.urgencySource === 'rule'} onChange={(l) => onLevel('urgency', l)} />
+              {task.recurrence && <IconRepeat width={15} height={15} className="text-ink-3" aria-label="Récurrente" />}
+              {task.snoozeCount >= 2 && <span className="num text-[12px] text-ink-3" title="Reports">×{task.snoozeCount}</span>}
+            </div>
+          )}
         </div>
         <button aria-label="Reporter" onClick={onSnooze} className="tap flex w-12 shrink-0 items-start justify-center pt-3.5 text-ink-3">
           <IconClock />

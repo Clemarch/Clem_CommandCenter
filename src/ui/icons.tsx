@@ -20,3 +20,5 @@ export const IconTrash = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path
 export const IconArrowUp = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M12 19V5M6 11l6-6 6 6" /></svg>
 export const IconSearch = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4-4" /></svg>
 export const IconChevron = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M9 5l7 7-7 7" /></svg>
+export const IconFolder = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M3 7a2 2 0 012-2h4l2 2.5h8a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2z" /></svg>
+export const IconThread = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M4 12c2.5-5 5.5-5 8 0s5.5 5 8 0" /><circle cx="4" cy="12" r="1.2" fill="currentColor" /><circle cx="20" cy="12" r="1.2" fill="currentColor" /></svg>

@@ -1,7 +1,7 @@
 import { addDays, addHours } from 'date-fns'
 import type { Task } from '../../db/types'
 import { atHour } from './time'
-import { quadrant } from './matrix'
+import { isImportant, isUrgent, quadrant } from './matrix'
 
 export type SnoozeKind = '+1h' | 'tomorrow' | 'later'
 
@@ -30,10 +30,10 @@ export interface SnoozeResult {
 }
 
 /** Report sans culpabilité : on compte, on décale, et seules les tâches ni importantes ni urgentes dérivent. */
-export function applySnooze(t: Task, kind: SnoozeKind, now: Date, laterDays = LATER_DAYS): SnoozeResult {
+export function applySnooze(t: Task, kind: SnoozeKind, now: Date, laterDays = LATER_DAYS, driftAfter = DRIFT_AFTER): SnoozeResult {
   const snoozeCount = t.snoozeCount + 1
   const q = quadrant(t)
-  const drifted = q === 'none' && snoozeCount >= DRIFT_AFTER && t.status === 'active'
+  const drifted = q === 'none' && t.kind !== 'thread' && snoozeCount >= driftAfter && t.status === 'active'
   const task: Task = {
     ...t,
     snoozeCount,
@@ -46,7 +46,7 @@ export function applySnooze(t: Task, kind: SnoozeKind, now: Date, laterDays = LA
 
 /** Archivage doux : Urgent seul (pas Important) dont la fenêtre est passée. */
 export function shouldGhost(t: Task, now: Date): boolean {
-  if (t.status !== 'active' || t.important || !t.urgent) return false
+  if (t.status !== 'active' || t.kind === 'thread' || isImportant(t) || !isUrgent(t)) return false
   const end = t.windowEnd ?? undefined
   return Boolean(end && new Date(end) < now)
 }

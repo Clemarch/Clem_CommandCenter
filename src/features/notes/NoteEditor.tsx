@@ -6,7 +6,9 @@ import { Header, Button, SectionTitle } from '../../ui/primitives'
 import { AttachmentView } from '../../ui/Attachment'
 import { useNav, type Screen } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { deleteNote, saveNote } from '../../domain/actions'
+import { deleteNote, saveNote, setNoteMeta } from '../../domain/actions'
+import { parseTagInput } from '../../domain/rules/tags'
+import { TagChips } from '../../ui/primitives'
 import { uid } from '../../lib/ids'
 
 interface Resolved { key: string; label: string; kind: string; screen?: Screen; reason: string }
@@ -19,22 +21,25 @@ async function resolveLinks(links: NoteLink[]): Promise<Resolved[]> {
     if (l.toType === 'list') { const x = await db.lists.get(l.toId); if (x) out.push({ key: l.id, label: x.name, kind: 'Liste', screen: { kind: 'list', id: x.id }, reason: l.reason }) }
     if (l.toType === 'listItem') { const x = await db.listItems.get(l.toId); if (x && !x.deletedAt) out.push({ key: l.id, label: x.text, kind: 'Élément', screen: { kind: 'list', id: x.listId }, reason: l.reason }) }
     if (l.toType === 'resolution') { const x = await db.resolutions.get(l.toId); if (x) out.push({ key: l.id, label: x.name, kind: 'Suivi', reason: l.reason }) }
+    if (l.toType === 'project') { const x = await db.projects.get(l.toId); if (x && !x.deletedAt) out.push({ key: l.id, label: x.name, kind: 'Projet', screen: { kind: 'project', id: x.id }, reason: l.reason }) }
   }
   return out
 }
 
-export function NoteEditor({ id: initialId }: { id?: string }) {
+export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
   const toast = useToast()
   const [id] = useState(() => initialId ?? uid())
   const note = useLiveQuery(() => db.notes.get(id), [id])
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
+  const [tagInput, setTagInput] = useState('')
+  const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray(), [], [])
   const loaded = useRef(false)
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
-    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); loaded.current = true }
+    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); setTagInput(note.tags.map((t) => `#${t}`).join(' ')); loaded.current = true }
   }, [note])
 
   // Sauvegarde automatique (débounce 600 ms) + recalcul des liens
@@ -42,7 +47,7 @@ export function NoteEditor({ id: initialId }: { id?: string }) {
     if (!loaded.current && !title && !body) return
     if (note && note.title === title && note.body === body) return
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => { if (title.trim() || body.trim()) { loaded.current = true; saveNote({ id, title, body }) } }, 600)
+    timer.current = window.setTimeout(() => { if (title.trim() || body.trim()) { loaded.current = true; saveNote({ id, title, body, projectId }) } }, 600)
     return () => window.clearTimeout(timer.current)
   }, [title, body, id, note])
 
@@ -61,15 +66,31 @@ export function NoteEditor({ id: initialId }: { id?: string }) {
 
   const flush = async () => {
     window.clearTimeout(timer.current)
-    if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body })
+    if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body, projectId })
   }
 
   return (
     <>
-      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <Button variant="ghost" className="!text-imp" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button>} />
+      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button>} />
       <div className="px-4">
         <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre" value={title} onChange={(e) => setTitle(e.target.value)} />
         <textarea className="mt-2 min-h-[40dvh] w-full resize-none bg-transparent text-[16.5px] leading-relaxed outline-none placeholder:text-ink-3" placeholder="Écris librement. Les liens se font tout seuls." value={body} onChange={(e) => setBody(e.target.value)} onBlur={flush} />
+        {note && (
+          <div className="card mt-3 space-y-3 p-3">
+            <label className="flex items-center gap-3">
+              <span className="w-16 shrink-0 text-[14px] text-ink-2">Projet</span>
+              <select className="field" value={note.projectId ?? ''} onChange={(e) => setNoteMeta(id, { projectId: e.target.value || null })}>
+                <option value="">Aucun</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-3">
+              <span className="w-16 shrink-0 text-[14px] text-ink-2">Tags</span>
+              <input className="field" placeholder="#idée #santé (ou #tags dans le texte)" value={tagInput} onChange={(e) => setTagInput(e.target.value)} onBlur={() => setNoteMeta(id, { tags: parseTagInput(tagInput) })} autoCapitalize="none" />
+            </label>
+            <TagChips tags={note.tags} onTag={(t) => push({ kind: 'search', q: `#${t}` })} />
+          </div>
+        )}
         {note?.attachmentIds.map((a) => <div key={a} className="mt-2"><AttachmentView id={a} /></div>)}
         {related.length > 0 && (
           <>

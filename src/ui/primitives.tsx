@@ -1,54 +1,77 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { IconBack } from './icons'
+import type { Level } from '../db/types'
+import { IMPORTANCE_LABELS, URGENCY_LABELS, nextLevel } from '../domain/rules/matrix'
 
-type Variant = 'primary' | 'ghost' | 'soft'
+type Variant = 'primary' | 'ghost' | 'soft' | 'tinted'
 
 export function Button({ variant = 'soft', className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
   const v = variant === 'primary'
-    ? 'bg-accent text-accent-ink font-semibold'
-    : variant === 'ghost' ? 'text-ink-2' : 'bg-bg-3 text-ink-1 border border-line'
-  return <button className={`tap inline-flex items-center justify-center gap-2 rounded-xl px-4 text-[15px] active:opacity-70 disabled:opacity-40 ${v} ${className}`} {...p} />
+    ? 'bg-accent text-accent-ink font-semibold shadow-sm'
+    : variant === 'ghost' ? 'text-accent'
+    : variant === 'tinted' ? 'bg-accent/12 text-accent font-semibold'
+    : 'bg-bg-3 text-ink-1'
+  return <button className={`tap inline-flex items-center justify-center gap-2 rounded-xl px-4 text-[15px] transition active:scale-[0.97] active:opacity-80 disabled:opacity-40 ${v} ${className}`} {...p} />
 }
 
-/** Pastille-toggle 1 tap (Imp. / Urg.). */
-export function FlagChip({ on, kind, onClick, small }: { on: boolean; kind: 'imp' | 'urg'; onClick?: () => void; small?: boolean }) {
-  const label = kind === 'imp' ? 'Imp.' : 'Urg.'
-  const color = kind === 'imp' ? 'var(--color-imp)' : 'var(--color-urg)'
+const AXIS = {
+  importance: { short: 'Imp', color: 'var(--c-imp)', labels: IMPORTANCE_LABELS, name: 'Importance' },
+  urgency: { short: 'Urg', color: 'var(--c-urg)', labels: URGENCY_LABELS, name: 'Urgence' },
+} as const
+
+/** Pastille de niveau : 3 points (0 à 3). Un tap fait monter d'un cran (3 → 0). */
+export function LevelChip({ axis, level, onChange, auto }: { axis: 'importance' | 'urgency'; level: Level; onChange?: (l: Level) => void; auto?: boolean }) {
+  const a = AXIS[axis]
   return (
     <button
       type="button"
-      aria-pressed={on}
-      aria-label={kind === 'imp' ? 'Important' : 'Urgent'}
-      onClick={(e) => { e.stopPropagation(); onClick?.() }}
-      className={`${small ? 'h-7 px-2 text-[12px]' : 'h-9 px-3 text-[13px]'} relative rounded-full border font-semibold tracking-wide transition-colors`}
-      style={on ? { background: color, borderColor: color, color: '#14171a' } : { borderColor: 'var(--color-line)', color: 'var(--color-ink-3)' }}
+      aria-label={`${a.name} : ${a.labels[level]}${auto ? ' (calculée)' : ''}. Toucher pour changer.`}
+      onClick={(e) => { e.stopPropagation(); onChange?.(nextLevel(level)) }}
+      className="relative inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold"
+      style={{ background: level ? `color-mix(in srgb, ${a.color} 14%, transparent)` : 'var(--c-bg-3)', color: level ? a.color : 'var(--c-ink-3)' }}
     >
-      {/* zone de tap élargie */}
-      <span className="absolute -inset-2" />
-      {label}
+      <span className="absolute -inset-1.5" />
+      {a.short}
+      <span className="flex gap-[3px]">
+        {[1, 2, 3].map((i) => (
+          <span key={i} className="h-[6px] w-[6px] rounded-full" style={{ background: i <= level ? a.color : 'color-mix(in srgb, currentColor 25%, transparent)' }} />
+        ))}
+      </span>
     </button>
+  )
+}
+
+/** Réglage complet d'un niveau (éditeur) : contrôle segmenté 0–3. */
+export function LevelPicker({ axis, level, onChange }: { axis: 'importance' | 'urgency'; level: Level; onChange: (l: Level) => void }) {
+  const a = AXIS[axis]
+  return (
+    <div className="segmented" role="radiogroup" aria-label={a.name}>
+      {a.labels.map((label, i) => (
+        <button key={label} type="button" aria-pressed={level === i} onClick={() => onChange(i as Level)} style={level === i && i > 0 ? { color: a.color } : undefined}>{label}</button>
+      ))}
+    </div>
   )
 }
 
 export function Header({ title, kicker, onBack, right }: { title: string; kicker?: string; onBack?: () => void; right?: ReactNode }) {
   return (
-    <header className="safe-top px-4 pb-3">
+    <header className="safe-top px-5 pb-3">
       <div className="flex h-11 items-center justify-between">
         {onBack ? (
-          <button onClick={onBack} className="tap -ml-3 flex items-center text-ink-2" aria-label="Retour"><IconBack /><span className="text-[15px]">Retour</span></button>
+          <button onClick={onBack} className="tap -ml-3 flex items-center text-accent" aria-label="Retour"><IconBack /><span className="text-[17px]">Retour</span></button>
         ) : <span />}
         <div className="flex items-center gap-1">{right}</div>
       </div>
       {kicker && <div className="kicker mt-1">{kicker}</div>}
-      {title && <h1 className="title-xl mt-1">{title}</h1>}
+      {title && <h1 className="title-xl mt-0.5">{title}</h1>}
     </header>
   )
 }
 
 export function SectionTitle({ children, count, right }: { children: ReactNode; count?: number; right?: ReactNode }) {
   return (
-    <div className="mt-6 mb-2 flex items-baseline justify-between px-1">
-      <h2 className="kicker">{children}{count !== undefined && <span className="num ml-2 text-ink-3">{count}</span>}</h2>
+    <div className="mt-7 mb-2 flex items-baseline justify-between px-1">
+      <h2 className="text-[20px] font-bold tracking-tight">{children}{count !== undefined && <span className="num ml-2 text-[15px] font-medium text-ink-3">{count}</span>}</h2>
       {right}
     </div>
   )
@@ -56,4 +79,15 @@ export function SectionTitle({ children, count, right }: { children: ReactNode; 
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="px-1 py-3 text-[15px] text-ink-3">{children}</p>
+}
+
+export function TagChips({ tags, onTag }: { tags: string[]; onTag?: (t: string) => void }) {
+  if (!tags.length) return null
+  return (
+    <span className="flex flex-wrap gap-1">
+      {tags.map((t) => (
+        <button key={t} type="button" onClick={(e) => { e.stopPropagation(); onTag?.(t) }} className="rounded-full bg-bg-3 px-2 py-0.5 text-[12px] text-ink-2">#{t}</button>
+      ))}
+    </span>
+  )
 }

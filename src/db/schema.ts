@@ -1,8 +1,9 @@
 import Dexie, { type Table } from 'dexie'
 import type {
   AppEvent, Attachment, InboxItem, List, ListItem, Meta, Note, NoteLink,
-  Resolution, ResolutionEntry, Task,
+  Project, Resolution, ResolutionEntry, Task, ThreadSession,
 } from './types'
+import { migrateTaskV1, migrateNoteV1 } from './migrations'
 
 export class CockpitDB extends Dexie {
   inbox!: Table<InboxItem, string>
@@ -16,6 +17,8 @@ export class CockpitDB extends Dexie {
   attachments!: Table<Attachment, string>
   events!: Table<AppEvent, string>
   meta!: Table<Meta, string>
+  projects!: Table<Project, string>
+  threadSessions!: Table<ThreadSession, string>
 
   constructor(name = 'cockpit') {
     super(name)
@@ -33,9 +36,20 @@ export class CockpitDB extends Dexie {
       events: 'id, at, type, entityId',
       meta: 'key',
     })
+    // v2 (Cockpit 0.2) : niveaux 0–3, fils continus, projets, tags.
+    this.version(2).stores({
+      tasks: 'id, status, dueAt, seriesId, listItemId, updatedAt, projectId, kind, *tags',
+      notes: 'id, updatedAt, projectId, *tags',
+      lists: 'id, &slug, order, projectId',
+      projects: 'id, status, order',
+      threadSessions: 'id, taskId, at',
+    }).upgrade(async (tx) => {
+      await tx.table('tasks').toCollection().modify((t: Record<string, unknown>) => { migrateTaskV1(t) })
+      await tx.table('notes').toCollection().modify((n: Record<string, unknown>) => { migrateNoteV1(n) })
+    })
   }
 }
 
 export const db = new CockpitDB()
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2

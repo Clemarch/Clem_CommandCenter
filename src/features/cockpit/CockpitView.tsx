@@ -18,8 +18,10 @@ import { versionLabel, isStandalone } from '../../lib/version'
 const SECTIONS: Array<{ key: Section; label: string; collapsible?: boolean }> = [
   { key: 'now', label: 'Maintenant' },
   { key: 'today', label: "Aujourd'hui" },
+  { key: 'threads', label: 'Fils à relancer' },
   { key: 'soon', label: 'Bientôt' },
   { key: 'planned', label: 'Prévu plus tard', collapsible: true },
+  { key: 'threadsIdle', label: 'Fils continus', collapsible: true },
   { key: 'drift', label: 'À la dérive', collapsible: true },
 ]
 
@@ -28,6 +30,7 @@ export function CockpitView() {
   const { push } = useNav()
   const a = useTaskActions()
   const tasks = useLiveQuery(() => db.tasks.where('status').anyOf('active', 'drift').filter((t) => !t.deletedAt).toArray(), [], [] as Task[])
+  const projects = useLiveQuery(async () => new Map((await db.projects.toArray()).filter((p) => !p.deletedAt).map((p) => [p.id, `${p.emoji ? p.emoji + ' ' : ''}${p.name}`])), [], new Map<string, string>())
   const inboxCount = useLiveQuery(() => db.inbox.where('status').equals('new').count(), [], 0)
   const lastBackup = useLiveQuery(async () => ({ at: (await db.meta.get('lastBackupAt'))?.value as string | undefined, since: (await db.meta.get('installedAt'))?.value as string | undefined }), [])
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -61,20 +64,20 @@ export function CockpitView() {
       />
       <div className="px-4">
         {!isStandalone() && (
-          <button onClick={() => push({ kind: 'settings' })} className="mb-2 w-full rounded-xl border border-accent/40 bg-bg-1 px-4 py-3 text-left text-[14px]">
+          <button onClick={() => push({ kind: 'settings' })} className="card mb-3 w-full px-4 py-3 text-left text-[14px]">
             <span className="font-semibold text-accent">Installe le Cockpit</span>
             <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
           </button>
         )}
         {inboxCount > 0 && (
-          <button onClick={() => push({ kind: 'inbox' })} className="card mb-2 flex w-full items-center gap-3 px-4 py-3 text-left active:opacity-70">
+          <button onClick={() => push({ kind: 'inbox' })} className="card mb-3 flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
             <IconInbox className="text-accent" />
             <span className="flex-1 text-[15px]"><span className="num font-semibold">{inboxCount}</span> à trier dans l’Inbox</span>
             <IconChevron className="text-ink-3" />
           </button>
         )}
         {needBackup && (
-          <button onClick={() => push({ kind: 'settings' })} className="mb-2 w-full rounded-xl border border-dashed border-line px-4 py-2.5 text-left text-[13.5px] text-ink-2">
+          <button onClick={() => push({ kind: 'settings' })} className="card mb-3 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
             Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
           </button>
         )}
@@ -90,11 +93,11 @@ export function CockpitView() {
           const isOpen = !collapsible || open[key]
           return (
             <section key={key}>
-              <SectionTitle count={list.length} right={collapsible ? <button className="tap -my-3 text-[13px] text-ink-3" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}>{isOpen ? 'Masquer' : 'Afficher'}</button> : undefined}>{label}</SectionTitle>
+              <SectionTitle count={list.length} right={collapsible ? <button className="tap -my-3 text-[15px] text-accent" onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}>{isOpen ? 'Masquer' : 'Afficher'}</button> : undefined}>{label}</SectionTitle>
               {isOpen && (
                 <div className="space-y-2">
                   {list.map((t) => (
-                    <TaskCard key={t.id} task={t} now={now} onOpen={() => a.open(t)} onComplete={() => a.complete(t)} onSnooze={() => a.setSnoozing(t)} onFlag={(f) => a.flag(t, f)} />
+                    <TaskCard key={t.id} task={t} now={now} projectName={t.projectId ? projects.get(t.projectId) : undefined} onOpen={() => a.open(t)} onComplete={() => a.complete(t)} onSnooze={() => a.setSnoozing(t)} onLevel={(ax, l) => a.level(t, ax, l)} />
                   ))}
                 </div>
               )}
@@ -102,7 +105,7 @@ export function CockpitView() {
           )
         })}
 
-        <div className="mt-10 flex items-center justify-between text-[12px] text-ink-3">
+        <div className="mt-10 flex items-center justify-between px-1 text-[12px] text-ink-3">
           <button className="tap -ml-1 px-1" onClick={() => push({ kind: 'archive' })}>Archives & fantômes</button>
           <span className="num">{versionLabel()}</span>
         </div>

@@ -61,12 +61,16 @@ Le Cockpit accepte aussi du **texte simple** : chaque ligne devient une capture 
 - Un rappel ajouté à la main dans `Cockpit · Courses` (sans identifiant) est reconnu par `liste + titre`.
 
 ### Ce qui est envoyé vers Rappels
-| Quadrant | Priorité Rappels | Alarme |
+« Fort » = niveau 2 ou 3 (Importante/Critique, Urgent/Immédiat).
+
+| Importance × Urgence | Priorité Rappels | Alarme |
 |---|---|---|
-| Important + Urgent | Haute | À l'échéance (relance toutes les 2 h avec « +1h » dans le Cockpit) |
-| Important seul | Moyenne | Prochain 9 h (ou date de réapparition) |
-| Urgent seul | Basse | Début de la fenêtre |
-| Ni l'un ni l'autre | n'est envoyé que s'il est daté | aucune |
+| Importance forte + urgence forte | Haute | À l'échéance (relance toutes les 2 h avec « +1h » dans le Cockpit) |
+| Importance forte seule | Moyenne | Prochain 9 h (ou date de réapparition) |
+| Urgence forte seule | Basse | Début de la fenêtre |
+| Ni l'une ni l'autre | n'est envoyé que s'il est daté | aucune |
+
+Les fils continus ne sont pas envoyés vers Rappels.
 
 Les tâches faites et les éléments cochés déjà envoyés repartent avec `fait = 1`, pour être cochés dans Rappels.
 

@@ -98,10 +98,33 @@ describe('actions', () => {
     const courses = (await db.lists.where('slug').equals('courses').first())!
     await expect(A.deleteList(courses.id)).rejects.toThrow()
   })
+  it('fil continu : séance en 1 tap, +1 au suivi lié, annulable', async () => {
+    const lecture = (await db.resolutions.where('slug').equals('lecture').first())!
+    const id = await A.createTask({ title: 'Lire Proust', kind: 'thread', nudgeEveryDays: 3 })
+    await A.updateTask(id, { resolutionId: lecture.id })
+    const undo = await A.logThreadSession(id, '30 pages')
+    expect(await db.threadSessions.where('taskId').equals(id).count()).toBe(1)
+    expect(await db.resolutionEntries.where('resolutionId').equals(lecture.id).count()).toBe(1)
+    await undo()
+    expect(await db.threadSessions.count()).toBe(0)
+    expect(await db.resolutionEntries.count()).toBe(0)
+  })
+  it('projets : regroupement, suppression douce qui détache sans rien perdre', async () => {
+    const p = await A.createProject({ name: 'Voyage Thaïlande', emoji: '🌴' })
+    const t = await A.createTask({ title: 'Réserver les vols', projectId: p, tags: ['#Voyage', 'voyage', 'Budget'] })
+    expect((await db.tasks.get(t))?.tags).toEqual(['budget', 'voyage'])
+    const n = await A.saveNote({ title: 'Idées', body: 'Chiang Mai, Koh Lanta #voyage', projectId: p })
+    expect(n.tags).toEqual(['voyage'])
+    expect(await db.tasks.where('projectId').equals(p).count()).toBe(1)
+    const undo = await A.deleteProject(p)
+    expect((await db.tasks.get(t))?.projectId).toBeUndefined()
+    await undo()
+    expect((await db.tasks.get(t))?.projectId).toBe(p)
+  })
   it('le sweep ne retire jamais Important posé par l’utilisateur', async () => {
-    const id = await A.createTask({ title: 'Dossier', important: true })
+    const id = await A.createTask({ title: 'Dossier', importance: 3 })
     await A.sweepTasks(new Date(2030, 0, 1))
-    expect((await db.tasks.get(id))?.important).toBe(true)
+    expect((await db.tasks.get(id))?.importance).toBe(3)
   })
   it('notes : liaison automatique', async () => {
     await A.saveNote({ title: 'Escalade', body: 'Voies à Fontainebleau, bloc et grimpe.' })
@@ -110,7 +133,7 @@ describe('actions', () => {
     expect(links.length).toBeGreaterThan(0)
   })
   it('pont Rappels : aller-retour sans doublon', async () => {
-    const t = await A.createTask({ title: 'Impôts', important: true, urgent: true })
+    const t = await A.createTask({ title: 'Impôts', importance: 2, urgency: 2 })
     const { text, count } = await exportForReminders()
     expect(count).toBe(1)
     expect(text).toContain(`ccid:${t}`)
