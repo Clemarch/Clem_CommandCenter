@@ -6,7 +6,8 @@ import { Header, Button, SectionTitle } from '../../ui/primitives'
 import { AttachmentView } from '../../ui/Attachment'
 import { useNav, type Screen } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { deleteNote, saveNote, setNoteMeta } from '../../domain/actions'
+import { createTaskFromNote, deleteNote, dismissNoteAction, noteOpened, pendingNoteActions, saveNote, setNoteMeta } from '../../domain/actions'
+import { relDay } from '../../lib/format'
 import { TagInput } from '../../ui/TagInput'
 import { uid } from '../../lib/ids'
 
@@ -34,9 +35,11 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   const [body, setBody] = useState('')
   const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray(), [], [])
   const loaded = useRef(false)
+  const counted = useRef(false)
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
+    if (note && !counted.current) { counted.current = true; void noteOpened(note.id) }
     if (note && !loaded.current) { setTitle(note.title); setBody(note.body); loaded.current = true }
   }, [note])
 
@@ -61,6 +64,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     return out
   }, [id, outgoing], [])
   const related = [...outgoing, ...incoming]
+  const actions = useLiveQuery(() => pendingNoteActions(id), [id, note?.body, note?.dismissedActions?.length], [])
 
   const flush = async () => {
     window.clearTimeout(timer.current)
@@ -87,6 +91,20 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
               <TagInput tags={note.tags} onChange={(t) => setNoteMeta(id, { tags: t })} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#idée #santé (ou #tag dans le texte)" />
             </div>
           </div>
+        )}
+        {actions.length > 0 && (
+          <>
+            <SectionTitle count={actions.length}>À faire repéré dans la note</SectionTitle>
+            <div className="card divide-y divide-line">
+              {actions.map((a) => (
+                <div key={a.key} className="flex items-center gap-2 px-4 py-2.5">
+                  <span className="min-w-0 flex-1 text-[15px]">{a.title}{(a.dueAt || a.hardDeadline) && <span className="num text-[12.5px] text-ink-3"> · {a.hardDeadline ? `avant ${relDay(a.hardDeadline)}` : relDay(a.dueAt!)}</span>}</span>
+                  <button className="tap -my-2 shrink-0 text-[12.5px] text-ink-3" onClick={() => dismissNoteAction(id, a.key)}>Ignorer</button>
+                  <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" onClick={async () => { await flush(); const r = await createTaskFromNote(id, a); toast.show(`Tâche créée : ${a.title}`, { undo: r.undo }) }}>Créer la tâche</Button>
+                </div>
+              ))}
+            </div>
+          </>
         )}
         {note?.attachmentIds.map((a) => <div key={a} className="mt-2"><AttachmentView id={a} /></div>)}
         {related.length > 0 && (

@@ -3,11 +3,13 @@ import { db } from '../db/schema'
 import type { LinkTargetType, Note } from '../db/types'
 import { useNav } from '../app/nav'
 import { SectionTitle } from './primitives'
+import { relatedNotesForTask } from '../domain/actions'
 
-/** « Notes liées » : notes que l'auto-liaison a rattachées à cet objet. */
+/** « Notes liées » : notes que l'auto-liaison a rattachées à cet objet (pour une tâche : dans les deux sens, triées par poids). */
 export function RelatedNotes({ type, id, onNavigate }: { type: LinkTargetType; id: string; onNavigate?: () => void }) {
   const { push } = useNav()
   const notes = useLiveQuery(async () => {
+    if (type === 'task') return (await relatedNotesForTask(id)).map((x) => x.note)
     const links = await db.noteLinks.where('[toType+toId]').equals([type, id]).toArray()
     const out: Note[] = []
     for (const l of links) {

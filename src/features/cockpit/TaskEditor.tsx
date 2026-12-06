@@ -63,6 +63,7 @@ export function TaskEditor({ id }: { id: string }) {
   if (!task) return <Header title="Tâche introuvable" onBack={pop} />
 
   const isThread = task.kind === 'thread'
+  const stages = projects.find((p) => p.id === task.projectId)?.stages ?? []
   const save = (patch: Partial<Task>) => updateTask(id, patch)
   const recMode: RecMode = task.recurrence?.mode ?? 'none'
   const setRec = (mode: RecMode, every = task.recurrence?.every ?? 1, unit = task.recurrence?.unit ?? 'week') => {
@@ -154,11 +155,20 @@ export function TaskEditor({ id }: { id: string }) {
         <Group>
           <label className="flex items-center gap-3">
             <span className="w-24 shrink-0 text-[14px] text-ink-2">Projet</span>
-            <select className="field" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined })}>
+            <select className="field" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined, stageId: undefined })}>
               <option value="">Aucun</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
             </select>
           </label>
+          {stages.length > 0 && (
+            <label className="flex items-center gap-3">
+              <span className="w-24 shrink-0 text-[14px] text-ink-2">Étape</span>
+              <select className="field" value={task.stageId ?? ''} onChange={(e) => save({ stageId: e.target.value || undefined })}>
+                <option value="">Aucune</option>
+                {stages.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+              </select>
+            </label>
+          )}
           <div className="flex items-start gap-3">
             <span className="w-24 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>
             <TagInput tags={task.tags} onChange={(t) => setTaskTags(id, t)} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#santé #admin" />
@@ -180,6 +190,22 @@ export function TaskEditor({ id }: { id: string }) {
               <DateField label="Fenêtre : début" value={task.windowStart} onChange={(v) => save({ windowStart: v })} />
               <DateField label="Fenêtre : fin" value={task.windowEnd} onChange={(v) => save({ windowEnd: v })} hint="Une tâche peu importante dont la fenêtre passe est archivée en douceur." />
               <DateField label="Me la remontrer le" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+              {(task.dueAt || task.hardDeadline) && (
+                <div className="space-y-2 border-t border-line pt-3">
+                  <label className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-ink-2">Relancer</span>
+                    <select className="field !w-auto" value={task.followUpMin ?? 0} onChange={(e) => save({ followUpMin: Number(e.target.value) || undefined })}>
+                      <option value={0}>Non</option>
+                      {[5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m} min après</option>)}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-ink-2">Sonnerie comme un réveil</span>
+                    <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={Boolean(task.alarm)} onChange={(e) => save({ alarm: e.target.checked || undefined })} />
+                  </label>
+                  <p className="text-[12.5px] text-ink-3">Relance : une 2e notification N min après l’échéance. Sonnerie : une alarme Horloge est créée par ton automatisation (guide Synchro, section 3.4). Le Cockpit ne peut pas sonner lui-même.</p>
+                </div>
+              )}
             </Group>
 
             <SectionTitle>Récurrence</SectionTitle>

@@ -4,6 +4,7 @@ import { seed } from '../db/seed'
 import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
+import { runPendingAndAnnounce } from '../domain/jarvis/run'
 import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -14,9 +15,12 @@ export function useBoot(): { ready: boolean; error?: string } {
     const tick = async () => {
       await trackAppUsage()
       await sweepTasks()
+      // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
+      await runPendingAndAnnounce().catch(() => {})
       await refreshBadge()
       // Boîte aux lettres Rappels (sans effet si elle n'est pas configurée)
-      void syncNow().then((s) => (s?.received ? refreshBadge() : undefined))
+      // puis exécution des commandes Jarvis qu'elle a apportées
+      void syncNow().then(async (s) => { if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() } })
       // Tâches de fond légères, espacées
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {

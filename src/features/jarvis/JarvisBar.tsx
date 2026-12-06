@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState } from 'react'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { Sheet } from '../../ui/Sheet'
+import { IconMic } from '../../ui/icons'
+import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
+import { listen, speechSupported, type Listening } from '../../lib/speech'
+
+/** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
+export function useJarvisToast() {
+  const toast = useToast()
+  const { push } = useNav()
+  return (r: JarvisResult, prefix = '') => toast.show(`${prefix}${r.message}`, {
+    undo: r.undo,
+    action: !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
+  })
+}
+
+/** Annonce les commandes Siri exécutées à l'ouverture. */
+export function JarvisAnnouncer() {
+  const show = useJarvisToast()
+  const toast = useToast()
+  const { push } = useNav()
+  useEffect(() => {
+    const drain = () => {
+      const rs = takeAnnounced()
+      if (rs.length === 1) show(rs[0])
+      else if (rs.length > 1) {
+        const ok = rs.filter((r) => r.ok).length
+        toast.show(`Jarvis a rangé ${ok} capture${ok > 1 ? 's' : ''} venue${ok > 1 ? 's' : ''} de Rappels${rs.length > ok ? ` · ${rs.length - ok} à revoir dans l’Inbox` : ''}`, rs.length > ok ? { action: { label: 'Inbox', run: () => push({ kind: 'inbox' }) } } : undefined)
+      }
+    }
+    drain()
+    window.addEventListener('jarvis:results', drain)
+    return () => window.removeEventListener('jarvis:results', drain)
+  }, [show, toast, push])
+  return null
+}
+
+export const JARVIS_EXAMPLES = [
+  ['Listes', 'ajoute du lait et des œufs aux courses', 'courses : pain, beurre', 'j’ai acheté le lait'],
+  ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
+  ['Cocher, reporter', 'plombier c’est fait', 'reporte les impôts à lundi', 'repousse le dentiste à plus tard'],
+  ['Suivis et fils', '+1 sport', '+1 escalade en salle', 'séance photos : album 2019', 'nouveau fil : apprendre le thaï'],
+  ['Notes et projets', 'note : le code du portail est 1234', 'nouveau projet déménagement'],
+]
+
+/** Barre du Cockpit : tape ou dicte. Une commande est exécutée ; sinon la phrase devient une tâche. */
+export function JarvisBar() {
+  const show = useJarvisToast()
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [listening, setListening] = useState<Listening | null>(null)
+  const [help, setHelp] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  const submit = async (value = text) => {
+    const t = value.trim()
+    if (!t || busy) return
+    setBusy(true)
+    try {
+      const r = await runJarvis(t, { fallback: 'task' })
+      setText('')
+      show(r)
+    } finally { setBusy(false) }
+  }
+
+  const mic = () => {
+    if (listening) { listening.stop(); return }
+    const l = speechSupported() ? listen((t) => setText(t), (final, error) => {
+      setListening(null)
+      if (error && error !== 'no-speech' && error !== 'aborted') {
+        toast.show('Micro indisponible ici : utilise la dictée 🎙 du clavier')
+        input.current?.focus()
+      } else if (final) void submit(final)
+    }) : null
+    if (l) setListening(l)
+    else { input.current?.focus(); toast.show('Touche 🎙 sur le clavier pour dicter') }
+  }
+
+  useEffect(() => () => listening?.abort(), [listening])
+
+  return (
+    <>
+      <form className="relative flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+        <input
+          ref={input}
+          className="field !pr-11"
+          placeholder={listening ? 'Je t’écoute…' : 'Tâche ou commande…'}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          enterKeyHint="send"
+          aria-label="Jarvis"
+        />
+        <button type="button" onClick={() => setHelp(true)} className="absolute right-[64px] text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
+        <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-11 w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}><IconMic /></button>
+      </form>
+      <Sheet open={help} onClose={() => setHelp(false)} title="Ce que Jarvis comprend">
+        <p className="px-1 text-[13.5px] text-ink-3">Tape ou dicte une phrase. Jarvis l’exécute tout de suite, avec Annuler. S’il ne reconnaît pas de commande, la phrase devient une tâche. Tout marche hors ligne. Touche un exemple pour l’essayer.</p>
+        <div className="mt-3 space-y-3 pb-2">
+          {JARVIS_EXAMPLES.map(([title, ...ex]) => (
+            <div key={title}>
+              <div className="kicker mb-1">{title}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {ex.map((e) => <button key={e} className="rounded-full border border-line bg-bg-2 px-3 py-1.5 text-left text-[13.5px]" onClick={() => { setText(e); setHelp(false); input.current?.focus() }}>« {e} »</button>)}
+              </div>
+            </div>
+          ))}
+          <p className="px-1 pt-1 text-[12.5px] text-ink-3">Hors de l’app : « Dis Siri, Jarvis » (voir Réglages › Jarvis) dépose la phrase dans Rappels ; elle est exécutée à la prochaine ouverture du Cockpit.</p>
+        </div>
+      </Sheet>
+    </>
+  )
+}

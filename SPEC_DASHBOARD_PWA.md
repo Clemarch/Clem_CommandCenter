@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v8.1 — V0.2.1 construite. Les sections [v8.1] et [v8] ci-dessous résument les changements depuis la V0.1.
+> **Statut :** v9 — V0.3 construite (Jarvis local). Les sections [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,15 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v9] V0.3 : Jarvis local (0 €, hors ligne)
+
+- **Analyseur** `src/domain/jarvis/parse.ts` : une phrase → une `Command` (listAdd, listCheck, task, complete, snooze, increment, session, note, project), ou `null`. Règles à la main, testées. Dates françaises dans `dates.ts` (« demain 18h », « avant le 15 » = deadline, « dans 3 jours », jours, mois, heures). Tâches et éléments retrouvés par mots racinisés ; suivis par nom, description et synonymes (« escalade » → Sport).
+- **Exécution** `run.ts` : uniquement via la couche d'actions, toujours un Annuler. Barre du Cockpit : non compris → tâche simple. Capture commençant par « Jarvis » → exécutée. Siri : « Jarvis … » arrivé dans l'Inbox par Rappels → exécuté à l'ouverture (`runPendingJarvisInbox`), non compris → reste dans l'Inbox. Chaque phrase est journalisée (`jarvis.done` / `jarvis.missed`) pour mesurer l'usage avant la V0.4.
+- **Voix** : Web Speech API `fr-FR` si iOS l'autorise, sinon dictée du clavier. Guide du Raccourci Siri : `docs/JARVIS.md`.
+- **Notes, palier 1** : poids d'une note (récence, ouvertures, liens, tâches importantes liées, date à venir) ; « À relire » en tête des Notes ; liens dans les deux sens (une tâche calcule ses notes proches à l'affichage, tags et projet communs rapprochent) ; actions repérées dans une note (« il faut », « penser à », `- [ ]`, verbes d'action, dates) → « Créer la tâche » ou « Ignorer », la tâche garde `sourceNoteId`.
+- **Étapes de projet** : `Project.stages` (nom, début, fin), frise avec repère « aujourd'hui », étape en cours, filtre des tâches par étape, `Task.stageId`.
+- Pas de migration de schéma (champs non indexés).
 
 ## [v8.1] V0.2.1 : retours sur la V0.2
 

@@ -16,7 +16,9 @@ import { exportForReminders, importFromReminders } from '../../bridge/bridgeServ
 import { badgeSupported, enableBadge } from '../../lib/badge'
 import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 import { SyncSection } from './SyncSection'
+import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 
+const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
 
 function Block({ children }: { children: ReactNode }) {
@@ -35,6 +37,10 @@ export function SettingsView() {
   const toast = useToast()
   const pwa = usePwa()
   const meta = useLiveQuery(async () => Object.fromEntries((await db.meta.toArray()).map((m) => [m.key, m.value])) as Record<string, string | number | boolean | undefined>, [], {} as Record<string, string | number | boolean | undefined>)
+  const jarvisStats = useLiveQuery(async () => ({
+    ok: await db.events.where('type').equals('jarvis.done').count(),
+    missed: await db.events.where('type').equals('jarvis.missed').count(),
+  }), [], { ok: 0, missed: 0 })
   const [storage, setStorage] = useState<{ usage?: number; quota?: number; persisted?: boolean }>({})
   const [pending, setPending] = useState<BackupFile | null>(null)
   const [paste, setPaste] = useState('')
@@ -77,6 +83,7 @@ export function SettingsView() {
       const t = text ?? (await navigator.clipboard.readText())
       if (!t.trim()) return toast.show('Presse-papier vide')
       const r = await importFromReminders(t)
+      await runPendingAndAnnounce()
       setPaste('')
       toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
     } catch {
@@ -153,6 +160,18 @@ export function SettingsView() {
             </select>
           </label>
           <p className="text-[12.5px] text-ink-3">« À la dérive » ne concerne que les tâches ni importantes ni urgentes. Elles restent dans une section repliée du Cockpit, rien n’est perdu.</p>
+        </Block>
+
+        <SectionTitle>Jarvis</SectionTitle>
+        <Why>Jarvis exécute des phrases en français depuis la barre du Cockpit (tape ou micro), sans réseau. Hors de l’app, « Dis Siri, Jarvis » dépose la phrase dans Rappels, et le Cockpit l’exécute à sa prochaine ouverture.</Why>
+        <Block>
+          <label className="flex items-center justify-between gap-3">
+            <span className="text-[14px] text-ink-2">Ranger tout seul les captures claires</span>
+            <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={meta.autoFile !== false} onChange={(e) => db.meta.put({ key: 'autoFile', value: e.target.checked })} />
+          </label>
+          <p className="text-[12.5px] text-ink-3">Une capture comme « mettre mes lentilles demain 8h30 » ou « courses : lait » devient directement une tâche datée ou un élément de liste, avec Annuler. Les autres attendent dans l’Inbox.</p>
+          <p className="text-[13.5px] text-ink-2">Commandes comprises : <span className="num">{jarvisStats.ok}</span> · non comprises : <span className="num">{jarvisStats.missed}</span> (ces dernières sont gardées dans l’Inbox).</p>
+          <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">Créer le Raccourci « Jarvis » pour Siri</a>
         </Block>
 
         <SectionTitle>Tags</SectionTitle>

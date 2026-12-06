@@ -7,6 +7,7 @@ import { IconSearch } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { normalizePhrase } from '../../lib/text'
+import { noteWeights } from '../../domain/actions'
 
 export function NotesView() {
   const { push } = useNav()
@@ -17,6 +18,8 @@ export function NotesView() {
     for (const l of await db.noteLinks.toArray()) m.set(l.fromId, (m.get(l.fromId) ?? 0) + 1)
     return m
   }, [], new Map<string, number>())
+  const weights = useLiveQuery(() => noteWeights(), [notes], new Map<string, number>())
+  const toReread = useMemo(() => notes.filter((n) => (weights.get(n.id) ?? 0) >= 0.3).sort((a, b) => (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0)).slice(0, 3), [notes, weights])
   const shown = useMemo(() => {
     const nq = normalizePhrase(q)
     if (!nq) return notes
@@ -30,6 +33,19 @@ export function NotesView() {
           <IconSearch className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" width={18} height={18} />
           <input type="search" className="field !pl-9" placeholder="Rechercher" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
+        {!q && notes.length > 5 && toReread.length > 0 && (
+          <div className="mt-3">
+            <div className="kicker mb-1.5 px-1">À relire · utiles en ce moment</div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {toReread.map((n) => (
+                <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card w-44 shrink-0 px-3 py-2.5 text-left">
+                  <div className="truncate text-[14.5px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-ink-3">{n.body}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="mt-3 space-y-2">
           {shown.length === 0 && <Empty>{q ? 'Aucun résultat.' : 'Pas encore de note. Capture une idée, puis « Note » dans l’Inbox.'}</Empty>}
           {shown.map((n) => (

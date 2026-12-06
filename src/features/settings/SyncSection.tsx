@@ -5,6 +5,7 @@ import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import { Button, SectionTitle } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
+import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { describe as describeSync, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
 
 const GUIDE_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/SYNCHRO_BOITE_AUX_LETTRES.md'
@@ -45,6 +46,7 @@ export function SyncSection() {
     const s = await syncNow()
     setBusy(false)
     toast.show(s ? describeSync(s) : 'Synchro impossible pour l’instant')
+    if (s?.received) await runPendingAndAnnounce()
   }
 
   return (

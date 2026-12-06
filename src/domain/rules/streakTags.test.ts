@@ -75,3 +75,48 @@ describe('couverture Wikimedia', () => {
     expect(hits[0].credit).toBe('Wikimedia Commons')
   })
 })
+
+import { extractActions, noteWeight } from './notes'
+describe('notes palier 1', () => {
+  const now = new Date('2026-12-06T10:00:00')
+  it('repère les choses à faire', () => {
+    const body = `Réunion copro.
+Il faut appeler le syndic avant le 15.
+- [ ] Envoyer le RIB à Paul
+- [x] Payer la facture
+Penser à réserver la salle vendredi. Le reste est ok.
+Acheter des ampoules`
+    const a = extractActions(body, now)
+    expect(a.map((x) => x.title)).toEqual(['Appeler le syndic', 'Envoyer le RIB à Paul', 'Réserver la salle', 'Acheter des ampoules'])
+    expect(a[0].hardDeadline).toBeTruthy()
+    expect(new Date(a[2].dueAt!).getDay()).toBe(5)
+  })
+  it('pondère récence, usage et tâches liées', () => {
+    const base = { links: 0, taskPressure: 0, hasUpcomingDate: false }
+    const fresh = noteWeight({ ...base, updatedAt: now.toISOString() }, now)
+    const old = noteWeight({ ...base, updatedAt: '2026-09-01T10:00:00Z' }, now)
+    const oldButUseful = noteWeight({ ...base, updatedAt: '2026-09-01T10:00:00Z', openCount: 12, links: 4, taskPressure: 9 }, now)
+    expect(fresh).toBeGreaterThan(old)
+    expect(oldButUseful).toBeGreaterThan(old + 0.3)
+  })
+})
+
+import { describeStreak } from './streak'
+describe('série 🔥 libre', () => {
+  it('tous les 3 mois', () => {
+    const e = [at('2026-01-10'), at('2026-03-20'), at('2026-06-05'), at('2026-09-30')]
+    const s = computeStreak(e, { every: 3, unit: 'month' }, new Date('2026-12-06T10:00:00'))
+    expect(s.current).toBe(4)
+    expect(s.dueBy?.getMonth()).toBe(0) // dernier +1 en septembre : à refaire avant fin décembre
+    expect(computeStreak(e, { every: 3, unit: 'month' }, new Date('2027-01-02T10:00:00')).current).toBe(0)
+  })
+  it('chaque année', () => {
+    const e = [at('2024-05-01'), at('2025-07-01'), at('2026-02-01')]
+    expect(computeStreak(e, { every: 1, unit: 'year' }, new Date('2026-12-06T10:00:00')).current).toBe(3)
+  })
+  it('libellés', () => {
+    expect(describeStreak({ every: 3, unit: 'month' })).toBe('tous les 3 mois')
+    expect(describeStreak({ every: 2, unit: 'week' })).toBe('toutes les 2 semaines')
+    expect(describeStreak({ every: 1, unit: 'year' })).toBe('chaque année')
+  })
+})
