@@ -11,6 +11,7 @@ import { currentDb, captureInbox, getMeta, setMeta } from '../domain/actions'
 import { nowIso } from '../lib/ids'
 import { commitExport, importFromReminders, prepareExport } from './bridgeService'
 import { BRIDGE_HEADER, shortHash } from './remindersBridge'
+import type { CalEvent } from '../domain/rules/dashboard'
 
 export interface SyncConfig { url: string; token: string }
 export interface MailboxEntry { seq: number; at?: string; text: string }
@@ -35,17 +36,33 @@ export async function setMetaSync(cfg: SyncConfig | null): Promise<void> {
   await setMeta('lastSyncError', '')
 }
 
-/** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul) et captures en texte libre (une par dépôt). */
-export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }> } {
+export const CAL_HEADER = 'COCKPIT-CAL/1'
+
+/** Lit un dépôt d'agenda (script Cockpit Sync) : en-tête, puis le JSON des événements. */
+export function parseCalendar(text: string): CalEvent[] | null {
+  try {
+    const rows = JSON.parse(text.slice(text.indexOf('\n') + 1)) as Array<Record<string, unknown>>
+    if (!Array.isArray(rows)) return null
+    return rows.filter((r) => typeof r.s === 'string' && typeof r.e === 'string' && !isNaN(Date.parse(r.s as string))).slice(0, 400).map((r) => ({
+      id: String(r.id ?? `${r.t}-${r.s}`), title: String(r.t ?? 'Événement').slice(0, 120), start: new Date(r.s as string).toISOString(), end: new Date(r.e as string).toISOString(),
+      ...(r.a ? { allDay: true } : {}), ...(r.c ? { calendar: String(r.c).slice(0, 60) } : {}), ...(r.l ? { location: String(r.l).slice(0, 80) } : {}),
+    }))
+  } catch { return null }
+}
+
+/** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul), agenda (le plus récent) et captures en texte libre (une par dépôt). */
+export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string } {
   const lines: string[] = []
   const plain: Array<{ externalId: string; text: string }> = []
+  let calendar: string | undefined
   for (const e of entries) {
     const t = e.text.trim()
     if (!t) continue
-    if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
+    if (t.startsWith(CAL_HEADER)) calendar = t
+    else if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
     else plain.push({ externalId: `ccin:mb${e.seq}`, text: t })
   }
-  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain }
+  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar }
 }
 
 /** Empreinte d'un paquet sans sa ligne d'en-tête horodatée. */
@@ -75,7 +92,11 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
   const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
   const out = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
-  const { packet, plain } = splitEntries(entries)
+  const { packet, plain, calendar } = splitEntries(entries)
+  if (calendar) {
+    const events = parseCalendar(calendar)
+    if (events) await setMeta('calendar', { at: nowIso(), events })
+  }
   if (packet) {
     const r = await importFromReminders(packet)
     out.captured += r.captured

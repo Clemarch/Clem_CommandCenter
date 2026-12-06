@@ -34,6 +34,7 @@ let keychain: Record<string, string>
 let notes: string[]
 let pending: Array<{ identifier: string; title: string; sound: string; nextTriggerDate: Date }>
 let files: Record<string, string>
+let events: Array<{ identifier: string; title: string; startDate: Date; endDate: Date; isAllDay: boolean; calendar: Cal; location?: string }> | null
 let seq = 0
 const ids = (): Record<string, string> => JSON.parse(files['/docs/cockpit-ids.json'] ?? '{}')
 /** Rappel relié à un identifiant Cockpit (fichier d'identifiants, ou ancienne ligne dans les notes). */
@@ -71,7 +72,9 @@ async function run(param?: string) {
       static removePending(ids: string[]) { pending = pending.filter((n) => !ids.includes(n.identifier)) }
     },
     Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
+    ...(events ? { CalendarEvent: { between: async (a: Date, b: Date, cs: Cal[]) => events!.filter((e) => cs.includes(e.calendar) && e.endDate > a && e.startDate < b) } } : {}),
     Calendar: {
+      forEvents: async () => [...new Set((events ?? []).map((e) => e.calendar))],
       forReminders: async () => [...cals],
       createForReminders: async (t: string) => { const c = { title: t }; cals.push(c); return c },
     },
@@ -105,6 +108,7 @@ beforeEach(() => {
   notes = []
   pending = []
   files = {}
+  events = null
 })
 
 describe('Scriptable « Cockpit Sync »', () => {
@@ -206,6 +210,26 @@ describe('Scriptable « Cockpit Sync »', () => {
     await run('pull')
     expect(store.filter((x) => x.calendar === taches)).toHaveLength(1)
     expect(r.title).toBe('Mettre les lentilles')
+  })
+
+  it('envoie l’agenda des 14 jours (sans les anniversaires), une seule fois tant qu’il ne change pas', async () => {
+    const work = { title: 'Travail' }
+    const bday = { title: 'Anniversaires' }
+    const t0 = new Date(); t0.setHours(14, 0, 0, 0)
+    events = [
+      { identifier: 'E1', title: 'Réunion équipe', startDate: t0, endDate: new Date(t0.getTime() + 3600_000), isAllDay: false, calendar: work, location: 'Salle 3\n2e étage' },
+      { identifier: 'E2', title: 'Anniv Paul', startDate: t0, endDate: t0, isAllDay: true, calendar: bday },
+    ]
+    const out = await run('push')
+    expect(out).toContain('agenda envoyé (1 événements)')
+    const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
+    const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
+    const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
+    expect(rows).toEqual([{ id: 'E1', t: 'Réunion équipe', s: t0.toISOString(), e: new Date(t0.getTime() + 3600_000).toISOString(), a: 0, c: 'Travail', l: 'Salle 3' }])
+    expect(await run('push')).not.toContain('agenda envoyé')
+    // Sans accès au calendrier (API absente) : rien ne casse
+    events = null
+    expect(await run('push')).toContain('Cockpit Sync')
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {

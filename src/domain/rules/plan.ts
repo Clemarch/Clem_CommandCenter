@@ -6,7 +6,7 @@
  */
 import { addDays, differenceInCalendarDays, endOfDay, isSameDay, startOfDay, startOfWeek, subDays } from 'date-fns'
 import type { Note, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
-import { agendaOfDay, focusOfDay, focusScore, type FreeSlot } from './dashboard'
+import { agendaOfDay, focusOfDay, focusScore, type CalEvent, type FreeSlot } from './dashboard'
 import { pressure } from './matrix'
 
 export interface PlanBlock { taskId: string; title: string; start: Date; end: Date; minutes: number; why: string }
@@ -37,11 +37,11 @@ function hasClockOn(t: Task, day: Date): boolean {
  * Propose des blocs horaires pour une journée : les tâches les plus pressantes (focus d'abord),
  * dans les créneaux libres entre `startHour` et `endHour`, avec 15 min d'air entre deux blocs.
  */
-export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?: number; endHour?: number; max?: number } = {}): DayPlan {
+export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?: number; endHour?: number; max?: number; events?: CalEvent[] } = {}): DayPlan {
   const day = opts.day ?? now
   const { startHour = 8, endHour = 20, max = 5 } = opts
   const ref = isSameDay(day, now) ? now : startOfDay(day)
-  const agenda = agendaOfDay(tasks, ref, { startHour, endHour, slotMin: 15 })
+  const agenda = agendaOfDay(tasks, ref, { startHour, endHour, slotMin: 15, events: opts.events })
   const free: FreeSlot[] = agenda.free.map((f) => ({ ...f }))
   const freeMinutes = free.reduce((a, f) => a + f.minutes, 0)
   const focus = focusOfDay(tasks, ref, 3).map((t) => t.id)
@@ -80,7 +80,7 @@ export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?
 }
 
 /** Premier créneau libre d'au moins `minutes`, à partir d'un jour donné (7 jours au plus). */
-export function findSlot(tasks: Task[], now: Date, minutes: number, from?: Date, opts: { startHour?: number; endHour?: number } = {}): FreeSlot | null {
+export function findSlot(tasks: Task[], now: Date, minutes: number, from?: Date, opts: { startHour?: number; endHour?: number; events?: CalEvent[] } = {}): FreeSlot | null {
   const first = from && !isSameDay(from, now) && from > now ? startOfDay(from) : now
   for (let i = 0; i < 7; i++) {
     const day = i === 0 ? first : startOfDay(addDays(first, i))

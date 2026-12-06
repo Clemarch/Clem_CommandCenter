@@ -69,6 +69,19 @@ describe('plan du jour et créneaux', () => {
     for (let i = 1; i < p.blocks.length; i++) expect(p.blocks[i].start >= p.blocks[i - 1].end).toBe(true)
   })
 
+  it('agenda du calendrier : bloque le temps, le plan l’évite, la journée entière est à part', () => {
+    const events = [
+      { id: 'e1', title: 'Réunion', start: at(7, 10), end: at(7, 12), location: 'Bureau' },
+      { id: 'e2', title: 'Férié', start: at(7, 0), end: at(8, 0), allDay: true },
+      { id: 'e3', title: 'Demain', start: at(8, 10), end: at(8, 11) },
+    ]
+    const tasks = [task({ id: 'imp', title: 'Dossier', importance: 3, urgency: 2, hardDeadline: at(8, 18) })]
+    const p = planDay(tasks, NOW, { events })
+    expect(p.blocks[0].start.getHours()).toBe(12)
+    const s = findSlot([], NOW, 60, undefined, { events })
+    expect(s!.start.getHours()).toBe(12)
+  })
+
   it('estime la durée (tag, type, verbe)', () => {
     expect(estimateMinutes({ kind: 'task', importance: 0, tags: ['2h'], title: 'x' })).toBe(120)
     expect(estimateMinutes({ kind: 'thread', importance: 0, tags: [], title: 'x' })).toBe(45)

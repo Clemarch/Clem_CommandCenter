@@ -16,7 +16,7 @@ import { useTaskActions } from '../cockpit/useTaskActions'
 import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
 import {
   activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, radar, streakCards,
-  type Agenda, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
+  type Agenda, type CalEvent, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
 } from '../../domain/rules/dashboard'
 import { cachedAiBriefing } from '../../domain/jarvis/run'
 import { askJarvis } from '../jarvis/JarvisChat'
@@ -52,10 +52,10 @@ export function DashboardView() {
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
       db.resolutionEntries.toArray(),
       db.inbox.where('status').equals('new').toArray(),
-      db.meta.bulkGet(['lastBackupAt', 'installedAt']),
+      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar']),
     ])
-    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined }
-  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined })
+    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events: ((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []) }
+  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
 
   const part = dayPart(now)
   const minute = Math.floor(now.getTime() / 60_000)
@@ -63,7 +63,7 @@ export function DashboardView() {
     const { tasks, projects, resolutions, entries, inbox } = data
     const live = tasks.filter((t) => t.status === 'active' || t.status === 'drift')
     const focus = focusOfDay(live, now)
-    const agenda = agendaOfDay(live, now)
+    const agenda = agendaOfDay(live, now, { events: data.events })
     const oldest = inbox.map((i) => i.createdAt).sort()[0]
     const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
     const review = dayReview(tasks, resolutions, entries, now)
@@ -243,7 +243,7 @@ function AgendaBlock({ agenda, now, onOpen }: { agenda: Agenda; now: Date; onOpe
   const pos = (d: Date) => `${Math.max(0, Math.min(100, ((d.getTime() - agenda.dayStart.getTime()) / span) * 100))}%`
   const width = (a: Date, b: Date) => `${Math.max(2.5, ((Math.min(b.getTime(), agenda.dayEnd.getTime()) - Math.max(a.getTime(), agenda.dayStart.getTime())) / span) * 100)}%`
   const inDay = now >= agenda.dayStart && now <= agenda.dayEnd
-  if (!agenda.items.length && !agenda.free.length) return null
+  if (!agenda.items.length && !agenda.free.length && !agenda.allDay.length) return null
   return (
     <Block title="AGENDA">
       <div className="card p-3">
@@ -252,14 +252,15 @@ function AgendaBlock({ agenda, now, onOpen }: { agenda: Agenda; now: Date; onOpe
             <div key={f.start.toISOString()} className="absolute inset-y-1 rounded-md border border-dashed" style={{ left: pos(f.start), width: width(f.start, f.end), borderColor: 'var(--c-lv1)' }} />
           ))}
           {agenda.items.map((it) => (
-            <button key={it.id + it.start.toISOString()} onClick={() => onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : 'var(--c-accent)', opacity: 0.85 }} />
+            <button key={it.id + it.start.toISOString()} onClick={() => it.kind !== 'event' && onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : it.kind === 'event' ? 'var(--c-ok)' : 'var(--c-accent)', opacity: 0.85 }} />
           ))}
           {inDay && <div className="absolute inset-y-0 w-[2px] rounded bg-[#ff3b30]" style={{ left: pos(now) }} />}
         </div>
         <div className="mt-1 flex justify-between text-[11px] text-ink-3"><span>8 h</span><span>14 h</span><span>20 h</span></div>
+        {agenda.allDay.length > 0 && <p className="mt-2 text-[13px] text-ink-2">📅 {agenda.allDay.map((e) => e.title).join(' · ')}</p>}
         <ul className="mt-2 space-y-1.5 text-[14px]">
           {[
-            ...agenda.items.map((it) => ({ key: 'l' + it.id, t: it.kind === 'deadline' ? it.end : it.start, past: it.end < now, node: <button className="flex w-full gap-2 text-left" onClick={() => onOpen(it.id)}><span className="num w-12 shrink-0 text-ink-3">{hm(it.kind === 'deadline' ? it.end : it.start)}</span><span className="min-w-0 flex-1 truncate">{it.kind === 'deadline' ? 'Deadline · ' : ''}{it.title}</span></button> })),
+            ...agenda.items.map((it) => ({ key: 'l' + it.id, t: it.kind === 'deadline' ? it.end : it.start, past: it.end < now, node: <button className="flex w-full gap-2 text-left" onClick={() => it.kind !== 'event' && onOpen(it.id)}><span className="num w-12 shrink-0 text-ink-3">{hm(it.kind === 'deadline' ? it.end : it.start)}</span><span className="min-w-0 flex-1 truncate">{it.kind === 'deadline' ? 'Deadline · ' : it.kind === 'event' ? '📅 ' : ''}{it.title}{it.kind === 'event' ? <span className="text-ink-3"> · jusqu’à {hm(it.end)}{it.where ? ` · ${it.where}` : ''}</span> : null}</span></button> })),
             ...agenda.free.slice(0, 2).map((f) => ({ key: 'f' + f.start.toISOString(), t: f.start, past: false, node: <span className="flex gap-2 text-ink-3"><span className="num w-12 shrink-0">{hm(f.start)}</span><span>Libre jusqu’à {hm(f.end)}</span></span> })),
           ].sort((x, y) => x.t.getTime() - y.t.getTime()).map((row) => <li key={row.key} className={row.past ? 'opacity-45' : ''}>{row.node}</li>)}
         </ul>

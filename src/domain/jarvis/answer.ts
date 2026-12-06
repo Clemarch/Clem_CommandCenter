@@ -13,7 +13,7 @@ import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
 import { currentDb, createTask, updateTask } from '../actions'
 import { UndoLog } from '../actions/undo'
-import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
+import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
 import { computeStreak, describeStreak } from '../rules/streak'
 import { keyOf, neighbors, retrieve, TYPE_LABEL, type GraphNode, type NodeType } from '../rules/graph'
@@ -110,7 +110,8 @@ async function load() {
     db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
     db.notes.filter((n) => !n.deletedAt).toArray(),
   ])
-  return { tasks, projects, resolutions, entries, sessions, notes }
+  const events = ((await db.meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined)?.events ?? []
+  return { tasks, projects, resolutions, entries, sessions, notes, events }
 }
 
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -153,14 +154,17 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
     case 'agenda': {
       const day = intent.day
       const ref = isSameDay(day, now) ? now : startOfDay(day)
-      const a = agendaOfDay(d.tasks, ref)
+      const a = agendaOfDay(d.tasks, ref, { events: d.events })
       const allDay = open.filter((t) => t.dueAt && isSameDay(new Date(t.dueAt), day) && !a.items.some((i) => i.id === t.id))
-      const items = [...a.items.map((i) => taskItem(d.tasks.find((t) => t.id === i.id)!, i.kind === 'deadline' ? `deadline ${hm(i.end)}` : hm(i.start))), ...allDay.map((t) => taskItem(t, 'dans la journée'))]
+      const items = [...a.items.filter((i) => i.kind !== 'event').map((i) => taskItem(d.tasks.find((t) => t.id === i.id)!, i.kind === 'deadline' ? `deadline ${hm(i.end)}` : hm(i.start))), ...allDay.map((t) => taskItem(t, 'dans la journée'))]
+      const evs = a.items.filter((i) => i.kind === 'event')
+      const evText = evs.length || a.allDay.length ? `\nAgenda : ${[...a.allDay.map((e) => `${e.title} (journée)`), ...evs.map((e) => `${hm(e.start)}–${hm(e.end)} ${e.title}${e.where ? ` (${e.where})` : ''}`)].join(' ; ')}.` : ''
       const free = a.free.reduce((x, f) => x + f.minutes, 0)
-      const text = items.length
-        ? `${dayName(day, now)[0].toUpperCase()}${dayName(day, now).slice(1)} : ${plural(items.length, 'chose')} de prévue${items.length > 1 ? 's' : ''}${a.items.length ? `, dont ${a.items.length} à heure fixe` : ''}. ${free >= 60 ? `Il te reste environ ${Math.round(free / 60)} h de libre entre 8 h et 20 h.` : 'Peu de temps libre.'}`
-        : `Rien de prévu ${dayName(day, now)}. ${free >= 60 ? `${Math.round(free / 60)} h de libre.` : ''}`
-      const plan = planDay(d.tasks, now, { day })
+      const fixed = a.items.filter((i) => i.kind !== 'event').length
+      const text = (items.length
+        ? `${dayName(day, now)[0].toUpperCase()}${dayName(day, now).slice(1)} : ${plural(items.length, 'chose')} de prévue${items.length > 1 ? 's' : ''}${fixed ? `, dont ${fixed} à heure fixe` : ''}. ${free >= 60 ? `Il te reste environ ${Math.round(free / 60)} h de libre entre 8 h et 20 h.` : 'Peu de temps libre.'}`
+        : `Rien de prévu ${dayName(day, now)}. ${free >= 60 ? `${Math.round(free / 60)} h de libre.` : ''}`) + evText
+      const plan = planDay(d.tasks, now, { day, events: d.events })
       const proposal = plan.blocks.length ? `\n\n${planText(plan, now)}` : ''
       return { intent: 'agenda', text: text + proposal, items, actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: async () => applyDayPlan(plan) }] : [] }
     }
@@ -186,7 +190,7 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
     }
     case 'focus': {
       const f = focusOfDay(d.tasks, now)
-      const plan = planDay(d.tasks, now)
+      const plan = planDay(d.tasks, now, { events: d.events })
       return {
         intent: 'focus',
         text: f.length ? `Commence par « ${f[0].title} ».${f.length > 1 ? ` Ensuite : ${f.slice(1).map((t) => t.title).join(', ')}.` : ''}` : 'Rien d’urgent : avance un fil continu ou prends de l’avance sur la semaine.',
@@ -194,11 +198,11 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       }
     }
     case 'plan': {
-      const plan = planDay(d.tasks, now, { day: intent.day })
+      const plan = planDay(d.tasks, now, { day: intent.day, events: d.events })
       return { intent: 'plan', text: planText(plan, now), items: plan.blocks.map((b) => taskItem(d.tasks.find((t) => t.id === b.taskId)!, `${hm(b.start)}–${hm(b.end)}`)), actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: () => applyDayPlan(plan) }] : [] }
     }
     case 'slot': {
-      const slot = findSlot(d.tasks, now, intent.minutes, intent.day)
+      const slot = findSlot(d.tasks, now, intent.minutes, intent.day, { events: d.events })
       const dur = intent.minutes >= 60 ? `${+(intent.minutes / 60).toFixed(1)} h`.replace('.', ',') : `${intent.minutes} min`
       if (!slot) return { intent: 'slot', text: `Pas de créneau de ${dur} libre entre 8 h et 20 h dans les 7 prochains jours.`, items: [], actions: [] }
       const title = intent.title ? intent.title[0].toUpperCase() + intent.title.slice(1) : undefined
@@ -328,8 +332,10 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
     })
   }
   const lines: string[] = [`Maintenant : ${localIso(now)}`]
-  const a = agendaOfDay(d.tasks, now)
-  if (a.items.length) lines.push('Agenda du jour : ' + a.items.map((i) => `${hm(i.start)} ${i.title}${i.kind === 'deadline' ? ' (deadline)' : ''}`).join(' ; '))
+  const a = agendaOfDay(d.tasks, now, { events: d.events })
+  if (a.items.length) lines.push('Agenda du jour : ' + a.items.map((i) => `${hm(i.start)} ${i.title}${i.kind === 'deadline' ? ' (deadline)' : i.kind === 'event' ? ' (rendez-vous du calendrier)' : ''}`).join(' ; '))
+  const soon = d.events.filter((e) => new Date(e.start) > endOfDay(now) && new Date(e.start) < addDays(now, 7)).slice(0, 15)
+  if (soon.length) lines.push('Calendrier (7 jours) : ' + soon.map((e) => `${localIso(new Date(e.start))} ${e.title}`).join(' ; '))
   if (a.free.length) lines.push('Créneaux libres : ' + a.free.map((f) => `${hm(f.start)}–${hm(f.end)}`).join(', '))
   const f = focusOfDay(d.tasks, now)
   if (f.length) lines.push('Focus du jour : ' + f.map((t) => `${refOf('task', t.id) ?? ''} ${t.title}`.trim()).join(' ; '))

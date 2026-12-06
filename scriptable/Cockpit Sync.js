@@ -12,6 +12,8 @@
  *     to-cockpit. Les captures de l'Inbox sont ensuite cochées (elles vivent dans le Cockpit).
  *  2. Cockpit → Rappels : le paquet du casier to-reminders crée, met à jour ou coche
  *     les rappels (alarme à l'échéance), puis le casier est acquitté.
+ *  3. Agenda : les événements des 14 prochains jours partent au Cockpit (s'ils ont changé),
+ *     pour que le plan du jour évite tes rendez-vous. La première fois, iOS demande l'accès au calendrier.
  *
  * Premier lancement : depuis l'app Scriptable, il demande l'adresse et la clé
  * (gardées dans le trousseau de l'iPhone). Ensuite : Raccourcis › action Scriptable
@@ -38,6 +40,13 @@ const K_ALARMS_DONE = 'cockpit.alarms.done'
 const HEADER = 'COCKPIT/1 TO_COCKPIT'
 const PRIORITY = { Haute: 1, Moyenne: 5, Basse: 9, Aucune: 0 }
 const ID_RE = /cc(id|in):[A-Za-z0-9._-]+/
+// Agenda (V0.6) : les événements des 14 prochains jours (tous tes calendriers) partent au Cockpit,
+// pour que « organise ma journée » et « trouve-moi 1 h » évitent tes rendez-vous. Lecture seule.
+// Mets false pour ne rien envoyer ; ajoute des noms à CAL_SKIP pour ignorer certains calendriers.
+const CALENDAR = true
+const CAL_SKIP = ['Anniversaires', 'Birthdays', 'Jours fériés', 'Holidays', 'Siri Suggestions', 'Suggestions de Siri']
+const CAL_HEADER = 'COCKPIT-CAL/1'
+const K_CAL = 'cockpit.calendar.hash'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -386,6 +395,34 @@ function alarmsToCreate() {
   return out
 }
 
+/** Petite empreinte pour ne renvoyer l'agenda que s'il a changé (ou une fois par jour). */
+function hashOf(str) {
+  let h = 5381
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0
+  return String(h >>> 0)
+}
+
+async function pushCalendar(cfg) {
+  if (!CALENDAR || typeof CalendarEvent === 'undefined') return 0
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start.getTime() + 14 * 864e5)
+  let cals = []
+  try { cals = (await Calendar.forEvents()).filter((c) => !CAL_SKIP.includes(c.title)) } catch (e) { return 0 }
+  if (!cals.length) return 0
+  const events = await CalendarEvent.between(start, end, cals)
+  const rows = events.slice(0, 250).map((e) => ({
+    id: e.identifier, t: String(e.title || '').slice(0, 80), s: e.startDate.toISOString(), e: e.endDate.toISOString(),
+    a: e.isAllDay ? 1 : 0, c: e.calendar ? e.calendar.title : '', l: String(e.location || '').split('\n')[0].slice(0, 60),
+  }))
+  const json = JSON.stringify(rows)
+  const hash = hashOf(start.toISOString() + json)
+  if (Keychain.contains(K_CAL) && Keychain.get(K_CAL) === hash) return 0
+  await call(cfg, '/box/to-cockpit', 'POST', CAL_HEADER + ' ' + new Date().toISOString() + '\n' + json)
+  Keychain.set(K_CAL, hash)
+  return rows.length
+}
+
 async function main() {
   const mode = String(args.shortcutParameter || (args.queryParameters || {}).mode || 'tout').toLowerCase()
   const cfg = await settings(mode === 'reglages')
@@ -395,6 +432,8 @@ async function main() {
   let sent = 0
   let applied = 0
   if (mode !== 'pull') sent = await push(cfg, lists)
+  let agenda = 0
+  if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = 0 } }
   if (mode !== 'push') applied = await pull(cfg, lists)
   saveIds()
   if (mode === 'alarmes') return alarmsToCreate()
@@ -402,7 +441,7 @@ async function main() {
   const count = {}
   for (const r of open) { const n = lists.canonOf(r.calendar); count[n] = (count[n] || 0) + 1 }
   const seen = Object.keys(lists.byTitle).map((n) => n + ' (' + (count[n] || 0) + ')').join(', ')
-  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.\nListes suivies (rappels non cochés) : ' + (seen || 'aucune')
+  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour' + (agenda ? ', agenda envoyé (' + agenda + ' événements)' : '') + '.\nListes suivies (rappels non cochés) : ' + (seen || 'aucune')
   if (lists.created.length) summary += '\nListe(s) créée(s) car introuvable(s) : ' + lists.created.join(', ') + '. Si tu en avais une au nom proche, renomme-la exactement ainsi.'
   if (config.runsInApp) {
     const a = new Alert()
