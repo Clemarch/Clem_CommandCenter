@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { addDays, differenceInCalendarDays, format, isSameDay } from 'date-fns'
+import { fr } from 'date-fns/locale'
+import { db } from '../../db/schema'
+import type { InboxItem, Project, Resolution, ResolutionEntry, Task } from '../../db/types'
+import { useNow } from '../../app/lifecycle'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { Header } from '../../ui/primitives'
+import { IconChevron, IconGear, IconInbox, IconSearch } from '../../ui/icons'
+import { useAttachmentUrl } from '../../ui/Attachment'
+import { JarvisBar } from '../jarvis/JarvisBar'
+import { SnoozeSheet } from '../cockpit/SnoozeSheet'
+import { useTaskActions } from '../cockpit/useTaskActions'
+import { incrementResolution, snoozeMany, undoEntry } from '../../domain/actions'
+import {
+  activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, radar, streakCards,
+  type Agenda, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
+} from '../../domain/rules/dashboard'
+import { cachedAiBriefing } from '../../domain/jarvis/run'
+import { isStandalone, versionLabel } from '../../lib/version'
+import { levelColor } from '../../ui/primitives'
+
+const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
+const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
+
+function Block({ title, right, children, onTitle }: { title: string; right?: ReactNode; children: ReactNode; onTitle?: () => void }) {
+  return (
+    <section className="mt-6">
+      <div className="mb-2 flex items-baseline justify-between px-1">
+        <button className="kicker !text-[12px] tracking-wider" onClick={onTitle} disabled={!onTitle}>{title}{onTitle && ' ›'}</button>
+        {right}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Accueil V0.5 : quoi faire, quoi dérape, où j'en suis, lisible en 10 secondes. */
+export function DashboardView() {
+  const now = useNow()
+  const nav = useNav()
+  const { push, setTab } = nav
+  const toast = useToast()
+  const a = useTaskActions()
+  const data = useLiveQuery(async () => {
+    const [tasks, projects, resolutions, entries, inbox, backup] = await Promise.all([
+      db.tasks.filter((t) => !t.deletedAt).toArray(),
+      db.projects.filter((p) => !p.deletedAt).toArray(),
+      db.resolutions.filter((r) => !r.deletedAt).toArray(),
+      db.resolutionEntries.toArray(),
+      db.inbox.where('status').equals('new').toArray(),
+      db.meta.bulkGet(['lastBackupAt', 'installedAt']),
+    ])
+    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined }
+  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined })
+
+  const part = dayPart(now)
+  const minute = Math.floor(now.getTime() / 60_000)
+  const view = useMemo(() => {
+    const { tasks, projects, resolutions, entries, inbox } = data
+    const live = tasks.filter((t) => t.status === 'active' || t.status === 'drift')
+    const focus = focusOfDay(live, now)
+    const agenda = agendaOfDay(live, now)
+    const oldest = inbox.map((i) => i.createdAt).sort()[0]
+    const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
+    const review = dayReview(tasks, resolutions, entries, now)
+    const tomorrow = live.filter((t) => t.kind === 'task' && t.dueAt && isSameDay(new Date(t.dueAt), addDays(now, 1))).length
+    return {
+      focus, agenda, radar: r, review, tomorrow,
+      projects: activeProjects(projects, tasks, now),
+      streaks: streakCards(resolutions, entries, now),
+      briefing: localBriefing({ part, focus, radar: r, agenda, review, now }),
+      facts: briefingFacts(part, focus, agenda, r, review, tomorrow, now),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, minute, part])
+
+  const [aiText, setAiText] = useState<string | null>(null)
+  const day = format(now, 'yyyy-MM-dd')
+  const hasData = data.tasks.length + data.resolutions.length > 0
+  useEffect(() => {
+    if (!hasData) return
+    let alive = true
+    void cachedAiBriefing(view.facts, part, day).then((t) => { if (alive) setAiText(t) })
+    return () => { alive = false }
+    // Une seule fois par moment de la journée : le cache évite de rappeler l'IA
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [part, day, hasData])
+
+  const inboxCount = data.inbox.length
+  const plus = async (r: Resolution) => {
+    const id = await incrementResolution(r.id, 1)
+    toast.show(`${r.name} +1`, { undo: () => undoEntry(id) })
+  }
+  const postponeAll = async () => {
+    const ids = view.review.leftToday.map((t) => t.id)
+    const r = await snoozeMany(ids, 'tomorrow')
+    toast.show(`${r.count} tâche${r.count > 1 ? 's' : ''} pour demain${r.drifted ? ` · ${r.drifted} à la dérive` : ''}`, { undo: r.undo })
+  }
+  const goRadar = (x: RadarItem) => {
+    const t = x.target
+    if (t.kind === 'task' && t.id) push({ kind: 'task', id: t.id })
+    else if (t.kind === 'project' && t.id) push({ kind: 'project', id: t.id })
+    else if (t.kind === 'resolution') setTab('suivi')
+    else if (t.kind === 'inbox') push({ kind: 'inbox' })
+    else push({ kind: 'tasks' })
+  }
+
+  const blocks: Record<string, ReactNode> = {
+    review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
+    now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
+    agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} />,
+    focus: <FocusBlock key="focus" tasks={part === 'day' ? view.focus.slice(1) : view.focus} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'FOCUS DU JOUR'} projects={data.projects} now={now} onAll={() => push({ kind: 'tasks' })} onDone={a.complete} onOpen={a.open} />,
+    radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
+    projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
+    streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
+  }
+  const order = part === 'morning' ? ['agenda', 'focus', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
+    : ['review', 'streaks', 'radar', 'focus', 'projects']
+
+  return (
+    <>
+      <Header
+        kicker={format(now, 'EEEE d MMMM', { locale: fr })}
+        title={GREETING[part]}
+        right={<>
+          <button className="tap relative flex items-center justify-center text-ink-2" aria-label={`Inbox, ${inboxCount} à trier`} onClick={() => push({ kind: 'inbox' })}>
+            <IconInbox />
+            {inboxCount > 0 && <span className="num absolute top-0.5 right-0 min-w-[17px] rounded-full bg-[#ff3b30] px-1 text-center text-[11px] leading-[17px] font-semibold text-white">{inboxCount}</span>}
+          </button>
+          <button className="tap flex items-center justify-center text-ink-2" aria-label="Rechercher" onClick={() => push({ kind: 'search' })}><IconSearch /></button>
+          <button className="tap flex items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>
+        </>}
+      />
+      <div className="px-4">
+        {!isStandalone() && (
+          <button onClick={() => push({ kind: 'settings' })} className="card mb-3 w-full px-4 py-3 text-left text-[14px]">
+            <span className="font-semibold text-accent">Installe le Cockpit</span>
+            <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
+          </button>
+        )}
+        <JarvisBar />
+        <p className="mt-4 px-1 text-[17px] leading-snug" aria-live="polite">
+          {aiText ?? view.briefing}
+          {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
+        </p>
+        {order.map((k) => blocks[k])}
+        {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (
+          <button onClick={() => push({ kind: 'settings' })} className="card mt-6 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
+            Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
+          </button>
+        )}
+        <button onClick={() => push({ kind: 'tasks' })} className="card mt-6 flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+          <span className="flex-1 text-[15px]">Toutes les tâches</span>
+          <span className="num text-[14px] text-ink-3">{data.tasks.filter((t) => t.status === 'active').length}</span>
+          <IconChevron className="text-ink-3" />
+        </button>
+        <div className="mt-8 flex items-center justify-between px-1 text-[12px] text-ink-3">
+          <button className="tap -ml-1 px-1" onClick={() => push({ kind: 'archive' })}>Archives & fantômes</button>
+          <span className="num">{versionLabel()}</span>
+        </div>
+      </div>
+      <SnoozeSheet task={a.snoozing} onClose={() => a.setSnoozing(null)} onPick={a.snooze} />
+    </>
+  )
+}
+
+/** Faits envoyés à l'IA pour écrire le briefing : titres et horaires seulement. */
+function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarItem[], review: ReturnType<typeof dayReview>, tomorrow: number, now: Date): string {
+  const lines = [`Moment : ${part === 'morning' ? 'matin' : part === 'day' ? 'journée' : 'soir'}, ${format(now, "EEEE d MMMM, HH'h'mm", { locale: fr })}`]
+  if (focus.length) lines.push('Focus : ' + focus.map((t) => t.title).join(' ; '))
+  if (agenda.items.length) lines.push('Agenda : ' + agenda.items.map((i) => `${hm(i.start)} ${i.title}`).join(' ; '))
+  if (agenda.free[0]) lines.push(`Prochain créneau libre : ${hm(agenda.free[0].start)}–${hm(agenda.free[0].end)}`)
+  if (r.length) lines.push('Radar : ' + r.slice(0, 4).map((x) => `${x.label} (${x.detail})`).join(' ; '))
+  if (part === 'evening') {
+    lines.push(`Fait aujourd'hui : ${review.done.length} tâche(s)${review.done.length ? ' : ' + review.done.slice(0, 3).map((t) => t.title).join(' ; ') : ''}`)
+    if (review.progressed.length) lines.push(`Suivis avancés : ${review.progressed.join(', ')}`)
+    lines.push(`Reste prévu aujourd'hui : ${review.leftToday.length} ; prévu demain : ${tomorrow}`)
+  }
+  return lines.join('\n')
+}
+
+function NowCard({ task, next, onDone, onSnooze, onOpen }: { task: Task; next?: { start: Date; end: Date }; onDone: () => void; onSnooze: () => void; onOpen: () => void }) {
+  return (
+    <section className="card mt-5 p-4">
+      <div className="kicker !text-[12px]">MAINTENANT</div>
+      <button className="mt-1 block w-full text-left text-[20px] leading-tight font-semibold" onClick={onOpen}>{task.title}</button>
+      {next && <div className="mt-1 text-[13.5px] text-ink-3">Créneau libre {hm(next.start)}–{hm(next.end)}</div>}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={onDone}>{task.kind === 'thread' ? 'Séance faite' : 'Fait'}</button>
+        <button className="tap rounded-xl bg-bg-3" onClick={onSnooze}>Reporter</button>
+      </div>
+    </section>
+  )
+}
+
+function ReviewCard({ review, tomorrow, onPostpone }: { review: ReturnType<typeof dayReview>; tomorrow: number; onPostpone: () => void }) {
+  const left = review.leftToday.length
+  return (
+    <section className="card mt-5 p-4">
+      <div className="kicker !text-[12px]">BILAN DU JOUR</div>
+      <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+        <Stat n={review.done.length} label="faites" />
+        <Stat n={review.snoozed} label="reportées" />
+        <Stat n={review.progressed.length} label="suivis avancés" />
+      </div>
+      {review.done.length > 0 && <p className="mt-3 text-[13.5px] text-ink-2">✓ {review.done.slice(0, 3).map((t) => t.title).join(' · ')}{review.done.length > 3 ? ` · +${review.done.length - 3}` : ''}</p>}
+      {left > 0
+        ? <button className="tap mt-3 w-full rounded-xl bg-accent/12 font-semibold text-accent" onClick={onPostpone}>Tout reporter à demain ({left})</button>
+        : <p className="mt-3 text-[13.5px] text-ink-3">Rien ne reste pour aujourd’hui.{tomorrow ? ` Demain : ${tomorrow} tâche${tomorrow > 1 ? 's' : ''} prévue${tomorrow > 1 ? 's' : ''}.` : ''}</p>}
+    </section>
+  )
+}
+
+function Stat({ n, label }: { n: number; label: string }) {
+  return <div><div className="num text-[26px] font-bold">{n}</div><div className="text-[12px] text-ink-3">{label}</div></div>
+}
+
+function AgendaBlock({ agenda, now, onOpen }: { agenda: Agenda; now: Date; onOpen: (id: string) => void }) {
+  const span = agenda.dayEnd.getTime() - agenda.dayStart.getTime()
+  const pos = (d: Date) => `${Math.max(0, Math.min(100, ((d.getTime() - agenda.dayStart.getTime()) / span) * 100))}%`
+  const width = (a: Date, b: Date) => `${Math.max(2.5, ((Math.min(b.getTime(), agenda.dayEnd.getTime()) - Math.max(a.getTime(), agenda.dayStart.getTime())) / span) * 100)}%`
+  const inDay = now >= agenda.dayStart && now <= agenda.dayEnd
+  if (!agenda.items.length && !agenda.free.length) return null
+  return (
+    <Block title="AGENDA">
+      <div className="card p-3">
+        <div className="relative h-9 rounded-lg bg-bg-3/60">
+          {agenda.free.map((f) => (
+            <div key={f.start.toISOString()} className="absolute inset-y-1 rounded-md border border-dashed" style={{ left: pos(f.start), width: width(f.start, f.end), borderColor: 'var(--c-lv1)' }} />
+          ))}
+          {agenda.items.map((it) => (
+            <button key={it.id + it.start.toISOString()} onClick={() => onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : 'var(--c-accent)', opacity: 0.85 }} />
+          ))}
+          {inDay && <div className="absolute inset-y-0 w-[2px] rounded bg-[#ff3b30]" style={{ left: pos(now) }} />}
+        </div>
+        <div className="mt-1 flex justify-between text-[11px] text-ink-3"><span>8 h</span><span>14 h</span><span>20 h</span></div>
+        <ul className="mt-2 space-y-1.5 text-[14px]">
+          {[
+            ...agenda.items.map((it) => ({ key: 'l' + it.id, t: it.kind === 'deadline' ? it.end : it.start, past: it.end < now, node: <button className="flex w-full gap-2 text-left" onClick={() => onOpen(it.id)}><span className="num w-12 shrink-0 text-ink-3">{hm(it.kind === 'deadline' ? it.end : it.start)}</span><span className="min-w-0 flex-1 truncate">{it.kind === 'deadline' ? 'Deadline · ' : ''}{it.title}</span></button> })),
+            ...agenda.free.slice(0, 2).map((f) => ({ key: 'f' + f.start.toISOString(), t: f.start, past: false, node: <span className="flex gap-2 text-ink-3"><span className="num w-12 shrink-0">{hm(f.start)}</span><span>Libre jusqu’à {hm(f.end)}</span></span> })),
+          ].sort((x, y) => x.t.getTime() - y.t.getTime()).map((row) => <li key={row.key} className={row.past ? 'opacity-45' : ''}>{row.node}</li>)}
+        </ul>
+      </div>
+    </Block>
+  )
+}
+
+function FocusBlock({ tasks, title, projects, now, onAll, onDone, onOpen }: { tasks: Task[]; title: string; projects: Project[]; now: Date; onAll: () => void; onDone: (t: Task) => void; onOpen: (t: Task) => void }) {
+  if (!tasks.length) return null
+  const pname = (id?: string) => projects.find((p) => p.id === id)?.name
+  return (
+    <Block title={title} onTitle={onAll}>
+      <div className="card divide-y divide-line">
+        {tasks.map((t) => {
+          const due = t.hardDeadline ?? t.dueAt
+          const meta = [t.kind === 'thread' ? 'fil continu' : '', pname(t.projectId), due ? (new Date(due) < now ? 'en retard' : isSameDay(new Date(due), now) ? `aujourd’hui ${format(new Date(due), 'HH:mm')}` : format(new Date(due), 'EEE d', { locale: fr })) : ''].filter(Boolean).join(' · ')
+          return (
+            <div key={t.id} className="flex items-center gap-3 px-3 py-2.5">
+              <button aria-label={`Fait : ${t.title}`} onClick={() => onDone(t)} className="tap -m-2 flex shrink-0 items-center justify-center p-2">
+                <span className="h-[22px] w-[22px] rounded-full border-2" style={{ borderColor: t.importance ? levelColor(t.importance) : 'var(--c-ink-3)' }} />
+              </button>
+              <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(t)}>
+                <div className="truncate text-[15.5px]">{t.title}</div>
+                {meta && <div className="truncate text-[12.5px] text-ink-3">{meta}</div>}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </Block>
+  )
+}
+
+const TONE: Record<RadarItem['tone'], string> = { alert: 'var(--c-lv3)', warn: 'var(--c-lv2)', calm: 'var(--c-ink-3)' }
+
+function RadarBlock({ items, onGo }: { items: RadarItem[]; onGo: (x: RadarItem) => void }) {
+  if (!items.length) return null
+  return (
+    <Block title="RADAR">
+      <div className="flex flex-wrap gap-2">
+        {items.slice(0, 6).map((x) => (
+          <button key={x.key} onClick={() => onGo(x)} className="max-w-full rounded-full border px-3 py-1.5 text-left text-[13px]" style={{ borderColor: TONE[x.tone], background: x.tone === 'calm' ? 'transparent' : `color-mix(in srgb, ${TONE[x.tone]} 12%, transparent)` }}>
+            <span className="font-semibold">{x.label}</span><span className="text-ink-2"> · {x.detail}</span>
+          </button>
+        ))}
+      </div>
+    </Block>
+  )
+}
+
+function Cover({ p }: { p: Project }) {
+  const { url } = useAttachmentUrl(p.coverAttachmentId)
+  if (url) return <img src={url} alt="" className="h-20 w-full object-cover" />
+  return <div className="flex h-20 w-full items-center justify-center bg-gradient-to-br from-accent/25 to-accent/5 text-[30px]">{p.emoji ?? '◆'}</div>
+}
+
+function ProjectsBlock({ cards, onOpen, onAll }: { cards: ProjectCard[]; onOpen: (id: string) => void; onAll: () => void }) {
+  if (!cards.length) return null
+  return (
+    <Block title="PROJETS" onTitle={onAll}>
+      <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1">
+        {cards.map((c) => (
+          <button key={c.project.id} onClick={() => onOpen(c.project.id)} className="card w-[200px] shrink-0 snap-start overflow-hidden text-left">
+            <Cover p={c.project} />
+            <div className="p-3">
+              <div className="truncate text-[15px] font-semibold">{c.project.name}</div>
+              {c.stage && <div className="truncate text-[12px] text-ink-3">Étape : {c.stage}</div>}
+              <div className="mt-2 h-1.5 rounded-full bg-bg-3"><div className="h-1.5 rounded-full bg-accent" style={{ width: `${Math.round(c.progress * 100)}%` }} /></div>
+              <div className="num mt-1 text-[12px] text-ink-3">{c.done}/{c.total} tâches</div>
+              <div className="mt-1 truncate text-[13px] text-ink-2">{c.next ? `→ ${c.next.title}` : 'Pas de prochaine action'}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </Block>
+  )
+}
+
+function StreaksBlock({ cards, onPlus, onAll }: { cards: StreakCard[]; onPlus: (r: Resolution) => void; onAll: () => void }) {
+  const shown = cards.filter((c) => !c.resolution.autoTrack || c.state?.current)
+  if (!shown.length) return null
+  return (
+    <Block title="SUIVIS" onTitle={onAll}>
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
+        {shown.map((c) => {
+          const fire = c.state && c.state.current > 0
+          const done = c.state ? c.state.doneThisPeriod : c.today > 0
+          return (
+            <button key={c.resolution.id} onClick={() => onPlus(c.resolution)} disabled={!!c.resolution.autoTrack} aria-label={`${c.resolution.name} +1`} className="flex w-[74px] shrink-0 flex-col items-center gap-1">
+              <span className="num relative flex h-14 w-14 items-center justify-center rounded-full border-2 text-[17px] font-bold" style={{ borderColor: done ? 'var(--c-lv2)' : 'var(--c-line)', background: done ? 'color-mix(in srgb, var(--c-lv2) 14%, transparent)' : 'var(--c-bg-2)' }}>
+                {fire ? c.state!.current : c.total}
+                {fire && <span className="absolute -top-1 -right-1 text-[14px]">🔥</span>}
+              </span>
+              <span className="w-full truncate text-center text-[12px] text-ink-2">{c.resolution.name}</span>
+            </button>
+          )
+        })}
+      </div>
+    </Block>
+  )
+}

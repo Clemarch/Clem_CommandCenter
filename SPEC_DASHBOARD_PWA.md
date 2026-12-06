@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v10 — V0.4 construite (Jarvis IA gratuit). Les sections [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v11 — V0.5 construite (accueil tableau de bord). Les sections [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,16 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v11] V0.5 : Voir (accueil tableau de bord)
+
+- **L'onglet Cockpit devient un tableau de bord** (`src/features/dashboard/DashboardView.tsx`), règles pures et testées dans `src/domain/rules/dashboard.ts`. L'ancienne liste par sections reste à un tap : « Toutes les tâches ».
+- **Briefing** en une ou deux phrases. Écrit localement, et reformulé par Jarvis IA quand elle est active (au plus 3 appels par jour, un par moment ; seuls des titres de tâches, l'agenda et le radar sont envoyés, jamais les notes).
+- **Agenda du jour** : frise 8 h–20 h, tâches à heure précise (30 min par défaut), deadlines du jour, créneaux libres d'au moins 1 h, trait rouge « maintenant ». Les événements iOS arrivent en V0.6.
+- **Focus du jour** : 3 tâches au plus (dont un seul fil continu), choisies par la pression de la matrice, l'échéance et le retard.
+- **Radar** : deadlines à moins de 72 h, retards importants, reports en série, fils oubliés, projets figés depuis 14 jours ou proches de leur fin, séries en danger, Inbox qui traîne, tâches à la dérive.
+- **Projets actifs** (couverture, étape en cours, progression, prochaine action) et **suivis** (série 🔥, +1 en un tap).
+- **Humeur selon l'heure** : matin (agenda, focus), journée (carte « Maintenant » avec Fait/Reporter et prochain créneau), soir (bilan du jour et « Tout reporter à demain » en un geste, avec un seul Annuler).
 
 ## [v10] V0.4 : Jarvis IA (0 €)
 

@@ -18,6 +18,7 @@ import { TagsView } from '../features/settings/TagsView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { SearchView } from '../features/search/SearchView'
 import { ProjectView } from '../features/projects/ProjectView'
+import { DashboardView } from '../features/dashboard/DashboardView'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -34,9 +35,10 @@ function Screens() {
       case 'search': content = <SearchView initial={top.q} />; break
       case 'project': content = <ProjectView id={top.id} />; break
       case 'tags': content = <TagsView />; break
+      case 'tasks': content = <CockpitView />; break
     }
   } else {
-    content = tab === 'cockpit' ? <CockpitView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
+    content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
   return <main key={top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab} className="pb-nav min-h-dvh anim-screen">{content}</main>
 }

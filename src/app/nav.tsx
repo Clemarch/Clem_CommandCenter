@@ -11,6 +11,7 @@ export type Screen =
   | { kind: 'search'; q?: string }
   | { kind: 'project'; id: string }
   | { kind: 'tags' }
+  | { kind: 'tasks' }
 
 interface NavApi {
   tab: Tab

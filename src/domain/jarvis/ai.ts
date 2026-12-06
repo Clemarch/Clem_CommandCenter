@@ -252,3 +252,18 @@ export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch):
     return { ok: true, message: 'IA prête', today: j.today ?? {} }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
+
+/**
+ * Briefing écrit par l'IA (une ou deux phrases, tutoiement).
+ * N'envoie que des titres de tâches, l'agenda du jour et le radar : jamais les notes.
+ */
+export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' | 'day' | 'evening', fetchImpl: typeof fetch = fetch): Promise<string> {
+  const moment = part === 'morning' ? 'le matin, pour lancer la journée' : part === 'day' ? 'en journée, pour recentrer' : 'le soir, pour faire le bilan sans culpabiliser'
+  const messages = [
+    { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Réponds avec le texte seul.` },
+    { role: 'user', content: facts.slice(0, 3000) },
+  ]
+  const res = await post(ep, '/ai/chat', JSON.stringify({ messages }), 'application/json', fetchImpl)
+  const { content } = (await res.json()) as { content: string }
+  return (content ?? '').replace(/^["«\s]+|["»\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
+}
