@@ -1,3 +1,4 @@
+import { JarvisBar } from '../jarvis/JarvisBar'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { format, differenceInCalendarDays } from 'date-fns'
@@ -5,7 +6,6 @@ import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import type { Task } from '../../db/types'
 import { compareTasks, sectionOf, type Section } from '../../domain/rules/matrix'
-import { createTask } from '../../domain/actions'
 import { useNow } from '../../app/lifecycle'
 import { useNav } from '../../app/nav'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
@@ -34,7 +34,6 @@ export function CockpitView() {
   const inboxCount = useLiveQuery(() => db.inbox.where('status').equals('new').count(), [], 0)
   const lastBackup = useLiveQuery(async () => ({ at: (await db.meta.get('lastBackupAt'))?.value as string | undefined, since: (await db.meta.get('installedAt'))?.value as string | undefined }), [])
   const [open, setOpen] = useState<Record<string, boolean>>({})
-  const [quick, setQuick] = useState('')
 
   const grouped = new Map<Section, Task[]>()
   for (const t of tasks) {
@@ -45,12 +44,6 @@ export function CockpitView() {
 
   const ref = lastBackup?.at ?? lastBackup?.since
   const needBackup = ref && tasks.length > 0 && differenceInCalendarDays(now, new Date(ref)) >= 14
-
-  const addQuick = async () => {
-    if (!quick.trim()) return
-    await createTask({ title: quick })
-    setQuick('')
-  }
 
   return (
     <>
@@ -81,9 +74,7 @@ export function CockpitView() {
             Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
           </button>
         )}
-        <form onSubmit={(e) => { e.preventDefault(); addQuick() }} className="mt-1">
-          <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder="Nouvelle tâche…" className="field" enterKeyHint="done" />
-        </form>
+        <div className="mt-1"><JarvisBar /></div>
 
         {tasks.length === 0 && <Empty>Aucune tâche active. Capture avec le bouton ＋.</Empty>}
 

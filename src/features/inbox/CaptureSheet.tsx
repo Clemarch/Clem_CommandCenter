@@ -8,10 +8,14 @@ import { captureInbox } from '../../domain/actions'
 import { compressImage } from '../../lib/image'
 import { startRecording, type Recording } from '../../lib/audio'
 import { extractUrl } from '../../lib/text'
+import { isJarvisText } from '../../domain/jarvis/parse'
+import { runJarvis } from '../../domain/jarvis/run'
+import { useJarvisToast } from '../jarvis/JarvisBar'
 
 export function CaptureSheet() {
   const { captureOpen, setCaptureOpen, push } = useNav()
   const toast = useToast()
+  const showJarvis = useJarvisToast()
   const DRAFT = 'cockpit.captureDraft'
   // Brouillon gardé à chaque frappe : rien n'est perdu si l'app est fermée en pleine saisie.
   const [text, setTextState] = useState(() => localStorage.getItem(DRAFT) ?? '')
@@ -51,6 +55,12 @@ export function CaptureSheet() {
     if (!t) return
     setBusy(true)
     try {
+      if (isJarvisText(t)) {
+        // « Jarvis, … » tapé ou dicté dans la capture : exécuté tout de suite
+        const r = await runJarvis(t)
+        setText(''); close(); showJarvis(r)
+        return
+      }
       await captureInbox({ kind: extractUrl(t) === t ? 'link' : 'text', text: t })
       setText('')
       done()
@@ -122,7 +132,7 @@ export function CaptureSheet() {
         <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>Capturer</Button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox.</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Commence par « Jarvis » pour exécuter une commande tout de suite.</p>
     </Sheet>
   )
 }

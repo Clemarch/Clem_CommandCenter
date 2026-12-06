@@ -11,6 +11,7 @@ import { NoteEditor } from '../features/notes/NoteEditor'
 import { ResolutionsView } from '../features/resolutions/ResolutionsView'
 import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
+import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
 import { TagsView } from '../features/settings/TagsView'
@@ -56,6 +57,7 @@ function Shell() {
       <Screens />
       <BottomNav />
       <CaptureSheet />
+      <JarvisAnnouncer />
       <UpdateBanner />
     </>
   )

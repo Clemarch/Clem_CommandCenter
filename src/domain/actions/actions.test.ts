@@ -207,3 +207,24 @@ describe('v0.2.1', () => {
     expect(await db.attachments.get(proj.coverAttachmentId!)).toBeTruthy()
   })
 })
+
+describe('v0.3 notes palier 1', () => {
+  it('« Créer la tâche ? » depuis une note, puis la note apparaît sur la tâche', async () => {
+    const n = await A.saveNote({ title: 'Copro', body: 'Il faut appeler le syndic pour la fuite.\nPenser à acheter des ampoules.' })
+    let acts = await A.pendingNoteActions(n.id)
+    expect(acts.map((a) => a.title)).toEqual(['Appeler le syndic pour la fuite', 'Acheter des ampoules'])
+    const r = await A.createTaskFromNote(n.id, acts[0])
+    await A.dismissNoteAction(n.id, acts[1].key)
+    acts = await A.pendingNoteActions(n.id)
+    expect(acts).toEqual([])
+    const rel = await A.relatedNotesForTask(r.id)
+    expect(rel[0].note.id).toBe(n.id)
+    expect(rel[0].reason).toBe('note d’origine')
+  })
+  it('liens dans le sens tâche → note, même créée après la note', async () => {
+    const n = await A.saveNote({ title: 'Voiture', body: 'Contrôle technique de la voiture à prévoir, garage Martin rue des Lilas.' })
+    const t = await A.createTask({ title: 'Prendre rendez-vous contrôle technique voiture' })
+    const rel = await A.relatedNotesForTask(t)
+    expect(rel.map((x) => x.note.id)).toContain(n.id)
+  })
+})

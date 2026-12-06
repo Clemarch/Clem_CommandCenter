@@ -63,6 +63,7 @@ export function TaskEditor({ id }: { id: string }) {
   if (!task) return <Header title="Tâche introuvable" onBack={pop} />
 
   const isThread = task.kind === 'thread'
+  const stages = projects.find((p) => p.id === task.projectId)?.stages ?? []
   const save = (patch: Partial<Task>) => updateTask(id, patch)
   const recMode: RecMode = task.recurrence?.mode ?? 'none'
   const setRec = (mode: RecMode, every = task.recurrence?.every ?? 1, unit = task.recurrence?.unit ?? 'week') => {
@@ -154,11 +155,20 @@ export function TaskEditor({ id }: { id: string }) {
         <Group>
           <label className="flex items-center gap-3">
             <span className="w-24 shrink-0 text-[14px] text-ink-2">Projet</span>
-            <select className="field" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined })}>
+            <select className="field" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined, stageId: undefined })}>
               <option value="">Aucun</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
             </select>
           </label>
+          {stages.length > 0 && (
+            <label className="flex items-center gap-3">
+              <span className="w-24 shrink-0 text-[14px] text-ink-2">Étape</span>
+              <select className="field" value={task.stageId ?? ''} onChange={(e) => save({ stageId: e.target.value || undefined })}>
+                <option value="">Aucune</option>
+                {stages.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+              </select>
+            </label>
+          )}
           <div className="flex items-start gap-3">
             <span className="w-24 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>
             <TagInput tags={task.tags} onChange={(t) => setTaskTags(id, t)} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#santé #admin" />

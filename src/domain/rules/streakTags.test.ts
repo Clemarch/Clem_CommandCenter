@@ -75,3 +75,28 @@ describe('couverture Wikimedia', () => {
     expect(hits[0].credit).toBe('Wikimedia Commons')
   })
 })
+
+import { extractActions, noteWeight } from './notes'
+describe('notes palier 1', () => {
+  const now = new Date('2026-12-06T10:00:00')
+  it('repère les choses à faire', () => {
+    const body = `Réunion copro.
+Il faut appeler le syndic avant le 15.
+- [ ] Envoyer le RIB à Paul
+- [x] Payer la facture
+Penser à réserver la salle vendredi. Le reste est ok.
+Acheter des ampoules`
+    const a = extractActions(body, now)
+    expect(a.map((x) => x.title)).toEqual(['Appeler le syndic', 'Envoyer le RIB à Paul', 'Réserver la salle', 'Acheter des ampoules'])
+    expect(a[0].hardDeadline).toBeTruthy()
+    expect(new Date(a[2].dueAt!).getDay()).toBe(5)
+  })
+  it('pondère récence, usage et tâches liées', () => {
+    const base = { links: 0, taskPressure: 0, hasUpcomingDate: false }
+    const fresh = noteWeight({ ...base, updatedAt: now.toISOString() }, now)
+    const old = noteWeight({ ...base, updatedAt: '2026-09-01T10:00:00Z' }, now)
+    const oldButUseful = noteWeight({ ...base, updatedAt: '2026-09-01T10:00:00Z', openCount: 12, links: 4, taskPressure: 9 }, now)
+    expect(fresh).toBeGreaterThan(old)
+    expect(oldButUseful).toBeGreaterThan(old + 0.3)
+  })
+})

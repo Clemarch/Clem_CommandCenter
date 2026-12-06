@@ -67,6 +67,8 @@ export interface Task extends Base {
   listItemId?: ID
   resolutionId?: ID
   projectId?: ID
+  /** Étape du projet (facultatif). */
+  stageId?: ID
   tags: string[]
   /** Fil continu : relancer doucement après N jours sans séance. */
   nudgeEveryDays?: number
@@ -74,6 +76,8 @@ export interface Task extends Base {
   attachmentIds?: ID[]
   completedAt?: ISO
   remindersHash?: string
+  /** Tâche créée depuis une action repérée dans une note. */
+  sourceNoteId?: ID
 }
 
 export interface List extends Base {
@@ -104,6 +108,10 @@ export interface Note extends Base {
   body: string
   attachmentIds: ID[]
   keywords: string[]
+  openCount?: number
+  lastOpenedAt?: ISO
+  /** Actions repérées que tu as écartées (clés normalisées). */
+  dismissedActions?: string[]
 }
 
 export type LinkTargetType = 'note' | 'task' | 'list' | 'listItem' | 'resolution' | 'project'
@@ -123,6 +131,15 @@ export interface Project extends Base {
   /** Image de couverture (pièce jointe locale) et sa source web pour l'attribution. */
   coverAttachmentId?: ID
   coverCredit?: { label: string; url: string }
+  /** Étapes datées à l'intérieur du projet (ex. les pays d'un roadtrip). */
+  stages?: ProjectStage[]
+}
+
+export interface ProjectStage {
+  id: ID
+  name: string
+  start?: ISO
+  end?: ISO
 }
 
 export interface ThreadSession {

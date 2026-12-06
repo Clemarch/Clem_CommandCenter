@@ -18,6 +18,7 @@ import { STATUS_LABEL } from './ProjectsView'
 import { ago } from '../../lib/format'
 import { useAttachmentUrl } from '../../ui/Attachment'
 import { CoverSheet } from './CoverSheet'
+import { StagesSection } from './Stages'
 import { AttachSheet, type AttachKind } from './AttachSheet'
 import { differenceInCalendarDays, format } from 'date-fns'
 
@@ -40,6 +41,7 @@ export function ProjectView({ id }: { id: string }) {
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [coverOpen, setCoverOpen] = useState(false)
   const [attach, setAttach] = useState<AttachKind | null>(null)
+  const [stageFilter, setStageFilter] = useState<string | null>(null)
   const cover = useAttachmentUrl(project?.coverAttachmentId)
 
   useEffect(() => {
@@ -49,7 +51,8 @@ export function ProjectView({ id }: { id: string }) {
 
   if (!project) return <Header title="Projet introuvable" onBack={pop} />
 
-  const active = tasks.filter((t) => t.status === 'active' || t.status === 'drift').sort(compareTasks)
+  const stageIds = new Set((project.stages ?? []).map((s) => s.id))
+  const active = tasks.filter((t) => (t.status === 'active' || t.status === 'drift') && (!stageFilter || (stageFilter === 'none' ? !t.stageId || !stageIds.has(t.stageId) : t.stageId === stageFilter))).sort(compareTasks)
   const done = tasks.filter((t) => t.status === 'done' || t.status === 'ghost')
   const total = tasks.filter((t) => t.kind === 'task').length
   const doneCount = tasks.filter((t) => t.kind === 'task' && t.status === 'done').length
@@ -104,8 +107,17 @@ export function ProjectView({ id }: { id: string }) {
           )}
         </div>
 
+        <StagesSection project={project} now={now} />
+
         <SectionTitle count={active.length}>Tâches & fils</SectionTitle>
-        <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (!quick.trim()) return; await createTask({ title: quick, projectId: id, kind: quickThread ? 'thread' : 'task' }); setQuick('') }}>
+        {(project.stages?.length ?? 0) > 0 && (
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {[{ id: null, name: 'Toutes' }, ...(project.stages ?? []), { id: 'none', name: 'Sans étape' }].map((s) => (
+              <button key={s.id ?? 'all'} onClick={() => setStageFilter(s.id)} className={`shrink-0 rounded-full px-3 py-1.5 text-[13.5px] ${stageFilter === s.id ? 'bg-accent text-accent-ink' : 'bg-bg-3 text-ink-2'}`}>{s.name}</button>
+            ))}
+          </div>
+        )}
+        <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (!quick.trim()) return; await createTask({ title: quick, projectId: id, stageId: stageFilter && stageFilter !== 'none' ? stageFilter : undefined, kind: quickThread ? 'thread' : 'task' }); setQuick('') }}>
           <input className="field" placeholder={quickThread ? 'Nouveau fil continu…' : 'Nouvelle tâche…'} value={quick} onChange={(e) => setQuick(e.target.value)} />
           <button type="button" onClick={() => setQuickThread((v) => !v)} className={`shrink-0 rounded-xl px-3 text-[13px] font-semibold ${quickThread ? 'bg-accent text-accent-ink' : 'bg-bg-3 text-ink-2'}`} aria-pressed={quickThread}>Fil</button>
         </form>

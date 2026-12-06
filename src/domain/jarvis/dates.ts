@@ -1,0 +1,131 @@
+/**
+ * Dates en français, sans réseau : « demain 18h », « vendredi », « dans 3 jours », « le 15 », « avant le 20 décembre ».
+ * Renvoie la date trouvée et le texte sans l'expression.
+ */
+import { addDays, addHours, addMinutes, addMonths, addWeeks, setHours, setMinutes, startOfDay } from 'date-fns'
+import { stripAccents } from '../../lib/text'
+
+export interface FoundDate {
+  date: Date
+  /** L'heure a été donnée explicitement. */
+  hasTime: boolean
+  /** « avant le … » / « d'ici … » : une deadline plutôt qu'un rappel. */
+  deadline: boolean
+  rest: string
+}
+
+const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi']
+const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre']
+const NUM_WORDS: Record<string, number> = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, quinze: 15 }
+const DEFAULT_HOUR = 9
+
+const at = (d: Date, h: number, m = 0) => setMinutes(setHours(startOfDay(d), h), m)
+const num = (s: string) => NUM_WORDS[s] ?? Number(s)
+
+interface Piece { re: RegExp; apply: (m: RegExpMatchArray, now: Date) => { date: Date; hasTime?: boolean; dayOnly?: boolean } | null }
+
+// Le texte est comparé sans accents et en minuscules ; les positions restent valides (même longueur après NFD → on travaille sur une copie de même longueur).
+const PIECES: Piece[] = [
+  { re: /\bdans (\d+|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze) (minutes?|min|heures?|h|jours?|semaines?|mois)\b/, apply: (m, now) => {
+    const n = num(m[1]); const u = m[2]
+    if (u.startsWith('min')) return { date: addMinutes(now, n), hasTime: true }
+    if (u === 'h' || u.startsWith('heure')) return { date: addHours(now, n), hasTime: true }
+    if (u.startsWith('jour')) return { date: addDays(now, n), dayOnly: true }
+    if (u.startsWith('semaine')) return { date: addWeeks(now, n), dayOnly: true }
+    return { date: addMonths(now, n), dayOnly: true }
+  } },
+  { re: /\bapres[- ]demain\b/, apply: (_m, now) => ({ date: addDays(now, 2), dayOnly: true }) },
+  { re: /\bdemain\b/, apply: (_m, now) => ({ date: addDays(now, 1), dayOnly: true }) },
+  { re: /\b(aujourd'?hui|aujourd hui)\b/, apply: (_m, now) => ({ date: now, dayOnly: true }) },
+  { re: /\bce soir\b/, apply: (_m, now) => ({ date: at(now, 19), hasTime: true }) },
+  { re: /\bce matin\b/, apply: (_m, now) => ({ date: at(now, 9), hasTime: true }) },
+  { re: /\bcet apres-?midi\b/, apply: (_m, now) => ({ date: at(now, 14), hasTime: true }) },
+  { re: /\bce (week-?end|we)\b/, apply: (_m, now) => (now.getDay() === 0 ? { date: now, dayOnly: true } : { date: at(addDays(now, 6 - now.getDay()), 10), hasTime: true }) },
+  { re: /\bla semaine prochaine\b/, apply: (_m, now) => { const d = ((8 - now.getDay()) % 7) || 7; return { date: addDays(now, d), dayOnly: true } } },
+  { re: /\ble mois prochain\b/, apply: (_m, now) => ({ date: new Date(now.getFullYear(), now.getMonth() + 1, 1), dayOnly: true }) },
+  { re: new RegExp(`\\b(?:le |ce )?(${DAYS.join('|')})(?: prochain)?\\b`), apply: (m, now) => {
+    const target = DAYS.indexOf(m[1]); let d = (target - now.getDay() + 7) % 7; if (d === 0) d = 7
+    return { date: addDays(now, d), dayOnly: true }
+  } },
+  { re: new RegExp(`\\b(?:le )?(1er|\\d{1,2}) (${MONTHS.join('|')})(?: (\\d{4}))?\\b`), apply: (m, now) => {
+    const day = m[1] === '1er' ? 1 : Number(m[1]); const month = MONTHS.indexOf(m[2])
+    let d = new Date(m[3] ? Number(m[3]) : now.getFullYear(), month, day)
+    if (!m[3] && d < startOfDay(now)) d = new Date(now.getFullYear() + 1, month, day)
+    return { date: d, dayOnly: true }
+  } },
+  { re: /\b(?:le )?(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, apply: (m, now) => {
+    const y = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear()
+    let d = new Date(y, Number(m[2]) - 1, Number(m[1]))
+    if (!m[3] && d < startOfDay(now)) d = new Date(y + 1, Number(m[2]) - 1, Number(m[1]))
+    return { date: d, dayOnly: true }
+  } },
+  { re: /\ble (1er|\d{1,2})\b(?! ?(?:h|heures?|:))/, apply: (m, now) => {
+    const day = m[1] === '1er' ? 1 : Number(m[1]); if (day < 1 || day > 31) return null
+    let d = new Date(now.getFullYear(), now.getMonth(), day)
+    if (d < startOfDay(now)) d = new Date(now.getFullYear(), now.getMonth() + 1, day)
+    return { date: d, dayOnly: true }
+  } },
+]
+
+const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(midi|minuit))\b/
+const PART_RE = /\b(?:le |au )?(matin|apres-?midi|soir)\b/
+
+function simplify(s: string): string {
+  // stripAccents garde la longueur des lettres de base : on retire les marques combinantes après NFD, puis on recompose
+  return stripAccents(s.toLowerCase()).replace(/[’]/g, "'")
+}
+
+function cut(text: string, simple: string, m: RegExpMatchArray): [string, string] {
+  const i = m.index ?? 0
+  const len = m[0].length
+  return [text.slice(0, i) + ' ' + text.slice(i + len), simple.slice(0, i) + ' ' + simple.slice(i + len)]
+}
+
+export function findDate(input: string, now: Date = new Date()): FoundDate | null {
+  let text = input.normalize('NFC')
+  let simple = simplify(text)
+  // Garder des longueurs identiques entre le texte et sa forme simplifiée
+  if (simple.length !== text.length) { text = simple; }
+  let deadline = false
+  let date: Date | undefined
+  let hasTime = false
+
+  const dl = simple.match(/\b(avant|d'ici|au plus tard|pour)( le| lundi| mardi| mercredi| jeudi| vendredi| samedi| dimanche| demain| \d| la semaine| ce| dans)/)
+  for (const p of PIECES) {
+    const m = simple.match(p.re)
+    if (!m) continue
+    const r = p.apply(m, now)
+    if (!r) continue
+    date = r.date
+    hasTime = Boolean(r.hasTime)
+    if (dl && (dl.index ?? 0) < (m.index ?? 0) && (dl[1] === 'avant' || dl[1] === "d'ici" || dl[1] === 'au plus tard')) {
+      deadline = true
+      const pre = simple.lastIndexOf(dl[1], m.index)
+      if (pre >= 0) { const end = pre + dl[1].length; text = text.slice(0, pre) + ' '.repeat(end - pre) + text.slice(end); simple = simple.slice(0, pre) + ' '.repeat(end - pre) + simple.slice(end) }
+    }
+    ;[text, simple] = cut(text, simple, m)
+    break
+  }
+  const tm = simple.match(TIME_RE)
+  if (tm) {
+    const h = tm[3] === 'midi' ? 12 : tm[3] === 'minuit' ? 0 : Number(tm[1])
+    const mi = tm[2] ? Number(tm[2]) : 0
+    if (h <= 23 && mi <= 59) {
+      let base = date ?? now
+      let d = at(base, h, mi)
+      if (!date && d <= now) d = addDays(d, 1)
+      date = d; hasTime = true
+      ;[text, simple] = cut(text, simple, tm)
+    }
+  }
+  const part = simple.match(PART_RE)
+  if (part && date && !hasTime) {
+    const h = part[1] === 'matin' ? 9 : part[1] === 'soir' ? 19 : 14
+    date = at(date, h); hasTime = true
+    ;[text, simple] = cut(text, simple, part)
+  }
+  if (!date) return null
+  if (!hasTime) date = at(date, deadline ? 18 : DEFAULT_HOUR)
+  const rest = text.replace(/\s+/g, ' ').replace(/\s+([,.])/g, '$1').replace(/(?:^|\s)(pour|a|à|le|de|vers)\s*$/i, '').trim()
+  return { date, hasTime, deadline, rest }
+}

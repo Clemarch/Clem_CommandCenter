@@ -6,17 +6,19 @@
 import { format } from 'date-fns'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
-  AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, Note, Project, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
+  AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, Note, Project, ProjectStage, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
 } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
 import { domainOf, extractUrl } from '../../lib/text'
-import { applyMatrixRules, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
+import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
 import { computeLinks, keywordsOf, buildIdf, type LinkDoc } from '../rules/linking'
-import { tokenize } from '../../lib/text'
+import { normalizePhrase, tokenize } from '../../lib/text'
+import { extractActions, noteWeight, type FoundAction } from '../rules/notes'
+import { findDate } from '../jarvis/dates'
 import { UndoLog, type Undo } from './undo'
 
 let DB: CockpitDB = db
@@ -128,6 +130,7 @@ export interface TaskInput {
   importance?: Level
   urgency?: Level
   projectId?: string
+  stageId?: string
   tags?: string[]
   nudgeEveryDays?: number
   hardDeadline?: string
@@ -137,6 +140,7 @@ export interface TaskInput {
   recurrence?: Recurrence
   listItemId?: string
   attachmentIds?: string[]
+  sourceNoteId?: string
 }
 
 export async function createTask(input: TaskInput, log?: UndoLog): Promise<string> {
@@ -154,6 +158,7 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
     urgency: input.urgency ?? 0,
     urgencySource: input.urgency !== undefined ? 'user' : 'rule',
     projectId: input.projectId,
+    stageId: input.stageId,
     tags: await canonicalizeTags(input.tags ?? []),
     nudgeEveryDays: kind === 'thread' ? input.nudgeEveryDays ?? 7 : undefined,
     lastSessionAt: kind === 'thread' ? now.toISOString() : undefined,
@@ -167,6 +172,7 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
     seriesId: input.recurrence ? id : undefined,
     listItemId: input.listItemId,
     attachmentIds: input.attachmentIds,
+    sourceNoteId: input.sourceNoteId,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   }
@@ -366,7 +372,40 @@ export async function setProjectCover(id: string, cover?: { blob: Blob; width?: 
 }
 
 export async function setTaskProject(id: string, projectId?: string): Promise<void> {
-  await DB.tasks.update(id, { projectId, updatedAt: nowIso() })
+  const t = await DB.tasks.get(id)
+  await DB.tasks.update(id, { projectId, stageId: t?.projectId === projectId ? t?.stageId : undefined, updatedAt: nowIso() })
+}
+
+// Étapes de projet : gardées dans le projet, triées par date de début.
+const sortStages = (st: ProjectStage[]) => [...st].sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'))
+
+export async function addProjectStage(projectId: string, input: { name: string; start?: string; end?: string }): Promise<string> {
+  const p = await DB.projects.get(projectId)
+  if (!p) throw new Error('Projet introuvable')
+  const id = uid()
+  await DB.projects.update(projectId, { stages: sortStages([...(p.stages ?? []), { id, name: input.name.trim() || 'Étape', start: input.start, end: input.end }]), updatedAt: nowIso() })
+  await logEvent('project.stageAdded', 'project', projectId, { stageId: id })
+  return id
+}
+
+export async function updateProjectStage(projectId: string, stageId: string, patch: Partial<Omit<ProjectStage, 'id'>>): Promise<void> {
+  const p = await DB.projects.get(projectId)
+  if (!p) return
+  await DB.projects.update(projectId, { stages: sortStages((p.stages ?? []).map((s) => (s.id === stageId ? { ...s, ...patch } : s))), updatedAt: nowIso() })
+}
+
+/** Supprime une étape : ses tâches restent dans le projet, sans étape. */
+export async function deleteProjectStage(projectId: string, stageId: string): Promise<Undo> {
+  const log = new UndoLog()
+  await log.track(DB.projects, projectId)
+  const p = await DB.projects.get(projectId)
+  if (!p) return () => log.undo()
+  for (const t of await DB.tasks.where('projectId').equals(projectId).filter((x) => x.stageId === stageId).toArray()) {
+    await log.track(DB.tasks, t.id)
+    await DB.tasks.update(t.id, { stageId: undefined, updatedAt: nowIso() })
+  }
+  await DB.projects.update(projectId, { stages: (p.stages ?? []).filter((s) => s.id !== stageId), updatedAt: nowIso() })
+  return () => log.undo()
 }
 
 // Tags : une seule forme par sujet. « #Santé », « #sante » et « #santé » sont le même tag ;
@@ -599,13 +638,20 @@ export async function deleteNote(id: string): Promise<Undo> {
   return () => log.undo()
 }
 
+/** Tags et projet ajoutés au texte : un tag ou un projet commun rapproche deux éléments. */
+function contextWords(tags: string[] | undefined, projectId: string | undefined, projects: Map<string, Project>): string {
+  const p = projectId ? projects.get(projectId) : undefined
+  return [...(tags ?? []).map((t) => `${t} ${t}`), p ? `${p.name} ${p.name}` : ''].join(' ')
+}
+
 export async function buildLinkCorpus(): Promise<LinkDoc[]> {
   const [notes, tasks, lists, items, resolutions, projects] = await Promise.all([
     DB.notes.toArray(), DB.tasks.toArray(), DB.lists.toArray(), DB.listItems.toArray(), DB.resolutions.toArray(), DB.projects.toArray(),
   ])
+  const pm = new Map(projects.map((p) => [p.id, p]))
   return [
-    ...notes.filter((n) => !n.deletedAt).map((n) => ({ type: 'note' as const, id: n.id, name: n.title, text: n.body })),
-    ...tasks.filter((t) => !t.deletedAt && t.status !== 'done').map((t) => ({ type: 'task' as const, id: t.id, name: t.title, text: t.details ?? '' })),
+    ...notes.filter((n) => !n.deletedAt).map((n) => ({ type: 'note' as const, id: n.id, name: n.title, text: `${n.body} ${contextWords(n.tags, n.projectId, pm)}` })),
+    ...tasks.filter((t) => !t.deletedAt && t.status !== 'done').map((t) => ({ type: 'task' as const, id: t.id, name: t.title, text: `${t.details ?? ''} ${contextWords(t.tags, t.projectId, pm)}` })),
     ...lists.filter((l) => !l.deletedAt).map((l) => ({ type: 'list' as const, id: l.id, name: l.name, text: '' })),
     ...items.filter((i) => !i.deletedAt && !i.done).map((i) => ({ type: 'listItem' as const, id: i.id, name: i.text, text: '' })),
     ...resolutions.filter((r) => !r.deletedAt).map((r) => ({ type: 'resolution' as const, id: r.id, name: r.name, text: r.description })),
@@ -617,7 +663,8 @@ export async function recomputeNoteLinks(noteId: string): Promise<void> {
   const note = await DB.notes.get(noteId)
   if (!note) return
   const corpus = await buildLinkCorpus()
-  const src: LinkDoc = { type: 'note', id: note.id, name: note.title, text: note.body }
+  const pm = new Map((await DB.projects.toArray()).map((p) => [p.id, p]))
+  const src: LinkDoc = { type: 'note', id: note.id, name: note.title, text: `${note.body} ${contextWords(note.tags, note.projectId, pm)}` }
   const links = computeLinks(src, corpus)
   const idf = buildIdf(corpus.map((d) => tokenize(`${d.name ?? ''} ${d.text}`)))
   await DB.transaction('rw', DB.noteLinks, DB.notes, async () => {
@@ -633,6 +680,82 @@ export async function recomputeAllNoteLinks(): Promise<number> {
   for (const n of notes) await recomputeNoteLinks(n.id)
   await DB.meta.put({ key: 'linksComputedAt', value: nowIso() })
   return notes.length
+}
+
+// ───────────────────────── Notes : palier 1 ─────────────────────────
+
+export async function noteOpened(id: string): Promise<void> {
+  const n = await DB.notes.get(id)
+  if (!n) return
+  await DB.notes.update(id, { openCount: (n.openCount ?? 0) + 1, lastOpenedAt: nowIso() })
+}
+
+/** « Créer la tâche ? » depuis une action repérée dans une note : la tâche garde le lien vers sa note. */
+export async function createTaskFromNote(noteId: string, a: FoundAction): Promise<{ id: string; undo: Undo }> {
+  const n = await DB.notes.get(noteId)
+  const log = new UndoLog()
+  const id = await createTask({
+    title: a.title, dueAt: a.dueAt, hardDeadline: a.hardDeadline, projectId: n?.projectId, tags: n?.tags,
+    details: n ? `Depuis la note « ${n.title || n.body.split('\n')[0].slice(0, 40)} »` : undefined, sourceNoteId: noteId,
+  }, log)
+  await logEvent('note.actionCreated', 'note', noteId, { taskId: id })
+  return { id, undo: () => log.undo() }
+}
+
+export async function dismissNoteAction(noteId: string, key: string): Promise<Undo> {
+  const log = new UndoLog()
+  await log.track(DB.notes, noteId)
+  const n = await DB.notes.get(noteId)
+  if (n) await DB.notes.update(noteId, { dismissedActions: [...new Set([...(n.dismissedActions ?? []), key])] })
+  return () => log.undo()
+}
+
+/** Actions repérées dans une note, sans celles déjà créées en tâche ou écartées. */
+export async function pendingNoteActions(noteId: string, now: Date = new Date()): Promise<FoundAction[]> {
+  const n = await DB.notes.get(noteId)
+  if (!n) return []
+  const made = new Set((await DB.tasks.filter((t) => t.sourceNoteId === noteId && !t.deletedAt).toArray()).map((t) => normalizePhrase(t.title)))
+  const dismissed = new Set(n.dismissedActions ?? [])
+  return extractActions(n.body, now).filter((a) => !made.has(a.key) && !dismissed.has(a.key))
+}
+
+/** Poids de chaque note vivante (0–1). */
+export async function noteWeights(now: Date = new Date()): Promise<Map<string, number>> {
+  const [notes, links, tasks] = await Promise.all([DB.notes.filter((n) => !n.deletedAt).toArray(), DB.noteLinks.toArray(), DB.tasks.filter((t) => !t.deletedAt && t.status === 'active').toArray()])
+  const tmap = new Map(tasks.map((t) => [t.id, t]))
+  const out = new Map<string, number>()
+  for (const n of notes) {
+    const ls = links.filter((l) => l.fromId === n.id)
+    const linkedTasks = [...ls.filter((l) => l.toType === 'task').map((l) => tmap.get(l.toId)), ...tasks.filter((t) => t.sourceNoteId === n.id)].filter(Boolean) as Task[]
+    const d = findDate(n.body, now)
+    out.set(n.id, noteWeight({
+      updatedAt: n.updatedAt, lastOpenedAt: n.lastOpenedAt, openCount: n.openCount, links: ls.length,
+      taskPressure: Math.max(0, ...linkedTasks.map(pressure)), hasUpcomingDate: Boolean(d && d.date > now),
+    }, now))
+  }
+  return out
+}
+
+/**
+ * Notes utiles pour une tâche (les deux sens) : sa note d'origine, les notes qui pointent vers elle,
+ * puis les plus proches par le texte, les tags et le projet. Triées par pertinence × poids, 3 au plus.
+ */
+export async function relatedNotesForTask(taskId: string, max = 3): Promise<Array<{ note: Note; reason: string }>> {
+  const t = await DB.tasks.get(taskId)
+  if (!t) return []
+  const scores = new Map<string, { s: number; reason: string }>()
+  const bump = (id: string, s: number, reason: string) => { const cur = scores.get(id); if (!cur || s > cur.s) scores.set(id, { s, reason }) }
+  if (t.sourceNoteId) bump(t.sourceNoteId, 2, 'note d’origine')
+  for (const l of await DB.noteLinks.where('[toType+toId]').equals(['task', taskId]).toArray()) bump(l.fromId, 1 + l.score, l.reason)
+  const corpus = (await buildLinkCorpus()).filter((d) => d.type === 'note')
+  const pm = new Map((await DB.projects.toArray()).map((p) => [p.id, p]))
+  for (const l of computeLinks({ type: 'task', id: t.id, name: t.title, text: `${t.details ?? ''} ${contextWords(t.tags, t.projectId, pm)}` }, corpus)) bump(l.toId, l.score, l.reason)
+  const weights = await noteWeights()
+  const ranked = [...scores].filter(([id]) => weights.has(id)).map(([id, v]) => ({ id, ...v, r: v.s * (0.6 + 0.4 * (weights.get(id) ?? 0)) }))
+    .sort((a, b) => b.r - a.r).slice(0, max)
+  const out: Array<{ note: Note; reason: string }> = []
+  for (const x of ranked) { const note = await DB.notes.get(x.id); if (note) out.push({ note, reason: x.reason }) }
+  return out
 }
 
 // ───────────────────────── Corbeille ─────────────────────────

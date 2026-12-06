@@ -4,6 +4,7 @@ import { seed } from '../db/seed'
 import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
+import { runPendingAndAnnounce } from '../domain/jarvis/run'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
 export function useBoot(): { ready: boolean; error?: string } {
@@ -13,6 +14,8 @@ export function useBoot(): { ready: boolean; error?: string } {
     const tick = async () => {
       await trackAppUsage()
       await sweepTasks()
+      // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
+      await runPendingAndAnnounce().catch(() => {})
       await refreshBadge()
       // Tâches de fond légères, espacées
       const today = new Date().toDateString()
