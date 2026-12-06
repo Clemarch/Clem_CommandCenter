@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import { seed } from '../db/seed'
-import { setMeta, sweepTasks, trackAppUsage, getMeta } from '../domain/actions'
+import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks } from '../domain/actions'
+import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -12,6 +13,17 @@ export function useBoot(): { ready: boolean; error?: string } {
     const tick = async () => {
       await trackAppUsage()
       await sweepTasks()
+      await refreshBadge()
+      // Tâches de fond légères, espacées
+      const today = new Date().toDateString()
+      if ((await getMeta('lastPurgeDay')) !== today) {
+        await purgeTrash()
+        await setMeta('lastPurgeDay', today)
+      }
+      const linksAt = await getMeta<string>('linksComputedAt')
+      if (!linksAt || Date.now() - new Date(linksAt).getTime() > 10 * 60_000) {
+        setTimeout(() => void recomputeAllNoteLinks(), 1500)
+      }
     }
     ;(async () => {
       try {
@@ -28,7 +40,7 @@ export function useBoot(): { ready: boolean; error?: string } {
         if (alive) setState({ ready: false, error: e instanceof Error ? e.message : String(e) })
       }
     })()
-    const onVis = () => document.visibilityState === 'visible' && tick()
+    const onVis = () => (document.visibilityState === 'visible' ? tick() : refreshBadge())
     document.addEventListener('visibilitychange', onVis)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
     return () => { alive = false; document.removeEventListener('visibilitychange', onVis); window.clearInterval(iv) }

@@ -35,9 +35,13 @@ Chaque fusion sur `main` relance les tests puis déploie automatiquement (onglet
 6. **Récurrence** : ouvre une tâche › Récurrence › *Après validation* › +2 semaines › Fait : la suivante apparaît dans *Prévu plus tard*.
 7. **Listes** : Courses › ajoute plusieurs éléments d'affilée (le clavier reste ouvert) › touche un élément › *Promouvoir en tâche*.
 8. **Suivi** : +1 sur Sport. *Le Fil du Cockpit* compte tout seul un jour d'utilisation.
-9. **Notes** : crée deux notes qui parlent du même sujet : la section *Liée à* apparaît d'elle-même.
-10. **Sauvegarde** : Réglages › Sauvegarder › Enregistrer dans Fichiers.
-11. **Pont Rappels** : voir [`IOS_REMINDERS_BRIDGE.md`](IOS_REMINDERS_BRIDGE.md).
+9. **Notes** : crée deux notes qui parlent du même sujet : la section *Liée à* apparaît d'elle-même. Les tâches, listes et suivis concernés affichent aussi « Notes liées ».
+10. **Recherche** : loupe en haut du Cockpit › tape 2 lettres : tâches, éléments de listes et notes.
+11. **Suivi automatique** : dans une tâche, « Compte pour » › Sport : la valider ajoute +1 à Sport.
+12. **Brouillon** : commence une capture, ferme l'app, rouvre : le texte est toujours là.
+13. **Sauvegarde** : Réglages › Sauvegarder › Enregistrer dans Fichiers.
+14. **Badge** : Réglages › Activer le badge (iOS demande l'autorisation des notifications ; l'app n'en envoie pas).
+15. **Pont Rappels** : voir [`IOS_REMINDERS_BRIDGE.md`](IOS_REMINDERS_BRIDGE.md).
 
 ## Développement local (ordinateur)
 

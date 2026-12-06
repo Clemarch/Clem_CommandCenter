@@ -70,6 +70,34 @@ describe('actions', () => {
     expect(await A.trackAppUsage(new Date(2026, 11, 7, 7))).toBe(true)
     expect(await db.resolutionEntries.count()).toBe(2)
   })
+  it('une tâche liée à un suivi donne +1 quand elle est faite (et l’annulation le retire)', async () => {
+    const sport = (await db.resolutions.where('slug').equals('sport').first())!
+    const id = await A.createTask({ title: 'Escalade jeudi' })
+    await A.updateTask(id, { resolutionId: sport.id })
+    const r = await A.completeTask(id)
+    expect(await db.resolutionEntries.where('resolutionId').equals(sport.id).count()).toBe(1)
+    await r.undo()
+    expect(await db.resolutionEntries.where('resolutionId').equals(sport.id).count()).toBe(0)
+  })
+  it('purge : corbeille > 30 jours et pièces jointes orphelines', async () => {
+    const keep = await A.createTask({ title: 'Récente' })
+    const old = await A.createTask({ title: 'Vieille' })
+    await db.tasks.update(old, { deletedAt: new Date(2020, 0, 1).toISOString() })
+    await db.attachments.add({ id: 'orphan', blob: new Blob(['x']), mime: 'text/plain', bytes: 1, createdAt: new Date().toISOString() })
+    await A.purgeTrash()
+    expect(await db.tasks.get(old)).toBeUndefined()
+    expect(await db.tasks.get(keep)).toBeDefined()
+    expect(await db.attachments.get('orphan')).toBeUndefined()
+  })
+  it('suppression d’une liste perso, pas d’une liste de départ', async () => {
+    const id = await A.createList('Bricolage')
+    const undo = await A.deleteList(id)
+    expect((await db.lists.get(id))?.deletedAt).toBeDefined()
+    await undo()
+    expect((await db.lists.get(id))?.deletedAt).toBeUndefined()
+    const courses = (await db.lists.where('slug').equals('courses').first())!
+    await expect(A.deleteList(courses.id)).rejects.toThrow()
+  })
   it('le sweep ne retire jamais Important posé par l’utilisateur', async () => {
     const id = await A.createTask({ title: 'Dossier', important: true })
     await A.sweepTasks(new Date(2030, 0, 1))
@@ -93,5 +121,18 @@ describe('actions', () => {
     const r2 = await importFromReminders(packet)
     expect(r2.captured).toBe(0)
     expect(await db.inbox.count()).toBe(1)
+  })
+})
+
+describe('titre depuis une capture avec lien', () => {
+  it('retire l’URL du titre et la garde dans les détails', async () => {
+    const db2 = new CockpitDB(`t-${Math.random()}`)
+    A.useDb(db2)
+    await seed(db2)
+    const id = await A.captureInbox({ kind: 'text', text: 'Escalade jeudi https://arkose.com' })
+    const r = await A.triageInbox(id, 'task')
+    const t = await db2.tasks.get(r.id)
+    expect(t?.title).toBe('Escalade jeudi')
+    expect(t?.details).toBe('https://arkose.com')
   })
 })

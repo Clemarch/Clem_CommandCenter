@@ -78,7 +78,8 @@ export async function captureInbox(input: CaptureInput): Promise<string> {
 }
 
 function titleFromInbox(item: InboxItem): string {
-  if (item.text && item.text !== item.url) return item.text.split('\n')[0].slice(0, 120)
+  const text = item.url ? item.text?.replace(item.url, '').replace(/\s+/g, ' ').trim() : item.text
+  if (text) return text.split('\n')[0].slice(0, 120)
   if (item.url) return domainOf(item.url)
   if (item.kind === 'photo') return `Photo du ${format(new Date(item.createdAt), 'd/MM HH:mm')}`
   if (item.kind === 'audio') return `Mémo vocal du ${format(new Date(item.createdAt), 'd/MM HH:mm')}`
@@ -93,7 +94,7 @@ export async function triageInbox(inboxId: string, target: TriageTarget, refId?:
   const title = titleFromInbox(item)
   let createdId: string
   if (target === 'task') {
-    createdId = await createTask({ title, details: item.url && item.text !== item.url ? item.url : undefined, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
+    createdId = await createTask({ title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
   } else if (target === 'list') {
     if (!refId) throw new Error('Liste manquante')
     createdId = await addListItem(refId, item.text ?? title, { url: item.url, attachmentId: item.attachmentId }, log)
@@ -201,6 +202,9 @@ export async function completeTask(id: string, at: Date = new Date()): Promise<{
     await DB.tasks.add(buildNextOccurrence(t, at, nextId))
     log.created(DB.tasks, nextId)
   }
+  if (t.resolutionId) {
+    await incrementResolution(t.resolutionId, 1, t.title, log, at)
+  }
   if (t.listItemId) {
     await log.track(DB.listItems, t.listItemId)
     await DB.listItems.update(t.listItemId, { done: true, doneAt: iso, updatedAt: iso })
@@ -214,7 +218,8 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   await log.track(DB.tasks, id)
   const t = await DB.tasks.get(id)
   if (!t) throw new Error('Tâche introuvable')
-  const r = applySnooze(t, kind, new Date())
+  const laterDays = (await DB.meta.get('laterDays'))?.value as number | undefined
+  const r = applySnooze(t, kind, new Date(), laterDays)
   await DB.tasks.put({ ...r.task, updatedAt: nowIso() })
   await logEvent('task.snoozed', 'task', id, { kind, count: r.task.snoozeCount, drifted: r.drifted })
   return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
@@ -270,6 +275,16 @@ export async function createList(name: string): Promise<string> {
   await DB.lists.add({ id, name: name.trim(), slug, order, builtIn: false, mirrorToReminders: true, createdAt: now, updatedAt: now })
   await logEvent('list.created', 'list', id)
   return id
+}
+
+export async function deleteList(id: string): Promise<Undo> {
+  const l = await DB.lists.get(id)
+  if (!l || l.builtIn) throw new Error('Les listes de départ ne se suppriment pas')
+  const log = new UndoLog()
+  await log.track(DB.lists, id)
+  await DB.lists.update(id, { deletedAt: nowIso(), updatedAt: nowIso() })
+  await logEvent('list.deleted', 'list', id)
+  return () => log.undo()
 }
 
 export async function renameList(id: string, name: string): Promise<void> {
@@ -418,6 +433,45 @@ export async function recomputeNoteLinks(noteId: string): Promise<void> {
     await DB.noteLinks.bulkAdd(links.map((l) => ({ id: uid(), fromId: noteId, ...l })))
     await DB.notes.update(noteId, { keywords: keywordsOf(`${note.title} ${note.body}`, idf) })
   })
+}
+
+/** Recalcule les liens de toutes les notes (les tâches et éléments créés après une note y sont rattachés). */
+export async function recomputeAllNoteLinks(): Promise<number> {
+  const notes = await DB.notes.filter((n) => !n.deletedAt).toArray()
+  for (const n of notes) await recomputeNoteLinks(n.id)
+  await DB.meta.put({ key: 'linksComputedAt', value: nowIso() })
+  return notes.length
+}
+
+// ───────────────────────── Corbeille ─────────────────────────
+
+export const TRASH_DAYS = 30
+
+/** Supprime définitivement ce qui est à la corbeille depuis plus de 30 jours, puis les pièces jointes orphelines. */
+export async function purgeTrash(now: Date = new Date()): Promise<number> {
+  const limit = new Date(now.getTime() - TRASH_DAYS * 86_400_000).toISOString()
+  let n = 0
+  const old = <T extends { deletedAt?: string }>(x: T) => Boolean(x.deletedAt && x.deletedAt < limit)
+  for (const table of [DB.tasks, DB.listItems, DB.notes, DB.lists] as const) {
+    const ids = (await (table as typeof DB.tasks).filter(old).primaryKeys()) as string[]
+    await (table as typeof DB.tasks).bulkDelete(ids)
+    n += ids.length
+  }
+  const inboxIds = (await DB.inbox.filter((i) => i.status !== 'new' && i.updatedAt < limit).primaryKeys()) as string[]
+  await DB.inbox.bulkDelete(inboxIds)
+  n += inboxIds.length
+  const noteIds = new Set((await DB.notes.toCollection().primaryKeys()) as string[])
+  const orphanLinks = (await DB.noteLinks.filter((l) => !noteIds.has(l.fromId)).primaryKeys()) as string[]
+  await DB.noteLinks.bulkDelete(orphanLinks)
+  // Pièces jointes encore référencées quelque part
+  const used = new Set<string>()
+  for (const i of await DB.inbox.toArray()) if (i.attachmentId) used.add(i.attachmentId)
+  for (const t of await DB.tasks.toArray()) t.attachmentIds?.forEach((a) => used.add(a))
+  for (const i of await DB.listItems.toArray()) if (i.attachmentId) used.add(i.attachmentId)
+  for (const x of await DB.notes.toArray()) x.attachmentIds.forEach((a) => used.add(a))
+  const orphans = ((await DB.attachments.toCollection().primaryKeys()) as string[]).filter((id) => !used.has(id))
+  await DB.attachments.bulkDelete(orphans)
+  return n + orphans.length
 }
 
 // ───────────────────────── Divers ─────────────────────────

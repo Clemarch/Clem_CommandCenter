@@ -15,11 +15,11 @@ export const SNOOZE_LABEL: Record<SnoozeKind, string> = {
   later: 'Plus tard',
 }
 
-export function snoozeTarget(kind: SnoozeKind, now: Date): Date {
+export function snoozeTarget(kind: SnoozeKind, now: Date, laterDays = LATER_DAYS): Date {
   switch (kind) {
     case '+1h': return addHours(now, 1)
     case 'tomorrow': return atHour(addDays(now, 1))
-    case 'later': return atHour(addDays(now, LATER_DAYS))
+    case 'later': return atHour(addDays(now, laterDays))
   }
 }
 
@@ -30,7 +30,7 @@ export interface SnoozeResult {
 }
 
 /** Report sans culpabilité : on compte, on décale, et seules les tâches ni importantes ni urgentes dérivent. */
-export function applySnooze(t: Task, kind: SnoozeKind, now: Date): SnoozeResult {
+export function applySnooze(t: Task, kind: SnoozeKind, now: Date, laterDays = LATER_DAYS): SnoozeResult {
   const snoozeCount = t.snoozeCount + 1
   const q = quadrant(t)
   const drifted = q === 'none' && snoozeCount >= DRIFT_AFTER && t.status === 'active'
@@ -38,7 +38,7 @@ export function applySnooze(t: Task, kind: SnoozeKind, now: Date): SnoozeResult 
     ...t,
     snoozeCount,
     lastSnoozedAt: now.toISOString(),
-    dueAt: snoozeTarget(kind, now).toISOString(),
+    dueAt: snoozeTarget(kind, now, laterDays).toISOString(),
     status: drifted ? 'drift' : t.status,
   }
   return { task, drifted, askSplit: q === 'I' && snoozeCount === ASK_SPLIT_AFTER }
