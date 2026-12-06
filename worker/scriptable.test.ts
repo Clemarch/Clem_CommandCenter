@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import vm from 'node:vm'
@@ -230,6 +230,21 @@ describe('Scriptable « Cockpit Sync »', () => {
     // Sans accès au calendrier (API absente) : rien ne casse
     events = null
     expect(await run('push')).toContain('Cockpit Sync')
+  })
+
+  it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 7, 7, 30))
+    await box('/box/widget?replace=1', { method: 'POST', body: JSON.stringify({ at: new Date(2026, 11, 7, 7).toISOString(), focus: [{ t: 'Impôts' }], next: [{ h: '08:30', t: 'Lentilles' }], late: 1, inbox: 0, alerts: [], streaks: [] }) })
+    await run('pull')
+    expect(notes).toEqual(['08:30 Lentilles\nFocus : Impôts\n1 en retard'])
+    await run('pull')
+    expect(notes).toHaveLength(1)
+    vi.setSystemTime(new Date(2026, 11, 7, 14))
+    keychain['cockpit.morning.day'] = 'x'
+    await run('pull')
+    expect(notes).toHaveLength(1)
+    vi.useRealTimers()
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {

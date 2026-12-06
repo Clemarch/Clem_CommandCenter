@@ -47,6 +47,10 @@ const CALENDAR = true
 const CAL_SKIP = ['Anniversaires', 'Birthdays', 'Jours fériés', 'Holidays', 'Siri Suggestions', 'Suggestions de Siri']
 const CAL_HEADER = 'COCKPIT-CAL/1'
 const K_CAL = 'cockpit.calendar.hash'
+// Briefing du matin : au premier passage entre 5 h et 11 h, une notification résume ta journée
+// (focus, premier rendez-vous, retards), à partir du résumé déposé par le Cockpit. Mets false pour l'éteindre.
+const MORNING = true
+const K_MORNING = 'cockpit.morning.day'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -423,6 +427,30 @@ async function pushCalendar(cfg) {
   return rows.length
 }
 
+async function morningBrief(cfg) {
+  const now = new Date()
+  const day = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate()
+  if (!MORNING || now.getHours() < 5 || now.getHours() >= 11) return false
+  if (Keychain.contains(K_MORNING) && Keychain.get(K_MORNING) === day) return false
+  const data = JSON.parse(await call(cfg, '/box/widget?format=json'))
+  const last = data.entries && data.entries[data.entries.length - 1]
+  if (!last) return false
+  const s = JSON.parse(last.text)
+  if (new Date(s.at).toDateString() !== now.toDateString() && Date.now() - new Date(s.at).getTime() > 36 * 3600e3) return false
+  const parts = []
+  if (s.next && s.next[0]) parts.push(s.next[0].h + ' ' + s.next[0].t)
+  if (s.focus && s.focus.length) parts.push('Focus : ' + s.focus.map((f) => f.t).join(', '))
+  if (s.late) parts.push(s.late + ' en retard')
+  const n = new Notification()
+  n.title = 'Ta journée'
+  n.body = parts.join('\n') || 'Rien d’urgent aujourd’hui.'
+  n.openURL = 'https://clemarch.github.io/Clem_CommandCenter/'
+  n.threadIdentifier = 'cockpit-morning'
+  await n.schedule()
+  Keychain.set(K_MORNING, day)
+  return true
+}
+
 async function main() {
   const mode = String(args.shortcutParameter || (args.queryParameters || {}).mode || 'tout').toLowerCase()
   const cfg = await settings(mode === 'reglages')
@@ -436,6 +464,7 @@ async function main() {
   if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = 0 } }
   if (mode !== 'push') applied = await pull(cfg, lists)
   saveIds()
+  if (mode !== 'push') { try { await morningBrief(cfg) } catch (e) { /* pas de résumé : rien à dire */ } }
   if (mode === 'alarmes') return alarmsToCreate()
   const open = await Reminder.allIncomplete(lists.mine)
   const count = {}

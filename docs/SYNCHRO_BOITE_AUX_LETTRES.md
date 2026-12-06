@@ -269,6 +269,10 @@ Le Cockpit dépose un petit résumé du jour (focus, prochains rendez-vous, reta
 
 Il utilise l'adresse et la clé enregistrées par Cockpit Sync. iOS le rafraîchit de lui-même (environ toutes les 15 à 30 minutes). Il existe aussi en petite taille et sur l'écran verrouillé (rectangulaire).
 
+### 3.7 Briefing du matin (notification)
+
+Au premier passage de Cockpit Sync entre 5 h et 11 h (par exemple l'automatisation de 7:00), une notification « Ta journée » résume le premier rendez-vous, le focus et les retards, une fois par jour. Elle utilise le résumé que le Cockpit dépose pour le widget : ouvre le Cockpit au moins une fois la veille. Pour l'éteindre : `const MORNING = false` en haut du script.
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.
