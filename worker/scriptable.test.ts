@@ -32,6 +32,7 @@ let cals: Cal[]
 let store: Rem[]
 let keychain: Record<string, string>
 let notes: string[]
+const norm = (t: string) => t.replace(/[^\p{L}]+/gu, '').toLowerCase()
 
 function makeReminder(init: Partial<Rem> & { title: string; calendar: Cal }): Rem {
   const r: Rem = {
@@ -139,6 +140,18 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(JSON.parse(keychain['cockpit.lists'])).toContain('Bricolage')
     expect(await run('push')).toContain('1 envoyé')
     expect(await (await box('/box/to-cockpit')).text()).toContain('Bricolage|0||Vis')
+  })
+
+  it('reconnaît une liste au nom proche (« inbox 📥 »), envoie l’échéance et liste ce qu’il suit', async () => {
+    const inbox = { title: ' inbox 📥' }
+    cals.push(inbox)
+    store.push(makeReminder({ title: 'Mettre mes lentilles', calendar: inbox, dueDate: new Date(2026, 11, 7, 8, 30), dueDateIncludesTime: true }))
+    const out = await run('push')
+    expect(out).toContain('1 envoyé')
+    expect(out).toContain('Listes suivies')
+    expect(out).toContain('Inbox (0)')
+    expect(cals.filter((c) => norm(c.title) === 'inbox')).toHaveLength(1)
+    expect(await (await box('/box/to-cockpit')).text()).toMatch(/\nInbox\|0\|ccin:sc[a-z0-9]+\|Mettre mes lentilles \(le 07\/12 à 08:30\)/)
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {
