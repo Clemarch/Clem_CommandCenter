@@ -30,12 +30,12 @@ const CORS = {
   'Access-Control-Max-Age': '86400',
 }
 
-let ready = false
+const ready = new WeakSet()
 async function ensureSchema(db) {
-  if (ready) return
+  if (ready.has(db)) return
   await db.prepare('CREATE TABLE IF NOT EXISTS entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, box TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL)').run()
   await db.prepare('CREATE INDEX IF NOT EXISTS entries_box ON entries (box, seq)').run()
-  ready = true
+  ready.add(db)
 }
 
 function reply(body, status = 200, type = 'text/plain; charset=utf-8') {
