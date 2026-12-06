@@ -26,7 +26,8 @@ const call = (path: string, init: RequestInit = {}, auth = true) =>
 
 describe('boîte aux lettres', () => {
   it('répond à /health sans clé et refuse une mauvaise clé', async () => {
-    expect(await (await call('/health', {}, false)).text()).toContain('ok')
+    expect(await (await call('/health', {}, false)).text()).toBe('ok cockpit-mailbox 2 · base OK · clé OK')
+    expect(await (await handle(new Request('https://box.example/health'), {})).text()).toContain('clé manquante')
     expect((await call('/box/to-cockpit', {}, false)).status).toBe(401)
     expect((await handle(new Request('https://box.example/box/to-cockpit?key=faux'), env)).status).toBe(401)
     expect((await handle(new Request('https://box.example/box/to-cockpit?key=secret-de-test'), env)).status).toBe(200)
@@ -34,7 +35,7 @@ describe('boîte aux lettres', () => {
 
   it('empile, relève en texte avec curseur, puis acquitte sans perdre un dépôt arrivé entre-temps', async () => {
     await call('/box/to-cockpit', { method: 'POST', body: 'Acheter du pain' })
-    await call('/box/to-cockpit', { method: 'POST', body: 'COCKPIT/1 TO_COCKPIT\nCockpit · Inbox|0|ccin:1|Rappeler Paul' })
+    await call('/box/to-cockpit', { method: 'POST', body: 'COCKPIT/1 TO_COCKPIT\nInbox|0|ccin:1|Rappeler Paul' })
     const text = await (await call('/box/to-cockpit')).text()
     const lines = text.split('\n')
     expect(lines[0]).toBe('Acheter du pain')

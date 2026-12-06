@@ -17,78 +17,220 @@ Cockpit ◀─relève─── [to-cockpit]  ◀─dépose─── Raccourci «
 
 ## 1. Installer la boîte aux lettres (une fois, 15 minutes)
 
-Tout se fait dans un navigateur, depuis le Mac ou l'iPhone.
+Tout se fait dans Safari, sur l'iPhone ou le Mac. Sur iPhone, l'éditeur de code de Cloudflare refuse souvent le collage (« Unable to read from the browser's clipboard ») : la méthode A évite tout copier-coller, Cloudflare va chercher le code lui-même sur GitHub.
 
-1. **Compte** : crée un compte gratuit sur [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). Aucune carte bancaire n'est demandée.
-2. **Base de données** : menu **Storage & Databases › D1 SQL Database › Create**. Nom : `cockpit-mailbox`. Valide.
-3. **Worker** : menu **Compute (Workers) › Workers & Pages › Create › Start with Hello World**. Nom : `cockpit-mailbox`. Touche **Deploy**.
-4. **Code** : touche **Edit code**, efface tout, colle le contenu de [`worker/mailbox.js`](../worker/mailbox.js) (bouton *Raw* sur GitHub, puis tout sélectionner), puis **Deploy**.
-5. **Lier la base** : dans le Worker, **Settings › Bindings › Add › D1 database**. *Variable name* : `DB` ; base : `cockpit-mailbox`. Enregistre.
-6. **Clé secrète** : crée une clé de 20 caractères ou plus. Le plus simple : app **Mots de passe › ＋ › Nouveau mot de passe**, nom « Cockpit boîte aux lettres », et garde le mot de passe fort proposé. Puis dans le Worker : **Settings › Variables and Secrets › Add**, type **Secret**, nom `TOKEN`, valeur = ta clé. Enregistre et redéploie si demandé.
-7. **Test** : ouvre `https://cockpit-mailbox.<ton-sous-domaine>.workers.dev/health` dans Safari. Tu dois lire `ok cockpit-mailbox 1`. L'adresse exacte est affichée en haut de la page du Worker.
-8. **Cockpit** : ouvre l'app depuis son icône › **Réglages › Synchro automatique**. Colle l'adresse (sans `/health`) et la clé, puis **Tester et activer**.
+### Méthode A : depuis GitHub, sans copier-coller (recommandée sur iPhone)
 
-> Alternative en ligne de commande : `worker/wrangler.toml` contient les trois commandes `wrangler`.
+Écran par écran, dans Safari sur l'iPhone. Les libellés de Cloudflare sont en anglais : ils sont recopiés tels quels **en gras**.
+
+**Ce qu'il te faut à la fin** : un seul Worker, nommé `cockpit-mailbox`, relié à GitHub, avec une base D1 et une clé `TOKEN`. **Pas de domaine ni de route** : l'adresse gratuite `cockpit-mailbox.<ton-compte>.workers.dev` suffit. Un domaine ou une route ne servent qu'à avoir une adresse personnalisée.
+
+#### Étape 1. Ouvrir la liste des Workers
+
+1. Va sur [dash.cloudflare.com](https://dash.cloudflare.com) et connecte-toi (compte gratuit, sans carte bancaire).
+2. Touche le menu ☰ en haut à gauche, puis **Compute (Workers)** › **Workers & Pages**.
+3. Tu vois la liste de tes *applications*. Il doit y avoir `cockpit-mailbox`, avec son adresse en `….workers.dev` dessous.
+   - Si `cockpit-mailbox` n'existe pas : touche **Create application** › **Start with Hello World!**, remplace le nom proposé par `cockpit-mailbox` (exactement, en minuscules), puis **Deploy**. Reviens ensuite à la liste.
+
+#### Étape 2. Supprimer un Worker en trop (si tu en as un)
+
+Si la liste montre un autre Worker créé par un import GitHub (par exemple `clem-commandcenter`, « No active routes »), il ne sert à rien : il contient le code du Cockpit, pas celui de la boîte aux lettres.
+
+1. Touche son **nom**.
+2. Fais défiler les onglets du haut vers la gauche jusqu'à **Settings** et touche-le.
+3. Descends tout en bas : **Delete** (zone rouge). Tape son nom pour confirmer, puis **Delete**.
+
+#### Étape 3. Relier `cockpit-mailbox` à GitHub
+
+1. Dans la liste, touche le **nom** `cockpit-mailbox` (pas l'adresse soulignée, qui ouvrirait le site).
+2. Onglet **Settings**, puis descends jusqu'à la section **Build**.
+3. À la ligne **Git repository**, touche **Connect**.
+4. Remplis le formulaire :
+
+   | Champ | Valeur |
+   |---|---|
+   | **Git account** | ton compte GitHub `Clemarch`. S'il n'apparaît pas : **+ Add new account** › GitHub › autorise l'app Cloudflare sur le dépôt `Clem_CommandCenter` seulement. |
+   | **Repository** | `Clem_CommandCenter` |
+   | **Branch** | `main` |
+   | **Build command** | laisser **vide** |
+   | **Deploy command** | `npx wrangler deploy` (souvent déjà rempli) |
+   | **Builds for non-production branches** | **décoché** (sinon chaque brouillon de modification lance un build inutile) |
+   | **Root directory** (parfois **Path**, dans *Advanced settings*) | `worker` (recommandé, build plus rapide). Laissé vide, ça marche aussi : le fichier `wrangler.toml` à la racine du dépôt pointe vers la boîte aux lettres. |
+   | Variables du build | aucune |
+
+5. Touche **Connect**.
+
+#### Étape 4. Lancer et vérifier le premier déploiement
+
+1. Onglet **Deployments** (ou **Builds**) du Worker. Un build doit apparaître dans les deux minutes, avec le message du dernier changement GitHub.
+   - Si rien n'apparaît, le build partira au prochain changement du dossier `worker` sur GitHub : demande-le-moi.
+2. Attends qu'il affiche **Success** (vert), environ une minute.
+   - S'il est rouge : touche-le, descends jusqu'aux dernières lignes du journal et envoie-moi une capture.
+3. Onglet **Bindings** : tu dois voir une ligne **DB**, type **D1 database**. Cloudflare a créé la base tout seul, rien à recopier. Une base `cockpit-mailbox` créée à la main auparavant ne sert plus (tu peux la supprimer dans **Storage & Databases › D1**).
+
+#### Étape 5. Créer la clé secrète
+
+1. Ouvre l'app **Mots de passe** de l'iPhone › **＋** (en bas à droite).
+2. **Site web ou libellé** : `Cockpit boîte aux lettres`. **Nom d'utilisateur** : `cockpit`.
+3. Touche le champ **Mot de passe** : iOS propose un **mot de passe fort** de 20 caractères. Garde-le, puis **Enregistrer**.
+4. Touche le mot de passe enregistré › **Copier le mot de passe**.
+
+#### Étape 6. Donner la clé au Worker
+
+1. Retour dans Safari, Worker `cockpit-mailbox` › onglet **Settings** › section **Variables and Secrets** › **+ Add**.
+2. **Type** : **Secret**. **Variable name** : `TOKEN` (en majuscules). **Value** : appui long › **Coller** (ici le collage marche : c'est un champ normal).
+3. Touche **Deploy** (ou **Save**). Les déploiements suivants ne l'effaceront pas.
+
+#### Étape 7. Tester
+
+1. Dans Safari, ouvre l'adresse du Worker suivie de `/health`, par exemple `https://cockpit-mailbox.<ton-compte>.workers.dev/health`. L'adresse exacte est sous le nom du Worker dans la liste.
+2. La page doit afficher `ok cockpit-mailbox 2 · base OK · clé OK`. Si elle affiche une erreur Cloudflare, le déploiement de l'étape 4 n'est pas terminé ou a échoué.
+
+#### Étape 8. Activer dans le Cockpit
+
+1. Ouvre le Cockpit **depuis son icône** (pas dans Safari) › **Réglages** › **Synchro automatique**.
+2. **Adresse** : celle du Worker, **sans** `/health`. **Clé** : appui long › Coller (le presse-papier contient encore la clé).
+3. Touche **Tester et activer**. Le message « Synchro active » confirme. « Boîte aux lettres : erreur 500 » veut dire qu'il manque la base (étape 4) ou la clé (étape 6) ; « Clé refusée » que la clé diffère de celle du Worker.
+
+Bonus : chaque mise à jour de la boîte aux lettres publiée sur GitHub se déploie ensuite toute seule.
+
+### Méthode B : coller le code (plus simple depuis un ordinateur)
+
+1. Crée la base : **Storage & Databases › D1 SQL Database › Create**, nom `cockpit-mailbox`.
+2. Crée le Worker « Hello World » `cockpit-mailbox`, touche **Edit code**, efface tout et colle le contenu de [`worker/mailbox.js`](../worker/mailbox.js) (bouton *Raw* sur GitHub, puis tout sélectionner), puis **Deploy**. Sur iPhone, si le menu de l'éditeur refuse de coller, essaie un appui long dans la zone de code puis **Coller** dans la bulle d'iOS.
+3. Lie la base : **Settings › Bindings › Add › D1 database**, *Variable name* `DB`, base `cockpit-mailbox`.
+4. Puis les étapes 5 à 8 de la méthode A.
+
+> En ligne de commande : `npx wrangler deploy` dans `worker/`, puis `npx wrangler secret put TOKEN`.
 
 ---
 
-## 2. Adapter les Raccourcis
+## 2. Côté Rappels : le script « Cockpit Sync » (recommandé)
 
-Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; seules l'entrée et la sortie changent. Dans chacun, ajoute en tête deux actions **Texte** :
+Un seul script de l'app gratuite **Scriptable** fait tout l'échange avec Rappels, dans les deux sens : [`scriptable/Cockpit Sync.js`](../scriptable/Cockpit%20Sync.js). Tes Raccourcis n'ont plus qu'une action Scriptable chacun.
 
-- `Adresse` : `https://cockpit-mailbox.<ton-sous-domaine>.workers.dev`
-- `Clé` : ta clé secrète
+### 2.0 Les listes Rappels utilisées
 
-Chaque appel à la boîte aux lettres est une action **Obtenir le contenu de l'URL** (*contenu URL*) : touche la flèche pour déplier, puis
-- **Méthode** : GET ou POST selon le cas ;
-- **En-têtes** : `Authorization` = `Bearer ` suivi de la variable `Clé` (avec l'espace) ;
-- **Corps de la requête** (pour POST) : **Fichier**, puis choisis la variable texte à envoyer.
+Les listes portent **le même nom que dans le Cockpit, sans préfixe** :
 
-### B. « Cockpit → Rappels »
-
-1. Remplace **Obtenir le presse-papiers** par **Obtenir le contenu de l'URL** : `Adresse` + `/box/to-reminders`, méthode **GET**.
-2. Les étapes 2 et 3 (séparer, répéter, créer ou modifier les rappels) ne changent pas : la dernière ligne `#cursor:…` est ignorée comme l'en-tête.
-3. À la fin, ajoute :
-   1. **Correspondre au texte** : expression `#cursor:(\d+)` sur le *Contenu de l'URL* de l'étape 1.
-   2. **Obtenir le groupe à l'index** 1.
-   3. **Obtenir le contenu de l'URL** : `Adresse` + `/box/to-reminders/ack?upto=` + *Groupe*, méthode **POST**.
-4. Supprime la notification finale (une automatisation n'en a pas besoin).
-
-Si le Raccourci s'arrête en route (réseau coupé), rien n'est acquitté : tout repart au passage suivant, sans doublon grâce aux `ccid`.
-
-### C. « Rappels → Cockpit »
-
-1. Les étapes 1 à 6 ne changent pas.
-2. Juste avant l'étape 6, ajoute : **Si** `Lignes` **n'a aucune valeur** › **Arrêter ce raccourci**.
-3. Remplace **Copier dans le presse-papiers** par **Obtenir le contenu de l'URL** : `Adresse` + `/box/to-cockpit`, méthode **POST**, corps **Fichier** = le texte final (`Paquet` + lignes).
-4. L'étape 8 (marquer l'Inbox comme terminée) reste après l'envoi : si l'envoi échoue, le Raccourci s'arrête avant et rien n'est perdu.
-5. Supprime la notification « Ouvre le Cockpit… ».
-
-### A. « Vers Cockpit » (capture)
-
-Garde-le tel quel (il écrit dans `Cockpit · Inbox`, ce qui marche même sans réseau) et ajoute une dernière action : **Exécuter le raccourci** › « Rappels → Cockpit ». Avec du réseau, la capture est dans la boîte aux lettres dans la seconde ; sans réseau, elle partira au prochain passage.
-
-### D. Nouveau : « Synchro Cockpit »
-
-Deux actions : **Exécuter le raccourci** « Rappels → Cockpit », puis **Exécuter le raccourci** « Cockpit → Rappels ». C'est lui que lancent les automatisations horaires.
-
-Dans chaque Raccourci : **ⓘ › Confidentialité › Autoriser l'exécution lorsque verrouillé**.
-
----
-
-## 3. Automatisations
-
-App **Raccourcis › Automatisation › ＋**. Pour chacune : **Exécuter immédiatement**, et désactive **Avertir lors de l'exécution**.
-
-| Déclencheur | Raccourci |
+| Liste dans Rappels | Rôle |
 |---|---|
-| Heure de la journée · 7:00 · tous les jours | Synchro Cockpit |
-| Heure de la journée · 13:00 | Synchro Cockpit |
-| Heure de la journée · 19:00 | Synchro Cockpit |
-| App · Rappels · **Est ouverte** | Cockpit → Rappels |
-| App · Rappels · **Est fermée** | Rappels → Cockpit |
+| `Inbox` | Tes captures faites hors du Cockpit. Elles partent dans le Cockpit puis sont cochées dans Rappels. |
+| `Tâches` | Les tâches importantes, urgentes ou datées du Cockpit, avec une alarme à l'échéance. |
+| `Courses` | Miroir de la liste Courses du Cockpit. |
+| `Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka. |
 
-Ajoute d'autres heures si tu veux des relances plus fraîches : chaque passage coûte deux requêtes.
+À respecter :
+- **L'orthographe doit être exacte**, majuscules et accents compris (`Tâches` avec â, `Inbox` avec I majuscule). Une liste nommée `inbox` ou `Taches` n'est pas reconnue, et le script crée à côté une liste au bon nom.
+- Une **nouvelle liste miroir** créée dans le Cockpit apparaît dans Rappels sous le même nom au passage suivant, sans rien faire. Le script retient les noms dans le trousseau de l'iPhone.
+- Tes **autres listes** Rappels (perso, boulot…) ne sont jamais lues ni modifiées.
+- L'ancien nom `Cockpit · …` est encore compris s'il traîne dans un vieux paquet : le préfixe est retiré, aucune liste `Cockpit · …` n'est recréée.
+
+### 2.1 Installer Scriptable
+
+1. Ouvre l'**App Store**, onglet **Rechercher**, tape `Scriptable`. L'app a une icône bleu foncé avec des chevrons blancs, éditeur « Simon B. Støvring ». Touche **Obtenir**.
+2. Ouvre **Scriptable** une fois. L'écran s'appelle **Scripts** (vide au début). Ça crée le dossier `Scriptable` dans **iCloud Drive**. L'app est en anglais : c'est normal, elle n'est pas traduite.
+
+### 2.2 Mettre le script dans Scriptable (ou le remplacer par la nouvelle version)
+
+**Façon 1, par l'app Fichiers (la plus sûre)**
+1. Ouvre la pièce jointe `Cockpit Sync.js` (dans le fil du projet, ou sur GitHub).
+2. Touche l'icône **Partager** (carré avec une flèche vers le haut), puis fais défiler et touche **Enregistrer dans Fichiers**.
+3. En haut, touche **iCloud Drive** (pas « Sur mon iPhone »), puis le dossier **Scriptable**.
+4. Touche **Enregistrer** en haut à droite. Si iOS dit qu'un fichier du même nom existe, choisis **Remplacer** (c'est la mise à jour).
+5. Rouvre Scriptable : la carte **Cockpit Sync** (bleu foncé) est dans **Scripts**.
+
+**Façon 2, par copier-coller**
+1. Copie tout le texte du fichier.
+2. Dans Scriptable, touche **＋** en haut à droite : un script vide « Untitled Script » s'ouvre.
+3. Appui long dans la zone vide, puis **Coller** dans la bulle noire d'iOS.
+4. Touche le titre **Untitled Script** en haut et renomme-le exactement `Cockpit Sync`.
+5. Touche **Done** en haut à gauche.
+
+Pour une mise à jour par copier-coller : sur la carte **Cockpit Sync**, touche **⋯** (en haut à droite de la carte) pour ouvrir l'éditeur, appui long › **Tout sélectionner** › **Coller**, puis **Done**.
+
+### 2.3 Premier lancement (une seule fois)
+
+1. Dans **Scripts**, touche **la carte Cockpit Sync** elle-même (pas les ⋯) : le script se lance.
+2. Une fenêtre **Boîte aux lettres du Cockpit** s'ouvre avec deux champs :
+   - 1er champ : l'adresse du Worker, par exemple `https://cockpit-mailbox.<ton-compte>.workers.dev`, **sans** `/health` à la fin ;
+   - 2e champ : la clé secrète, celle que tu as mise dans le secret `TOKEN` sur Cloudflare (et dans le Cockpit).
+   Touche **Enregistrer**. Ces deux valeurs restent dans le trousseau de l'iPhone. Tu ne les retapes plus.
+3. iOS demande **« Scriptable » souhaite accéder à vos rappels** : touche **Autoriser l'accès total** (ou **OK** selon ta version d'iOS). Sans ça, le script ne voit pas tes listes.
+4. Une fenêtre **Synchro faite ✓** affiche par exemple « Cockpit Sync : 0 envoyé(s) au Cockpit, 12 rappel(s) mis à jour. » Touche **OK**.
+5. Ouvre Rappels : la liste `Tâches` contient tes tâches importantes, et `Courses` tes courses.
+
+**Changer l'adresse ou la clé plus tard** : dans Safari, tape dans la barre d'adresse `scriptable:///run/Cockpit%20Sync?mode=reglages` puis **Aller**, et accepte **Ouvrir dans « Scriptable »**. La fenêtre des deux champs revient, déjà remplie.
+
+### 2.4 L'action Scriptable dans Raccourcis : à quoi elle ressemble
+
+Partout (automatisations et raccourci de capture), tu ajoutes la même action :
+
+1. Dans l'éditeur du raccourci, touche **Ajouter une action** (ou le champ de recherche en bas **Rechercher des apps et actions**).
+2. Tape `Scriptable`. Sous l'en-tête **Scriptable**, touche **Run Script**. (Ne prends pas « Run Inline Script ».)
+3. Le bloc ajouté se lit **Run `Script`** : le mot **Script** est en bleu. Touche ce mot bleu, puis choisis **Cockpit Sync** dans la liste.
+4. Touche la **petite flèche ›** (ou « Afficher plus ») à droite du bloc pour le déplier. Tu vois :
+   - **Parameter** : laisse vide pour les deux sens. Tape `push` pour seulement Rappels → Cockpit, `pull` pour seulement Cockpit → Rappels.
+   - **Run In App** : **désactivé** (gris).
+   - **Show When Run** : **désactivé** (gris). Il est activé par défaut : s'il reste vert, Scriptable s'ouvre en plein écran à chaque passage.
+
+---
+
+## 3. Automatisations : la synchro toute seule
+
+Chaque automatisation se crée de la même façon. Fais-la une fois en entier pour 7:00, puis répète pour 13:00 et 19:00.
+
+### 3.1 Synchro à heure fixe (7:00, 13:00, 19:00)
+
+1. Ouvre l'app **Raccourcis** et touche l'onglet **Automatisation** en bas de l'écran.
+2. Touche **＋** en haut à droite. (Si tu n'as encore aucune automatisation, touche plutôt le bouton **Créer une automatisation personnelle** ou **Nouvelle automatisation** au milieu de l'écran.)
+3. Une liste de déclencheurs s'affiche (Heure de la journée, Alarme, Arrivée, Départ, App…). Touche **Heure de la journée**.
+4. Sur l'écran suivant :
+   - coche **Heure de la journée** (pas « Lever du soleil ») et règle **07:00** dans la roue ;
+   - sous **Répéter**, choisis **Tous les jours** ;
+   - plus bas, choisis **Exécuter immédiatement** (et non « Exécuter après confirmation ») ;
+   - s'il y a un interrupteur de notification à l'exécution, **désactive-le**.
+   Touche **Suivant** en haut à droite.
+5. Touche **Nouvelle automatisation vide**.
+6. Touche **Ajouter une action**, puis fais l'action Scriptable décrite en **2.4** : **Run Script**, Script = **Cockpit Sync**, Parameter vide, **Show When Run désactivé**.
+7. Touche **OK** en haut à droite. L'automatisation apparaît dans la liste avec « Tous les jours à 07:00 ».
+
+Sur une version d'iOS plus ancienne, il n'y a pas « Exécuter immédiatement » à l'étape 4. Après **OK**, rouvre l'automatisation, désactive **Demander avant d'exécuter** et confirme avec **Ne pas demander**.
+
+**Tester** : ouvre l'automatisation et touche **▶︎** en bas à droite de l'éditeur. Rien ne doit s'ouvrir. Une erreur arrive en notification « Cockpit Sync : échec » avec la raison.
+
+### 3.2 À l'ouverture et à la fermeture de Rappels (synchro « à la demande »)
+
+Deux automatisations de plus, pour que Rappels soit à jour dès que tu l'ouvres et que tes cochages partent dès que tu le quittes :
+
+1. **Automatisation › ＋ › App**.
+2. Touche **Choisir** à droite de « App », cherche **Rappels**, coche-la, touche **OK**.
+3. Coche **Est ouverte** (et seulement elle), choisis **Exécuter immédiatement**, touche **Suivant**.
+4. **Nouvelle automatisation vide › Ajouter une action** › **Run Script** › Cockpit Sync, **Parameter** = `pull`, **Show When Run** désactivé. **OK**.
+5. Recommence avec **Est fermée** et **Parameter** = `push`.
+
+Au total : 5 automatisations (7:00, 13:00, 19:00, Rappels ouverte, Rappels fermée). Ajoute d'autres heures si tu veux : chaque passage ne coûte que deux requêtes, très loin de la limite gratuite.
+
+### 3.3 Raccourci de capture « Vers Cockpit » (marche même sans réseau)
+
+Ce raccourci écrit dans la liste `Inbox` puis envoie tout de suite. Sans réseau, la capture attend dans Rappels et part au passage suivant.
+
+1. App **Raccourcis**, onglet **Raccourcis**, touche **＋** en haut à droite. Touche le nom en haut (« Nouveau raccourci ») et renomme-le `Vers Cockpit`.
+2. **Ajouter une action** › cherche `Demander` › touche **Demander une entrée**. Dans le bloc, touche **Texte** pour vérifier le type (laisse **Texte**), et touche **Invite** pour écrire `Quoi ?`.
+3. Cherche `rappel` › touche **Ajouter un nouveau rappel**. Le bloc se lit « Ajouter `Rappel` à `Rappels` » :
+   - touche **Rappel** (bleu) puis, dans la barre au-dessus du clavier, la variable **Entrée fournie** ;
+   - touche le nom de liste (bleu, souvent « Rappels ») et choisis **Inbox**.
+4. Ajoute l'action Scriptable (2.4) : **Run Script** › Cockpit Sync, **Parameter** = `push`, **Show When Run** désactivé.
+5. Touche **OK**.
+6. Pour l'avoir sous la main : appui long sur le raccourci › **Partager** › **Sur l'écran d'accueil**, ou **Réglages › Bouton Action › Raccourci › Vers Cockpit** sur iPhone 15 Pro et suivants, ou un widget **Raccourcis** sur l'écran d'accueil ou de verrouillage.
+
+Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la liste par défaut réglée sur `Inbox` (**Réglages › Apps › Rappels › Liste par défaut › Inbox**). L'automatisation suivante l'enverra au Cockpit.
+
+---
+
+## 3 bis. Sans Scriptable : les anciens Raccourcis
+
+Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.
 
 ---
 
@@ -98,8 +240,12 @@ Ajoute d'autres heures si tu veux des relances plus fraîches : chaque passage c
 |---|---|
 | Réglages › Synchro affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
 | « Adresse injoignable » | Adresse mal copiée, ou `/health` ajouté à la fin. |
-| `/health` répond « Worker incomplet » | La liaison D1 `DB` ou le secret `TOKEN` manque (étapes 5 et 6). |
-| Rien n'arrive dans Rappels | Lance « Cockpit → Rappels » à la main depuis Raccourcis pour voir l'erreur. Les automatisations n'affichent rien. |
+| « Boîte aux lettres : erreur 500 » | La liaison D1 `DB` ou le secret `TOKEN` manque : vérifie l'onglet Bindings (méthode A, étape 4) et le secret (étape 6). |
+| `/health` affiche « Hello World! » | Le code de la boîte aux lettres n'est pas encore déployé : vérifie l'étape 3 (Settings › Build › Git repository doit afficher `Clem_CommandCenter`) puis l'étape 4 (un build vert dans Deployments). Un build ne part qu'au changement suivant sur `main`. |
+| Build rouge dans Deployments | Le nom du Worker doit être exactement `cockpit-mailbox` et le Root directory `worker`. Ouvre le build pour lire l'erreur, ou envoie-moi une capture. |
+| Rien n'arrive dans Rappels | Lance **Cockpit Sync** à la main dans Scriptable (touche la carte) : la fenêtre affiche le résultat ou l'erreur. Les automatisations n'affichent rien, sauf une notification en cas d'échec. |
+| Une liste `Inbox` ou `Tâches` en double apparaît | Le nom de ta liste diffère d'un caractère (accent, majuscule, espace). Renomme la tienne exactement comme dans le tableau 2.0, déplace les rappels et supprime le doublon. |
+| Une nouvelle liste du Cockpit n'arrive pas | Elle doit être marquée « miroir Rappels » dans le Cockpit. Elle apparaît au passage suivant de Cockpit Sync. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |
 
 ## 5. Ce que fait le Worker (référence)

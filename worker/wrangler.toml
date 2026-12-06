@@ -1,12 +1,15 @@
-# Déploiement en ligne de commande (optionnel : le tableau de bord Cloudflare suffit).
-#   npx wrangler d1 create cockpit-mailbox   → recopie l'id ci-dessous
-#   npx wrangler secret put TOKEN
-#   npx wrangler deploy
+# Configuration du Worker « cockpit-mailbox ».
+#
+# Déploiement depuis GitHub (Workers Builds, faisable sur iPhone) :
+#   Worker › Settings › Build › Connect, dépôt Clem_CommandCenter, branche main,
+#   Root directory = worker, Deploy command = npx wrangler deploy.
+#   La base D1 est créée automatiquement au premier déploiement (pas d'id à recopier).
+#   Le secret TOKEN se règle à part (Settings › Variables and Secrets) et n'est jamais écrasé.
+#
+# Déploiement en ligne de commande : npx wrangler deploy, puis npx wrangler secret put TOKEN.
 name = "cockpit-mailbox"
 main = "mailbox.js"
 compatibility_date = "2026-12-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "cockpit-mailbox"
-database_id = "REMPLACE-MOI"

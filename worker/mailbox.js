@@ -8,7 +8,7 @@
  * Chaque côté dépose, relève, puis acquitte ce qu'il a traité (rien ne se perd
  * si un Raccourci échoue en cours de route).
  *
- *   GET  /health                         sans clé, pour tester l'adresse
+ *   GET  /health                         sans clé : « ok cockpit-mailbox 2 · base OK · clé OK » (ou ce qui manque)
  *   POST /box/<casier>[?replace=1]       dépose le corps (texte). replace=1 vide d'abord le casier
  *   GET  /box/<casier>[?format=json]     relève : texte + dernière ligne « #cursor:<n> », ou JSON
  *   POST /box/<casier>/ack?upto=<n>      efface ce qui a été relevé (jusqu'à n inclus)
@@ -30,12 +30,12 @@ const CORS = {
   'Access-Control-Max-Age': '86400',
 }
 
-let ready = false
+const ready = new WeakSet()
 async function ensureSchema(db) {
-  if (ready) return
+  if (ready.has(db)) return
   await db.prepare('CREATE TABLE IF NOT EXISTS entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, box TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL)').run()
   await db.prepare('CREATE INDEX IF NOT EXISTS entries_box ON entries (box, seq)').run()
-  ready = true
+  ready.add(db)
 }
 
 function reply(body, status = 200, type = 'text/plain; charset=utf-8') {
@@ -59,7 +59,11 @@ function keyOf(request, url) {
 export async function handle(request, env) {
   const url = new URL(request.url)
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
-  if (url.pathname === '/health') return reply('ok cockpit-mailbox 1')
+  if (url.pathname === '/health') {
+    const base = env.DB ? 'base OK' : 'base D1 manquante (liaison DB)'
+    const cle = env.TOKEN ? 'clé OK' : 'clé manquante (secret TOKEN)'
+    return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}`)
+  }
   if (!env.TOKEN || !env.DB) return reply('Worker incomplet : ajoute la variable TOKEN et la liaison D1 « DB ».', 500)
   if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
 

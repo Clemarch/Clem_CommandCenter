@@ -43,11 +43,11 @@ afterEach(() => vi.unstubAllGlobals())
 describe('splitEntries', () => {
   it('fusionne les paquets et garde chaque texte libre entier', () => {
     const r = splitEntries([
-      { seq: 3, text: 'COCKPIT/1 TO_COCKPIT\nCockpit · Inbox|0|ccin:a|Un' },
+      { seq: 3, text: 'COCKPIT/1 TO_COCKPIT\nInbox|0|ccin:a|Un' },
       { seq: 4, text: 'Idée\nsur deux lignes' },
-      { seq: 5, text: 'COCKPIT/1 TO_COCKPIT\nCockpit · Courses|0||Beurre' },
+      { seq: 5, text: 'COCKPIT/1 TO_COCKPIT\nCourses|0||Beurre' },
     ])
-    expect(r.packet).toBe('COCKPIT/1 TO_COCKPIT\nCockpit · Inbox|0|ccin:a|Un\nCockpit · Courses|0||Beurre')
+    expect(r.packet).toBe('COCKPIT/1 TO_COCKPIT\nInbox|0|ccin:a|Un\nCourses|0||Beurre')
     expect(r.plain).toEqual([{ externalId: 'ccin:mb4', text: 'Idée\nsur deux lignes' }])
   })
   it("l'empreinte ignore l'horodatage de l'en-tête", () => {
@@ -58,7 +58,7 @@ describe('splitEntries', () => {
 describe('synchro de bout en bout avec le Worker', () => {
   it('relève les dépôts des Raccourcis, acquitte, et dépose le paquet vers Rappels une seule fois', async () => {
     await shortcut('/box/to-cockpit', { method: 'POST', body: 'Rappeler le plombier' })
-    await shortcut('/box/to-cockpit', { method: 'POST', body: 'COCKPIT/1 TO_COCKPIT\nCockpit · Courses|Non||Beurre' })
+    await shortcut('/box/to-cockpit', { method: 'POST', body: 'COCKPIT/1 TO_COCKPIT\nCourses|Non||Beurre' })
     await A.createTask({ title: "Déclarer les impôts", importance: 3, urgency: 3 })
 
     const s = await syncNow()
