@@ -13,7 +13,7 @@ import { useAttachmentUrl } from '../../ui/Attachment'
 import { JarvisBar } from '../jarvis/JarvisBar'
 import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
-import { incrementResolution, snoozeMany, undoEntry } from '../../domain/actions'
+import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
 import {
   activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, radar, streakCards,
   type Agenda, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
@@ -105,6 +105,7 @@ export function DashboardView() {
     else if (t.kind === 'project' && t.id) push({ kind: 'project', id: t.id })
     else if (t.kind === 'resolution') setTab('suivi')
     else if (t.kind === 'inbox') push({ kind: 'inbox' })
+    else if (t.kind === 'tidy') void tidyTasks().then((r) => toast.show(`Rangé : ${r.removed} doublon${r.removed > 1 ? 's' : ''} retiré${r.removed > 1 ? 's' : ''}${r.repaired ? `, ${r.repaired} titre(s) corrigé(s)` : ''}`, { undo: r.undo }))
     else push({ kind: 'tasks' })
   }
 

@@ -43,6 +43,8 @@ export const JARVIS_EXAMPLES = [
   ['Listes', 'ajoute du lait et des œufs aux courses', 'courses : pain, beurre', 'j’ai acheté le lait'],
   ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
   ['Cocher, reporter', 'plombier c’est fait', 'reporte les impôts à lundi', 'repousse le dentiste à plus tard'],
+  ['Relances et réglages', 'mettre mes lentilles demain 8h30, rappel 5 min après', 'ajoute une relance de 10 min à lentilles', 'mets une sonnerie sur lentilles', 'mets impôts en critique'],
+  ['Ranger', 'supprime les doublons', 'corrige les rappels', 'renomme lentilles en Mettre les lentilles'],
   ['Suivis et fils', '+1 sport', '+1 escalade en salle', 'séance photos : album 2019', 'nouveau fil : apprendre le thaï'],
   ['Notes et projets', 'note : le code du portail est 1234', 'nouveau projet déménagement'],
 ]

@@ -7,6 +7,7 @@ import { fr } from 'date-fns/locale'
 import type { Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
 import { pressure, sectionOf, threadIsDue } from './matrix'
 import { computeStreak, type StreakState } from './streak'
+import { findDuplicates } from './duplicates'
 
 export type DayPart = 'morning' | 'day' | 'evening'
 
@@ -109,7 +110,7 @@ export interface RadarItem {
   label: string
   detail: string
   tone: RadarTone
-  target: { kind: 'task' | 'project' | 'resolution' | 'drift' | 'inbox'; id?: string }
+  target: { kind: 'task' | 'project' | 'resolution' | 'drift' | 'inbox' | 'tidy'; id?: string }
 }
 
 export interface RadarInput {
@@ -176,6 +177,8 @@ export function radar(input: RadarInput): RadarItem[] {
       out.push({ key: `stk:${r.id}`, label: r.name, detail: `série de ${s.current} à garder`, tone: 'warn', target: { kind: 'resolution', id: r.id } })
     }
   }
+  const dupes = findDuplicates(tasks).reduce((n, g) => n + g.drop.length, 0)
+  if (dupes) out.push({ key: 'dupes', label: 'Doublons', detail: `${dupes} tâche${dupes > 1 ? 's' : ''} en double · toucher pour ranger`, tone: 'warn', target: { kind: 'tidy' } })
   const drift = tasks.filter((t) => !t.deletedAt && t.status === 'drift').length
   if (drift >= 5) out.push({ key: 'drift', label: 'À la dérive', detail: `${drift} tâches à revoir`, tone: 'calm', target: { kind: 'drift' } })
   if (input.inboxOldest && differenceInCalendarDays(now, new Date(input.inboxOldest)) >= 3) {
@@ -238,7 +241,8 @@ export function dayReview(tasks: Task[], resolutions: Resolution[], entries: Res
 
 /** Tâches encore prévues aujourd'hui (ou en retard) : celles que « Tout reporter à demain » déplace. */
 export function leftForToday(tasks: Task[], now: Date): Task[] {
-  const eod = endOfDay(now)
+  // Après minuit (avant 4 h), « aujourd'hui » est fini : seules les tâches déjà passées restent ; celles du matin qui vient ne bougent pas.
+  const eod = now.getHours() < 4 ? now : endOfDay(now)
   return tasks.filter((t) => open(t) && t.kind === 'task' && t.dueAt && new Date(t.dueAt) <= eod && !(t.hardDeadline && new Date(t.hardDeadline) <= eod))
 }
 

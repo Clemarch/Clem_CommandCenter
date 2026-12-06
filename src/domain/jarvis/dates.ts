@@ -34,8 +34,9 @@ const PIECES: Piece[] = [
     if (u.startsWith('semaine')) return { date: addWeeks(now, n), dayOnly: true }
     return { date: addMonths(now, n), dayOnly: true }
   } },
-  { re: /\bapres[- ]demain\b/, apply: (_m, now) => ({ date: addDays(now, 2), dayOnly: true }) },
-  { re: /\bdemain\b/, apply: (_m, now) => ({ date: addDays(now, 1), dayOnly: true }) },
+  // Avant 4 h du matin, on ne s'est pas encore couché : « demain » veut dire ce matin.
+  { re: /\bapres[- ]demain\b/, apply: (_m, now) => ({ date: addDays(now, now.getHours() < LATE_NIGHT_HOUR ? 1 : 2), dayOnly: true }) },
+  { re: /\bdemain\b/, apply: (_m, now) => ({ date: addDays(now, now.getHours() < LATE_NIGHT_HOUR ? 0 : 1), dayOnly: true }) },
   { re: /\b(aujourd'?hui|aujourd hui)\b/, apply: (_m, now) => ({ date: now, dayOnly: true }) },
   { re: /\bce soir\b/, apply: (_m, now) => ({ date: at(now, 19), hasTime: true }) },
   { re: /\bce matin\b/, apply: (_m, now) => ({ date: at(now, 9), hasTime: true }) },
@@ -66,6 +67,9 @@ const PIECES: Piece[] = [
     return { date: d, dayOnly: true }
   } },
 ]
+
+/** Jusqu'à cette heure, la nuit compte encore pour la veille. */
+export const LATE_NIGHT_HOUR = 4
 
 const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(midi|minuit))(?![\w])/
 const PART_RE = /\b(?:le |au )?(matin|apres-?midi|soir)\b/
