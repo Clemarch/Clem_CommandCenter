@@ -1,13 +1,14 @@
 import { currentDb, captureInbox, completeTask, addListItem } from '../domain/actions'
 import { nowIso } from '../lib/ids'
-import { buildExportPacket, LIST_PREFIX, parseImportPacket, planImport, selectForExport, type ImportPlan, type OutgoingReminder } from './remindersBridge'
+import { buildExportPacket, parseImportPacket, planImport, selectForExport, type ImportPlan, type OutgoingReminder } from './remindersBridge'
 
 /** Prépare le paquet Cockpit → Rappels, sans rien marquer. */
 export async function prepareExport(now = new Date()): Promise<{ text: string; items: OutgoingReminder[]; taskIds: Set<string> }> {
   const db = currentDb()
   const [tasks, lists, listItems] = await Promise.all([db.tasks.toArray(), db.lists.toArray(), db.listItems.toArray()])
   const items = selectForExport({ tasks, lists, listItems }, now)
-  return { text: buildExportPacket(items, now), items, taskIds: new Set(tasks.map((t) => t.id)) }
+  const mirrored = lists.filter((l) => l.mirrorToReminders && !l.deletedAt).map((l) => l.name)
+  return { text: buildExportPacket(items, now, mirrored), items, taskIds: new Set(tasks.map((t) => t.id)) }
 }
 
 /** Mémorise ce qui a été exporté (après une copie ou un dépôt réussi). */
@@ -46,7 +47,7 @@ export async function importFromReminders(text: string): Promise<ImportReport> {
     knownExternalIds: known,
     tasks: new Map(tasks.map((t) => [t.id, t])),
     listItems: new Map(items.map((i) => [i.id, i])),
-    listsByReminderName: new Map(lists.filter((l) => !l.deletedAt).map((l) => [LIST_PREFIX + l.name, l.id])),
+    listsByReminderName: new Map(lists.filter((l) => !l.deletedAt).map((l) => [l.name.trim(), l.id])),
   })
   for (const c of plan.captures) await captureInbox({ kind: 'text', text: c.text, source: parsed.kind === 'packet' ? 'reminders' : 'clipboard', externalId: c.externalId })
   for (const id of plan.completeTasks) await completeTask(id)

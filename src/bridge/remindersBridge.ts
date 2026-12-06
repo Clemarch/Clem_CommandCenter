@@ -24,9 +24,20 @@ import { atHour } from '../domain/rules/time'
 import { addDays, format } from 'date-fns'
 
 export const BRIDGE_HEADER = 'COCKPIT/1'
-export const LIST_PREFIX = 'Cockpit · '
-export const INBOX_LIST = `${LIST_PREFIX}Inbox`
-export const TASKS_LIST = `${LIST_PREFIX}Tâches`
+/**
+ * Noms des listes dans l'app Rappels : les mêmes que dans le Cockpit, sans préfixe
+ * (« Courses », « Cadeaux Inoushka »), plus « Inbox » (captures) et « Tâches ».
+ * L'ancien préfixe « Cockpit · » est encore accepté à la lecture et retiré.
+ */
+export const LEGACY_PREFIX = 'Cockpit · '
+export const INBOX_LIST = 'Inbox'
+export const TASKS_LIST = 'Tâches'
+
+/** Nom de liste Rappels → nom normalisé (sans l'ancien préfixe « Cockpit · »). */
+export function reminderListName(name: string): string {
+  const n = name.trim()
+  return n.startsWith(LEGACY_PREFIX) ? n.slice(LEGACY_PREFIX.length).trim() : n
+}
 
 export type ReminderPriority = 'Haute' | 'Moyenne' | 'Basse' | 'Aucune'
 
@@ -100,16 +111,22 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
     if (it.deletedAt && !it.externalId) continue
     const done = it.done || Boolean(it.deletedAt)
     if (done && !it.externalId && !it.doneAt) continue
-    const base = { ccid: it.id, list: LIST_PREFIX + l.name, priority: 'Aucune' as const, dueAt: undefined, done, title: clean(it.text) }
+    const base = { ccid: it.id, list: clean(l.name), priority: 'Aucune' as const, dueAt: undefined, done, title: clean(it.text) }
     out.push({ ...base, hash: shortHash(JSON.stringify(base)) })
   }
   return out
 }
 
-export function buildExportPacket(items: OutgoingReminder[], now: Date): string {
+/**
+ * `listNames` : listes Rappels qui appartiennent au Cockpit (ligne « #lists: »).
+ * Le script Scriptable s'en sert pour savoir quelles listes surveiller, même vides.
+ */
+export function buildExportPacket(items: OutgoingReminder[], now: Date, listNames?: string[]): string {
   // Échéance en heure locale « yyyy-MM-dd HH:mm » : format que l'action Raccourcis « Obtenir les dates » comprend.
   const lines = items.map((r) => [`ccid:${r.ccid}`, r.list, r.priority, r.dueAt ? format(new Date(r.dueAt), 'yyyy-MM-dd HH:mm') : '', r.done ? '1' : '0', r.title].join('|'))
-  return [`${BRIDGE_HEADER} TO_REMINDERS ${now.toISOString()}`, ...lines].join('\n')
+  const head = [`${BRIDGE_HEADER} TO_REMINDERS ${now.toISOString()}`]
+  if (listNames) head.push(`#lists:${[...new Set([INBOX_LIST, TASKS_LIST, ...listNames.map(clean)])].join('|')}`)
+  return [...head, ...lines].join('\n')
 }
 
 const TRUE = new Set(['1', 'oui', 'yes', 'true', 'vrai'])
@@ -136,7 +153,7 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
         return {
           kind: 'packet',
           items: j.items.map((i) => ({
-            list: String(i.list ?? INBOX_LIST),
+            list: reminderListName(String(i.list ?? INBOX_LIST)),
             done: TRUE.has(String(i.done).toLowerCase()),
             title: String(i.title ?? '').trim(),
             ...parseId(`${i.ccid ? `ccid:${i.ccid}` : ''} ${i.ccin ? `ccin:${i.ccin}` : ''} ${i.notes ?? ''}`),
@@ -151,13 +168,13 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
   if (lines[0].startsWith(BRIDGE_HEADER)) {
     const items: IncomingReminder[] = []
     for (const line of lines.slice(1)) {
-      if (!line.trim()) continue
+      if (!line.trim() || line.startsWith('#')) continue
       const parts = line.split('|')
       if (parts.length < 4) continue
       const [list, done, id, ...rest] = parts
       const title = rest.join('|').trim()
       if (!title) continue
-      items.push({ list: list.trim(), done: TRUE.has(done.trim().toLowerCase()), title, ...parseId(id) })
+      items.push({ list: reminderListName(list), done: TRUE.has(done.trim().toLowerCase()), title, ...parseId(id) })
     }
     return { kind: 'packet', items }
   }
@@ -172,7 +189,7 @@ export interface ImportContext {
   knownExternalIds: Set<string>
   tasks: Map<string, Pick<Task, 'id' | 'status'>>
   listItems: Map<string, Pick<ListItem, 'id' | 'done'>>
-  /** nom de liste Rappels (« Cockpit · Courses ») → id de liste Cockpit */
+  /** nom de liste Rappels (« Courses ») → id de liste Cockpit */
   listsByReminderName: Map<string, string>
 }
 

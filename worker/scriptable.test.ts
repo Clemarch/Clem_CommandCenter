@@ -80,7 +80,7 @@ const box = (path: string, init: RequestInit = {}) => handle(new Request('https:
 
 beforeEach(() => {
   env = { TOKEN: 'k', DB: fakeD1() }
-  cals = [{ title: 'Courses perso' }, { title: 'Cockpit · Courses' }]
+  cals = [{ title: 'Courses perso' }, { title: 'Courses' }]
   store = []
   keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
   notes = []
@@ -89,8 +89,8 @@ beforeEach(() => {
 describe('Scriptable « Cockpit Sync »', () => {
   it('envoie les captures de l’Inbox et les ajouts manuels, puis coche l’Inbox ; ignore les listes hors Cockpit', async () => {
     const out1 = await run()
-    expect(cals.map((c) => c.title)).toContain('Cockpit · Inbox')
-    const inbox = cals.find((c) => c.title === 'Cockpit · Inbox')!
+    expect(cals.map((c) => c.title)).toContain('Inbox')
+    const inbox = cals.find((c) => c.title === 'Inbox')!
     store.push(makeReminder({ title: 'Rappeler Paul', calendar: inbox }))
     store.push(makeReminder({ title: 'Beurre', calendar: cals[1] }))
     store.push(makeReminder({ title: 'Perso', calendar: cals[0] }))
@@ -98,18 +98,18 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(out1).toContain('0 envoyé')
     expect(out).toContain('2 envoyé')
     const text = await (await box('/box/to-cockpit')).text()
-    expect(text).toMatch(/Cockpit · Inbox\|0\|ccin:sc[a-z0-9]+\|Rappeler Paul/)
-    expect(text).toContain('Cockpit · Courses|0||Beurre')
+    expect(text).toMatch(/Inbox\|0\|ccin:sc[a-z0-9]+\|Rappeler Paul/)
+    expect(text).toContain('Courses|0||Beurre')
     expect(text).not.toContain('Perso')
     expect(store.find((r) => r.title === 'Rappeler Paul')!.isCompleted).toBe(true)
   })
 
   it('crée, met à jour, coche et adopte les rappels envoyés par le Cockpit, puis acquitte', async () => {
     store.push(makeReminder({ title: 'Lait', calendar: cals[1] })) // ajouté à la main, déjà importé dans le Cockpit
-    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS x\nccid:t1|Cockpit · Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts\nccid:l1|Cockpit · Courses|Aucune||0|Lait' })
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS x\n#lists:Inbox|Tâches|Courses\nccid:t1|Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts\nccid:l1|Courses|Aucune||0|Lait' })
     expect(await run('pull')).toContain('2 rappel')
     const t = store.find((r) => r.notes === 'ccid:t1')!
-    expect(t.calendar.title).toBe('Cockpit · Tâches')
+    expect(t.calendar.title).toBe('Tâches')
     expect(t.priority).toBe(1)
     expect(t.dueDate!.getHours()).toBe(9)
     expect(t.alarms).toHaveLength(1)
@@ -117,19 +117,33 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(store.find((r) => r.title === 'Lait')!.notes).toContain('ccid:l1')
     expect((await (await box('/box/to-reminders?format=json')).json()).entries).toHaveLength(0)
 
-    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS y\nccid:t1|Cockpit · Tâches|Haute|2026-12-07 09:00|1|Déclarer les impôts' })
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS y\nccid:t1|Tâches|Haute|2026-12-07 09:00|1|Déclarer les impôts' })
     await run('pull')
     expect(t.isCompleted).toBe(true)
     expect(store.filter((r) => r.notes?.includes('ccid:t1'))).toHaveLength(1)
 
     // Le cochage fait côté Rappels repart vers le Cockpit avec son ccid.
     await run('push')
-    expect(await (await box('/box/to-cockpit')).text()).toContain('Cockpit · Tâches|1|ccid:t1|Déclarer les impôts')
+    expect(await (await box('/box/to-cockpit')).text()).toContain('Tâches|1|ccid:t1|Déclarer les impôts')
+  })
+
+  it('accepte l’ancien préfixe « Cockpit · » et apprend les nouvelles listes (#lists:)', async () => {
+    const brico = { title: 'Bricolage' }
+    cals.push(brico)
+    store.push(makeReminder({ title: 'Vis', calendar: brico }))
+    expect(await run('push')).toContain('0 envoyé') // liste encore inconnue : ignorée
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS z\n#lists:Inbox|Tâches|Bricolage\nccid:t9|Cockpit · Tâches|Aucune||0|Ancien format' })
+    await run('pull')
+    expect(store.find((r) => r.notes === 'ccid:t9')!.calendar.title).toBe('Tâches')
+    expect(cals.some((c) => c.title.startsWith('Cockpit'))).toBe(false)
+    expect(JSON.parse(keychain['cockpit.lists'])).toContain('Bricolage')
+    expect(await run('push')).toContain('1 envoyé')
+    expect(await (await box('/box/to-cockpit')).text()).toContain('Bricolage|0||Vis')
   })
 
   it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {
     keychain['cockpit.mailbox.key'] = 'faux'
-    const inbox = { title: 'Cockpit · Inbox' }
+    const inbox = { title: 'Inbox' }
     cals.push(inbox)
     store.push(makeReminder({ title: 'Idée', calendar: inbox }))
     await run()

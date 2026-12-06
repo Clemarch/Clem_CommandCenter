@@ -17,9 +17,10 @@ describe('export vers Rappels', () => {
     }, NOW)
     expect(out.map((o) => o.ccid)).toEqual(['a', 'i1'])
     expect(out[0].priority).toBe('Haute')
-    const packet = buildExportPacket(out, NOW)
-    expect(packet.split('\n')[1]).toMatch(/^ccid:a\|Cockpit · Tâches\|Haute\|.+\|0\|Impôts ¦ urgent$/)
-    expect(packet.split('\n')[2]).toBe('ccid:i1|Cockpit · Courses|Aucune||0|Lait')
+    const packet = buildExportPacket(out, NOW, ['Courses'])
+    expect(packet.split('\n')[1]).toBe('#lists:Inbox|Tâches|Courses')
+    expect(packet.split('\n')[2]).toMatch(/^ccid:a\|Tâches\|Haute\|.+\|0\|Impôts ¦ urgent$/)
+    expect(packet.split('\n')[3]).toBe('ccid:i1|Courses|Aucune||0|Lait')
   })
   it('renvoie une tâche faite déjà exportée pour la cocher dans Rappels', () => {
     const out = selectForExport({ tasks: [task({ id: 'a', status: 'done', remindersHash: 'h' })], lists: [], listItems: [] }, NOW)
@@ -32,7 +33,7 @@ describe('import depuis Rappels', () => {
     knownExternalIds: new Set(['ccin:old']),
     tasks: new Map([['t1', { id: 't1', status: 'active' as const }]]),
     listItems: new Map([['i1', { id: 'i1', done: false }]]),
-    listsByReminderName: new Map([['Cockpit · Courses', 'L1']]),
+    listsByReminderName: new Map([['Courses', 'L1']]),
   })
   it('lit le format ligne à ligne et évite les doublons', () => {
     const packet = [
@@ -40,9 +41,9 @@ describe('import depuis Rappels', () => {
       `${INBOX_LIST}|Non|ccin:new1|Rappeler le plombier`,
       `${INBOX_LIST}|Non|ccin:new1|Rappeler le plombier`,
       `${INBOX_LIST}|Oui|ccin:old|Déjà importé`,
-      'Cockpit · Tâches|Oui|ccid:t1|Impôts',
-      'Cockpit · Courses|1|ccid:i1|Lait',
-      'Cockpit · Courses|0||Beurre | doux',
+      'Tâches|Oui|ccid:t1|Impôts',
+      'Courses|1|ccid:i1|Lait',
+      'Cockpit · Courses|0||Beurre | doux', // ancien nom : le préfixe est retiré
     ].join('\n')
     const parsed = parseImportPacket(packet)
     expect(parsed.kind).toBe('packet')
@@ -50,7 +51,7 @@ describe('import depuis Rappels', () => {
     expect(plan.captures).toEqual([{ text: 'Rappeler le plombier', externalId: 'ccin:new1' }])
     expect(plan.completeTasks).toEqual(['t1'])
     expect(plan.checkItems).toEqual(['i1'])
-    expect(plan.newListItems).toEqual([{ listId: 'L1', text: 'Beurre | doux', externalId: 'Cockpit · Courses|Beurre | doux' }])
+    expect(plan.newListItems).toEqual([{ listId: 'L1', text: 'Beurre | doux', externalId: 'Courses|Beurre | doux' }])
     expect(plan.skipped).toBe(2)
   })
   it('accepte du texte libre (une capture par ligne)', () => {

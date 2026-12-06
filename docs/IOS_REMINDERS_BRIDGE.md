@@ -11,7 +11,7 @@ Le pont contourne ces limites avec **le presse-papier** et **trois Raccourcis**.
 
 ```
  Cockpit ──(Réglages › Vers Rappels : copie)──▶ Raccourci « Cockpit → Rappels » ──▶ app Rappels (alarmes)
- Partout ──▶ Raccourci « Vers Cockpit » ──▶ liste Rappels « Cockpit · Inbox »
+ Partout ──▶ Raccourci « Vers Cockpit » ──▶ liste Rappels « Inbox »
  app Rappels ──▶ Raccourci « Rappels → Cockpit » (copie) ──▶ Cockpit (Réglages › Depuis Rappels)
 ```
 
@@ -19,16 +19,16 @@ Le pont contourne ces limites avec **le presse-papier** et **trois Raccourcis**.
 
 ## 1. Préparer l'app Rappels (une fois)
 
-Crée ces listes dans Rappels (le nom doit être **exact**, avec le point médian `·`, que tu peux copier ici) :
+Crée ces listes dans Rappels (le nom doit être **exact**, majuscules et accents compris) :
 
 | Liste Rappels | Rôle |
 |---|---|
-| `Cockpit · Inbox` | Captures faites hors de l'app |
-| `Cockpit · Tâches` | Tâches importantes, urgentes ou datées, avec alarmes |
-| `Cockpit · Courses` | Miroir de la liste Courses |
-| `Cockpit · Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka |
+| `Inbox` | Captures faites hors de l'app |
+| `Tâches` | Tâches importantes, urgentes ou datées, avec alarmes |
+| `Courses` | Miroir de la liste Courses |
+| `Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka |
 
-Une nouvelle liste créée dans le Cockpit se mirore sous le nom `Cockpit · <Nom>`.
+Une nouvelle liste miroir créée dans le Cockpit apparaît dans Rappels sous le même nom `<Nom>`. Les listes portent les mêmes noms que dans le Cockpit, sans préfixe.
 
 ---
 
@@ -40,8 +40,8 @@ Le code est dans `src/bridge/remindersBridge.ts` (fonctions pures, testées).
 
 ```
 COCKPIT/1 TO_REMINDERS 2026-12-06T09:00:00.000Z
-ccid:6f1c…|Cockpit · Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts
-ccid:a2b4…|Cockpit · Courses|Aucune||0|Lait
+ccid:6f1c…|Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts
+ccid:a2b4…|Courses|Aucune||0|Lait
 ```
 Champs : `identifiant | liste | priorité | échéance (heure locale) | fait (1/0) | titre`.
 
@@ -49,9 +49,9 @@ Champs : `identifiant | liste | priorité | échéance (heure locale) | fait (1/
 
 ```
 COCKPIT/1 TO_COCKPIT
-Cockpit · Inbox|Non|ccin:20261206093012-4821|Rappeler le plombier
-Cockpit · Tâches|Oui|ccid:6f1c…|Déclarer les impôts
-Cockpit · Courses|Non||Beurre
+Inbox|Non|ccin:20261206093012-4821|Rappeler le plombier
+Tâches|Oui|ccid:6f1c…|Déclarer les impôts
+Courses|Non||Beurre
 ```
 Champs : `liste | terminé (Oui/Non/1/0) | identifiant éventuel | titre`.
 
@@ -60,7 +60,7 @@ Le Cockpit accepte aussi du **texte simple** : chaque ligne devient une capture 
 ### Identifiants anti-doublons
 - `ccid:<uuid>` : objet né dans le Cockpit. Le Raccourci l'écrit dans les **notes** du rappel et s'en sert pour retrouver le rappel au lieu d'en créer un second.
 - `ccin:<horodatage-aléatoire>` : capture née dans Rappels. Le Cockpit la mémorise : importer deux fois le même paquet ne crée rien de plus.
-- Un rappel ajouté à la main dans `Cockpit · Courses` (sans identifiant) est reconnu par `liste + titre`.
+- Un rappel ajouté à la main dans `Courses` (sans identifiant) est reconnu par `liste + titre`.
 
 ### Ce qui est envoyé vers Rappels
 « Fort » = niveau 2 ou 3 (Importante/Critique, Urgent/Immédiat).
@@ -88,7 +88,7 @@ Ouvre l'app **Raccourcis** › **＋**. Les noms d'actions ci-dessous sont ceux 
 2. **Formater la date** : Date actuelle, format personnalisé `yyyyMMddHHmmss`.
 3. **Nombre aléatoire** entre 1000 et 9999.
 4. **Texte** : `ccin:` + *Date formatée* + `-` + *Nombre aléatoire*.
-5. **Ajouter un nouveau rappel** (*rappel*) : titre = *Entrée du raccourci*, liste = `Cockpit · Inbox`, notes = *Texte* (étape 4).
+5. **Ajouter un nouveau rappel** (*rappel*) : titre = *Entrée du raccourci*, liste = `Inbox`, notes = *Texte* (étape 4).
 6. (Option) **Afficher la notification** « Capturé ✓ ».
 
 Où le placer :
@@ -120,9 +120,9 @@ Où le placer :
 
 ### C. « Rappels → Cockpit » (rapatrier captures et cochages)
 
-1. **Rechercher des rappels** : liste = `Cockpit · Inbox`, *non terminés* → variable `Inbox`.
-2. **Rechercher des rappels** : liste **commence par** `Cockpit · `, **terminé**, date de fin **dans les 7 derniers jours** → variable `Cochés`.
-3. **Rechercher des rappels** : liste **commence par** `Cockpit · ` (sauf Inbox), non terminés, *Notes* **ne contient pas** `ccid:` → variable `Ajouts` (éléments ajoutés à la main dans Rappels).
+1. **Rechercher des rappels** : liste = `Inbox`, *non terminés* → variable `Inbox`.
+2. **Rechercher des rappels** : liste **commence par** ``, **terminé**, date de fin **dans les 7 derniers jours** → variable `Cochés`.
+3. **Rechercher des rappels** : liste **commence par** `` (sauf Inbox), non terminés, *Notes* **ne contient pas** `ccid:` → variable `Ajouts` (éléments ajoutés à la main dans Rappels).
 4. **Texte** : `COCKPIT/1 TO_COCKPIT` → variable `Paquet`.
 5. Pour chacune des trois variables, **Répéter avec chaque élément** :
    1. **Correspondre au texte** (*correspondre*) sur les *Notes* de l'élément, expression `cc(id|in):[A-Za-z0-9._-]+`.

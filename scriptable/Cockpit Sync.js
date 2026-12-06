@@ -7,8 +7,8 @@
  * App gratuite « Scriptable » (App Store). Remplace les Raccourcis à 30 blocs.
  *
  * Ce que fait un passage :
- *  1. Rappels → Cockpit : captures de « Cockpit · Inbox », rappels cochés (7 jours)
- *     et ajouts faits à la main dans les listes « Cockpit · … » partent dans le casier
+ *  1. Rappels → Cockpit : captures de la liste « Inbox », rappels cochés (7 jours)
+ *     et ajouts faits à la main dans les listes du Cockpit (Tâches, Courses…) partent dans le casier
  *     to-cockpit. Les captures de l'Inbox sont ensuite cochées (elles vivent dans le Cockpit).
  *  2. Cockpit → Rappels : le paquet du casier to-reminders crée, met à jour ou coche
  *     les rappels (alarme à l'échéance), puis le casier est acquitté.
@@ -19,8 +19,14 @@
  * Paramètre facultatif (Raccourcis) : "push", "pull" ou "reglages".
  */
 
-const PREFIX = 'Cockpit · '
-const INBOX = PREFIX + 'Inbox'
+// Noms des listes dans l'app Rappels. Si tu as nommé ta liste de captures
+// autrement qu'« Inbox », change le texte entre apostrophes ci-dessous.
+const INBOX = 'Inbox'
+const TASKS = 'Tâches'
+// Listes connues d'avance ; les autres sont apprises à chaque synchro (ligne #lists:).
+const DEFAULT_LISTS = [INBOX, TASKS, 'Courses', 'Cadeaux Inoushka']
+const LEGACY = 'Cockpit · '
+const K_LISTS = 'cockpit.lists'
 const HEADER = 'COCKPIT/1 TO_COCKPIT'
 const PRIORITY = { Haute: 1, Moyenne: 5, Basse: 9, Aucune: 0 }
 const ID_RE = /cc(id|in):[A-Za-z0-9._-]+/
@@ -74,9 +80,29 @@ async function call(cfg, path, method, body) {
   return text
 }
 
+/** Ancien nom « Cockpit · Courses » → « Courses ». */
+const listName = (s) => {
+  const t = String(s || '').trim()
+  return t.startsWith(LEGACY) ? t.slice(LEGACY.length).trim() : t
+}
+
+function knownNames() {
+  let saved = []
+  try { saved = JSON.parse(Keychain.contains(K_LISTS) ? Keychain.get(K_LISTS) : '[]') } catch (e) { saved = [] }
+  return new Set([...DEFAULT_LISTS, ...saved])
+}
+
+function rememberNames(names) {
+  const set = knownNames()
+  let grew = false
+  for (const n of names) if (n && !set.has(n)) { set.add(n); grew = true }
+  if (grew) Keychain.set(K_LISTS, JSON.stringify([...set].filter((n) => !DEFAULT_LISTS.includes(n))))
+}
+
 async function cockpitLists() {
   const all = await Calendar.forReminders()
-  const mine = all.filter((c) => c.title.startsWith(PREFIX))
+  const names = knownNames()
+  const mine = all.filter((c) => names.has(c.title))
   const byTitle = {}
   for (const c of mine) byTitle[c.title] = c
   return { mine, byTitle }
@@ -131,8 +157,20 @@ async function push(cfg, lists) {
 async function pull(cfg, lists) {
   const text = await call(cfg, '/box/to-reminders', 'GET')
   const cursor = ((text.match(/#cursor:(\d+)/) || [])[1]) || '0'
-  const rows = text.split('\n').filter((l) => l.startsWith('ccid:'))
-  if (!rows.length) return 0
+  const lines = text.split('\n')
+  const rows = lines.filter((l) => l.startsWith('ccid:'))
+  const declared = lines.find((l) => l.startsWith('#lists:'))
+  const names = (declared ? declared.slice(7).split('|') : []).concat(rows.map((l) => listName(l.split('|')[1])))
+  rememberNames(names.map((n) => n.trim()).filter(Boolean))
+  const all = await Calendar.forReminders()
+  for (const n of names) {
+    const c = all.find((x) => x.title === n)
+    if (c && !lists.byTitle[n]) { lists.byTitle[n] = c; lists.mine.push(c) }
+  }
+  if (!rows.length) {
+    if (Number(cursor) > 0) await call(cfg, '/box/to-reminders/ack?upto=' + cursor, 'POST', '')
+    return 0
+  }
   const existing = await Reminder.all(lists.mine)
   const byId = {}
   for (const r of existing) {
@@ -141,7 +179,8 @@ async function pull(cfg, lists) {
   }
   let changed = 0
   for (const row of rows) {
-    const [id, list, prio, due, doneFlag, ...rest] = row.split('|')
+    const [id, rawList, prio, due, doneFlag, ...rest] = row.split('|')
+    const list = listName(rawList)
     const title = rest.join('|').trim()
     const done = doneFlag === '1'
     let r = byId[id]
