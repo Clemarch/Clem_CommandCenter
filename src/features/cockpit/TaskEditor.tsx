@@ -203,7 +203,7 @@ export function TaskEditor({ id }: { id: string }) {
                     <span className="text-[14px] text-ink-2">Sonnerie comme un réveil</span>
                     <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={Boolean(task.alarm)} onChange={(e) => save({ alarm: e.target.checked || undefined })} />
                   </label>
-                  <p className="text-[12.5px] text-ink-3">Le Cockpit ne peut pas sonner lui-même : la tâche part dans Rappels (notification), et avec « Sonnerie », une alarme est aussi créée dans l’app Horloge par la synchro.</p>
+                  <p className="text-[12.5px] text-ink-3">Relance : une 2e notification N min après l’échéance. Sonnerie : une alarme Horloge est créée par ton automatisation (guide Synchro, section 3.4). Le Cockpit ne peut pas sonner lui-même.</p>
                 </div>
               )}
             </Group>
