@@ -178,6 +178,8 @@ export interface Resolution extends Base {
   autoTrack?: 'appUsage'
   /** Série 🔥 : au moins une entrée par période (tous les N jours / N semaines). */
   streak?: StreakRule
+  /** Objectif chiffré : N fois par semaine, mois ou année. */
+  goal?: { n: number; per: 'week' | 'month' | 'year' }
 }
 
 export interface StreakRule {
