@@ -450,11 +450,11 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
   return { intent: 'none', text: 'Je n’ai pas la réponse. Essaie « j’ai quoi demain ? », « qu’est-ce qui est en retard ? », « plan de ma journée » ou « trouve-moi 1 h ».', items: [], actions: [] }
 }
 
-/** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une commande reconnue gagne, sauf question explicite. */
+/** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une question courante gagne ; sinon une commande reconnue gagne (« tu peux ajouter du lait ? »). */
 export async function isQuestionFor(text: string, now: Date = new Date()): Promise<boolean> {
   if (!isQuestion(text)) return false
   if (detectIntent(text, now)) return true
   const { parseCommand } = await import('./parse')
   const cmd = parseCommand(stripWake(text), await buildCtx(), now)
-  return !cmd || /\?\s*$/.test(text)
+  return !cmd
 }
