@@ -12,10 +12,28 @@ beforeEach(async () => {
 })
 
 describe('actions', () => {
-  it('seed idempotent : 3 listes, 5 résolutions', async () => {
+  it('seed idempotent : 2 listes, 5 résolutions', async () => {
     await seed(db)
-    expect(await db.lists.count()).toBe(3)
+    expect(await db.lists.count()).toBe(2)
     expect(await db.resolutions.count()).toBe(5)
+  })
+  it('migration : fusionne les anciennes listes Cadeaux et Inoushka sans perdre d’éléments', async () => {
+    const old = new CockpitDB(`old-${Math.random()}`)
+    A.useDb(old)
+    const now = new Date().toISOString()
+    const base = { order: 0, builtIn: true, mirrorToReminders: true, createdAt: now, updatedAt: now }
+    await old.lists.bulkAdd([
+      { id: 'c', name: 'Cadeaux', slug: 'cadeaux', ...base },
+      { id: 'i', name: 'Inoushka', slug: 'inoushka', ...base },
+    ])
+    await A.addListItem('c', 'Livre')
+    await A.addListItem('i', 'Écharpe')
+    await seed(old)
+    await seed(old)
+    const live = (await old.lists.toArray()).filter((l) => !l.deletedAt)
+    expect(live.map((l) => l.name).sort()).toEqual(['Cadeaux Inoushka', 'Courses'])
+    const items = await old.listItems.where('listId').equals('c').toArray()
+    expect(items.map((x) => x.text).sort()).toEqual(['Livre', 'Écharpe'])
   })
   it('capture → suggestion → tri vers Courses, puis annulation', async () => {
     const id = await A.captureInbox({ kind: 'text', text: 'Acheter du lait' })
@@ -39,7 +57,7 @@ describe('actions', () => {
     expect((await db.tasks.get(id))?.status).toBe('active')
   })
   it('promotion d’un item en tâche ; faire la tâche coche l’item', async () => {
-    const list = (await db.lists.where('slug').equals('cadeaux').first())!
+    const list = (await db.lists.where('slug').equals('cadeaux-inoushka').first())!
     const itemId = await A.addListItem(list.id, 'Livre pour Léa')
     const { taskId } = await A.promoteListItem(itemId)
     await A.completeTask(taskId)

@@ -57,7 +57,7 @@ Barre basse fixe, respectant `safe-area-inset-bottom`, avec 4 destinations + bou
 ```
 
 - **Cockpit** : la vue du jour. En haut, compteur Inbox (« 3 à trier ») ; puis sections *Maintenant* (Imp.+Urg.), *Aujourd'hui*, *Bientôt*, *À la dérive* (repliée).
-- **Listes** : Courses, Cadeaux, Inoushka (+ créer une liste).
+- **Listes** : Courses, Cadeaux Inoushka (+ créer une liste).
 - **＋ Capture** : feuille basse qui s'ouvre clavier actif. Boutons : texte (défaut), photo, audio, coller.
 - **Notes** : liste + recherche + notes liées.
 - **Suivi** : les 5 résolutions avec gros bouton `+1`.
@@ -134,7 +134,7 @@ Champs principaux : voir table. Points précisés en v7 :
 - `dueAt` = moment où la tâche réapparaît dans le Cockpit (modifié par les reports).
 
 ### Listes V0.1
-`Courses`, `Cadeaux`, `Inoushka` (créées au premier lancement, renommables, extensibles).
+`Courses` et `Cadeaux Inoushka` (une seule liste de cadeaux ; créées au premier lancement, renommables, extensibles). **[v7.1]** Correction : la v0.1.0 créait à tort deux listes « Cadeaux » et « Inoushka » ; la v0.1.1 les fusionne automatiquement au lancement, sans perte d'éléments.
 - Ajout rapide en haut de liste (champ toujours visible, Entrée = ajouter et garder le focus).
 - Item : texte, lien ou photo. Cocher = barré + descend en bas ; « Vider les cochés ».
 - **Promotion en tâche** : l'item garde un lien vers la tâche créée, et se coche quand la tâche est faite.
@@ -213,7 +213,7 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 ### 5.1 Sens PWA → Rappels (relances natives, Lock Screen, Watch)
 1. Dans l'app : bouton « Envoyer vers Rappels » (Réglages ou carte) → copie un paquet JSON dans le presse-papier.
 2. Raccourci « Cockpit → Rappels » (à installer une fois) : lit le presse-papier, et pour chaque élément cherche un rappel existant dont les notes contiennent `ccid:<id>` ; le met à jour, ou le crée sinon (titre, date, alarme, priorité, liste).
-3. Listes miroirs : `Cockpit · Tâches` (toutes les tâches envoyées, la priorité Rappels reflète le quadrant), `Cockpit · Courses`, `Cockpit · Cadeaux`, `Cockpit · Inoushka`.
+3. Listes miroirs : `Cockpit · Tâches` (toutes les tâches envoyées, la priorité Rappels reflète le quadrant), `Cockpit · Courses`, `Cockpit · Cadeaux Inoushka`.
 
 ### 5.2 Sens Rappels → PWA (capture rapide hors de l'app)
 1. Raccourci « Vers Cockpit » (feuille de partage, widget, Lock Screen, bouton Action, Siri) : ajoute le texte/lien dans la liste Rappels `Cockpit · Inbox`, avec une note `ccin:<uuid>`.

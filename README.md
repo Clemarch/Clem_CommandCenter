@@ -1,6 +1,6 @@
 # Cockpit · Clem_CommandCenter
 
-Dashboard personnel en PWA pour iPhone, **hors ligne d'abord** et **à 0 €** : tâches avec matrice Important × Urgent, reports assumés, récurrences, listes (Courses, Cadeaux, Inoushka), notes reliées automatiquement, compteurs de résolutions, pont vers l'app Rappels.
+Dashboard personnel en PWA pour iPhone, **hors ligne d'abord** et **à 0 €** : tâches avec matrice Important × Urgent, reports assumés, récurrences, listes (Courses, Cadeaux Inoushka), notes reliées automatiquement, compteurs de résolutions, pont vers l'app Rappels.
 
 - **App** : https://clemarch.github.io/Clem_CommandCenter/
 - **Spécification** : [`SPEC_DASHBOARD_PWA.md`](SPEC_DASHBOARD_PWA.md)

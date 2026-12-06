@@ -124,13 +124,13 @@ describe('auto-liaison des notes', () => {
 
 describe('suggestions d’Inbox', () => {
   const ctx = {
-    lists: [{ id: 'L1', slug: 'courses', name: 'Courses' }, { id: 'L2', slug: 'cadeaux', name: 'Cadeaux' }, { id: 'L3', slug: 'inoushka', name: 'Inoushka' }],
+    lists: [{ id: 'L1', slug: 'courses', name: 'Courses' }, { id: 'L2', slug: 'cadeaux-inoushka', name: 'Cadeaux Inoushka' }],
     resolutions: [{ id: 'R1', slug: 'sport', name: 'Sport' }, { id: 'R2', slug: 'lecture', name: 'Lecture' }, { id: 'R3', slug: 'culture', name: 'Culture' }, { id: 'R4', slug: 'liens-proches', name: 'Liens & Proches' }],
   }
   it.each([
     ['Acheter du lait', 'list', 'L1'],
     ['idée cadeau pour maman', 'list', 'L2'],
-    ['Croquettes Inoushka', 'list', 'L3'],
+    ['Offrir un livre à Inoushka', 'list', 'L2'],
     ['Escalade ce soir 2h', 'resolution', 'R1'],
     ['Vu Anora au cinéma', 'resolution', 'R3'],
     ['Appeler le garagiste', 'task', undefined],
