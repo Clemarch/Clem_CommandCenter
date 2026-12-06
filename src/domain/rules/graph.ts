@@ -49,7 +49,11 @@ export interface GraphData {
   entries?: ResolutionEntry[]
   sessions?: ThreadSession[]
   noteLinks?: NoteLink[]
+  /** Liens trouvés par l'IA (sens), entre clés « type:id ». */
+  aiLinks?: AiLink[]
 }
+
+export interface AiLink { a: NodeKey; b: NodeKey; w: number; why: string }
 
 export const keyOf = (type: NodeType, id: string): NodeKey => `${type}:${id}`
 export const TYPE_LABEL: Record<NodeType, string> = { task: 'Tâche', note: 'Note', resolution: 'Suivi', project: 'Projet', list: 'Liste' }
@@ -213,7 +217,10 @@ export function buildGraph(data: GraphData, now: Date = new Date()): Graph {
     for (const m of named) if (phrase.includes(` ${normalizePhrase(m.label.replace(/^\p{Extended_Pictographic}\s*/u, ''))} `)) addEdge(g, n.key, m.key, 0.7, `mentionne « ${m.label} »`)
   }
 
-  // 6) Activité le même jour : tâche faite ↔ +1 sur un suivi (habitudes qui vont ensemble)
+  // 6) Liens de sens trouvés par l'IA (« visa Vietnam » ↔ « Roadtrip Asie »)
+  for (const l of data.aiLinks ?? []) addEdge(g, l.a, l.b, Math.max(0.1, Math.min(0.8, l.w)), `IA : ${l.why}`)
+
+  // 7) Activité le même jour : tâche faite ↔ +1 sur un suivi (habitudes qui vont ensemble)
   const dayOf = (iso: string) => iso.slice(0, 10)
   const doneByDay = new Map<string, NodeKey[]>()
   for (const t of data.tasks) if (t.status === 'done' && t.completedAt && g.nodes.has(keyOf('task', t.id))) doneByDay.set(dayOf(t.completedAt), [...(doneByDay.get(dayOf(t.completedAt)) ?? []), keyOf('task', t.id)])
@@ -302,7 +309,7 @@ export interface Theme { label: string; keys: NodeKey[]; weight: number }
  * Thèmes : groupes d'objets fortement liés (propagation d'étiquettes sur les liens ≥ 0,3).
  * Nommé par l'objet le plus lourd du groupe (un projet ou un suivi en priorité).
  */
-export function themes(g: Graph, minSize = 3, max = 8): Theme[] {
+export function themes(g: Graph, minSize = 2, max = 8): Theme[] {
   const label = new Map<NodeKey, NodeKey>([...g.nodes.keys()].map((k) => [k, k]))
   const keys = [...g.nodes.keys()].sort()
   for (let it = 0; it < 8; it++) {
@@ -330,5 +337,5 @@ export function themes(g: Graph, minSize = 3, max = 8): Theme[] {
 
 /** Objets importants restés isolés (aucun lien) : à rattacher à un projet ou un tag. */
 export function orphans(g: Graph, k = 5): GraphNode[] {
-  return [...g.nodes.values()].filter((n) => !n.dormant && n.type !== 'list' && !(g.adj.get(n.key)?.size)).sort((a, b) => b.weight - a.weight).slice(0, k)
+  return [...g.nodes.values()].filter((n) => !n.dormant && (n.type === 'task' || n.type === 'note') && !(g.adj.get(n.key)?.size)).sort((a, b) => b.weight - a.weight).slice(0, k)
 }

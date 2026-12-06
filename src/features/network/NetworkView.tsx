@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { db } from '../../db/schema'
+import { useToast } from '../../ui/Toast'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNav } from '../../app/nav'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
-import { loadGraph } from '../../domain/network'
+import { acceptAttach, dropAttach, loadGraph, refreshAiLinks, type AiLinkState } from '../../domain/network'
 import { neighbors, orphans, themes, TYPE_LABEL, type Graph, type GraphNode, type NodeKey, type NodeType } from '../../domain/rules/graph'
 import { ItemChip, askJarvis } from '../jarvis/JarvisChat'
 
@@ -50,8 +52,19 @@ function EgoGraph({ g, center, onPick }: { g: Graph; center: GraphNode; onPick: 
 export function NetworkView({ focus: initial }: { focus?: string }) {
   const { pop } = useNav()
   const [focus, setFocus] = useState<NodeKey | undefined>(initial as NodeKey | undefined)
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
   const g = useLiveQuery(() => loadGraph(), [])
+  const ai = useLiveQuery(async () => (await db.meta.get('aiLinks'))?.value as AiLinkState | undefined, [])
+  useEffect(() => { void refreshAiLinks() }, [])
   if (!g) return <Header title="Réseau" onBack={pop} />
+  const findLinks = async () => {
+    setBusy(true)
+    try {
+      const r = await refreshAiLinks({ force: true })
+      toast.show(r ? `Jarvis a trouvé ${r.links.length} lien${r.links.length > 1 ? 's' : ''} de sens${r.attach.length ? ` et ${r.attach.length} rattachement${r.attach.length > 1 ? 's' : ''} à valider` : ''}` : 'IA indisponible (réglages › Jarvis IA)')
+    } finally { setBusy(false) }
+  }
   const center = focus ? g.nodes.get(focus) : undefined
   const edges = [...g.adj.values()].reduce((a, m) => a + m.size, 0) / 2
   const th = themes(g)
@@ -90,6 +103,19 @@ export function NetworkView({ focus: initial }: { focus?: string }) {
                 </div>
               ))}
             </div>
+            <SectionTitle>Liens trouvés par l’IA</SectionTitle>
+            <p className="mb-2 px-1 text-[13px] text-ink-3">Une fois par jour, Jarvis lit les titres (et les débuts de notes si tu l’as permis) et relie ce qui va ensemble par le sens, même sans mot commun.{ai?.at ? ` Dernière fois : ${new Date(ai.at).toLocaleDateString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}, ${ai.links.length} lien${ai.links.length > 1 ? 's' : ''}.` : ''}</p>
+            {(ai?.attach ?? []).filter((a) => g.nodes.has(a.item) && g.nodes.has(`project:${a.project}`)).map((a) => (
+              <div key={a.item} className="card mb-2 p-3">
+                <p className="text-[14px]">Rattacher « {g.nodes.get(a.item)!.label} » au projet <b>{g.nodes.get(`project:${a.project}`)!.label}</b> ?</p>
+                <p className="text-[12.5px] text-ink-3">{a.why}</p>
+                <div className="mt-2 flex gap-2">
+                  <button className="rounded-full bg-accent px-3 py-1.5 text-[13.5px] font-semibold text-accent-ink" onClick={async () => { const u = await acceptAttach(a.item, a.project); toast.show('Rattaché au projet', { undo: u }) }}>Rattacher</button>
+                  <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13.5px]" onClick={() => void dropAttach(a.item)}>Non</button>
+                </div>
+              </div>
+            ))}
+            <button disabled={busy} className="w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent disabled:opacity-50" onClick={() => void findLinks()}>{busy ? 'Jarvis cherche…' : 'Chercher des liens maintenant'}</button>
             {lonely.length > 0 && (
               <>
                 <SectionTitle count={lonely.length}>Sans lien</SectionTitle>

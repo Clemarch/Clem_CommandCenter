@@ -161,7 +161,8 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
         ? `${dayName(day, now)[0].toUpperCase()}${dayName(day, now).slice(1)} : ${plural(items.length, 'chose')} de prévue${items.length > 1 ? 's' : ''}${a.items.length ? `, dont ${a.items.length} à heure fixe` : ''}. ${free >= 60 ? `Il te reste environ ${Math.round(free / 60)} h de libre entre 8 h et 20 h.` : 'Peu de temps libre.'}`
         : `Rien de prévu ${dayName(day, now)}. ${free >= 60 ? `${Math.round(free / 60)} h de libre.` : ''}`
       const plan = planDay(d.tasks, now, { day })
-      return { intent: 'agenda', text, items, actions: plan.blocks.length ? [{ label: 'Me proposer un plan', run: async () => applyDayPlan(plan) }] : [] }
+      const proposal = plan.blocks.length ? `\n\n${planText(plan, now)}` : ''
+      return { intent: 'agenda', text: text + proposal, items, actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: async () => applyDayPlan(plan) }] : [] }
     }
     case 'week': {
       const from = startOfDay(now)

@@ -53,18 +53,23 @@ export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?
       return (due && due <= endOfDay(day)) || (t.hardDeadline && differenceInCalendarDays(new Date(t.hardDeadline), day) <= 3) || (!due && pressure(t) >= 6)
     })
     .sort((a, b) => Number(focus.includes(b.id)) - Number(focus.includes(a.id)) || focusScore(b, ref) - focusScore(a, ref))
+  // Puis, s'il reste de la place, deux tâches sans date (les plus importantes, puis les plus anciennes)
+  const extras = tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.kind === 'task' && !t.dueAt && !t.hardDeadline && !pool.includes(t))
+    .sort((a, b) => pressure(b) - pressure(a) || a.createdAt.localeCompare(b.createdAt)).slice(0, 2)
+  const extraIds = new Set(extras.map((t) => t.id))
+  pool.push(...extras)
   const blocks: PlanBlock[] = []
   const left: DayPlan['left'] = []
   let thread = false
   for (const t of pool) {
-    if (blocks.length >= max) { left.push({ taskId: t.id, title: t.title }); continue }
+    if (blocks.length >= max) { if (!extraIds.has(t.id)) left.push({ taskId: t.id, title: t.title }); continue }
     if (t.kind === 'thread') { if (thread) continue; thread = true }
     const minutes = estimateMinutes(t)
     const slot = free.find((f) => f.minutes >= minutes)
-    if (!slot) { left.push({ taskId: t.id, title: t.title }); continue }
+    if (!slot) { if (!extraIds.has(t.id)) left.push({ taskId: t.id, title: t.title }); continue }
     const start = slot.start
     const end = new Date(start.getTime() + minutes * 60_000)
-    const why = focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
+    const why = extraIds.has(t.id) ? 'si tu as le temps' : focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
     blocks.push({ taskId: t.id, title: t.title, start, end, minutes, why })
     const next = ceil15(new Date(end.getTime() + STEP))
     slot.minutes = Math.round((slot.end.getTime() - next.getTime()) / 60_000)
