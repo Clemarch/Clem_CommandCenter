@@ -190,6 +190,22 @@ export function TaskEditor({ id }: { id: string }) {
               <DateField label="Fenêtre : début" value={task.windowStart} onChange={(v) => save({ windowStart: v })} />
               <DateField label="Fenêtre : fin" value={task.windowEnd} onChange={(v) => save({ windowEnd: v })} hint="Une tâche peu importante dont la fenêtre passe est archivée en douceur." />
               <DateField label="Me la remontrer le" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+              {(task.dueAt || task.hardDeadline) && (
+                <div className="space-y-2 border-t border-line pt-3">
+                  <label className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-ink-2">Relancer</span>
+                    <select className="field !w-auto" value={task.followUpMin ?? 0} onChange={(e) => save({ followUpMin: Number(e.target.value) || undefined })}>
+                      <option value={0}>Non</option>
+                      {[5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m} min après</option>)}
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-ink-2">Sonnerie comme un réveil</span>
+                    <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={Boolean(task.alarm)} onChange={(e) => save({ alarm: e.target.checked || undefined })} />
+                  </label>
+                  <p className="text-[12.5px] text-ink-3">Le Cockpit ne peut pas sonner lui-même : la tâche part dans Rappels (notification), et avec « Sonnerie », une alarme est aussi créée dans l’app Horloge par la synchro.</p>
+                </div>
+              )}
             </Group>
 
             <SectionTitle>Récurrence</SectionTitle>

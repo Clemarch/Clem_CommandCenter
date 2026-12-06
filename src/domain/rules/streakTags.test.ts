@@ -100,3 +100,23 @@ Acheter des ampoules`
     expect(oldButUseful).toBeGreaterThan(old + 0.3)
   })
 })
+
+import { describeStreak } from './streak'
+describe('série 🔥 libre', () => {
+  it('tous les 3 mois', () => {
+    const e = [at('2026-01-10'), at('2026-03-20'), at('2026-06-05'), at('2026-09-30')]
+    const s = computeStreak(e, { every: 3, unit: 'month' }, new Date('2026-12-06T10:00:00'))
+    expect(s.current).toBe(4)
+    expect(s.dueBy?.getMonth()).toBe(0) // dernier +1 en septembre : à refaire avant fin décembre
+    expect(computeStreak(e, { every: 3, unit: 'month' }, new Date('2027-01-02T10:00:00')).current).toBe(0)
+  })
+  it('chaque année', () => {
+    const e = [at('2024-05-01'), at('2025-07-01'), at('2026-02-01')]
+    expect(computeStreak(e, { every: 1, unit: 'year' }, new Date('2026-12-06T10:00:00')).current).toBe(3)
+  })
+  it('libellés', () => {
+    expect(describeStreak({ every: 3, unit: 'month' })).toBe('tous les 3 mois')
+    expect(describeStreak({ every: 2, unit: 'week' })).toBe('toutes les 2 semaines')
+    expect(describeStreak({ every: 1, unit: 'year' })).toBe('chaque année')
+  })
+})

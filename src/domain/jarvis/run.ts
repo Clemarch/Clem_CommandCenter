@@ -63,10 +63,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const id = await createTask({
         title: cmd.title, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
+        followUpMin: cmd.followUpMin, alarm: cmd.alarm,
       }, log)
       const what = cmd.thread ? 'Fil continu créé' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
-      return { ok: true, message: `${what} : ${cmd.title}${date}`, undo, screen: { kind: 'task', id }, command: cmd }
+      const extra = [cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
+      return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd }
     }
     case 'complete': {
       const t = await db.tasks.get(cmd.taskId)
@@ -145,29 +147,43 @@ export function takeAnnounced(): JarvisResult[] {
   return r
 }
 
+/** Réglage « Ranger automatiquement les captures claires » (activé par défaut). */
+export async function autoFileEnabled(): Promise<boolean> {
+  return ((await currentDb().meta.get('autoFile'))?.value as boolean | undefined) !== false
+}
+
 /**
- * Commandes dictées à Siri (« Dis Siri, Jarvis… ») : elles arrivent dans l'Inbox par le pont Rappels,
- * avec le mot « Jarvis » en tête. À l'ouverture, on les exécute ; celles qui ne sont pas comprises restent dans l'Inbox.
+ * Rangement automatique de l'Inbox (une fois par capture) :
+ * - « Jarvis … » (Siri, Rappels, capture) : toujours exécuté ;
+ * - une capture claire (« mettre mes lentilles demain 8h30 », « courses : lait », « +1 sport ») :
+ *   exécutée si le réglage est activé, avec Annuler qui la remet dans l'Inbox ;
+ * - le reste attend dans l'Inbox, avec une suggestion.
  */
-export async function runPendingJarvisInbox(): Promise<JarvisResult[]> {
+export async function runPendingJarvisInbox(onlyId?: string): Promise<JarvisResult[]> {
   const db = currentDb()
-  const pending = await db.inbox.filter((i) => i.status === 'new' && isJarvisText(i.text)).toArray()
+  const auto = await autoFileEnabled()
+  const pending = await db.inbox.filter((i) => i.status === 'new' && !i.autoTried && Boolean(i.text) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const jarvis = isJarvisText(item.text)
     const clean = stripWake(item.text!)
-    const cmd = clean ? parseCommand(clean, await buildCtx()) : null
+    if (!jarvis && (!auto || item.kind !== 'text' || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
+    const cmd = clean ? parseCommand(clean, await buildCtx(), new Date()) : null
     if (!cmd) {
-      await db.inbox.update(item.id, { text: clean || item.text, updatedAt: nowIso() })
-      const r: JarvisResult = { ok: false, message: `Pas compris : « ${clean} » reste dans l’Inbox`, screen: { kind: 'inbox' } }
-      await logJarvis(clean, 'siri', r)
-      out.push(r)
+      await db.inbox.update(item.id, { autoTried: true, text: jarvis ? clean || item.text : item.text, updatedAt: nowIso() })
+      if (jarvis) {
+        const r: JarvisResult = { ok: false, message: `Pas compris : « ${clean} » reste dans l’Inbox`, screen: { kind: 'inbox' } }
+        await logJarvis(clean, 'siri', r)
+        out.push(r)
+      }
       continue
     }
     const r = await execute(cmd)
-    await db.inbox.update(item.id, { status: 'triaged', updatedAt: nowIso() })
+    await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
     const undoCmd = r.undo
     r.undo = async () => { await undoCmd?.(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
-    await logJarvis(clean, 'siri', r)
+    r.message = `${jarvis ? '' : 'Rangé · '}${r.message}`
+    await logJarvis(clean, item.source === 'app' ? 'capture' : 'siri', r)
     out.push(r)
   }
   return out

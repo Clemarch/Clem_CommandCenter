@@ -165,6 +165,11 @@ export function SettingsView() {
         <SectionTitle>Jarvis</SectionTitle>
         <Why>Jarvis exécute des phrases en français depuis la barre du Cockpit (tape ou micro), sans réseau. Hors de l’app, « Dis Siri, Jarvis » dépose la phrase dans Rappels, et le Cockpit l’exécute à sa prochaine ouverture.</Why>
         <Block>
+          <label className="flex items-center justify-between gap-3">
+            <span className="text-[14px] text-ink-2">Ranger tout seul les captures claires</span>
+            <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={meta.autoFile !== false} onChange={(e) => db.meta.put({ key: 'autoFile', value: e.target.checked })} />
+          </label>
+          <p className="text-[12.5px] text-ink-3">Une capture comme « mettre mes lentilles demain 8h30 » ou « courses : lait » devient directement une tâche datée ou un élément de liste, avec Annuler. Les autres attendent dans l’Inbox.</p>
           <p className="text-[13.5px] text-ink-2">Commandes comprises : <span className="num">{jarvisStats.ok}</span> · non comprises : <span className="num">{jarvisStats.missed}</span> (ces dernières sont gardées dans l’Inbox).</p>
           <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">Créer le Raccourci « Jarvis » pour Siri</a>
         </Block>

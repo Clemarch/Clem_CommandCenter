@@ -30,6 +30,8 @@ export interface InboxItem extends Base {
   status: 'new' | 'triaged' | 'dismissed'
   suggestion?: Suggestion
   triagedTo?: { type: TriageTarget; id: ID }
+  /** Déjà passé par le rangement automatique (pour ne pas le refaire après un Annuler). */
+  autoTried?: boolean
 }
 
 export type Recurrence =
@@ -78,6 +80,10 @@ export interface Task extends Base {
   remindersHash?: string
   /** Tâche créée depuis une action repérée dans une note. */
   sourceNoteId?: ID
+  /** Relance : un second rappel N minutes après l'échéance. */
+  followUpMin?: number
+  /** Sonnerie façon réveil (alarme de l'app Horloge) plutôt qu'une simple notification. */
+  alarm?: boolean
 }
 
 export interface List extends Base {
@@ -172,7 +178,7 @@ export interface Resolution extends Base {
 
 export interface StreakRule {
   every: number
-  unit: 'day' | 'week'
+  unit: 'day' | 'week' | 'month' | 'year'
 }
 
 export interface ResolutionEntry {

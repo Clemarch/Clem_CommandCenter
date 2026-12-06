@@ -9,7 +9,7 @@ import { compressImage } from '../../lib/image'
 import { startRecording, type Recording } from '../../lib/audio'
 import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
-import { runJarvis } from '../../domain/jarvis/run'
+import { runJarvis, runPendingJarvisInbox } from '../../domain/jarvis/run'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 
 export function CaptureSheet() {
@@ -61,9 +61,11 @@ export function CaptureSheet() {
         setText(''); close(); showJarvis(r)
         return
       }
-      await captureInbox({ kind: extractUrl(t) === t ? 'link' : 'text', text: t })
+      const id = await captureInbox({ kind: extractUrl(t) === t ? 'link' : 'text', text: t })
       setText('')
-      done()
+      // Capture claire (« dentiste jeudi 14h », « courses : lait ») : rangée tout de suite, avec Annuler
+      const [r] = await runPendingJarvisInbox(id)
+      if (r) { close(); showJarvis(r) } else done()
     } finally { setBusy(false) }
   }
 
@@ -132,7 +134,7 @@ export function CaptureSheet() {
         <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>Capturer</Button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Commence par « Jarvis » pour exécuter une commande tout de suite.</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler.</p>
     </Sheet>
   )
 }

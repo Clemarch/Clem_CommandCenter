@@ -21,7 +21,7 @@ export interface Ctx {
 export type Command =
   | { kind: 'listAdd'; listId: string; items: string[] }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean }
+  | { kind: 'task'; title: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; followUpMin?: number; alarm?: boolean }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -106,7 +106,11 @@ function levels(text: string): { text: string; importance?: Level; urgency?: Lev
   take(/\b(tres urgent|immediatement|tout de suite)e?\b/, () => { urgency = 3 })
   take(/\burgente?\b/, () => { urgency = urgency ?? 2 })
   // le texte simplifié et le texte réel ont la même longueur : on nettoie aussi les accents restants
-  return { text: clean(t.replace(/\b(c'est|c est)\s*$/i, '')), importance, urgency }
+  if (importance !== undefined || urgency !== undefined) {
+    // « …, important et urgent » / « c'est très important » : on retire les liaisons restées seules
+    for (let i = 0; i < 3; i++) t = t.replace(/(?:[\s,]+(?:et|c'est|c est|mais|tres|très))+[\s,.!]*$/i, '').replace(/[\s,]+$/, '')
+  }
+  return { text: clean(t), importance, urgency }
 }
 
 function projectIn(text: string, ctx: Ctx): { text: string; projectId?: string } {
@@ -122,8 +126,31 @@ function splitItems(s: string): string[] {
   return s.split(/\s*,\s*|\s+et\s+|\s*\+\s*/i).map((x) => cap(clean(x.replace(ARTICLE, '')))).filter(Boolean)
 }
 
+/** « relance 5 min après », « avec alarme », « sonnerie » : options de rappel, retirées du titre. */
+function reminderOptions(text: string): { text: string; followUpMin?: number; alarm?: boolean } {
+  let t = text
+  let followUpMin: number | undefined
+  let alarm: boolean | undefined
+  const f = simple(t).match(/[,\s]*(?:et |avec )?(?:une )?(?:relance|relance-moi|relancer|rappelle-moi encore|re-?rappel(?:le)?(?:-moi)?)\s*(?:dans |apres |au bout de )?(\d{1,3}|cinq|dix|quinze|trente)\s*(?:min(?:ute)?s?|mn)(?:\s*(?:apres|plus tard))?/)
+  if (f) {
+    const n = ({ cinq: 5, dix: 10, quinze: 15, trente: 30 } as Record<string, number>)[f[1]] ?? Number(f[1])
+    followUpMin = Math.max(1, Math.min(240, n))
+    t = t.slice(0, f.index) + ' ' + t.slice((f.index ?? 0) + f[0].length)
+  }
+  const a = simple(t).match(/[,\s]*(?:et |avec )?(?:une |un )?(?:alarme|sonnerie|reveil|qui sonne)\b/)
+  if (a) { alarm = true; t = t.slice(0, a.index) + ' ' + t.slice((a.index ?? 0) + a[0].length) }
+  return { text: clean(t), followUpMin, alarm }
+}
+
+/** Phrase → tâche (titre, date, deadline, niveaux, tags, projet, relance, alarme). Exporté pour le tri de l'Inbox. */
+export function parseTask(raw: string, ctx: Ctx, now: Date = new Date()) {
+  const c = buildTask(stripWake(raw).replace(/^(?:rappelle[- ]moi|n'oublie pas|il faut que je|je dois|penser? [àa])\s*(?:de |d'|que )?/i, ''), ctx, now)
+  return c?.kind === 'task' ? c : null
+}
+
 function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | null {
-  let text = raw
+  const opts = reminderOptions(raw)
+  let text = opts.text
   const tags = hashtagsIn(` ${text}`)
   text = text.replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
   const proj = projectIn(text, ctx); text = proj.text
@@ -134,6 +161,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   if (!title) return null
   return {
     kind: 'task', title, tags, projectId: proj.projectId, importance: lv.importance, urgency: lv.urgency, thread,
+    followUpMin: opts.followUpMin, alarm: opts.alarm,
     dueAt: d && !d.deadline ? d.date.toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
   }

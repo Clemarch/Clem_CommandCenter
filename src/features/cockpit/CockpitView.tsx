@@ -51,6 +51,10 @@ export function CockpitView() {
         kicker={format(now, 'EEEE d MMMM', { locale: fr })}
         title="Cockpit"
         right={<>
+          <button className="tap relative flex items-center justify-center text-ink-2" aria-label={`Inbox, ${inboxCount} à trier`} onClick={() => push({ kind: 'inbox' })}>
+            <IconInbox />
+            {inboxCount > 0 && <span className="num absolute top-0.5 right-0 min-w-[17px] rounded-full bg-[#ff3b30] px-1 text-center text-[11px] leading-[17px] font-semibold text-white">{inboxCount}</span>}
+          </button>
           <button className="tap flex items-center justify-center text-ink-2" aria-label="Rechercher" onClick={() => push({ kind: 'search' })}><IconSearch /></button>
           <button className="tap flex items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>
         </>}

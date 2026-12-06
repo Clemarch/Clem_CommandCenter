@@ -49,3 +49,27 @@ describe('Jarvis : exécution', () => {
     expect(await runPendingJarvisInbox()).toEqual([])
   })
 })
+
+describe('rangement automatique des captures', () => {
+  it('capture Rappels avec échéance → tâche datée ; Annuler la remet dans l’Inbox sans la refaire', async () => {
+    await A.captureInbox({ kind: 'text', text: 'rappelle moi de mettre mes lentilles de vue demain matin 8h30 (le 07/12 à 08:30)', source: 'reminders' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.message).toMatch(/^Rangé · Tâche créée : Mettre mes lentilles de vue/)
+    const t = (await db.tasks.toArray())[0]
+    expect(new Date(t.dueAt!).getHours()).toBe(8)
+    expect(new Date(t.dueAt!).getMinutes()).toBe(30)
+    await r.undo!()
+    expect(await db.tasks.count()).toBe(0)
+    expect(await db.inbox.where('status').equals('new').count()).toBe(1)
+    expect(await runPendingJarvisInbox()).toEqual([])
+  })
+  it('réglage désactivé : la capture attend dans l’Inbox, et « Tâche » lit quand même la date', async () => {
+    await A.setMeta('autoFile', false)
+    const id = await A.captureInbox({ kind: 'text', text: 'dentiste jeudi 14h' })
+    expect(await runPendingJarvisInbox()).toEqual([])
+    const r = await A.triageInbox(id, 'task')
+    const t = (await db.tasks.get(r.id))!
+    expect(t.title).toBe('Dentiste')
+    expect(new Date(t.dueAt!).getDay()).toBe(4)
+  })
+})

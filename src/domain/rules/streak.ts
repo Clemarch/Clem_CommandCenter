@@ -2,18 +2,18 @@ import { addDays, addWeeks, differenceInCalendarDays, differenceInCalendarWeeks,
 import { fr } from 'date-fns/locale'
 import type { StreakRule } from '../../db/types'
 
-export const STREAK_PRESETS: Array<{ label: string; rule?: StreakRule }> = [
-  { label: 'Aucune' },
-  { label: 'Chaque jour', rule: { every: 1, unit: 'day' } },
-  { label: 'Tous les 2 jours', rule: { every: 2, unit: 'day' } },
-  { label: 'Tous les 3 jours', rule: { every: 3, unit: 'day' } },
-  { label: 'Chaque semaine', rule: { every: 1, unit: 'week' } },
-  { label: 'Toutes les 2 semaines', rule: { every: 2, unit: 'week' } },
+export const STREAK_UNITS: Array<{ unit: StreakRule['unit']; one: string; many: string }> = [
+  { unit: 'day', one: 'jour', many: 'jours' },
+  { unit: 'week', one: 'semaine', many: 'semaines' },
+  { unit: 'month', one: 'mois', many: 'mois' },
+  { unit: 'year', one: 'an', many: 'ans' },
 ]
 
+/** « chaque jour », « tous les 3 mois », « toutes les 2 semaines », « chaque année ». */
 export function describeStreak(r: StreakRule): string {
-  if (r.unit === 'day') return r.every === 1 ? 'chaque jour' : `tous les ${r.every} jours`
-  return r.every === 1 ? 'chaque semaine' : `toutes les ${r.every} semaines`
+  const u = STREAK_UNITS.find((x) => x.unit === r.unit)!
+  if (r.every <= 1) return r.unit === 'week' ? 'chaque semaine' : r.unit === 'year' ? 'chaque année' : r.unit === 'month' ? 'chaque mois' : 'chaque jour'
+  return `${r.unit === 'week' ? 'toutes les' : 'tous les'} ${r.every} ${u.many}`
 }
 
 export interface StreakState {
@@ -28,16 +28,20 @@ export interface StreakState {
 
 const EPOCH = new Date(2000, 0, 3) // un lundi
 function bucketOf(d: Date, unit: StreakRule['unit']): number {
-  return unit === 'day'
-    ? differenceInCalendarDays(d, EPOCH)
-    : differenceInCalendarWeeks(d, EPOCH, { weekStartsOn: 1 })
+  if (unit === 'day') return differenceInCalendarDays(d, EPOCH)
+  if (unit === 'week') return differenceInCalendarWeeks(d, EPOCH, { weekStartsOn: 1 })
+  if (unit === 'month') return (d.getFullYear() - 2000) * 12 + d.getMonth()
+  return d.getFullYear() - 2000
 }
 function bucketStart(b: number, unit: StreakRule['unit']): Date {
-  return unit === 'day' ? addDays(startOfDay(EPOCH), b) : addWeeks(startOfWeek(EPOCH, { weekStartsOn: 1 }), b)
+  if (unit === 'day') return addDays(startOfDay(EPOCH), b)
+  if (unit === 'week') return addWeeks(startOfWeek(EPOCH, { weekStartsOn: 1 }), b)
+  if (unit === 'month') return new Date(2000 + Math.floor(b / 12), b % 12, 1)
+  return new Date(2000 + b, 0, 1)
 }
 
 /**
- * Série 🔥 : une période compte si son total d'entrées est positif.
+ * Série 🔥 : une période (jour, semaine lundi→dimanche, mois, année) compte si son total d'entrées est positif.
  * Deux périodes comptées restent dans la même série si elles sont séparées de N périodes au plus
  * (« tous les 2 jours » : lundi puis mercredi, ça tient). La série en cours vit tant que
  * la période limite (dernière comptée + N) n'est pas finie.
@@ -77,5 +81,6 @@ export function dueLabel(due: Date, now: Date = new Date()): string {
   if (days <= 0) return 'avant ce soir'
   if (days === 1) return 'avant demain soir'
   if (days < 7) return `avant ${format(last, 'EEEE', { locale: fr })} soir`
-  return `avant le ${format(last, 'EEE d MMM', { locale: fr })}`
+  if (days < 300) return `avant le ${format(last, 'EEE d MMM', { locale: fr })}`
+  return `avant le ${format(last, 'd MMM yyyy', { locale: fr })}`
 }

@@ -19,6 +19,7 @@ import { computeLinks, keywordsOf, buildIdf, type LinkDoc } from '../rules/linki
 import { normalizePhrase, tokenize } from '../../lib/text'
 import { extractActions, noteWeight, type FoundAction } from '../rules/notes'
 import { findDate } from '../jarvis/dates'
+import { parseTask } from '../jarvis/parse'
 import { UndoLog, type Undo } from './undo'
 
 let DB: CockpitDB = db
@@ -97,7 +98,12 @@ export async function triageInbox(inboxId: string, target: TriageTarget, refId?:
   const title = titleFromInbox(item)
   let createdId: string
   if (target === 'task') {
-    createdId = await createTask({ title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
+    // « mettre mes lentilles demain 8h30 » → titre, date, heure, relance… lus dans la phrase
+    const projects = (await DB.projects.filter((p) => !p.deletedAt).toArray()).map((p) => ({ id: p.id, name: p.name }))
+    const parsed = item.text && !item.url ? parseTask(item.text, { lists: [], listItems: [], resolutions: [], tasks: [], projects }) : null
+    createdId = await createTask(parsed
+      ? { title: parsed.title, dueAt: parsed.dueAt, hardDeadline: parsed.hardDeadline, importance: parsed.importance, urgency: parsed.urgency, projectId: parsed.projectId, tags: parsed.tags, followUpMin: parsed.followUpMin, alarm: parsed.alarm, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }
+      : { title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
   } else if (target === 'list') {
     if (!refId) throw new Error('Liste manquante')
     createdId = await addListItem(refId, item.text ?? title, { url: item.url, attachmentId: item.attachmentId }, log)
@@ -141,6 +147,8 @@ export interface TaskInput {
   listItemId?: string
   attachmentIds?: string[]
   sourceNoteId?: string
+  followUpMin?: number
+  alarm?: boolean
 }
 
 export async function createTask(input: TaskInput, log?: UndoLog): Promise<string> {
@@ -173,6 +181,8 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
     listItemId: input.listItemId,
     attachmentIds: input.attachmentIds,
     sourceNoteId: input.sourceNoteId,
+    followUpMin: input.followUpMin,
+    alarm: input.alarm,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   }

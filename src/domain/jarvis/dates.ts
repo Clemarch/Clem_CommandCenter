@@ -67,7 +67,7 @@ const PIECES: Piece[] = [
   } },
 ]
 
-const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(midi|minuit))\b/
+const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(midi|minuit))(?![\w])/
 const PART_RE = /\b(?:le |au )?(matin|apres-?midi|soir)\b/
 
 function simplify(s: string): string {
@@ -81,7 +81,25 @@ function cut(text: string, simple: string, m: RegExpMatchArray): [string, string
   return [text.slice(0, i) + ' ' + text.slice(i + len), simple.slice(0, i) + ' ' + simple.slice(i + len)]
 }
 
+/**
+ * Suffixe absolu ajouté par la synchro Rappels : « … (le 07/12 à 08:30) » ou « … (le 07/12) ».
+ * Il est prioritaire sur « demain », qui dépend du moment où la phrase a été dite.
+ */
+const ABS_SUFFIX = /\s*\(le (\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?:\s*(?:à|a)\s*(\d{1,2})[:h](\d{2}))?\)\s*$/i
+
 export function findDate(input: string, now: Date = new Date()): FoundDate | null {
+  const abs = input.match(ABS_SUFFIX)
+  if (abs) {
+    const yRaw = abs[3] ? (abs[3].length === 2 ? 2000 + Number(abs[3]) : Number(abs[3])) : now.getFullYear()
+    const hasTime = abs[4] !== undefined
+    let d = new Date(yRaw, Number(abs[2]) - 1, Number(abs[1]), hasTime ? Number(abs[4]) : DEFAULT_HOUR, hasTime ? Number(abs[5]) : 0)
+    // Sans année : la date la plus proche (un rappel du 28/12 lu le 2 janvier reste en décembre passé)
+    if (!abs[3] && d.getTime() < now.getTime() - 180 * 86_400_000) d = new Date(yRaw + 1, d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())
+    const before = input.slice(0, abs.index)
+    // Le texte peut encore contenir « demain matin 8h30 » : on le retire du titre sans s'en servir
+    const relative = findDate(before, now)
+    return { date: d, hasTime, deadline: relative?.deadline ?? false, rest: relative ? relative.rest : before.trim() }
+  }
   let text = input.normalize('NFC')
   let simple = simplify(text)
   // Garder des longueurs identiques entre le texte et sa forme simplifiée
@@ -108,14 +126,20 @@ export function findDate(input: string, now: Date = new Date()): FoundDate | nul
   }
   const tm = simple.match(TIME_RE)
   if (tm) {
-    const h = tm[3] === 'midi' ? 12 : tm[3] === 'minuit' ? 0 : Number(tm[1])
+    let h = tm[3] === 'midi' ? 12 : tm[3] === 'minuit' ? 0 : Number(tm[1])
     const mi = tm[2] ? Number(tm[2]) : 0
     if (h <= 23 && mi <= 59) {
-      let base = date ?? now
+      ;[text, simple] = cut(text, simple, tm)
+      // « 8h du soir », « demain matin 8h30 » : le moment de la journée précise l'heure, puis disparaît du titre
+      const part = simple.match(/\b(?:du |le |au )?(matin|apres-?midi|soir)\b/)
+      if (part) {
+        if (part[1] !== 'matin' && h < 12) h += 12
+        ;[text, simple] = cut(text, simple, part)
+      }
+      const base = date ?? now
       let d = at(base, h, mi)
       if (!date && d <= now) d = addDays(d, 1)
       date = d; hasTime = true
-      ;[text, simple] = cut(text, simple, tm)
     }
   }
   const part = simple.match(PART_RE)

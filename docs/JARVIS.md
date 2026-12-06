@@ -8,6 +8,22 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 - **Capture (＋)** : une phrase qui commence par « Jarvis » est exécutée tout de suite au lieu d'aller dans l'Inbox.
 - Le **?** de la barre montre des exemples ; touche-en un pour l'essayer.
 
+## 1 bis. Rangement automatique des captures
+
+Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet dans l'Inbox. Ça vaut pour celles faites dans l'app (＋) et pour celles venues de Rappels.
+
+- Exemple : « rappelle-moi de mettre mes lentilles demain matin 8h30 » devient la tâche « Mettre mes lentilles » pour demain à 08:30.
+- Si la synchro ajoute l'échéance du rappel, « (le 07/12 à 08:30) », c'est elle qui compte.
+- Les autres captures attendent dans l'**Inbox** : icône en haut du Cockpit, avec le nombre à trier.
+- Dans l'Inbox, « Tâche » lit aussi la date dans la phrase.
+- Réglage : **Réglages › Jarvis › Ranger tout seul les captures claires**.
+
+**Relance et sonnerie :**
+- « avec relance 5 min après » ajoute une relance.
+- « avec alarme » ou « sonnerie » demande une vraie sonnerie de réveil.
+- Ces deux options se règlent aussi dans la fiche de la tâche, rubrique Temps.
+- Elles passent dans Rappels et Horloge par la synchro : le Cockpit, comme toute app web sur iPhone, ne peut pas sonner lui-même.
+
 ## 2. Ce que Jarvis comprend
 
 | Pour… | Exemples |

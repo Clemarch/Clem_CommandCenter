@@ -110,3 +110,29 @@ describe('dates', () => {
     expect(findDate('rien ici', now)).toBeNull()
   })
 })
+
+describe('retours du 6 décembre', () => {
+  it('« rappelle moi de mettre mes lentilles de vue demain matin 8h30 »', () => {
+    const c = p('rappelle moi de mettre mes lentilles de vue demain matin 8h30')
+    expect(c).toMatchObject({ kind: 'task', title: 'Mettre mes lentilles de vue' })
+    expect(new Date((c as { dueAt: string }).dueAt).toString()).toContain('Mon Dec 07 2026 08:30')
+  })
+  it('suffixe absolu de la synchro prioritaire sur « demain »', () => {
+    const c = p('rappelle moi de mettre mes lentilles demain matin 8h30 (le 09/12 à 07:45)')
+    expect(c).toMatchObject({ kind: 'task', title: 'Mettre mes lentilles' })
+    expect(new Date((c as { dueAt: string }).dueAt).toString()).toContain('Wed Dec 09 2026 07:45')
+    expect(new Date(findDate('Mettre mes lentilles (le 07/12)', now)!.date).toString()).toContain('Mon Dec 07 2026 09:00')
+  })
+  it('relance et alarme', () => {
+    expect(p('rappelle-moi de prendre le médicament à 21h avec relance 5 min après')).toMatchObject({ kind: 'task', title: 'Prendre le médicament', followUpMin: 5 })
+    expect(p('réveil demain 7h avec alarme pour le train')).toMatchObject({ kind: 'task', alarm: true })
+    expect(p('8h du soir appeler maman')).toMatchObject({ kind: 'task', title: 'Appeler maman' })
+    expect(new Date((p('appeler maman 8h du soir') as { dueAt: string }).dueAt).getHours()).toBe(20)
+  })
+})
+describe('niveaux dans la phrase', () => {
+  it('« important et urgent » quitte le titre', () => {
+    expect(p('appeler la banque mardi 10h, important et urgent')).toMatchObject({ title: 'Appeler la banque', importance: 2, urgency: 2 })
+    expect(p('rappelle-moi de payer le loyer le 1er, c’est très important')).toMatchObject({ title: 'Payer le loyer', importance: 3 })
+  })
+})

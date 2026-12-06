@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { startOfMonth, startOfWeek, format } from 'date-fns'
 import { fr } from 'date-fns/locale'
@@ -8,11 +8,31 @@ import { Header, Button } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { incrementResolution, setResolutionStreak, undoEntry } from '../../domain/actions'
-import { computeStreak, describeStreak, dueLabel, STREAK_PRESETS, type StreakState } from '../../domain/rules/streak'
+import { computeStreak, describeStreak, dueLabel, STREAK_UNITS, type StreakState } from '../../domain/rules/streak'
+import type { StreakRule } from '../../db/types'
 import { useNow } from '../../app/lifecycle'
 import { RelatedNotes } from '../../ui/RelatedNotes'
 
 interface Row extends Resolution { total: number; week: number; month: number; entries: ResolutionEntry[]; fire?: StreakState }
+
+function StreakEditor({ id, rule }: { id: string; rule?: StreakRule }) {
+  const set = (r?: StreakRule) => setResolutionStreak(id, r)
+  const [draft, setDraft] = useState(String(rule?.every ?? 1))
+  useEffect(() => { setDraft(String(rule?.every ?? 1)) }, [id, rule?.every])
+  if (!rule) return <Button variant="tinted" className="mt-2 w-full" onClick={() => set({ every: 1, unit: 'day' })}>Activer une série 🔥</Button>
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <span className="shrink-0 text-[14.5px] text-ink-2">Tous les</span>
+      <input type="number" inputMode="numeric" min={1} max={99} aria-label="Nombre" className="field num !w-16 text-center" value={draft}
+        onChange={(e) => { setDraft(e.target.value); const n = Number(e.target.value); if (n >= 1) set({ ...rule, every: Math.min(99, Math.round(n)) }) }}
+        onBlur={() => setDraft(String(rule.every))} />
+      <select aria-label="Unité" className="field flex-1" value={rule.unit} onChange={(e) => set({ ...rule, unit: e.target.value as StreakRule['unit'] })}>
+        {STREAK_UNITS.map((u) => <option key={u.unit} value={u.unit}>{rule.every > 1 ? u.many : u.one}</option>)}
+      </select>
+      <button className="tap shrink-0 text-[13px] text-ink-3" onClick={() => set(undefined)}>Retirer</button>
+    </div>
+  )
+}
 
 function Fire({ fire, now }: { fire: StreakState; now: Date }) {
   if (fire.current === 0) return <div className="mt-0.5 text-[12.5px] text-ink-3">🔥 0{fire.best > 0 && ` · record ${fire.best}`} · un +1 relance la série</div>
@@ -76,15 +96,10 @@ export function ResolutionsView() {
                 <span className="text-[15px] font-semibold">Série 🔥</span>
                 {current.fire && <span className="num text-[13px] text-ink-3">record {current.fire.best}</span>}
               </div>
-              <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Fréquence de la série">
-                {STREAK_PRESETS.map((p) => {
-                  const on = p.rule ? current.streak?.every === p.rule.every && current.streak?.unit === p.rule.unit : !current.streak
-                  return <button key={p.label} type="button" aria-pressed={on} onClick={() => setResolutionStreak(current.id, p.rule)} className={`rounded-full px-3 py-1.5 text-[13.5px] ${on ? 'bg-accent text-accent-ink' : 'bg-bg-3 text-ink-2'}`}>{p.label}</button>
-                })}
-              </div>
+              <StreakEditor id={current.id} rule={current.streak} />
               <p className="mt-2 text-[12.5px] text-ink-3">{current.streak
-                ? `La flamme compte les périodes tenues d’affilée : au moins un +1 ${describeStreak(current.streak)}${current.streak.unit === 'week' ? ' (lundi → dimanche)' : ''}. Un trou plus long et elle repart de zéro ; le record reste.`
-                : 'Choisis un rythme pour suivre une série (ex. sport tous les 2 jours, culture chaque semaine).'}</p>
+                ? `La flamme compte les périodes tenues d’affilée : au moins un +1 ${describeStreak(current.streak)}${current.streak.unit === 'week' ? ' (semaines du lundi au dimanche)' : current.streak.unit === 'month' ? ' (mois du calendrier)' : current.streak.unit === 'year' ? ' (années du calendrier)' : ''}. Un trou plus long et elle repart de zéro ; le record reste.`
+                : 'Active la série et choisis ton rythme : un nombre et une unité (ex. tous les 2 jours, toutes les 3 semaines, tous les 3 mois).'}</p>
             </div>
             {!current.autoTrack && (
               <form className="mt-3 flex gap-2" onSubmit={async (e) => { e.preventDefault(); await plus(current, comment); setComment('') }}>

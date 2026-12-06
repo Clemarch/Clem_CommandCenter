@@ -19,7 +19,11 @@ const AXIS = {
   urgency: { short: 'Urg', color: 'var(--c-urg)', labels: URGENCY_LABELS, name: 'Urgence' },
 } as const
 
-/** Pastille de niveau : 3 points (0 à 3). Un tap fait monter d'un cran (3 → 0). */
+/** Couleur d'un niveau, la même pour l'importance et l'urgence : gris, vert, orange, rouge. */
+export const LEVEL_COLORS = ['var(--c-ink-3)', 'var(--c-lv1)', 'var(--c-lv2)', 'var(--c-lv3)'] as const
+export const levelColor = (l: Level) => LEVEL_COLORS[l]
+
+/** Pastille de niveau : 3 points (0 à 3), couleur selon le niveau. Un tap fait monter d'un cran (3 → 0). */
 export function LevelChip({ axis, level, onChange, auto }: { axis: 'importance' | 'urgency'; level: Level; onChange?: (l: Level) => void; auto?: boolean }) {
   const a = AXIS[axis]
   return (
@@ -28,13 +32,13 @@ export function LevelChip({ axis, level, onChange, auto }: { axis: 'importance' 
       aria-label={`${a.name} : ${a.labels[level]}${auto ? ' (calculée)' : ''}. Toucher pour changer.`}
       onClick={(e) => { e.stopPropagation(); onChange?.(nextLevel(level)) }}
       className="relative inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold"
-      style={{ background: level ? `color-mix(in srgb, ${a.color} 14%, transparent)` : 'var(--c-bg-3)', color: level ? a.color : 'var(--c-ink-3)' }}
+      style={{ background: level ? `color-mix(in srgb, ${levelColor(level)} 15%, transparent)` : 'var(--c-bg-3)', color: level ? levelColor(level) : 'var(--c-ink-3)' }}
     >
       <span className="absolute -inset-1.5" />
       {a.short}
       <span className="flex gap-[3px]">
         {[1, 2, 3].map((i) => (
-          <span key={i} className="h-[6px] w-[6px] rounded-full" style={{ background: i <= level ? a.color : 'color-mix(in srgb, currentColor 25%, transparent)' }} />
+          <span key={i} className="h-[6px] w-[6px] rounded-full" style={{ background: i <= level ? levelColor(level) : 'color-mix(in srgb, currentColor 25%, transparent)' }} />
         ))}
       </span>
     </button>
@@ -47,7 +51,7 @@ export function LevelPicker({ axis, level, onChange }: { axis: 'importance' | 'u
   return (
     <div className="segmented" role="radiogroup" aria-label={a.name}>
       {a.labels.map((label, i) => (
-        <button key={label} type="button" aria-pressed={level === i} onClick={() => onChange(i as Level)} style={level === i && i > 0 ? { color: a.color } : undefined}>{label}</button>
+        <button key={label} type="button" aria-pressed={level === i} onClick={() => onChange(i as Level)} style={level === i && i > 0 ? { color: levelColor(i as Level) } : undefined}>{label}</button>
       ))}
     </div>
   )

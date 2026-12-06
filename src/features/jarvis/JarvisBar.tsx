@@ -24,10 +24,10 @@ export function JarvisAnnouncer() {
   useEffect(() => {
     const drain = () => {
       const rs = takeAnnounced()
-      if (rs.length === 1) show(rs[0], 'Siri · ')
+      if (rs.length === 1) show(rs[0])
       else if (rs.length > 1) {
         const ok = rs.filter((r) => r.ok).length
-        toast.show(`Jarvis a exécuté ${ok} commande${ok > 1 ? 's' : ''} dictée${ok > 1 ? 's' : ''} à Siri${rs.length > ok ? ` · ${rs.length - ok} à revoir dans l’Inbox` : ''}`, rs.length > ok ? { action: { label: 'Inbox', run: () => push({ kind: 'inbox' }) } } : undefined)
+        toast.show(`Jarvis a rangé ${ok} capture${ok > 1 ? 's' : ''} venue${ok > 1 ? 's' : ''} de Rappels${rs.length > ok ? ` · ${rs.length - ok} à revoir dans l’Inbox` : ''}`, rs.length > ok ? { action: { label: 'Inbox', run: () => push({ kind: 'inbox' }) } } : undefined)
       }
     }
     drain()
