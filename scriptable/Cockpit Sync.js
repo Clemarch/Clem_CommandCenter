@@ -16,7 +16,9 @@
  * Premier lancement : depuis l'app Scriptable, il demande l'adresse et la clé
  * (gardées dans le trousseau de l'iPhone). Ensuite : Raccourcis › action Scriptable
  * « Run Script » / « Exécuter le script », sans rien d'autre.
- * Paramètre facultatif (Raccourcis) : "push", "pull" ou "reglages".
+ * Paramètre facultatif (Raccourcis) : "push", "pull", "reglages" ou "alarmes"
+ * ("alarmes" = synchro complète, puis renvoie au Raccourci la liste des alarmes Horloge
+ *  à créer dans les 24 h : [{ heure: "08:30", libelle: "…" }]).
  */
 
 // Noms des listes dans l'app Rappels. Si tu as nommé ta liste de captures
@@ -27,6 +29,11 @@ const TASKS = 'Tâches'
 const DEFAULT_LISTS = [INBOX, TASKS, 'Courses', 'Cadeaux Inoushka']
 const LEGACY = 'Cockpit · '
 const K_LISTS = 'cockpit.lists'
+// Notifications de Scriptable à l'échéance des tâches du Cockpit (et relance).
+// Mets false si tu reçois des notifications en double avec celles de Rappels.
+const NOTIFY = true
+const K_ALARMS = 'cockpit.alarms'
+const K_ALARMS_DONE = 'cockpit.alarms.done'
 const HEADER = 'COCKPIT/1 TO_COCKPIT'
 const PRIORITY = { Haute: 1, Moyenne: 5, Basse: 9, Aucune: 0 }
 const ID_RE = /cc(id|in):[A-Za-z0-9._-]+/
@@ -38,6 +45,18 @@ function ccIdOf(r) {
   return m ? m[0] : ''
 }
 const clean = (s) => String(s || '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦').trim()
+
+/** « Haute;r5;alarme » → niveau Rappels, relance en minutes, sonnerie. */
+function parsePrio(p) {
+  const [name, ...opts] = String(p || '').split(';')
+  let follow = 0
+  let alarm = false
+  for (const o of opts) {
+    if (/^r\d+$/.test(o)) follow = Number(o.slice(1))
+    if (o === 'alarme') alarm = true
+  }
+  return { level: PRIORITY[name] || 0, follow, alarm }
+}
 
 /** « 2026-12-07 09:00 » (heure locale) → Date */
 function parseDue(s) {
@@ -99,22 +118,41 @@ function rememberNames(names) {
   if (grew) Keychain.set(K_LISTS, JSON.stringify([...set].filter((n) => !DEFAULT_LISTS.includes(n))))
 }
 
+/** Comparaison tolérante : « inbox », « Inbox 📥 » et « Taches » valent « Inbox » et « Tâches ». */
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
+
 async function cockpitLists() {
   const all = await Calendar.forReminders()
-  const names = knownNames()
-  const mine = all.filter((c) => names.has(c.title))
+  const canon = {}
+  for (const n of knownNames()) canon[norm(n)] = n
+  const mine = []
   const byTitle = {}
-  for (const c of mine) byTitle[c.title] = c
-  return { mine, byTitle }
+  for (const c of all) {
+    const name = canon[norm(c.title)]
+    if (name && !byTitle[name]) { byTitle[name] = c; mine.push(c) }
+  }
+  const canonOf = (cal) => canon[norm(cal.title)] || cal.title
+  return { all, mine, byTitle, canon, canonOf, created: [] }
 }
 
 async function listNamed(lists, title) {
   if (!lists.byTitle[title]) {
     const c = await Calendar.createForReminders(title)
     lists.byTitle[title] = c
+    lists.canon[norm(title)] = title
     lists.mine.push(c)
+    lists.created.push(title)
   }
   return lists.byTitle[title]
+}
+
+/** Échéance d'un rappel de l'Inbox, ajoutée au texte : « (le 07/12 à 08:30) ». */
+function dueText(r) {
+  const d = r.dueDate
+  if (!d) return ''
+  const p = (n) => String(n).padStart(2, '0')
+  const day = p(d.getDate()) + '/' + p(d.getMonth() + 1)
+  return r.dueDateIncludesTime === false ? ' (le ' + day + ')' : ' (le ' + day + ' à ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ')'
 }
 
 /** Rappels → Cockpit */
@@ -126,7 +164,7 @@ async function push(cfg, lists) {
   const lines = []
   const inbox = []
   for (const r of open) {
-    const list = r.calendar.title
+    const list = lists.canonOf(r.calendar)
     let id = ccIdOf(r)
     if (list === INBOX) {
       if (!id) {
@@ -134,7 +172,7 @@ async function push(cfg, lists) {
         r.notes = (r.notes ? r.notes + '\n' : '') + id
         r.save()
       }
-      lines.push([list, '0', id, clean(r.title)].join('|'))
+      lines.push([list, '0', id, clean(r.title) + dueText(r)].join('|'))
       inbox.push(r)
     } else if (!id) {
       lines.push([list, '0', '', clean(r.title)].join('|'))
@@ -142,7 +180,9 @@ async function push(cfg, lists) {
   }
   for (const r of done) {
     const id = ccIdOf(r)
-    if (id.startsWith('ccid:')) lines.push([r.calendar.title, '1', id, clean(r.title)].join('|'))
+    if (!id.startsWith('ccid:')) continue
+    lines.push([lists.canonOf(r.calendar), '1', id, clean(r.title)].join('|'))
+    Notification.removePending(['cc-' + id, 'cc-' + id + '-r'])
   }
   if (!lines.length) return 0
   await call(cfg, '/box/to-cockpit', 'POST', [HEADER, ...lines].join('\n'))
@@ -164,8 +204,10 @@ async function pull(cfg, lists) {
   rememberNames(names.map((n) => n.trim()).filter(Boolean))
   const all = await Calendar.forReminders()
   for (const n of names) {
-    const c = all.find((x) => x.title === n)
-    if (c && !lists.byTitle[n]) { lists.byTitle[n] = c; lists.mine.push(c) }
+    if (!n || lists.byTitle[n]) continue
+    lists.canon[norm(n)] = n
+    const c = all.find((x) => norm(x.title) === norm(n))
+    if (c) { lists.byTitle[n] = c; lists.mine.push(c) }
   }
   if (!rows.length) {
     if (Number(cursor) > 0) await call(cfg, '/box/to-reminders/ack?upto=' + cursor, 'POST', '')
@@ -178,16 +220,19 @@ async function pull(cfg, lists) {
     if (id) byId[id] = r
   }
   let changed = 0
+  const planned = []
   for (const row of rows) {
-    const [id, rawList, prio, due, doneFlag, ...rest] = row.split('|')
+    const [id, rawList, prioRaw, due, doneFlag, ...rest] = row.split('|')
     const list = listName(rawList)
     const title = rest.join('|').trim()
     const done = doneFlag === '1'
+    const prio = parsePrio(prioRaw)
+    planned.push({ id, title, done, due: parseDue(due), follow: prio.follow, alarm: prio.alarm })
     let r = byId[id]
     let adopted = false
     if (!r) {
       // Rappel ajouté à la main dans Rappels puis importé dans le Cockpit : on l'adopte.
-      r = existing.find((x) => !ccIdOf(x) && x.calendar.title === list && x.title.trim() === title)
+      r = existing.find((x) => !ccIdOf(x) && lists.canonOf(x.calendar) === list && x.title.trim() === title)
       if (r) {
         r.notes = (r.notes ? r.notes + '\n' : '') + id
         byId[id] = r
@@ -200,12 +245,11 @@ async function pull(cfg, lists) {
       r.title = title
       r.notes = id
       r.calendar = await listNamed(lists, list)
-      r.priority = PRIORITY[prio] || 0
+      r.priority = prio.level
       const d = parseDue(due)
       if (d) {
         r.dueDate = d
         r.dueDateIncludesTime = true
-        r.addAlarm(Alarm.fromDate(d))
       }
       r.save()
       byId[id] = r
@@ -218,21 +262,80 @@ async function pull(cfg, lists) {
     }
     let dirty = adopted
     if (r.title !== title) { r.title = title; dirty = true }
-    const p = PRIORITY[prio] || 0
+    const p = prio.level
     if (r.priority !== p) { r.priority = p; dirty = true }
-    if (r.calendar.title !== list) { r.calendar = await listNamed(lists, list); dirty = true }
+    if (lists.canonOf(r.calendar) !== list) { r.calendar = await listNamed(lists, list); dirty = true }
     const d = parseDue(due)
     const before = r.dueDate ? r.dueDate.getTime() : 0
     if (d && d.getTime() !== before) {
       r.dueDate = d
       r.dueDateIncludesTime = true
-      r.addAlarm(Alarm.fromDate(d))
       dirty = true
     }
     if (dirty) { r.save(); changed++ }
   }
+  await planNotifications(planned)
   await call(cfg, '/box/to-reminders/ack?upto=' + cursor, 'POST', '')
   return changed
+}
+
+/**
+ * Le paquet du Cockpit est complet : on aligne les notifications programmées
+ * (identifiants « cc-ccid:… ») et la liste des sonneries à créer dans Horloge.
+ */
+async function planNotifications(items) {
+  const now = Date.now()
+  const alarms = items.filter((i) => i.alarm && !i.done && i.due).map((i) => ({ id: i.id, due: i.due.toISOString(), title: i.title }))
+  Keychain.set(K_ALARMS, JSON.stringify(alarms))
+  if (!NOTIFY) return
+  const want = {}
+  for (const it of items) {
+    if (it.done || !it.due) continue
+    if (it.due.getTime() > now) want['cc-' + it.id] = { date: it.due, title: it.title, alarm: it.alarm }
+    const again = new Date(it.due.getTime() + it.follow * 60000)
+    if (it.follow && again.getTime() > now) want['cc-' + it.id + '-r'] = { date: again, title: 'Relance : ' + it.title, alarm: it.alarm }
+  }
+  const stale = []
+  const keep = {}
+  for (const n of await Notification.allPending()) {
+    if (!n.identifier || !n.identifier.startsWith('cc-')) continue
+    const w = want[n.identifier]
+    const at = n.nextTriggerDate ? new Date(n.nextTriggerDate).getTime() : 0
+    if (w && Math.abs(at - w.date.getTime()) < 60000 && n.title === w.title) keep[n.identifier] = true
+    else stale.push(n.identifier)
+  }
+  if (stale.length) Notification.removePending(stale)
+  for (const id of Object.keys(want)) {
+    if (keep[id]) continue
+    const w = want[id]
+    const n = new Notification()
+    n.identifier = id
+    n.title = w.title
+    n.body = w.alarm ? '⏰ C’est l’heure (Cockpit)' : 'Cockpit'
+    n.sound = w.alarm ? 'alert' : 'default'
+    n.threadIdentifier = 'cockpit'
+    n.openURL = 'x-apple-reminderkit://'
+    n.setTriggerDate(w.date)
+    await n.schedule()
+  }
+}
+
+/** Sonneries Horloge à créer dans les 24 h (une seule fois chacune). */
+function alarmsToCreate() {
+  const read = (k) => { try { return JSON.parse(Keychain.contains(k) ? Keychain.get(k) : '[]') } catch (e) { return [] } }
+  const now = Date.now()
+  const made = read(K_ALARMS_DONE).filter((k) => new Date(k.split('@')[1]).getTime() > now - 864e5)
+  const out = []
+  for (const a of read(K_ALARMS)) {
+    const t = new Date(a.due).getTime()
+    const key = a.id + '@' + a.due
+    if (t <= now || t > now + 864e5 || made.includes(key)) continue
+    made.push(key)
+    const d = new Date(a.due)
+    out.push({ heure: String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'), libelle: a.title })
+  }
+  Keychain.set(K_ALARMS_DONE, JSON.stringify(made))
+  return out
 }
 
 async function main() {
@@ -243,7 +346,13 @@ async function main() {
   let applied = 0
   if (mode !== 'pull') sent = await push(cfg, lists)
   if (mode !== 'push') applied = await pull(cfg, lists)
-  const summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.'
+  if (mode === 'alarmes') return alarmsToCreate()
+  const open = await Reminder.allIncomplete(lists.mine)
+  const count = {}
+  for (const r of open) { const n = lists.canonOf(r.calendar); count[n] = (count[n] || 0) + 1 }
+  const seen = Object.keys(lists.byTitle).map((n) => n + ' (' + (count[n] || 0) + ')').join(', ')
+  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.\nListes suivies (rappels non cochés) : ' + (seen || 'aucune')
+  if (lists.created.length) summary += '\nListe(s) créée(s) car introuvable(s) : ' + lists.created.join(', ') + '. Si tu en avais une au nom proche, renomme-la exactement ainsi.'
   if (config.runsInApp) {
     const a = new Alert()
     a.title = 'Synchro faite ✓'

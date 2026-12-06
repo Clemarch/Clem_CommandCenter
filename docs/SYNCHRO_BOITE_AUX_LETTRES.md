@@ -121,7 +121,8 @@ Les listes portent **le même nom que dans le Cockpit, sans préfixe** :
 | `Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka. |
 
 À respecter :
-- **L'orthographe doit être exacte**, majuscules et accents compris (`Tâches` avec â, `Inbox` avec I majuscule). Une liste nommée `inbox` ou `Taches` n'est pas reconnue, et le script crée à côté une liste au bon nom.
+- Le script est **tolérant** sur les majuscules, les accents, les espaces et les emojis : `inbox 📥` ou `Taches` sont reconnues comme `Inbox` et `Tâches`. Si aucune liste proche n'existe, il la crée et le signale dans son résultat.
+- Un rappel de l'`Inbox` qui a une date part avec elle dans le texte : « Mettre mes lentilles (le 07/12 à 08:30) ».
 - Une **nouvelle liste miroir** créée dans le Cockpit apparaît dans Rappels sous le même nom au passage suivant, sans rien faire. Le script retient les noms dans le trousseau de l'iPhone.
 - Tes **autres listes** Rappels (perso, boulot…) ne sont jamais lues ni modifiées.
 - L'ancien nom `Cockpit · …` est encore compris s'il traîne dans un vieux paquet : le préfixe est retiré, aucune liste `Cockpit · …` n'est recréée.
@@ -228,6 +229,24 @@ Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la li
 
 ---
 
+### 3.4 Notifications, relance et vraie sonnerie (réveil)
+
+**Notifications** : à chaque synchro, Cockpit Sync programme une notification Scriptable à l'échéance de chaque tâche du Cockpit, plus une « Relance : … » N minutes après si la tâche a une relance. Une tâche cochée (dans Rappels ou dans le Cockpit) perd ses notifications. Si tu reçois les rappels en double avec ceux de l'app Rappels, ouvre le script (**⋯** sur la carte) et remplace `const NOTIFY = true` par `const NOTIFY = false`.
+
+**Sonnerie type réveil** : seules les alarmes de l'app **Horloge** sonnent vraiment. Le script ne peut pas les créer lui-même, mais il donne la liste à un Raccourci. Transforme tes 3 automatisations horaires (7:00, 13:00, 19:00) ainsi :
+
+1. Ouvre l'automatisation, touche l'action **Run Script** et mets **Parameter** = `alarmes`.
+2. Sous l'action, **Ajouter une action** (ou la barre de recherche en bas), tape `Répéter` et choisis **Répéter avec chaque élément**. Vérifie que le bloc dit « Répéter avec chaque élément de **Résultat du script** » (sinon touche le mot bleu et choisis cette variable).
+3. Glisse dans la boucle (entre « Répéter » et « Terminer la répétition ») l'action **Obtenir la valeur du dictionnaire** : « Obtenir la **Valeur** pour **heure** dans **Élément de répétition** ». Tape `heure` dans le champ clé.
+4. Juste après, toujours dans la boucle, cherche `alarme` et ajoute **Créer une alarme** (app Horloge). Touche le champ de l'heure et choisis la variable **Valeur du dictionnaire**. Dans **Afficher plus**, le libellé peut rester vide ou recevoir une seconde **Obtenir la valeur du dictionnaire** avec la clé `libelle`.
+5. **OK**.
+
+Le script ne renvoie que les sonneries des 24 prochaines heures, chacune une seule fois. Les alarmes passées restent désactivées dans Horloge : tu peux les supprimer de temps en temps.
+
+Sur iOS 26.2 ou plus, l'option **Urgent** d'un rappel (à activer à la main dans Rappels) fait aussi sonner comme un réveil.
+
+---
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.
@@ -244,6 +263,7 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 | `/health` affiche « Hello World! » | Le code de la boîte aux lettres n'est pas encore déployé : vérifie l'étape 3 (Settings › Build › Git repository doit afficher `Clem_CommandCenter`) puis l'étape 4 (un build vert dans Deployments). Un build ne part qu'au changement suivant sur `main`. |
 | Build rouge dans Deployments | Le nom du Worker doit être exactement `cockpit-mailbox` et le Root directory `worker`. Ouvre le build pour lire l'erreur, ou envoie-moi une capture. |
 | Rien n'arrive dans Rappels | Lance **Cockpit Sync** à la main dans Scriptable (touche la carte) : la fenêtre affiche le résultat ou l'erreur. Les automatisations n'affichent rien, sauf une notification en cas d'échec. |
+| « 0 envoyé(s) au Cockpit » alors qu'un rappel attend dans `Inbox` | Lis la ligne « Listes suivies » du résultat : `Inbox (0)` veut dire que le script ne voit pas ta liste (nom trop différent, ou rappel dans une autre liste, souvent la liste par défaut de Siri). Un rappel déjà envoyé est coché dans Rappels et apparaît dans le Cockpit, sur l'accueil, carte « N à trier dans l'Inbox ». |
 | Une liste `Inbox` ou `Tâches` en double apparaît | Le nom de ta liste diffère d'un caractère (accent, majuscule, espace). Renomme la tienne exactement comme dans le tableau 2.0, déplace les rappels et supprime le doublon. |
 | Une nouvelle liste du Cockpit n'arrive pas | Elle doit être marquée « miroir Rappels » dans le Cockpit. Elle apparaît au passage suivant de Cockpit Sync. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |

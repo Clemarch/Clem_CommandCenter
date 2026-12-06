@@ -22,6 +22,11 @@ describe('export vers Rappels', () => {
     expect(packet.split('\n')[2]).toMatch(/^ccid:a\|Tâches\|Haute\|.+\|0\|Impôts ¦ urgent$/)
     expect(packet.split('\n')[3]).toBe('ccid:i1|Courses|Aucune||0|Lait')
   })
+  it('exporte la relance et la sonnerie après la priorité', () => {
+    const t = { ...task({ id: 'l', title: 'Lentilles', dueAt: new Date(2026, 11, 7, 8, 30).toISOString() }), followUpMin: 5, alarm: true } as Task
+    const out = selectForExport({ tasks: [t], lists: [], listItems: [] }, NOW)
+    expect(buildExportPacket(out, NOW).split('\n')[1]).toBe('ccid:l|Tâches|Aucune;r5;alarme|2026-12-07 08:30|0|Lentilles')
+  })
   it('renvoie une tâche faite déjà exportée pour la cocher dans Rappels', () => {
     const out = selectForExport({ tasks: [task({ id: 'a', status: 'done', remindersHash: 'h' })], lists: [], listItems: [] }, NOW)
     expect(out[0].done).toBe(true)
