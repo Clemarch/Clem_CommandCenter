@@ -7,8 +7,7 @@ import { AttachmentView } from '../../ui/Attachment'
 import { useNav, type Screen } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { deleteNote, saveNote, setNoteMeta } from '../../domain/actions'
-import { parseTagInput } from '../../domain/rules/tags'
-import { TagChips } from '../../ui/primitives'
+import { TagInput } from '../../ui/TagInput'
 import { uid } from '../../lib/ids'
 
 interface Resolved { key: string; label: string; kind: string; screen?: Screen; reason: string }
@@ -33,13 +32,12 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   const note = useLiveQuery(() => db.notes.get(id), [id])
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
-  const [tagInput, setTagInput] = useState('')
   const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray(), [], [])
   const loaded = useRef(false)
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
-    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); setTagInput(note.tags.map((t) => `#${t}`).join(' ')); loaded.current = true }
+    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); loaded.current = true }
   }, [note])
 
   // Sauvegarde automatique (débounce 600 ms) + recalcul des liens
@@ -84,11 +82,10 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
               </select>
             </label>
-            <label className="flex items-center gap-3">
-              <span className="w-16 shrink-0 text-[14px] text-ink-2">Tags</span>
-              <input className="field" placeholder="#idée #santé (ou #tags dans le texte)" value={tagInput} onChange={(e) => setTagInput(e.target.value)} onBlur={() => setNoteMeta(id, { tags: parseTagInput(tagInput) })} autoCapitalize="none" />
-            </label>
-            <TagChips tags={note.tags} onTag={(t) => push({ kind: 'search', q: `#${t}` })} />
+            <div className="flex items-start gap-3">
+              <span className="w-16 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>
+              <TagInput tags={note.tags} onChange={(t) => setNoteMeta(id, { tags: t })} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#idée #santé (ou #tag dans le texte)" />
+            </div>
           </div>
         )}
         {note?.attachmentIds.map((a) => <div key={a} className="mt-2"><AttachmentView id={a} /></div>)}

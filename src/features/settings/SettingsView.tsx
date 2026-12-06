@@ -31,7 +31,7 @@ function Why({ children }: { children: ReactNode }) {
 const when = (iso?: string) => (iso ? format(new Date(iso), "d MMM yyyy 'à' HH:mm", { locale: fr }) : 'jamais')
 
 export function SettingsView() {
-  const { pop } = useNav()
+  const { pop, push } = useNav()
   const toast = useToast()
   const pwa = usePwa()
   const meta = useLiveQuery(async () => Object.fromEntries((await db.meta.toArray()).map((m) => [m.key, m.value])) as Record<string, string | number | boolean | undefined>, [], {} as Record<string, string | number | boolean | undefined>)
@@ -153,6 +153,12 @@ export function SettingsView() {
             </select>
           </label>
           <p className="text-[12.5px] text-ink-3">« À la dérive » ne concerne que les tâches ni importantes ni urgentes. Elles restent dans une section repliée du Cockpit, rien n’est perdu.</p>
+        </Block>
+
+        <SectionTitle>Tags</SectionTitle>
+        <Why>Les tags regroupent des tâches et notes de projets différents (#santé, #admin). Ici tu fusionnes les doublons et tu ajoutes des synonymes.</Why>
+        <Block>
+          <Button className="w-full" onClick={() => push({ kind: 'tags' })}>Gérer les tags</Button>
         </Block>
 
         <SectionTitle>Sauvegarde</SectionTitle>

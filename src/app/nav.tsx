@@ -10,6 +10,7 @@ export type Screen =
   | { kind: 'archive' }
   | { kind: 'search'; q?: string }
   | { kind: 'project'; id: string }
+  | { kind: 'tags' }
 
 interface NavApi {
   tab: Tab

@@ -16,12 +16,14 @@ export function SearchView({ initial }: { initial?: string }) {
   const [q, setQ] = useState(initial ?? '')
   const data = useLiveQuery(async () => {
     const [tasks, items, lists, notes, projects] = await Promise.all([db.tasks.toArray(), db.listItems.toArray(), db.lists.toArray(), db.notes.toArray(), db.projects.toArray()])
-    return { tasks: tasks.filter((t) => !t.deletedAt), items: items.filter((i) => !i.deletedAt), lists: new Map(lists.map((l) => [l.id, l])), notes: notes.filter((n) => !n.deletedAt), projects: projects.filter((p) => !p.deletedAt) }
+    const aliases = ((await db.meta.get('tagAliases'))?.value ?? {}) as Record<string, string>
+    return { aliases, tasks: tasks.filter((t) => !t.deletedAt), items: items.filter((i) => !i.deletedAt), lists: new Map(lists.map((l) => [l.id, l])), notes: notes.filter((n) => !n.deletedAt), projects: projects.filter((p) => !p.deletedAt) }
   }, [])
   const groups = useMemo(() => {
     if (!data) return null
     // « #santé » : recherche par tag exact
-    const tagQuery = q.trim().startsWith('#') ? tagKey(q.trim()) : undefined
+    const rawTag = q.trim().startsWith('#') ? tagKey(q.trim()) : undefined
+    const tagQuery = rawTag && data.aliases[rawTag] ? tagKey(data.aliases[rawTag]) : rawTag
     const nq = normalizePhrase(q)
     if (!tagQuery && nq.length < 2) return null
     const hasTag = (tags?: string[]) => Boolean(tagQuery && tags?.some((t) => tagKey(t) === tagQuery))

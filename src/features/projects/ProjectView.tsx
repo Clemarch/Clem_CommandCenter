@@ -7,7 +7,7 @@ import { IconChevron } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { useNow } from '../../app/lifecycle'
-import { createList, createTask, deleteProject, setListProject, updateProject } from '../../domain/actions'
+import { createList, createTask, deleteProject, updateProject } from '../../domain/actions'
 import { compareTasks } from '../../domain/rules/matrix'
 import { fromLocalInput } from '../../lib/format'
 import { TaskCard } from '../cockpit/TaskCard'
@@ -16,6 +16,10 @@ import { useTaskActions } from '../cockpit/useTaskActions'
 import { RelatedNotes } from '../../ui/RelatedNotes'
 import { STATUS_LABEL } from './ProjectsView'
 import { ago } from '../../lib/format'
+import { useAttachmentUrl } from '../../ui/Attachment'
+import { CoverSheet } from './CoverSheet'
+import { AttachSheet, type AttachKind } from './AttachSheet'
+import { differenceInCalendarDays, format } from 'date-fns'
 
 const EMOJIS = ['🌴', '✈️', '🏠', '💼', '🎓', '💪', '🎨', '📸', '💰', '❤️', '🧰', '🌱']
 
@@ -28,13 +32,15 @@ export function ProjectView({ id }: { id: string }) {
   const tasks = useLiveQuery(() => db.tasks.where('projectId').equals(id).filter((t) => !t.deletedAt).toArray(), [id], [] as Task[])
   const notes = useLiveQuery(async () => (await db.notes.where('projectId').equals(id).filter((n) => !n.deletedAt).toArray()).sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)), [id], [] as Note[])
   const lists = useLiveQuery(() => db.lists.where('projectId').equals(id).filter((l) => !l.deletedAt).toArray(), [id], [])
-  const otherLists = useLiveQuery(() => db.lists.filter((l) => !l.deletedAt && l.projectId !== id).toArray(), [id], [])
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
   const [quick, setQuick] = useState('')
   const [quickThread, setQuickThread] = useState(false)
   const [showDone, setShowDone] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
+  const [coverOpen, setCoverOpen] = useState(false)
+  const [attach, setAttach] = useState<AttachKind | null>(null)
+  const cover = useAttachmentUrl(project?.coverAttachmentId)
 
   useEffect(() => {
     if (project) { setName(project.name); setDesc(project.description) }
@@ -48,11 +54,28 @@ export function ProjectView({ id }: { id: string }) {
   const total = tasks.filter((t) => t.kind === 'task').length
   const doneCount = tasks.filter((t) => t.kind === 'task' && t.status === 'done').length
   const save = (patch: Partial<Project>) => updateProject(id, patch)
+  const dateInput = (label: string, key: 'startDate' | 'targetDate') => (
+    <label className="flex items-center justify-between gap-3">
+      <span className="text-[14px] text-ink-2">{label}</span>
+      <input type="date" className="field num !w-auto" value={project[key] ? format(new Date(project[key]!), 'yyyy-MM-dd') : ''} onChange={(e) => save({ [key]: e.target.value ? fromLocalInput(`${e.target.value}T09:00`) : undefined })} />
+    </label>
+  )
+  const span = timeSpan(project, now)
+  const attachLink = (kind: AttachKind, label: string) => <button className="px-1 text-[14px] text-accent" onClick={() => setAttach(kind)}>{label}</button>
 
   return (
     <>
       <Header title="" kicker="Projet" onBack={pop} />
       <div className="space-y-3 px-4">
+        {cover.url ? (
+          <div className="relative overflow-hidden rounded-[20px] border border-line">
+            <img src={cover.url} alt="" className="aspect-[16/9] w-full object-cover" />
+            <button onClick={() => setCoverOpen(true)} className="glass absolute top-2 right-2 rounded-full px-3 py-1 text-[13px] font-semibold">Changer</button>
+            {project.coverCredit && <a href={project.coverCredit.url} target="_blank" rel="noreferrer" className="absolute right-2 bottom-2 max-w-[80%] truncate rounded-full bg-black/45 px-2 py-0.5 text-[10.5px] text-white">Photo : {project.coverCredit.label}</a>}
+          </div>
+        ) : (
+          <button onClick={() => setCoverOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-[20px] border border-dashed border-line py-4 text-[14px] text-ink-3 active:opacity-70">🖼 Ajouter une couverture</button>
+        )}
         <div className="flex items-center gap-3">
           <button onClick={() => setEmojiOpen((v) => !v)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-bg-3 text-[28px]" aria-label="Changer l’icône">{project.emoji ?? '◆'}</button>
           <input className="min-w-0 flex-1 bg-transparent text-[28px] font-bold tracking-tight outline-none" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== project.name && save({ name: name.trim() })} />
@@ -69,10 +92,9 @@ export function ProjectView({ id }: { id: string }) {
           ))}
         </div>
         <div className="card space-y-3 p-4">
-          <label className="flex items-center justify-between gap-3">
-            <span className="text-[14px] text-ink-2">Date cible</span>
-            <input type="date" className="field num !w-auto" value={project.targetDate ? project.targetDate.slice(0, 10) : ''} onChange={(e) => save({ targetDate: e.target.value ? fromLocalInput(`${e.target.value}T09:00`) : undefined })} />
-          </label>
+          {dateInput('Début', 'startDate')}
+          {dateInput('Fin', 'targetDate')}
+          {span && <p className="num text-[13px] text-ink-3">{span}</p>}
           <textarea className="field min-h-16 text-[15px]" placeholder="Objectif, contexte…" value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== project.description && save({ description: desc })} />
           {total > 0 && (
             <div>
@@ -96,6 +118,7 @@ export function ProjectView({ id }: { id: string }) {
           {showDone && done.map((t) => (
             <button key={t.id} onClick={() => a.open(t)} className="card block w-full px-4 py-3 text-left text-[15px] text-ink-3 line-through">{t.title}</button>
           ))}
+          {attachLink('task', '＋ Rattacher une tâche existante')}
         </div>
 
         <SectionTitle count={notes.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => push({ kind: 'note', projectId: id })}>＋ Note</Button>}>Notes</SectionTitle>
@@ -107,6 +130,7 @@ export function ProjectView({ id }: { id: string }) {
               <div className="text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
             </button>
           ))}
+          {attachLink('note', '＋ Rattacher une note existante')}
         </div>
         <RelatedNotes type="project" id={id} />
 
@@ -117,12 +141,7 @@ export function ProjectView({ id }: { id: string }) {
               <span className="flex-1 text-[16px]">{l.name}</span><IconChevron className="text-ink-3" />
             </button>
           ))}
-          {otherLists.length > 0 && (
-            <select className="field text-[15px] text-ink-2" value="" onChange={(e) => e.target.value && setListProject(e.target.value, id)}>
-              <option value="">Rattacher une liste existante…</option>
-              {otherLists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-          )}
+          {attachLink('list', '＋ Rattacher une liste existante')}
         </div>
 
         <div className="pt-8">
@@ -130,6 +149,19 @@ export function ProjectView({ id }: { id: string }) {
         </div>
       </div>
       <SnoozeSheet task={a.snoozing} onClose={() => a.setSnoozing(null)} onPick={a.snooze} />
+      <CoverSheet project={project} open={coverOpen} onClose={() => setCoverOpen(false)} />
+      <AttachSheet projectId={id} kind={attach} onClose={() => setAttach(null)} />
     </>
   )
+}
+
+/** « Commence dans 12 jours », « Jour 40 sur 120 », « Fini depuis 3 jours ». */
+function timeSpan(p: Project, now: Date): string | undefined {
+  const start = p.startDate ? new Date(p.startDate) : undefined
+  const end = p.targetDate ? new Date(p.targetDate) : undefined
+  if (start && now < start) { const d = differenceInCalendarDays(start, now); return d === 0 ? 'Commence aujourd’hui' : `Commence dans ${d} jour${d > 1 ? 's' : ''}` }
+  if (end && now > end) { const d = differenceInCalendarDays(now, end); return d === 0 ? 'Se termine aujourd’hui' : `Date de fin passée depuis ${d} jour${d > 1 ? 's' : ''}` }
+  if (start && end) return `Jour ${differenceInCalendarDays(now, start) + 1} sur ${differenceInCalendarDays(end, start) + 1}`
+  if (end) { const d = differenceInCalendarDays(end, now); return d === 0 ? 'Se termine aujourd’hui' : `Encore ${d} jour${d > 1 ? 's' : ''}` }
+  return undefined
 }

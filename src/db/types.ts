@@ -114,9 +114,15 @@ export interface Project extends Base {
   name: string
   emoji?: string
   status: ProjectStatus
+  /** Début du projet (facultatif). */
+  startDate?: ISO
+  /** Fin / date cible. */
   targetDate?: ISO
   description: string
   order: number
+  /** Image de couverture (pièce jointe locale) et sa source web pour l'attribution. */
+  coverAttachmentId?: ID
+  coverCredit?: { label: string; url: string }
 }
 
 export interface ThreadSession {
@@ -124,6 +130,8 @@ export interface ThreadSession {
   taskId: ID
   at: ISO
   note?: string
+  /** Entrée de suivi créée par cette séance, pour pouvoir la retirer avec. */
+  resolutionEntryId?: ID
 }
 
 export interface NoteLink {
@@ -141,6 +149,13 @@ export interface Resolution extends Base {
   description: string
   order: number
   autoTrack?: 'appUsage'
+  /** Série 🔥 : au moins une entrée par période (tous les N jours / N semaines). */
+  streak?: StreakRule
+}
+
+export interface StreakRule {
+  every: number
+  unit: 'day' | 'week'
 }
 
 export interface ResolutionEntry {

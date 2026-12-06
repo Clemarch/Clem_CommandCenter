@@ -159,3 +159,51 @@ describe('titre depuis une capture avec lien', () => {
     expect(t?.details).toBe('https://arkose.com')
   })
 })
+
+describe('v0.2.1', () => {
+  it('retirer une séance retire le +1 lié et recalcule la dernière séance', async () => {
+    const res = (await db.resolutions.where('slug').equals('sport').first())!
+    const id = await A.createTask({ title: 'Trier les photos', kind: 'thread' })
+    await A.updateTask(id, { resolutionId: res.id, lastSessionAt: undefined })
+    await A.logThreadSession(id, 'album 2019', new Date('2026-12-01T10:00:00Z'))
+    await A.logThreadSession(id, 'oups', new Date('2026-12-05T10:00:00Z'))
+    expect(await db.resolutionEntries.where('resolutionId').equals(res.id).count()).toBe(2)
+    const wrong = (await db.threadSessions.toArray()).find((s) => s.note === 'oups')!
+    const undo = await A.deleteThreadSession(wrong.id)
+    expect(await db.threadSessions.count()).toBe(1)
+    expect(await db.resolutionEntries.where('resolutionId').equals(res.id).count()).toBe(1)
+    expect((await db.tasks.get(id))!.lastSessionAt).toBe('2026-12-01T10:00:00.000Z')
+    await undo()
+    expect(await db.threadSessions.count()).toBe(2)
+    expect((await db.tasks.get(id))!.lastSessionAt).toBe('2026-12-05T10:00:00.000Z')
+  })
+  it('tags : #Sante rejoint #santé, #health fusionné devient un alias', async () => {
+    const a = await A.createTask({ title: 'Dentiste', tags: ['santé'] })
+    const b = await A.createTask({ title: 'Check-up', tags: ['Sante'] })
+    expect((await db.tasks.get(b))!.tags).toEqual(['santé'])
+    const n = await A.saveNote({ title: 'Sommeil', body: 'Dormir plus #health' })
+    expect(n.tags).toEqual(['health'])
+    const undo = await A.mergeTag('health', 'santé')
+    expect((await db.notes.get(n.id))!.tags).toEqual(['santé'])
+    const c = await A.createTask({ title: 'Yoga', tags: ['#Health'] })
+    expect((await db.tasks.get(c))!.tags).toEqual(['santé'])
+    expect((await A.listTags()).find((t) => t.tag === 'santé')!.count).toBe(4)
+    await undo()
+    expect((await db.notes.get(n.id))!.tags).toEqual(['health'])
+    expect(a).toBeTruthy()
+  })
+  it('Le Fil du Cockpit a une série quotidienne par défaut, modifiable', async () => {
+    const fil = (await db.resolutions.where('slug').equals('fil-du-cockpit').first())!
+    expect(fil.streak).toEqual({ every: 1, unit: 'day' })
+    await A.setResolutionStreak(fil.id, undefined)
+    await seed(db)
+    expect((await db.resolutions.get(fil.id))!.streak).toBeUndefined()
+  })
+  it('couverture de projet : gardée par la purge', async () => {
+    const p = await A.createProject({ name: 'Roadtrip Asie 26-27', startDate: '2026-11-01T09:00:00.000Z' })
+    await A.setProjectCover(p, { blob: new Blob(['x'], { type: 'image/jpeg' }), credit: { label: 'Wikimedia Commons', url: 'https://commons.wikimedia.org/' } })
+    await A.purgeTrash()
+    const proj = (await db.projects.get(p))!
+    expect(await db.attachments.get(proj.coverAttachmentId!)).toBeTruthy()
+  })
+})

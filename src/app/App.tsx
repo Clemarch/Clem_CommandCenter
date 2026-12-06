@@ -13,6 +13,7 @@ import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
+import { TagsView } from '../features/settings/TagsView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { SearchView } from '../features/search/SearchView'
 import { ProjectView } from '../features/projects/ProjectView'
@@ -31,6 +32,7 @@ function Screens() {
       case 'archive': content = <ArchiveView />; break
       case 'search': content = <SearchView initial={top.q} />; break
       case 'project': content = <ProjectView id={top.id} />; break
+      case 'tags': content = <TagsView />; break
     }
   } else {
     content = tab === 'cockpit' ? <CockpitView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />

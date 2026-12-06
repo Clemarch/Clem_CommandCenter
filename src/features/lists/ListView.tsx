@@ -9,7 +9,7 @@ import { IconArrowUp } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { RelatedNotes } from '../../ui/RelatedNotes'
-import { addListItem, clearDoneItems, deleteList, deleteListItem, promoteListItem, renameList, toggleListItem, updateListItem } from '../../domain/actions'
+import { addListItem, clearDoneItems, deleteList, deleteListItem, promoteListItem, renameList, setListProject, toggleListItem, updateListItem } from '../../domain/actions'
 import { domainOf, extractUrl } from '../../lib/text'
 
 export function ListView({ id }: { id: string }) {
@@ -18,6 +18,7 @@ export function ListView({ id }: { id: string }) {
   const list = useLiveQuery(() => db.lists.get(id), [id])
   const items = useLiveQuery(() => db.listItems.where('listId').equals(id).filter((i) => !i.deletedAt).toArray(), [id], [] as ListItem[])
   const [text, setText] = useState('')
+  const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray(), [], [])
   const [menu, setMenu] = useState<ListItem | null>(null)
   const [edit, setEdit] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -64,7 +65,14 @@ export function ListView({ id }: { id: string }) {
           </>
         )}
         <RelatedNotes type="list" id={id} />
-        <div className="mt-8 flex gap-5">
+        <label className="card mt-6 flex items-center gap-3 px-4 py-2.5">
+          <span className="shrink-0 text-[14px] text-ink-2">Projet</span>
+          <select className="field" value={list.projectId ?? ''} onChange={(e) => setListProject(id, e.target.value || undefined)}>
+            <option value="">Aucun</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
+          </select>
+        </label>
+        <div className="mt-6 flex gap-5">
           <button className="text-[12.5px] text-ink-3" onClick={() => { const n = window.prompt('Nouveau nom', list.name); if (n?.trim()) renameList(id, n) }}>Renommer la liste</button>
           {!list.builtIn && <button className="text-[12.5px] text-imp" onClick={async () => { const undo = await deleteList(id); pop(); toast.show('Liste supprimée', { undo }) }}>Supprimer la liste</button>}
         </div>

@@ -6,12 +6,12 @@
 import { format } from 'date-fns'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
-  AppEvent, InboxItem, InboxKind, Level, ListItem, Note, Project, Recurrence, Task, TaskKind, TriageTarget,
+  AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, Note, Project, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
 } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
 import { domainOf, extractUrl } from '../../lib/text'
 import { applyMatrixRules, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
-import { hashtagsIn, normalizeTags } from '../rules/tags'
+import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
@@ -154,7 +154,7 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
     urgency: input.urgency ?? 0,
     urgencySource: input.urgency !== undefined ? 'user' : 'rule',
     projectId: input.projectId,
-    tags: normalizeTags(input.tags ?? []),
+    tags: await canonicalizeTags(input.tags ?? []),
     nudgeEveryDays: kind === 'thread' ? input.nudgeEveryDays ?? 7 : undefined,
     lastSessionAt: kind === 'thread' ? now.toISOString() : undefined,
     hardDeadline: input.hardDeadline,
@@ -215,11 +215,31 @@ export async function logThreadSession(taskId: string, note?: string, at: Date =
   const log = new UndoLog()
   await log.track(DB.tasks, taskId)
   const id = uid()
-  await DB.threadSessions.add({ id, taskId, at: at.toISOString(), note: note?.trim() || undefined })
+  const resolutionEntryId = t.resolutionId ? await incrementResolution(t.resolutionId, 1, t.title, log, at) : undefined
+  await DB.threadSessions.add({ id, taskId, at: at.toISOString(), note: note?.trim() || undefined, resolutionEntryId })
   log.created(DB.threadSessions, id)
-  await DB.tasks.update(taskId, { lastSessionAt: at.toISOString(), dueAt: undefined, snoozeCount: 0, updatedAt: at.toISOString() })
-  if (t.resolutionId) await incrementResolution(t.resolutionId, 1, t.title, log, at)
+  const latest = t.lastSessionAt && t.lastSessionAt > at.toISOString() ? t.lastSessionAt : at.toISOString()
+  await DB.tasks.update(taskId, { lastSessionAt: latest, dueAt: undefined, snoozeCount: 0, updatedAt: nowIso() })
   await logEvent('thread.session', 'task', taskId)
+  return () => log.undo()
+}
+
+/** Retire une séance notée par erreur : le +1 de suivi lié part avec, et la « dernière séance » est recalculée. */
+export async function deleteThreadSession(sessionId: string): Promise<Undo> {
+  const s = await DB.threadSessions.get(sessionId)
+  if (!s) throw new Error('Séance introuvable')
+  const log = new UndoLog()
+  await log.track(DB.threadSessions, sessionId)
+  await log.track(DB.tasks, s.taskId)
+  if (s.resolutionEntryId) {
+    await log.track(DB.resolutionEntries, s.resolutionEntryId)
+    await DB.resolutionEntries.delete(s.resolutionEntryId)
+  }
+  await DB.threadSessions.delete(sessionId)
+  const rest = (await DB.threadSessions.where('taskId').equals(s.taskId).toArray()).sort((x, y) => y.at.localeCompare(x.at))
+  const t = await DB.tasks.get(s.taskId)
+  if (t) await DB.tasks.update(s.taskId, { lastSessionAt: rest[0]?.at ?? t.createdAt, updatedAt: nowIso() })
+  await logEvent('thread.sessionDeleted', 'task', s.taskId)
   return () => log.undo()
 }
 
@@ -300,11 +320,11 @@ export async function sweepTasks(now: Date = new Date()): Promise<{ ghosted: num
 
 // ───────────────────────── Projets & tags ─────────────────────────
 
-export async function createProject(input: { name: string; emoji?: string; targetDate?: string; description?: string }): Promise<string> {
+export async function createProject(input: { name: string; emoji?: string; startDate?: string; targetDate?: string; description?: string }): Promise<string> {
   const now = nowIso()
   const id = uid()
   const order = await DB.projects.count()
-  const p: Project = { id, name: input.name.trim() || 'Projet', emoji: input.emoji, status: 'active', targetDate: input.targetDate, description: input.description ?? '', order, createdAt: now, updatedAt: now }
+  const p: Project = { id, name: input.name.trim() || 'Projet', emoji: input.emoji, status: 'active', startDate: input.startDate, targetDate: input.targetDate, description: input.description ?? '', order, createdAt: now, updatedAt: now }
   await DB.projects.add(p)
   await logEvent('project.created', 'project', id)
   return id
@@ -329,13 +349,96 @@ export async function deleteProject(id: string): Promise<Undo> {
   return () => log.undo()
 }
 
+/** Couverture : enregistre l'image (déjà compressée) comme pièce jointe locale, avec son crédit. */
+export async function setProjectCover(id: string, cover?: { blob: Blob; width?: number; height?: number; credit?: { label: string; url: string } }): Promise<Undo> {
+  const log = new UndoLog()
+  await log.track(DB.projects, id)
+  let coverAttachmentId: string | undefined
+  if (cover) {
+    coverAttachmentId = uid()
+    const att: Attachment = { id: coverAttachmentId, blob: cover.blob, mime: cover.blob.type || 'image/jpeg', bytes: cover.blob.size, width: cover.width, height: cover.height, createdAt: nowIso() }
+    await DB.attachments.add(att)
+    log.created(DB.attachments, coverAttachmentId)
+  }
+  await DB.projects.update(id, { coverAttachmentId, coverCredit: cover?.credit, updatedAt: nowIso() })
+  await logEvent('project.cover', 'project', id)
+  return () => log.undo()
+}
+
+export async function setTaskProject(id: string, projectId?: string): Promise<void> {
+  await DB.tasks.update(id, { projectId, updatedAt: nowIso() })
+}
+
+// Tags : une seule forme par sujet. « #Santé », « #sante » et « #santé » sont le même tag ;
+// « #health » le devient via un alias (fusion dans Réglages → Tags).
+
+export async function getTagAliases(): Promise<TagAliases> {
+  return ((await DB.meta.get('tagAliases'))?.value as TagAliases | undefined) ?? {}
+}
+
+/** Tous les tags utilisés (tâches et notes vivantes), avec leur nombre d'usages. */
+export async function listTags(): Promise<Array<{ tag: string; count: number }>> {
+  const counts = new Map<string, number>()
+  const add = (tags: string[]) => tags.forEach((t) => counts.set(t, (counts.get(t) ?? 0) + 1))
+  await DB.tasks.filter((t) => !t.deletedAt).each((t) => add(t.tags ?? []))
+  await DB.notes.filter((n) => !n.deletedAt).each((n) => add(n.tags ?? []))
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+}
+
+export async function canonicalizeTags(raw: string[]): Promise<string[]> {
+  if (raw.length === 0) return []
+  const known = (await listTags()).map((t) => t.tag)
+  return canonicalTags(raw, known, await getTagAliases())
+}
+
 export async function setTaskTags(id: string, tags: string[]): Promise<void> {
-  await DB.tasks.update(id, { tags: normalizeTags(tags), updatedAt: nowIso() })
+  await DB.tasks.update(id, { tags: await canonicalizeTags(tags), updatedAt: nowIso() })
+}
+
+/** Fusionne un tag dans un autre partout (tâches, notes) et retient l'alias pour la suite. */
+export async function mergeTag(from: string, into: string): Promise<Undo> {
+  const src = normalizeTag(from)
+  const dst = normalizeTag(into)
+  if (!src || !dst || src === dst) return async () => {}
+  const log = new UndoLog()
+  await log.track(DB.meta, 'tagAliases')
+  const swap = (tags: string[]) => [...new Set(tags.map((t) => (t === src ? dst : t)))].sort()
+  for (const t of await DB.tasks.filter((x) => x.tags?.includes(src)).toArray()) {
+    await log.track(DB.tasks, t.id)
+    await DB.tasks.update(t.id, { tags: swap(t.tags), updatedAt: nowIso() })
+  }
+  for (const n of await DB.notes.filter((x) => x.tags?.includes(src)).toArray()) {
+    await log.track(DB.notes, n.id)
+    await DB.notes.update(n.id, { tags: swap(n.tags), updatedAt: nowIso() })
+  }
+  const aliases = await getTagAliases()
+  for (const k of Object.keys(aliases)) if (aliases[k] === src) aliases[k] = dst
+  if (tagKey(src) !== tagKey(dst)) aliases[tagKey(src)] = dst
+  delete aliases[tagKey(dst)]
+  await DB.meta.put({ key: 'tagAliases', value: aliases })
+  await logEvent('tag.merged', 'tag', src, { into: dst })
+  return () => log.undo()
+}
+
+/** Ajoute un synonyme sans toucher aux données : « health » → « santé ». */
+export async function addTagAlias(alias: string, target: string): Promise<void> {
+  const a = tagKey(alias)
+  const t = normalizeTag(target)
+  if (!a || !t || a === tagKey(t)) return
+  const used = (await listTags()).some((x) => tagKey(x.tag) === a)
+  if (used) { await mergeTag(alias, t); return }
+  await DB.meta.put({ key: 'tagAliases', value: { ...(await getTagAliases()), [a]: t } })
+}
+
+export async function removeTagAlias(alias: string): Promise<void> {
+  const aliases = await getTagAliases()
+  delete aliases[alias]
+  await DB.meta.put({ key: 'tagAliases', value: aliases })
 }
 
 export async function setNoteMeta(id: string, patch: { tags?: string[]; projectId?: string | null }): Promise<void> {
   const upd: Partial<Note> = { updatedAt: nowIso() }
-  if (patch.tags) upd.tags = normalizeTags(patch.tags)
+  if (patch.tags) upd.tags = await canonicalizeTags(patch.tags)
   if (patch.projectId !== undefined) upd.projectId = patch.projectId ?? undefined
   await DB.notes.update(id, upd)
 }
@@ -439,6 +542,11 @@ export async function incrementResolution(resolutionId: string, delta: 1 | -1 = 
   return id
 }
 
+export async function setResolutionStreak(id: string, streak?: StreakRule): Promise<void> {
+  await DB.resolutions.update(id, { streak, updatedAt: nowIso() })
+  await logEvent('resolution.streak', 'resolution', id, streak)
+}
+
 export async function undoEntry(entryId: string): Promise<void> {
   await DB.resolutionEntries.delete(entryId)
 }
@@ -467,7 +575,7 @@ export async function saveNote(input: { id?: string; title: string; body: string
     attachmentIds: input.attachmentIds ?? existing?.attachmentIds ?? [],
     keywords: existing?.keywords ?? [],
     projectId: existing ? existing.projectId : input.projectId,
-    tags: normalizeTags([...(existing?.tags ?? []), ...hashtagsIn(input.body)]),
+    tags: await canonicalizeTags([...(existing?.tags ?? []), ...hashtagsIn(input.body)]),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   }
@@ -553,6 +661,7 @@ export async function purgeTrash(now: Date = new Date()): Promise<number> {
   for (const t of await DB.tasks.toArray()) t.attachmentIds?.forEach((a) => used.add(a))
   for (const i of await DB.listItems.toArray()) if (i.attachmentId) used.add(i.attachmentId)
   for (const x of await DB.notes.toArray()) x.attachmentIds.forEach((a) => used.add(a))
+  for (const p of await DB.projects.toArray()) if (p.coverAttachmentId) used.add(p.coverAttachmentId)
   const orphans = ((await DB.attachments.toCollection().primaryKeys()) as string[]).filter((id) => !used.has(id))
   await DB.attachments.bulkDelete(orphans)
   return n + orphans.length
