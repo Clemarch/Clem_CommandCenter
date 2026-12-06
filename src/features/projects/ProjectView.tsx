@@ -13,7 +13,7 @@ import { fromLocalInput } from '../../lib/format'
 import { TaskCard } from '../cockpit/TaskCard'
 import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
-import { RelatedNotes } from '../../ui/RelatedNotes'
+import { Related } from '../../ui/Related'
 import { STATUS_LABEL } from './ProjectsView'
 import { ago } from '../../lib/format'
 import { useAttachmentUrl } from '../../ui/Attachment'
@@ -144,7 +144,7 @@ export function ProjectView({ id }: { id: string }) {
           ))}
           {attachLink('note', '＋ Rattacher une note existante')}
         </div>
-        <RelatedNotes type="project" id={id} />
+        <Related type="project" id={id} />
 
         <SectionTitle count={lists.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={async () => { const n = window.prompt('Nom de la liste'); if (n?.trim()) push({ kind: 'list', id: await createList(n, id) }) }}>＋ Liste</Button>}>Listes</SectionTitle>
         <div className="space-y-2">

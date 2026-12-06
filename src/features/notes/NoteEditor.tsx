@@ -1,30 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import type { NoteLink } from '../../db/types'
 import { Header, Button, SectionTitle } from '../../ui/primitives'
 import { AttachmentView } from '../../ui/Attachment'
-import { useNav, type Screen } from '../../app/nav'
+import { useNav } from '../../app/nav'
+import { Related } from '../../ui/Related'
 import { useToast } from '../../ui/Toast'
 import { createTaskFromNote, deleteNote, dismissNoteAction, noteOpened, pendingNoteActions, saveNote, setNoteMeta } from '../../domain/actions'
 import { relDay } from '../../lib/format'
 import { TagInput } from '../../ui/TagInput'
 import { uid } from '../../lib/ids'
-
-interface Resolved { key: string; label: string; kind: string; screen?: Screen; reason: string }
-
-async function resolveLinks(links: NoteLink[]): Promise<Resolved[]> {
-  const out: Resolved[] = []
-  for (const l of links) {
-    if (l.toType === 'note') { const n = await db.notes.get(l.toId); if (n && !n.deletedAt) out.push({ key: l.id, label: n.title || n.body.slice(0, 40), kind: 'Note', screen: { kind: 'note', id: n.id }, reason: l.reason }) }
-    if (l.toType === 'task') { const t = await db.tasks.get(l.toId); if (t && !t.deletedAt) out.push({ key: l.id, label: t.title, kind: 'Tâche', screen: { kind: 'task', id: t.id }, reason: l.reason }) }
-    if (l.toType === 'list') { const x = await db.lists.get(l.toId); if (x) out.push({ key: l.id, label: x.name, kind: 'Liste', screen: { kind: 'list', id: x.id }, reason: l.reason }) }
-    if (l.toType === 'listItem') { const x = await db.listItems.get(l.toId); if (x && !x.deletedAt) out.push({ key: l.id, label: x.text, kind: 'Élément', screen: { kind: 'list', id: x.listId }, reason: l.reason }) }
-    if (l.toType === 'resolution') { const x = await db.resolutions.get(l.toId); if (x) out.push({ key: l.id, label: x.name, kind: 'Suivi', reason: l.reason }) }
-    if (l.toType === 'project') { const x = await db.projects.get(l.toId); if (x && !x.deletedAt) out.push({ key: l.id, label: x.name, kind: 'Projet', screen: { kind: 'project', id: x.id }, reason: l.reason }) }
-  }
-  return out
-}
 
 export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
@@ -52,18 +37,6 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     return () => window.clearTimeout(timer.current)
   }, [title, body, id, note])
 
-  const outgoing = useLiveQuery(async () => resolveLinks(await db.noteLinks.where('fromId').equals(id).toArray()), [id, note?.updatedAt], [])
-  const incoming = useLiveQuery(async () => {
-    const ls = await db.noteLinks.where('[toType+toId]').equals(['note', id]).toArray()
-    const out: Resolved[] = []
-    for (const l of ls) {
-      if (outgoing.some((o) => o.screen && 'id' in o.screen && o.screen.id === l.fromId)) continue
-      const n = await db.notes.get(l.fromId)
-      if (n && !n.deletedAt) out.push({ key: l.id, label: n.title || n.body.slice(0, 40), kind: 'Note', screen: { kind: 'note', id: n.id }, reason: 'la cite' })
-    }
-    return out
-  }, [id, outgoing], [])
-  const related = [...outgoing, ...incoming]
   const actions = useLiveQuery(() => pendingNoteActions(id), [id, note?.body, note?.dismissedActions?.length], [])
 
   const flush = async () => {
@@ -107,18 +80,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
           </>
         )}
         {note?.attachmentIds.map((a) => <div key={a} className="mt-2"><AttachmentView id={a} /></div>)}
-        {related.length > 0 && (
-          <>
-            <SectionTitle count={related.length}>Liée à</SectionTitle>
-            <div className="flex flex-wrap gap-2">
-              {related.map((r) => (
-                <button key={r.key} disabled={!r.screen} onClick={async () => { await flush(); if (r.screen) push(r.screen) }} className="rounded-full border border-line bg-bg-2 px-3 py-1.5 text-left text-[13.5px]" title={r.reason}>
-                  <span className="text-ink-3">{r.kind} · </span>{r.label}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+        {note && <Related type="note" id={id} onNavigate={() => void flush()} />}
         {note && note.keywords.length > 0 && <p className="mt-4 text-[12px] text-ink-3">Mots-clés : {note.keywords.join(', ')}</p>}
       </div>
     </>

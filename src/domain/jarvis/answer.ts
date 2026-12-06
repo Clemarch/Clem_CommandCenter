@@ -1,0 +1,453 @@
+/**
+ * Jarvis répond (V0.6) : aux questions, pas seulement aux commandes.
+ *
+ * 1. Questions courantes, sans réseau : « j'ai quoi demain ? », « qu'est-ce qui est en retard ? »,
+ *    « plan de ma journée », « trouve-moi 1 h demain pour le dossier », « où j'en suis au sport ? »,
+ *    « où en est le projet roadtrip ? », « qu'est-ce que j'ai sur le Vietnam ? », « bilan de la semaine ».
+ * 2. Le reste part à l'IA, avec le contexte choisi par le réseau pondéré (les objets les plus liés à la
+ *    question : tâches, suivis, projets et, si tu l'as permis, extraits de notes). L'IA répond en texte,
+ *    cite les objets et peut proposer des actions : elles ne s'appliquent que si tu touches « Appliquer ».
+ */
+import { addDays, differenceInCalendarDays, endOfDay, format, isSameDay, startOfDay, startOfWeek } from 'date-fns'
+import { fr } from 'date-fns/locale'
+import type { Task } from '../../db/types'
+import { currentDb, createTask, updateTask } from '../actions'
+import { UndoLog } from '../actions/undo'
+import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
+import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
+import { computeStreak, describeStreak } from '../rules/streak'
+import { keyOf, neighbors, retrieve, TYPE_LABEL, type GraphNode, type NodeType } from '../rules/graph'
+import { loadGraph } from '../network'
+import { findDate, LATE_NIGHT_HOUR } from './dates'
+import { bestMatch, findResolution, stripWake, type Command } from './parse'
+import { buildContext, localIso, summarize, toCommand, AiError, type AiEndpoint } from './ai'
+import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
+import { normalizePhrase, stripAccents } from '../../lib/text'
+
+export interface AnswerItem { type: NodeType; id: string; label: string; detail?: string }
+export interface AnswerAction { label: string; run: () => Promise<JarvisResult> }
+export interface Answer {
+  text: string
+  items: AnswerItem[]
+  actions: AnswerAction[]
+  ai?: boolean
+  intent: Intent['kind'] | 'ai' | 'none'
+}
+
+export type Intent =
+  | { kind: 'agenda'; day: Date }
+  | { kind: 'week' }
+  | { kind: 'late' }
+  | { kind: 'plan'; day: Date }
+  | { kind: 'slot'; minutes: number; day?: Date; title?: string }
+  | { kind: 'review' }
+  | { kind: 'resolution'; q: string }
+  | { kind: 'project'; q: string }
+  | { kind: 'about'; q: string }
+  | { kind: 'count' }
+  | { kind: 'focus' }
+
+const s = (t: string) => stripAccents(t.toLowerCase()).replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim()
+
+/** Une question (ou une demande de réponse), pas une commande. */
+export function isQuestion(text: string): boolean {
+  const t = s(stripWake(text))
+  if (!t) return false
+  if (t.endsWith('?')) return true
+  return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
+    || /\b(j'ai quoi|au programme|en retard|on en est|j'en suis)\b/.test(t)
+}
+
+function dayIn(t: string, now: Date): Date | undefined {
+  if (/\baujourd'?hui|ce matin|cet apres[- ]midi|ce soir\b/.test(t)) return now
+  const f = findDate(t, now)
+  return f ? f.date : undefined
+}
+
+/** Reconnaît les questions courantes (texte sans accents). */
+export function detectIntent(raw: string, now: Date = new Date()): Intent | null {
+  const t = s(stripWake(raw)).replace(/[?!.]+$/, '').trim()
+  // « trouve-moi 1h demain pour X », « 1h30 », « une heure », « un créneau de 30 min »
+  const slotM = t.match(/^(?:trouve[- ]moi|cherche[- ]moi|il me faut|j'ai besoin d'?|bloque[- ]moi)\s*(?:un creneau|une plage)?\s*(?:d[e']\s*)?(?:(\d+)\s*h(?:eures?)?\s*(\d{1,2})?|(\d+)\s*min(?:utes?)?|(une?|deux|trois) heures?|(une demi[- ]heure))?(?=\s|$)(.*)$/)
+  if (slotM && (slotM[1] || slotM[3] || slotM[4] || slotM[5] || /creneau|plage/.test(t))) {
+    const words: Record<string, number> = { un: 1, une: 1, deux: 2, trois: 3 }
+    const minutes = slotM[1] ? +slotM[1] * 60 + (slotM[2] ? +slotM[2] : 0) : slotM[3] ? +slotM[3] : slotM[4] ? words[slotM[4]] * 60 : slotM[5] ? 30 : 60
+    let rest = slotM[6].trim()
+    const forM = rest.match(/\b(?:pour|afin de)\s+(.+)$/)
+    if (forM) rest = rest.slice(0, forM.index).trim()
+    const orig = stripWake(raw).match(/\b(?:pour|afin de)\s+(.+?)[\s?!.]*$/i)
+    const day = rest ? dayIn(rest, now) : undefined
+    return { kind: 'slot', minutes: Math.min(480, Math.max(15, minutes)), day, title: forM ? (orig ? orig[1] : forM[1]).trim() : undefined }
+  }
+  if (/\b(plan|planifie|planning|organise|programme)\b.*\b(journee|demain|aujourd'?hui|matinee|apres[- ]midi)\b|^(fais|propose)[- ]moi un plan\b|^plan du jour$/.test(t)) {
+    return { kind: 'plan', day: dayIn(t, now) ?? now }
+  }
+  if (/\b(bilan|revue|recap|resume)\b.*\bsemaine\b|^(bilan|revue)( hebdo)?$/.test(t)) return { kind: 'review' }
+  if (/\b(en retard|j'ai oublie|qui traine|qui derape|a la derive|depasse)\b/.test(t)) return { kind: 'late' }
+  if (/\b(par quoi (je )?commence|que (dois[- ]je|faire)|quoi faire|qu'est[- ]ce que je (dois|fais)|le plus important|priorite)\b/.test(t)) return { kind: 'focus' }
+  if (/\bcombien de taches\b|\bcombien (j'ai|il me reste)\b.*\btaches?\b/.test(t)) return { kind: 'count' }
+  if (/\b(cette semaine|la semaine (prochaine)?)\b/.test(t) && /\b(quoi|programme|agenda|prevu|j'ai|qu'ai)\b/.test(t)) return { kind: 'week' }
+  if (!/\b(sur|a propos)\b/.test(t) && /\b(j'ai quoi|qu'est[- ]ce que j'ai|qu'ai[- ]je|au programme|mon (agenda|programme|planning)|c'est quoi (mon|ma)|ma journee|prevu)\b/.test(t)) {
+    return { kind: 'agenda', day: dayIn(t, now) ?? now }
+  }
+  let m = t.match(/\b(?:ou en est|ou en sont|avancement d[ue]|etat d[ue]|point sur)\s+(?:le |la |l'|les |mon |ma |mes )?projets?\s+(.+)$/)
+  if (m) return { kind: 'project', q: m[1] }
+  m = t.match(/\b(?:ou j'en suis|on en est ou|ou en suis[- ]je|combien|ma serie|mes series|mon suivi)\b(?:\s+(?:avec|au|a la|en|de|du|pour|sur|dans))?\s*(?:le |la |l'|les |mon |ma |mes )?(.*)$/)
+  if (m && m[1]) return { kind: 'resolution', q: m[1] }
+  m = t.match(/\b(?:ou en est|ou en sont)\s+(?:le |la |l'|les |mon |ma |mes )?(.+)$/)
+  if (m) return { kind: 'project', q: m[1] }
+  m = t.match(/\b(?:qu'est[- ]ce que j'ai sur|qu'ai[- ]je sur|tout sur|liens? (?:de|avec)|qu'est[- ]ce qui (?:est )?(?:lie|touche|concerne)|ce qui (?:est lie|concerne)|retrouve[- ]moi|cherche)\s+(?:a |au |aux |le |la |l'|les |mon |ma |mes )?(.+)$/)
+  if (m) return { kind: 'about', q: m[1] }
+  return null
+}
+
+// ───────────────────────── Données ─────────────────────────
+
+async function load() {
+  const db = currentDb()
+  const [tasks, projects, resolutions, entries, sessions, notes] = await Promise.all([
+    db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(),
+    db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
+    db.notes.filter((n) => !n.deletedAt).toArray(),
+  ])
+  return { tasks, projects, resolutions, entries, sessions, notes }
+}
+
+const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
+const dayName = (d: Date, now: Date) => {
+  const diff = differenceInCalendarDays(d, now)
+  const late = now.getHours() < LATE_NIGHT_HOUR
+  if (diff === 0) return late ? 'aujourd’hui (la journée qui commence)' : 'aujourd’hui'
+  if (diff === 1) return 'demain'
+  if (diff === -1) return 'hier'
+  return format(d, 'EEEE d MMMM', { locale: fr })
+}
+const taskItem = (t: Task, detail?: string): AnswerItem => ({ type: 'task', id: t.id, label: t.title, detail })
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`
+
+/** Applique un plan : chaque tâche prend l'heure de son bloc (les rappels suivent). Un seul Annuler. */
+export async function applyDayPlan(plan: Pick<DayPlan, 'blocks'>): Promise<JarvisResult> {
+  const db = currentDb()
+  const log = new UndoLog()
+  for (const b of plan.blocks) {
+    await log.track(db.tasks, b.taskId)
+    await updateTask(b.taskId, { dueAt: b.start.toISOString() })
+  }
+  return { ok: true, message: `Plan appliqué : ${plural(plan.blocks.length, 'bloc')} dans ta journée, les rappels suivent`, undo: () => log.undo() }
+}
+
+function planText(plan: DayPlan, now: Date): string {
+  if (!plan.blocks.length) return plan.freeMinutes < 30 ? `Ta journée ${dayName(plan.day, now)} est déjà pleine : rien à caser de plus.` : `Rien de pressant à placer ${dayName(plan.day, now)}. Profite du temps libre ou avance un fil.`
+  const lines = plan.blocks.map((b) => `• ${hm(b.start)}–${hm(b.end)} ${b.title} (${b.why})`)
+  const left = plan.left.length ? `\nPas de place pour : ${plan.left.slice(0, 3).map((l) => l.title).join(', ')}${plan.left.length > 3 ? '…' : ''}.` : ''
+  return `Je te propose pour ${dayName(plan.day, now)} :\n${lines.join('\n')}${left}`
+}
+
+/** Réponse locale (hors ligne), ou null si la question n'est pas reconnue. */
+export async function answerLocally(text: string, now: Date = new Date()): Promise<Answer | null> {
+  const intent = detectIntent(text, now)
+  if (!intent) return null
+  const d = await load()
+  const open = d.tasks.filter((t) => t.status === 'active')
+  switch (intent.kind) {
+    case 'agenda': {
+      const day = intent.day
+      const ref = isSameDay(day, now) ? now : startOfDay(day)
+      const a = agendaOfDay(d.tasks, ref)
+      const allDay = open.filter((t) => t.dueAt && isSameDay(new Date(t.dueAt), day) && !a.items.some((i) => i.id === t.id))
+      const items = [...a.items.map((i) => taskItem(d.tasks.find((t) => t.id === i.id)!, i.kind === 'deadline' ? `deadline ${hm(i.end)}` : hm(i.start))), ...allDay.map((t) => taskItem(t, 'dans la journée'))]
+      const free = a.free.reduce((x, f) => x + f.minutes, 0)
+      const text = items.length
+        ? `${dayName(day, now)[0].toUpperCase()}${dayName(day, now).slice(1)} : ${plural(items.length, 'chose')} de prévue${items.length > 1 ? 's' : ''}${a.items.length ? `, dont ${a.items.length} à heure fixe` : ''}. ${free >= 60 ? `Il te reste environ ${Math.round(free / 60)} h de libre entre 8 h et 20 h.` : 'Peu de temps libre.'}`
+        : `Rien de prévu ${dayName(day, now)}. ${free >= 60 ? `${Math.round(free / 60)} h de libre.` : ''}`
+      const plan = planDay(d.tasks, now, { day })
+      return { intent: 'agenda', text, items, actions: plan.blocks.length ? [{ label: 'Me proposer un plan', run: async () => applyDayPlan(plan) }] : [] }
+    }
+    case 'week': {
+      const from = startOfDay(now)
+      const to = endOfDay(addDays(startOfWeek(now, { weekStartsOn: 1 }), 6))
+      const list = open.filter((t) => { const x = t.hardDeadline ?? t.dueAt; return x && new Date(x) >= from && new Date(x) <= to }).sort((a, b) => (a.hardDeadline ?? a.dueAt!).localeCompare(b.hardDeadline ?? b.dueAt!))
+      return { intent: 'week', text: list.length ? `D’ici dimanche : ${plural(list.length, 'chose')} de datée${list.length > 1 ? 's' : ''}.` : 'Rien de daté d’ici dimanche.', items: list.slice(0, 12).map((t) => taskItem(t, format(new Date(t.hardDeadline ?? t.dueAt!), t.hardDeadline ? "'avant' EEEE HH:mm" : 'EEEE HH:mm', { locale: fr }))), actions: [] }
+    }
+    case 'late': {
+      const late = open.filter((t) => (t.hardDeadline && new Date(t.hardDeadline) < now) || (t.dueAt && new Date(t.dueAt) < startOfDay(now)) || t.snoozeCount >= 5)
+        .sort((a, b) => b.importance - a.importance || (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
+      const drift = d.tasks.filter((t) => t.status === 'drift')
+      const r = radar({ tasks: d.tasks, projects: d.projects, resolutions: d.resolutions, entries: d.entries, sessions: d.sessions, now })
+      const text = late.length || drift.length
+        ? `${late.length ? `${plural(late.length, 'tâche')} en retard ou qui glisse${late.length > 1 ? 'nt' : ''}` : 'Pas de retard'}${drift.length ? `, ${drift.length} à la dérive` : ''}.${r[0] ? ` Le plus sensible : ${r[0].label} (${r[0].detail}).` : ''}`
+        : 'Rien en retard. Bien joué.'
+      const ids = late.map((t) => t.id)
+      return {
+        intent: 'late', text, items: [...late, ...drift].slice(0, 10).map((t) => taskItem(t, t.status === 'drift' ? 'à la dérive' : t.snoozeCount >= 5 ? `reportée ${t.snoozeCount} fois` : 'en retard')),
+        actions: ids.length ? [{ label: `Tout reporter à demain (${ids.length})`, run: async () => { const { snoozeMany } = await import('../actions'); const x = await snoozeMany(ids, 'tomorrow'); return { ok: true, message: `${plural(x.count, 'tâche')} reportée${x.count > 1 ? 's' : ''} à demain`, undo: x.undo } } }] : [],
+      }
+    }
+    case 'focus': {
+      const f = focusOfDay(d.tasks, now)
+      const plan = planDay(d.tasks, now)
+      return {
+        intent: 'focus',
+        text: f.length ? `Commence par « ${f[0].title} ».${f.length > 1 ? ` Ensuite : ${f.slice(1).map((t) => t.title).join(', ')}.` : ''}` : 'Rien d’urgent : avance un fil continu ou prends de l’avance sur la semaine.',
+        items: f.map((t) => taskItem(t)), actions: plan.blocks.length ? [{ label: 'Caler ça dans ma journée', run: () => applyDayPlan(plan) }] : [],
+      }
+    }
+    case 'plan': {
+      const plan = planDay(d.tasks, now, { day: intent.day })
+      return { intent: 'plan', text: planText(plan, now), items: plan.blocks.map((b) => taskItem(d.tasks.find((t) => t.id === b.taskId)!, `${hm(b.start)}–${hm(b.end)}`)), actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: () => applyDayPlan(plan) }] : [] }
+    }
+    case 'slot': {
+      const slot = findSlot(d.tasks, now, intent.minutes, intent.day)
+      const dur = intent.minutes >= 60 ? `${+(intent.minutes / 60).toFixed(1)} h`.replace('.', ',') : `${intent.minutes} min`
+      if (!slot) return { intent: 'slot', text: `Pas de créneau de ${dur} libre entre 8 h et 20 h dans les 7 prochains jours.`, items: [], actions: [] }
+      const title = intent.title ? intent.title[0].toUpperCase() + intent.title.slice(1) : undefined
+      const existing = title ? bestMatch(title, d.tasks.filter((t) => t.status === 'active'), (t) => [t.title], 0.6) : undefined
+      const label = `${dayName(slot.start, now)} ${hm(slot.start)}–${hm(slot.end)}`
+      return {
+        intent: 'slot', text: `Libre ${label} (${dur}).${existing ? ` Je peux y caler « ${existing.title} ».` : ''}`, items: existing ? [taskItem(existing)] : [],
+        actions: [{
+          label: existing ? `Caler « ${existing.title} »` : title ? `Bloquer pour « ${title} »` : 'Bloquer ce créneau',
+          run: async () => {
+            if (existing) { const u = await updateTask(existing.id, { dueAt: slot.start.toISOString() }); return { ok: true, message: `${existing.title} · ${label}`, undo: u, screen: { kind: 'task', id: existing.id } } }
+            const log = new UndoLog()
+            const id = await createTask({ title: title ?? `Créneau réservé (${dur})`, dueAt: slot.start.toISOString(), tags: [`${intent.minutes}min`] }, log)
+            return { ok: true, message: `Bloqué ${label} : ${title ?? 'créneau réservé'}`, undo: () => log.undo(), screen: { kind: 'task', id } }
+          },
+        }],
+      }
+    }
+    case 'review': {
+      const w = weekReview(d, now)
+      return { intent: 'review', text: `Ta semaine : ${w.headline}${w.next.length ? ` À venir : ${w.next.slice(0, 2).map((t) => t.title).join(', ')}.` : ''}`, items: [...w.slipped.slice(0, 4).map((t) => taskItem(t, 'glisse')), ...w.next.slice(0, 4).map((t) => taskItem(t, 'à venir'))], actions: [] }
+    }
+    case 'count': {
+      const today = open.filter((t) => t.dueAt && new Date(t.dueAt) <= endOfDay(now)).length
+      const threads = open.filter((t) => t.kind === 'thread').length
+      return { intent: 'count', text: `${plural(open.length, 'tâche')} en cours, dont ${today} pour aujourd’hui et ${plural(threads, 'fil continu', 'fils continus')}. ${d.tasks.filter((t) => t.status === 'drift').length} à la dérive.`, items: [], actions: [] }
+    }
+    case 'resolution': {
+      const ctx = { lists: [], listItems: [], projects: [], tasks: [], resolutions: d.resolutions.map((r) => ({ id: r.id, name: r.name, slug: r.slug, description: r.description, autoTrack: r.autoTrack })) }
+      const r = findResolution(intent.q, ctx) ?? bestMatch(intent.q, d.resolutions, (x) => [x.name], 0.4)
+      if (!r) return null
+      const res = d.resolutions.find((x) => x.id === r.id)!
+      const es = d.entries.filter((e) => e.resolutionId === r.id)
+      const sum = (from: Date) => es.filter((e) => new Date(e.at) >= from).reduce((a, e) => a + e.delta, 0)
+      const week = sum(startOfWeek(now, { weekStartsOn: 1 }))
+      const month = sum(new Date(now.getFullYear(), now.getMonth(), 1))
+      const year = sum(new Date(now.getFullYear(), 0, 1))
+      const st = res.streak ? computeStreak(es, res.streak, now) : undefined
+      const last = es.filter((e) => e.delta > 0).sort((a, b) => b.at.localeCompare(a.at))[0]
+      const streakTxt = st ? ` Série : ${st.current} (record ${st.best}, objectif ${describeStreak(res.streak!)})${st.doneThisPeriod ? ', déjà validée pour cette période' : st.dueBy ? `, à tenir avant ${format(st.dueBy, 'EEEE', { locale: fr })}` : ''}.` : ''
+      return { intent: 'resolution', text: `${res.name} : ${week} cette semaine, ${month} ce mois-ci, ${year} cette année.${last ? ` Dernière fois : ${format(new Date(last.at), 'EEEE d MMMM', { locale: fr })}${last.comment ? ` (${last.comment})` : ''}.` : ''}${streakTxt}`, items: [{ type: 'resolution', id: res.id, label: res.name }], actions: [] }
+    }
+    case 'project': {
+      const p = bestMatch(intent.q, d.projects, (x) => [x.name], 0.4)
+      if (!p) return intent.q ? answerAbout(intent.q, now) : null
+      const ts = d.tasks.filter((t) => t.projectId === p.id)
+      const done = ts.filter((t) => t.status === 'done').length
+      const todo = ts.filter((t) => t.status === 'active').sort((a, b) => b.importance + b.urgency - a.importance - a.urgency)
+      const notes = d.notes.filter((n) => n.projectId === p.id).length
+      const end = p.targetDate ? ` Fin prévue ${format(new Date(p.targetDate), 'd MMMM', { locale: fr })} (${differenceInCalendarDays(new Date(p.targetDate), now)} j).` : ''
+      const stage = (p.stages ?? []).find((st) => st.start && st.end && new Date(st.start) <= now && new Date(st.end) >= now)
+      return {
+        intent: 'project',
+        text: `${p.emoji ? `${p.emoji} ` : ''}${p.name} : ${done}/${ts.length} tâche${ts.length > 1 ? 's' : ''} faite${done > 1 ? 's' : ''}, ${plural(notes, 'note')}.${end}${stage ? ` Étape en cours : ${stage.name}.` : ''}${todo[0] ? ` Prochaine étape : « ${todo[0].title} ».` : ' Plus rien à faire dessus.'}`,
+        items: [{ type: 'project', id: p.id, label: p.name }, ...todo.slice(0, 5).map((t) => taskItem(t))], actions: [],
+      }
+    }
+    case 'about': return answerAbout(intent.q, now)
+  }
+}
+
+/** « Qu'est-ce que j'ai sur X ? » : recherche dans le réseau (texte + liens), sans IA. */
+export async function answerAbout(q: string, now: Date = new Date()): Promise<Answer | null> {
+  const g = await loadGraph(now)
+  const found = retrieve(g, q, 10)
+  if (!found.length) return { intent: 'about', text: `Je ne trouve rien sur « ${q} ».`, items: [], actions: [] }
+  const byType = new Map<NodeType, number>()
+  for (const f of found) byType.set(f.node.type, (byType.get(f.node.type) ?? 0) + 1)
+  const summary = [...byType].map(([t, n]) => `${n} ${TYPE_LABEL[t].toLowerCase()}${n > 1 ? 's' : ''}`).join(', ')
+  return { intent: 'about', text: `Sur « ${q} », ce qui est lié : ${summary}.`, items: found.map((f) => nodeItem(f.node, g)), actions: [] }
+}
+
+function nodeItem(n: GraphNode, g?: Awaited<ReturnType<typeof loadGraph>>): AnswerItem {
+  const via = g ? neighbors(g, n.key, 1)[0] : undefined
+  return { type: n.type, id: n.id, label: n.label, detail: n.dormant ? (n.type === 'task' ? 'faite' : 'en pause') : via ? `lié à ${via.node.label}` : TYPE_LABEL[n.type] }
+}
+
+// ───────────────────────── IA ─────────────────────────
+
+/** Réglage : l'IA peut lire des extraits de notes pour répondre (activé : demandé explicitement). */
+export async function aiReadsNotes(): Promise<boolean> {
+  return ((await currentDb().meta.get('aiReadNotes'))?.value as boolean | undefined) !== false
+}
+
+export interface Turn { role: 'user' | 'assistant'; content: string }
+
+const ANSWER_SYSTEM = `Tu es Jarvis, l'assistant personnel de l'utilisateur dans son app d'organisation (tâches, fils continus, notes, suivis d'habitudes, projets, listes). Tu réponds en français, en le tutoyant, de façon concrète et brève (5 phrases au plus, listes courtes permises).
+Tu reçois : la date, son agenda, ses priorités, et les objets de son app les plus liés à la question (trouvés par un réseau de liens pondérés), avec des identifiants courts (T1 tâche, N1 note, R1 suivi, P1 projet, L1 liste, I1 élément de liste).
+Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"actions":[...]}
+- answer : ta réponse. Appuie-toi seulement sur les données fournies ; si l'info manque, dis-le. Fais des liens entre les objets quand c'est utile (« ta note X parle de Y, ça touche la tâche Z »).
+- refs : les objets que tu cites (6 au plus).
+- actions : seulement si l'utilisateur demande d'agir ou si une action évidente l'aide (créer, reporter, cocher, regrouper dans un projet…). Elles seront proposées, jamais appliquées sans son accord. Même format que d'habitude :
+  {"type":"task","title":"…","due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":[]?}
+  {"type":"listAdd","list":"L1","items":["…"]} {"type":"listCheck","item":"I1"} {"type":"complete","task":"T1"}
+  {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"} {"type":"increment","resolution":"R1","n":1}
+  {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?}
+N'invente jamais d'identifiant. Sans action utile : "actions":[].`
+
+export interface AnswerContext { text: string; refs: ReturnType<typeof buildContext>['refs'] & { N: string[] }; nodes: Map<string, AnswerItem> }
+
+/** Contexte d'une question : agenda, priorités, puis les objets les plus liés (réseau pondéré). */
+export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date()): Promise<AnswerContext> {
+  const d = await load()
+  const g = await loadGraph(now)
+  const readNotes = await aiReadsNotes()
+  const ctx = await buildCtx()
+  // Les objets liés à la question (et à l'échange en cours) passent en tête du contexte
+  const q = [question, ...history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content)].join(' ')
+  const found = retrieve(g, q, 14).filter((f) => readNotes || f.node.type !== 'note')
+  const foundTasks = new Set(found.filter((f) => f.node.type === 'task').map((f) => f.node.id))
+  ctx.tasks.sort((a, b) => Number(foundTasks.has(b.id)) - Number(foundTasks.has(a.id)))
+  const base = buildContext(ctx)
+  const refs = { ...base.refs, N: [] as string[] }
+  const nodes = new Map<string, AnswerItem>()
+  const refOf = (type: NodeType, id: string): string | undefined => {
+    const k = type === 'task' ? 'T' : type === 'resolution' ? 'R' : type === 'project' ? 'P' : type === 'list' ? 'L' : 'N'
+    const arr = refs[k as keyof typeof refs] as string[]
+    let i = arr.indexOf(id)
+    if (i < 0 && k === 'N') { arr.push(id); i = arr.length - 1 }
+    return i < 0 ? undefined : `${k}${i + 1}`
+  }
+  for (const [k, arr] of Object.entries(refs) as Array<[string, string[]]>) {
+    arr.forEach((id, i) => {
+      const type: NodeType | undefined = k === 'T' ? 'task' : k === 'R' ? 'resolution' : k === 'P' ? 'project' : k === 'L' ? 'list' : undefined
+      const n = type ? g.nodes.get(keyOf(type, id)) : undefined
+      if (n) nodes.set(`${k}${i + 1}`, { type: n.type, id, label: n.label })
+    })
+  }
+  const lines: string[] = [`Maintenant : ${localIso(now)}`]
+  const a = agendaOfDay(d.tasks, now)
+  if (a.items.length) lines.push('Agenda du jour : ' + a.items.map((i) => `${hm(i.start)} ${i.title}${i.kind === 'deadline' ? ' (deadline)' : ''}`).join(' ; '))
+  if (a.free.length) lines.push('Créneaux libres : ' + a.free.map((f) => `${hm(f.start)}–${hm(f.end)}`).join(', '))
+  const f = focusOfDay(d.tasks, now)
+  if (f.length) lines.push('Focus du jour : ' + f.map((t) => `${refOf('task', t.id) ?? ''} ${t.title}`.trim()).join(' ; '))
+  const r = radar({ tasks: d.tasks, projects: d.projects, resolutions: d.resolutions, entries: d.entries, sessions: d.sessions, now })
+  if (r.length) lines.push('Radar : ' + r.slice(0, 5).map((x) => `${x.label} (${x.detail})`).join(' ; '))
+  const w = weekReview(d, now)
+  lines.push(`Semaine : ${w.headline}`)
+  lines.push(base.text)
+  // Détail des objets les plus liés à la question
+  const detail: string[] = []
+  for (const { node } of found) {
+    const ref = refOf(node.type, node.id)
+    if (!ref) continue
+    nodes.set(ref, { type: node.type, id: node.id, label: node.label })
+    if (node.type === 'note') {
+      const n = d.notes.find((x) => x.id === node.id)
+      if (n) detail.push(`${ref} note « ${n.title || 'sans titre'} » (${format(new Date(n.updatedAt), 'd MMM', { locale: fr })}) : ${n.body.replace(/\s+/g, ' ').slice(0, 450)}`)
+    } else if (node.type === 'task') {
+      const t = d.tasks.find((x) => x.id === node.id)
+      if (t) detail.push(`${ref} tâche « ${t.title} » : ${t.status === 'done' ? `faite le ${format(new Date(t.completedAt ?? t.updatedAt), 'd MMM', { locale: fr })}` : t.status}${t.dueAt ? `, prévue ${localIso(new Date(t.dueAt))}` : ''}${t.hardDeadline ? `, deadline ${localIso(new Date(t.hardDeadline))}` : ''}, importance ${t.importance}/3, urgence ${t.urgency}/3${t.snoozeCount ? `, reportée ${t.snoozeCount}×` : ''}${t.details ? ` — ${t.details.slice(0, 200)}` : ''}`)
+    } else if (node.type === 'resolution') {
+      const es = d.entries.filter((e) => e.resolutionId === node.id)
+      const month = es.filter((e) => new Date(e.at) >= new Date(now.getFullYear(), now.getMonth(), 1)).reduce((x, e) => x + e.delta, 0)
+      detail.push(`${ref} suivi « ${node.label} » : ${month} ce mois-ci, ${es.reduce((x, e) => x + e.delta, 0)} au total`)
+    } else if (node.type === 'project') {
+      const ts = d.tasks.filter((t) => t.projectId === node.id)
+      detail.push(`${ref} projet « ${node.label} » : ${ts.filter((t) => t.status === 'done').length}/${ts.length} tâches faites`)
+    }
+    const near = neighbors(g, node.key, 3).map((nb) => { const rr = refOf(nb.node.type, nb.node.id); return rr ? `${rr} (${nb.reasons[0]})` : '' }).filter(Boolean)
+    if (near.length) detail[detail.length - 1] += ` · lié à ${near.join(', ')}`
+  }
+  if (detail.length) lines.push('Objets liés à la question :\n' + detail.join('\n'))
+  if (!readNotes) lines.push('(Les notes ne sont pas partagées avec toi.)')
+  return { text: lines.join('\n').slice(0, 9000), refs, nodes }
+}
+
+/** Lit la réponse JSON de l'IA : texte, objets cités, actions proposées (validées comme les commandes). */
+export function parseAnswerReply(content: string, actx: AnswerContext, now: Date): { text: string; items: AnswerItem[]; commands: Command[] } {
+  let data: { answer?: unknown; refs?: unknown; actions?: unknown } = {}
+  try { data = JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)) } catch {
+    return { text: content.trim().slice(0, 1200), items: [], commands: [] }
+  }
+  const text = typeof data.answer === 'string' ? data.answer.trim().slice(0, 1500) : ''
+  const items: AnswerItem[] = []
+  for (const r of Array.isArray(data.refs) ? data.refs : []) {
+    const it = typeof r === 'string' ? actx.nodes.get(r.trim().toUpperCase()) : undefined
+    if (it && !items.some((x) => x.id === it.id)) items.push(it)
+  }
+  // Références citées dans le texte (« T2 ») : remplacées par le nom, ajoutées aux objets cités
+  const clean = text.replace(/\b([TNRPLI])(\d{1,3})\b/g, (m) => {
+    const it = actx.nodes.get(m)
+    if (!it) return m
+    if (!items.some((x) => x.id === it.id)) items.push(it)
+    return `« ${it.label} »`
+  }).replace(/« « (.+?) » »/g, '« $1 »')
+  const commands = (Array.isArray(data.actions) ? data.actions.slice(0, 6) : [])
+    .map((a) => (a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, actx.refs, now) : null))
+    .filter((c): c is Command => Boolean(c))
+  return { text: clean, items: items.slice(0, 8), commands }
+}
+
+async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const messages = [
+    { role: 'system', content: ANSWER_SYSTEM },
+    { role: 'user', content: `Données de l'app :\n${actx.text}` },
+    { role: 'assistant', content: '{"answer":"Compris, j\'ai les données.","refs":[],"actions":[]}' },
+    ...history.slice(-6).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
+    { role: 'user', content: question.slice(0, 800) },
+  ]
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 25000)
+  try {
+    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
+    if (!res.ok) throw new AiError(res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
+    return ((await res.json()) as { content?: string }).content ?? ''
+  } catch (e) {
+    if (e instanceof AiError) throw e
+    throw new AiError('IA injoignable (hors ligne ?)', 0)
+  } finally { clearTimeout(timer) }
+}
+
+/**
+ * Répond à une question : d'abord localement (agenda, retard, plan, créneau, suivi, projet, recherche),
+ * sinon avec l'IA, sinon avec ce que le réseau trouve.
+ * `history` : l'échange en cours (pour les questions de suite, « et demain ? »).
+ */
+export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean } = {}): Promise<Answer> {
+  const now = opts.now ?? new Date()
+  const history = opts.history ?? []
+  const q = stripWake(question)
+  if (!opts.preferAi) {
+    const local = await answerLocally(q, now)
+    if (local) return local
+  }
+  const ep = await aiEndpoint()
+  if (ep) {
+    try {
+      const actx = await buildAnswerContext(q, history, now)
+      const content = await askAnswer(ep, q, history, actx, opts.fetchImpl)
+      await bumpAiCount()
+      const r = parseAnswerReply(content, actx, now)
+      if (r.text || r.commands.length) {
+        const ctx = await buildCtx()
+        const actions: AnswerAction[] = r.commands.length ? [{ label: r.commands.length === 1 ? `Appliquer : ${summarize(r.commands, ctx)}` : `Appliquer les ${r.commands.length} actions`, run: () => executePlan({ commands: r.commands }) }] : []
+        return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions }
+      }
+    } catch (e) { await noteAiError(e) }
+  }
+  const words = normalizePhrase(q).split(' ').filter((w) => w.length > 3).join(' ')
+  const about = words ? await answerAbout(words, now) : null
+  if (about && about.items.length) return { ...about, text: `${ep ? 'L’IA n’a pas répondu.' : 'Sans IA, je ne sais répondre qu’aux questions courantes (« j’ai quoi demain ? », « plan de ma journée »…).'} Voici ce qui est lié à ta question :` }
+  return { intent: 'none', text: 'Je n’ai pas la réponse. Essaie « j’ai quoi demain ? », « qu’est-ce qui est en retard ? », « plan de ma journée » ou « trouve-moi 1 h ».', items: [], actions: [] }
+}
+
+/** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une commande reconnue gagne, sauf question explicite. */
+export async function isQuestionFor(text: string, now: Date = new Date()): Promise<boolean> {
+  if (!isQuestion(text)) return false
+  if (detectIntent(text, now)) return true
+  const { parseCommand } = await import('./parse')
+  const cmd = parseCommand(stripWake(text), await buildCtx(), now)
+  return !cmd || /\?\s*$/.test(text)
+}

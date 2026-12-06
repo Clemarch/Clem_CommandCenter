@@ -1,0 +1,133 @@
+/**
+ * Plan du jour et créneaux (V0.6) : règles pures.
+ * - planDay : place les tâches qui comptent dans les trous de l'agenda (blocs horaires) ;
+ * - findSlot : « trouve-moi 1 h » (aujourd'hui, demain ou un jour donné, sinon les jours suivants) ;
+ * - weekReview : la revue de la semaine (fait, avancé, glissé, à venir).
+ */
+import { addDays, differenceInCalendarDays, endOfDay, isSameDay, startOfDay, startOfWeek, subDays } from 'date-fns'
+import type { Note, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
+import { agendaOfDay, focusOfDay, focusScore, type FreeSlot } from './dashboard'
+import { pressure } from './matrix'
+
+export interface PlanBlock { taskId: string; title: string; start: Date; end: Date; minutes: number; why: string }
+export interface DayPlan { day: Date; blocks: PlanBlock[]; left: Array<{ taskId: string; title: string }>; freeMinutes: number }
+
+const STEP = 15 * 60_000
+const ceil15 = (d: Date) => new Date(Math.ceil(d.getTime() / STEP) * STEP)
+
+/** Durée estimée : un tag #30min / #2h l'emporte, sinon selon le type et l'importance. */
+export function estimateMinutes(t: Pick<Task, 'kind' | 'importance' | 'tags' | 'title'>): number {
+  for (const tag of t.tags ?? []) {
+    const m = tag.match(/^(\d+)(min|m|h)$/)
+    if (m) return Math.min(240, Math.max(15, m[2] === 'h' ? +m[1] * 60 : +m[1]))
+  }
+  if (t.kind === 'thread') return 45
+  if (/\b(appeler|envoyer|payer|réserver|reserver|commander|acheter|mettre|prendre rdv)\b/i.test(t.title)) return 15
+  return t.importance >= 2 ? 60 : 30
+}
+
+/** Il y a une heure précise ce jour-là (pas 9 h pile, qui veut dire « dans la journée »). */
+function hasClockOn(t: Task, day: Date): boolean {
+  if (!t.dueAt) return false
+  const x = new Date(t.dueAt)
+  return isSameDay(x, day) && !(x.getHours() === 9 && x.getMinutes() === 0)
+}
+
+/**
+ * Propose des blocs horaires pour une journée : les tâches les plus pressantes (focus d'abord),
+ * dans les créneaux libres entre `startHour` et `endHour`, avec 15 min d'air entre deux blocs.
+ */
+export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?: number; endHour?: number; max?: number } = {}): DayPlan {
+  const day = opts.day ?? now
+  const { startHour = 8, endHour = 20, max = 5 } = opts
+  const ref = isSameDay(day, now) ? now : startOfDay(day)
+  const agenda = agendaOfDay(tasks, ref, { startHour, endHour, slotMin: 15 })
+  const free: FreeSlot[] = agenda.free.map((f) => ({ ...f }))
+  const freeMinutes = free.reduce((a, f) => a + f.minutes, 0)
+  const focus = focusOfDay(tasks, ref, 3).map((t) => t.id)
+  const pool = tasks.filter((t) => !t.deletedAt && t.status === 'active' && !hasClockOn(t, day))
+    .filter((t) => {
+      if (focus.includes(t.id)) return true
+      const due = t.dueAt ? new Date(t.dueAt) : undefined
+      if (t.kind === 'thread') return !due || due <= endOfDay(day)
+      return (due && due <= endOfDay(day)) || (t.hardDeadline && differenceInCalendarDays(new Date(t.hardDeadline), day) <= 3) || (!due && pressure(t) >= 6)
+    })
+    .sort((a, b) => Number(focus.includes(b.id)) - Number(focus.includes(a.id)) || focusScore(b, ref) - focusScore(a, ref))
+  const blocks: PlanBlock[] = []
+  const left: DayPlan['left'] = []
+  let thread = false
+  for (const t of pool) {
+    if (blocks.length >= max) { left.push({ taskId: t.id, title: t.title }); continue }
+    if (t.kind === 'thread') { if (thread) continue; thread = true }
+    const minutes = estimateMinutes(t)
+    const slot = free.find((f) => f.minutes >= minutes)
+    if (!slot) { left.push({ taskId: t.id, title: t.title }); continue }
+    const start = slot.start
+    const end = new Date(start.getTime() + minutes * 60_000)
+    const why = focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
+    blocks.push({ taskId: t.id, title: t.title, start, end, minutes, why })
+    const next = ceil15(new Date(end.getTime() + STEP))
+    slot.minutes = Math.round((slot.end.getTime() - next.getTime()) / 60_000)
+    slot.start = next
+  }
+  blocks.sort((a, b) => a.start.getTime() - b.start.getTime())
+  return { day, blocks, left, freeMinutes }
+}
+
+/** Premier créneau libre d'au moins `minutes`, à partir d'un jour donné (7 jours au plus). */
+export function findSlot(tasks: Task[], now: Date, minutes: number, from?: Date, opts: { startHour?: number; endHour?: number } = {}): FreeSlot | null {
+  const first = from && !isSameDay(from, now) && from > now ? startOfDay(from) : now
+  for (let i = 0; i < 7; i++) {
+    const day = i === 0 ? first : startOfDay(addDays(first, i))
+    const a = agendaOfDay(tasks, day, { slotMin: minutes, ...opts })
+    if (a.free.length) return { start: a.free[0].start, end: new Date(a.free[0].start.getTime() + minutes * 60_000), minutes }
+  }
+  return null
+}
+
+export interface WeekReview {
+  from: Date
+  to: Date
+  done: Task[]
+  /** Fait par projet (nom → nombre). */
+  byProject: Array<{ name: string; count: number }>
+  /** +N par suivi. */
+  progress: Array<{ name: string; n: number }>
+  sessions: number
+  /** Reportées 3 fois ou plus cette semaine, ou passées à la dérive. */
+  slipped: Task[]
+  created: number
+  notes: number
+  /** Deadlines et heures précises des 7 prochains jours. */
+  next: Task[]
+  /** Une phrase de bilan. */
+  headline: string
+}
+
+/** Revue des 7 derniers jours (ou de la semaine en cours, lundi → maintenant). */
+export function weekReview(data: { tasks: Task[]; projects: Project[]; resolutions: Resolution[]; entries: ResolutionEntry[]; sessions?: ThreadSession[]; notes?: Note[] }, now: Date, mode: 'last7' | 'calendar' = 'last7'): WeekReview {
+  const from = mode === 'calendar' ? startOfWeek(now, { weekStartsOn: 1 }) : startOfDay(subDays(now, 6))
+  const inWeek = (iso?: string) => Boolean(iso && new Date(iso) >= from && new Date(iso) <= now)
+  const done = data.tasks.filter((t) => !t.deletedAt && t.status === 'done' && inWeek(t.completedAt)).sort((a, b) => (a.completedAt ?? '').localeCompare(b.completedAt ?? ''))
+  const pname = new Map(data.projects.map((p) => [p.id, p.name]))
+  const bp = new Map<string, number>()
+  for (const t of done) if (t.projectId && pname.has(t.projectId)) bp.set(pname.get(t.projectId)!, (bp.get(pname.get(t.projectId)!) ?? 0) + 1)
+  const rname = new Map(data.resolutions.filter((r) => !r.deletedAt).map((r) => [r.id, r.name]))
+  const pr = new Map<string, number>()
+  for (const e of data.entries) if (inWeek(e.at) && rname.has(e.resolutionId)) pr.set(rname.get(e.resolutionId)!, (pr.get(rname.get(e.resolutionId)!) ?? 0) + e.delta)
+  const sessions = (data.sessions ?? []).filter((s) => inWeek(s.at)).length
+  const slipped = data.tasks.filter((t) => !t.deletedAt && ((t.status === 'active' && t.snoozeCount >= 3 && inWeek(t.lastSnoozedAt)) || (t.status === 'drift' && inWeek(t.updatedAt))))
+  const created = data.tasks.filter((t) => inWeek(t.createdAt)).length
+  const notes = (data.notes ?? []).filter((n) => !n.deletedAt && inWeek(n.createdAt)).length
+  const horizon = endOfDay(addDays(now, 7))
+  const next = data.tasks.filter((t) => !t.deletedAt && t.status === 'active' && ((t.hardDeadline && new Date(t.hardDeadline) > now && new Date(t.hardDeadline) <= horizon) || (t.dueAt && new Date(t.dueAt) > now && new Date(t.dueAt) <= horizon && pressure(t) >= 6)))
+    .sort((a, b) => (a.hardDeadline ?? a.dueAt ?? '').localeCompare(b.hardDeadline ?? b.dueAt ?? '')).slice(0, 8)
+  const progress = [...pr].filter(([, n]) => n > 0).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n)
+  const bits = [
+    done.length ? `${done.length} tâche${done.length > 1 ? 's' : ''} faite${done.length > 1 ? 's' : ''}` : 'Aucune tâche cochée',
+    progress.length ? progress.slice(0, 2).map((p) => `${p.name} +${p.n}`).join(', ') : '',
+    sessions ? `${sessions} séance${sessions > 1 ? 's' : ''} sur tes fils` : '',
+  ].filter(Boolean)
+  const headline = `${bits.join(' · ')}.${slipped.length ? ` ${slipped.length} chose${slipped.length > 1 ? 's' : ''} glisse${slipped.length > 1 ? 'nt' : ''} : à découper ou à lâcher.` : ''}`
+  return { from, to: now, done, byProject: [...bp].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count), progress, sessions, slipped, created, notes, next, headline }
+}

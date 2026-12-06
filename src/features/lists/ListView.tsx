@@ -8,7 +8,7 @@ import { AttachmentView } from '../../ui/Attachment'
 import { IconArrowUp } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { RelatedNotes } from '../../ui/RelatedNotes'
+import { Related } from '../../ui/Related'
 import { addListItem, clearDoneItems, deleteList, deleteListItem, promoteListItem, renameList, setListProject, toggleListItem, updateListItem } from '../../domain/actions'
 import { domainOf, extractUrl } from '../../lib/text'
 
@@ -64,7 +64,7 @@ export function ListView({ id }: { id: string }) {
             <div className="card px-1">{done.slice(0, 30).map(row)}</div>
           </>
         )}
-        <RelatedNotes type="list" id={id} />
+        <Related type="list" id={id} />
         <label className="card mt-6 flex items-center gap-3 px-4 py-2.5">
           <span className="shrink-0 text-[14px] text-ink-2">Projet</span>
           <select className="field" value={list.projectId ?? ''} onChange={(e) => setListProject(id, e.target.value || undefined)}>

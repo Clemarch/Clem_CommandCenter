@@ -19,6 +19,7 @@ import {
   type Agenda, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
 } from '../../domain/rules/dashboard'
 import { cachedAiBriefing } from '../../domain/jarvis/run'
+import { askJarvis } from '../jarvis/JarvisChat'
 import { isStandalone, versionLabel } from '../../lib/version'
 import { levelColor } from '../../ui/primitives'
 
@@ -148,17 +149,34 @@ export function DashboardView() {
           {aiText ?? view.briefing}
           {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
         </p>
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {part !== 'evening'
+            ? <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
+            : <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
+          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
+          {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
+        </div>
         {order.map((k) => blocks[k])}
         {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (
           <button onClick={() => push({ kind: 'settings' })} className="card mt-6 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
             Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
           </button>
         )}
-        <button onClick={() => push({ kind: 'tasks' })} className="card mt-6 flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
-          <span className="flex-1 text-[15px]">Toutes les tâches</span>
-          <span className="num text-[14px] text-ink-3">{data.tasks.filter((t) => t.status === 'active').length}</span>
-          <IconChevron className="text-ink-3" />
-        </button>
+        <div className="card mt-6 divide-y divide-line">
+          <button onClick={() => push({ kind: 'tasks' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+            <span className="flex-1 text-[15px]">Toutes les tâches</span>
+            <span className="num text-[14px] text-ink-3">{data.tasks.filter((t) => t.status === 'active').length}</span>
+            <IconChevron className="text-ink-3" />
+          </button>
+          <button onClick={() => push({ kind: 'review' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+            <span className="flex-1 text-[15px]">Ma semaine</span>
+            <IconChevron className="text-ink-3" />
+          </button>
+          <button onClick={() => push({ kind: 'network' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+            <span className="flex-1 text-[15px]">Réseau : thèmes et liens</span>
+            <IconChevron className="text-ink-3" />
+          </button>
+        </div>
         <div className="mt-8 flex items-center justify-between px-1 text-[12px] text-ink-3">
           <button className="tap -ml-1 px-1" onClick={() => push({ kind: 'archive' })}>Archives & fantômes</button>
           <span className="num">{versionLabel()}</span>

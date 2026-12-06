@@ -11,7 +11,7 @@ import { incrementResolution, setResolutionStreak, undoEntry } from '../../domai
 import { computeStreak, describeStreak, dueLabel, STREAK_UNITS, type StreakState } from '../../domain/rules/streak'
 import type { StreakRule } from '../../db/types'
 import { useNow } from '../../app/lifecycle'
-import { RelatedNotes } from '../../ui/RelatedNotes'
+import { Related } from '../../ui/Related'
 
 interface Row extends Resolution { total: number; week: number; month: number; entries: ResolutionEntry[]; fire?: StreakState }
 
@@ -117,7 +117,7 @@ export function ResolutionsView() {
               ))}
               {current.entries.length === 0 && <li className="py-2 text-ink-3">Pas encore d’entrée.</li>}
             </ul>
-            <RelatedNotes type="resolution" id={current.id} onNavigate={() => setDetail(null)} />
+            <Related type="resolution" id={current.id} onNavigate={() => setDetail(null)} />
           </div>
         )}
       </Sheet>

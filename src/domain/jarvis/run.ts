@@ -26,6 +26,8 @@ export interface JarvisResult {
   apply?: () => Promise<JarvisResult>
   /** Vrai si l'IA a servi. */
   ai?: boolean
+  /** Question (Siri, Rappels) : l'interface ouvre la discussion avec Jarvis pour y répondre. */
+  question?: string
 }
 
 export async function buildCtx(): Promise<Ctx> {
@@ -154,7 +156,7 @@ export async function aiEndpoint(): Promise<AiEndpoint | null> {
 }
 
 /** Après un refus du serveur, on laisse l'IA tranquille un moment (clé absente : 6 h, quota : 1 h). */
-async function noteAiError(e: unknown) {
+export async function noteAiError(e: unknown) {
   const status = e instanceof AiError ? e.status : 0
   const db = currentDb()
   await db.meta.put({ key: 'aiLastError', value: e instanceof Error ? e.message : String(e) })
@@ -203,7 +205,7 @@ async function tryAi(text: string, ctx: Ctx, now?: Date): Promise<AiPlan | null>
   }
 }
 
-async function bumpAiCount() {
+export async function bumpAiCount() {
   const db = currentDb()
   const day = nowIso().slice(0, 10)
   const cur = (await db.meta.get('aiUsage'))?.value as { day: string; n: number } | undefined
@@ -294,6 +296,17 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     const clean = stripWake(item.text!)
     const fileable = item.kind === 'text' || item.kind === 'audio'
     if (!jarvis && (!auto || !fileable || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
+    // « Jarvis, j'ai quoi demain ? » dicté à Siri : la réponse s'affiche à l'ouverture de l'app
+    if (jarvis && clean) {
+      const { isQuestionFor } = await import('./answer')
+      if (await isQuestionFor(clean)) {
+        await db.inbox.update(item.id, { status: 'triaged', autoTried: true, text: clean, updatedAt: nowIso() })
+        const q: JarvisResult = { ok: true, message: `Question : ${clean}`, question: clean }
+        await logJarvis(clean, 'siri', q)
+        out.push(q)
+        continue
+      }
+    }
     const ctx = await buildCtx()
     const cmd = clean ? parseCommand(clean, ctx, new Date()) : null
     let r: JarvisResult | null = null
