@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v11 — V0.5 construite (accueil tableau de bord). Les sections [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v12 — V0.6 construite (Jarvis répond, réseau pondéré, plan du jour, agenda iPhone, widget). Les sections [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,19 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v12] V0.6 : Planifier et relier
+
+- **Réseau pondéré** (`src/domain/rules/graph.ts`, pur et testé ; `src/domain/network.ts` pour la base, avec cache) : tâches, notes, suivis, projets et listes sont des nœuds avec un poids propre (pression, fraîcheur, activité). Les liens combinent plusieurs raisons, w = 1 − Π(1 − wᵢ) : structure (même projet 0,85, tâche née d'une note 0,95, tâche qui compte pour un suivi 0,85), liens des notes, tags communs (plus forts s'ils sont rares), texte proche (TF-IDF cosinus, 6 voisins au plus), mention d'un nom, activité le même jour, et liens de sens trouvés par l'IA. Les listes ne se relient pas par le texte (« Courses » ≠ course à pied).
+- **Diffusion** (PageRank personnalisé en 2 ou 3 pas) : « Lié à » sur chaque tâche, note, projet, liste et suivi (remplace « Notes liées »), et choix du contexte envoyé à l'IA pour une question. **Thèmes** (propagation d'étiquettes, nommés par le projet, le suivi ou le tag partagé) et objets isolés dans l'écran **Réseau** (vue en étoile navigable).
+- **Liens de sens par l'IA** : une fois par jour au plus (ou à la demande), Jarvis lit les titres (et les débuts de notes si permis) et renvoie des liens pondérés et des rattachements tâche/note → projet, proposés avec Rattacher / Non.
+- **Jarvis répond** (`src/domain/jarvis/answer.ts`) : la barre distingue commande et question. Hors ligne : agenda d'un jour, semaine, retards (avec « Tout reporter à demain »), par quoi commencer, plan du jour, « trouve-moi 1 h (demain) pour X », où j'en suis d'un suivi, où en est un projet, ce que j'ai sur un sujet, bilan de la semaine. Le reste part à l'IA avec le contexte choisi par le réseau (agenda, focus, radar, semaine, objets liés avec leurs voisins, extraits de notes si le réglage le permet). L'IA répond en JSON : texte, objets cités (cliquables), actions proposées qui ne s'appliquent qu'avec « Appliquer ». Discussion avec questions de suite (3 derniers échanges). Une question dictée à Siri ouvre la discussion à l'ouverture de l'app.
+- **Plan du jour** (`src/domain/rules/plan.ts`) : blocs horaires dans les trous de l'agenda (focus d'abord, puis deadlines proches, fils, et deux tâches sans date « si tu as le temps »), durée estimée (tag #30min / #2h, 15 min pour appeler/payer…, 45 min un fil, 60 min si importante), 15 min d'air entre deux blocs. « Appliquer » donne l'heure à chaque tâche (un seul Annuler) : les rappels suivent.
+- **Agenda de l'iPhone** : le script Cockpit Sync envoie les événements des 14 prochains jours (dépôt `COCKPIT-CAL/1`, seulement s'ils ont changé, anniversaires et fériés ignorés). Ils s'affichent dans l'agenda (vert, 📅) et le plan et les créneaux les évitent.
+- **Revue de la semaine** : faites, créées, séances, notes, suivis, par projet, ce qui glisse, à venir, et analyse IA à la demande.
+- **Widget d'écran d'accueil** (`scriptable/Cockpit Widget.js`) : le Cockpit dépose un résumé (focus, prochains rendez-vous, retards, Inbox, séries) dans le casier `widget` du Worker, au plus une fois par heure s'il change.
+- **⌘K** (Mac, iPad avec clavier) : recherche dans le réseau, ou commande / question. Colonne centrée sur grand écran.
+- **Réglage** « Pour répondre, l'IA peut lire des extraits de mes notes » (activé, à la demande de Clemoush ; décision 3 du plan revue).
 
 ## [v11] V0.5 : Voir (accueil tableau de bord)
 

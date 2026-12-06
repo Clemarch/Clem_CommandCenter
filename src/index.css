@@ -166,5 +166,5 @@
 @media (min-width: 820px) {
   main { max-width: 720px; margin-inline: auto; }
   .sheet-panel { max-width: 720px; margin-inline: auto; }
-  .bottom-nav { max-width: 720px; margin-inline: auto; }
+  .bottom-nav, .toast { max-width: 720px; margin-inline: auto; }
 }

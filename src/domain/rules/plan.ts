@@ -118,6 +118,7 @@ export function weekReview(data: { tasks: Task[]; projects: Project[]; resolutio
   const bp = new Map<string, number>()
   for (const t of done) if (t.projectId && pname.has(t.projectId)) bp.set(pname.get(t.projectId)!, (bp.get(pname.get(t.projectId)!) ?? 0) + 1)
   const rname = new Map(data.resolutions.filter((r) => !r.deletedAt).map((r) => [r.id, r.name]))
+  const auto = new Set(data.resolutions.filter((r) => r.autoTrack).map((r) => r.name))
   const pr = new Map<string, number>()
   for (const e of data.entries) if (inWeek(e.at) && rname.has(e.resolutionId)) pr.set(rname.get(e.resolutionId)!, (pr.get(rname.get(e.resolutionId)!) ?? 0) + e.delta)
   const sessions = (data.sessions ?? []).filter((s) => inWeek(s.at)).length
@@ -130,7 +131,7 @@ export function weekReview(data: { tasks: Task[]; projects: Project[]; resolutio
   const progress = [...pr].filter(([, n]) => n > 0).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n)
   const bits = [
     done.length ? `${done.length} tâche${done.length > 1 ? 's' : ''} faite${done.length > 1 ? 's' : ''}` : 'Aucune tâche cochée',
-    progress.length ? progress.slice(0, 2).map((p) => `${p.name} +${p.n}`).join(', ') : '',
+    progress.filter((p) => !auto.has(p.name)).slice(0, 2).map((p) => `${p.name} +${p.n}`).join(', '),
     sessions ? `${sessions} séance${sessions > 1 ? 's' : ''} sur tes fils` : '',
   ].filter(Boolean)
   const headline = `${bits.join(' · ')}.${slipped.length ? ` ${slipped.length} chose${slipped.length > 1 ? 's' : ''} glisse${slipped.length > 1 ? 'nt' : ''} : à découper ou à lâcher.` : ''}`

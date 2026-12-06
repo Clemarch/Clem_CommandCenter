@@ -187,8 +187,9 @@ export function buildGraph(data: GraphData, now: Date = new Date()): Graph {
   }
 
   // 4) Texte proche (TF-IDF cosinus), les meilleurs voisins de chaque objet
+  // Les listes (« Courses ») ne se relient que par projet ou mention : leur nom seul prête à confusion (course à pied)
   const nodes = [...g.nodes.values()]
-  const toks = nodes.map((n) => tokenize(n.text))
+  const toks = nodes.map((n) => (n.type === 'list' ? [] : tokenize(n.text)))
   const idf = buildIdf(toks)
   const vecs = toks.map((t) => tf(t, idf))
   const norms = vecs.map(norm)
@@ -331,7 +332,15 @@ export function themes(g: Graph, minSize = 2, max = 8): Theme[] {
   return [...groups.values()].filter((ks) => ks.length >= minSize).map((ks) => {
     const ns = ks.map((k) => g.nodes.get(k)!).filter((n) => !n.dormant || n.type !== 'task')
     const head = [...ns].sort((a, b) => rank(b) - rank(a))[0] ?? g.nodes.get(ks[0])!
-    return { label: head.label, keys: [...ks].sort((a, b) => g.nodes.get(b)!.weight - g.nodes.get(a)!.weight), weight: ns.reduce((a, n) => a + n.weight, 0) }
+    // Sans projet ni suivi dans le groupe, un tag partagé nomme mieux le thème qu'une tâche
+    let label = head.label
+    if (head.type !== 'project' && head.type !== 'resolution') {
+      const tags = new Map<string, number>()
+      for (const k of ks) for (const [nk, e] of g.adj.get(k) ?? []) if (ks.includes(nk)) for (const r of e.reasons) if (r.startsWith('#')) tags.set(r, (tags.get(r) ?? 0) + 1)
+      const top = [...tags].sort((a, b) => b[1] - a[1])[0]
+      if (top) label = top[0]
+    }
+    return { label, keys: [...ks].sort((a, b) => g.nodes.get(b)!.weight - g.nodes.get(a)!.weight), weight: ns.reduce((a, n) => a + n.weight, 0) }
   }).sort((a, b) => b.weight - a.weight).slice(0, max)
 }
 
