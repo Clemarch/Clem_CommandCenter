@@ -4,14 +4,14 @@ import type { List, ListItem, Task } from '../db/types'
 
 const NOW = new Date(2026, 11, 6, 10)
 const iso = NOW.toISOString()
-const task = (p: Partial<Task>): Task => ({ id: 'x', title: 'T', status: 'active', important: false, importantSource: 'rule', urgent: false, urgentSource: 'rule', snoozeCount: 0, createdAt: iso, updatedAt: iso, ...p })
+const task = (p: Partial<Task>): Task => ({ id: 'x', kind: 'task', title: 'T', status: 'active', importance: 0, importanceSource: 'rule', urgency: 0, urgencySource: 'rule', snoozeCount: 0, tags: [], createdAt: iso, updatedAt: iso, ...p })
 const courses: List = { id: 'L1', name: 'Courses', slug: 'courses', order: 0, builtIn: true, mirrorToReminders: true, createdAt: iso, updatedAt: iso }
 const item = (p: Partial<ListItem>): ListItem => ({ id: 'i', listId: 'L1', text: 'Lait', done: false, order: 0, createdAt: iso, updatedAt: iso, ...p })
 
 describe('export vers Rappels', () => {
   it('exporte les tâches importantes/urgentes et les items de listes miroirs', () => {
     const out = selectForExport({
-      tasks: [task({ id: 'a', title: 'Impôts | urgent', important: true, urgent: true }), task({ id: 'b', title: 'Rien' })],
+      tasks: [task({ id: 'a', title: 'Impôts | urgent', importance: 2, urgency: 3 }), task({ id: 'b', title: 'Rien' })],
       lists: [courses],
       listItems: [item({ id: 'i1' }), item({ id: 'i2', done: true })],
     }, NOW)

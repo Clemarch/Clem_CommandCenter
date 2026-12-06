@@ -36,7 +36,7 @@ export function ListView({ id }: { id: string }) {
   const row = (it: ListItem) => (
     <div key={it.id} className="flex items-center gap-1 border-b border-line last:border-0">
       <button aria-label={it.done ? 'Décocher' : 'Cocher'} onClick={() => toggleListItem(it.id)} className="tap flex w-11 shrink-0 items-center justify-center">
-        <span className={`flex h-[22px] w-[22px] items-center justify-center rounded-md border-2 ${it.done ? 'border-ok bg-ok text-bg-0' : 'border-ink-3'}`}>{it.done && '✓'}</span>
+        <span className={`flex h-[22px] w-[22px] items-center justify-center rounded-md border-2 ${it.done ? 'border-ok bg-ok text-white' : 'border-ink-3'}`}>{it.done && '✓'}</span>
       </button>
       <button className="min-w-0 flex-1 py-3 text-left" onClick={() => { setMenu(it); setEdit(it.text) }}>
         <span className={`block text-[16px] break-words ${it.done ? 'text-ink-3 line-through' : ''}`}>{it.text}</span>
@@ -79,7 +79,7 @@ export function ListView({ id }: { id: string }) {
             ) : (
               <Button variant="primary" className="w-full" onClick={async () => { setMenu(null); const r = await promoteListItem(menu.id); toast.show('Promu en tâche', { undo: r.undo, }) }}>Promouvoir en tâche</Button>
             )}
-            <Button variant="ghost" className="w-full !text-imp" onClick={async () => { setMenu(null); toast.show('Supprimé', { undo: await deleteListItem(menu.id) }) }}>Supprimer</Button>
+            <Button variant="ghost" className="w-full !text-[#ff3b30]" onClick={async () => { setMenu(null); toast.show('Supprimé', { undo: await deleteListItem(menu.id) }) }}>Supprimer</Button>
           </div>
         )}
       </Sheet>

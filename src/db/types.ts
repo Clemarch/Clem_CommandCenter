@@ -38,14 +38,21 @@ export type Recurrence =
 
 export type TaskStatus = 'active' | 'done' | 'drift' | 'ghost'
 
+/** Niveau 0 à 3. Importance : mineure, utile, importante, critique. Urgence : pas pressé, bientôt, urgent, immédiat. */
+export type Level = 0 | 1 | 2 | 3
+
+/** task = tâche ponctuelle ou récurrente ; thread = « fil continu » sans fin (trier les photos, avancer un sujet). */
+export type TaskKind = 'task' | 'thread'
+
 export interface Task extends Base {
+  kind: TaskKind
   title: string
   details?: string
   status: TaskStatus
-  important: boolean
-  importantSource: Source
-  urgent: boolean
-  urgentSource: Source
+  importance: Level
+  importanceSource: Source
+  urgency: Level
+  urgencySource: Source
   hardDeadline?: ISO
   windowStart?: ISO
   windowEnd?: ISO
@@ -59,12 +66,18 @@ export interface Task extends Base {
   seriesId?: ID
   listItemId?: ID
   resolutionId?: ID
+  projectId?: ID
+  tags: string[]
+  /** Fil continu : relancer doucement après N jours sans séance. */
+  nudgeEveryDays?: number
+  lastSessionAt?: ISO
   attachmentIds?: ID[]
   completedAt?: ISO
   remindersHash?: string
 }
 
 export interface List extends Base {
+  projectId?: ID
   name: string
   slug: string
   order: number
@@ -85,13 +98,33 @@ export interface ListItem extends Base {
 }
 
 export interface Note extends Base {
+  projectId?: ID
+  tags: string[]
   title: string
   body: string
   attachmentIds: ID[]
   keywords: string[]
 }
 
-export type LinkTargetType = 'note' | 'task' | 'list' | 'listItem' | 'resolution'
+export type LinkTargetType = 'note' | 'task' | 'list' | 'listItem' | 'resolution' | 'project'
+
+export type ProjectStatus = 'idea' | 'active' | 'paused' | 'done'
+
+export interface Project extends Base {
+  name: string
+  emoji?: string
+  status: ProjectStatus
+  targetDate?: ISO
+  description: string
+  order: number
+}
+
+export interface ThreadSession {
+  id: ID
+  taskId: ID
+  at: ISO
+  note?: string
+}
 
 export interface NoteLink {
   id: ID

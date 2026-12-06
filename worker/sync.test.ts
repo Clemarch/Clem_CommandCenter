@@ -59,7 +59,7 @@ describe('synchro de bout en bout avec le Worker', () => {
   it('relève les dépôts des Raccourcis, acquitte, et dépose le paquet vers Rappels une seule fois', async () => {
     await shortcut('/box/to-cockpit', { method: 'POST', body: 'Rappeler le plombier' })
     await shortcut('/box/to-cockpit', { method: 'POST', body: 'COCKPIT/1 TO_COCKPIT\nCockpit · Courses|Non||Beurre' })
-    await A.createTask({ title: "Déclarer les impôts", important: true, urgent: true })
+    await A.createTask({ title: "Déclarer les impôts", importance: 3, urgency: 3 })
 
     const s = await syncNow()
     expect(s).toMatchObject({ received: 2, captured: 1, added: 1, pushed: true })

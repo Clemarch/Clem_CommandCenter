@@ -14,12 +14,18 @@ import { copyAsync, shareOrDownload } from '../../lib/clipboard'
 import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
 import { badgeSupported, enableBadge } from '../../lib/badge'
+import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 import { SyncSection } from './SyncSection'
 
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
 
 function Block({ children }: { children: ReactNode }) {
   return <div className="card space-y-3 p-4">{children}</div>
+}
+
+/** Phrase d'explication en tête de chaque section : à quoi ça sert, en clair. */
+function Why({ children }: { children: ReactNode }) {
+  return <p className="px-1 pb-2 text-[13.5px] leading-snug text-ink-3">{children}</p>
 }
 
 const when = (iso?: string) => (iso ? format(new Date(iso), "d MMM yyyy 'à' HH:mm", { locale: fr }) : 'jamais')
@@ -33,6 +39,7 @@ export function SettingsView() {
   const [pending, setPending] = useState<BackupFile | null>(null)
   const [paste, setPaste] = useState('')
   const [checking, setChecking] = useState(false)
+  const [theme, setTheme] = useState<ThemePref>(getThemePref())
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -81,7 +88,16 @@ export function SettingsView() {
     <>
       <Header title="Réglages" onBack={pop} />
       <div className="space-y-2 px-4">
+        <SectionTitle>Apparence</SectionTitle>
+        <Why>Clair par défaut. « Auto » suit le réglage clair/sombre de l’iPhone.</Why>
+        <div className="segmented">
+          {([['light', 'Clair'], ['auto', 'Auto'], ['dark', 'Sombre']] as Array<[ThemePref, string]>).map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={theme === v} onClick={() => { setThemePref(v); setTheme(v) }}>{l}</button>
+          ))}
+        </div>
+
         <SectionTitle>Version</SectionTitle>
+        <Why>Quand je publie une nouvelle version, un bandeau « Mettre à jour » apparaît. Ici tu vois laquelle tu as, et tu peux forcer la vérification.</Why>
         <Block>
           <div className="num text-[15px]">{versionLabel()}</div>
           <div className="text-[13px] text-ink-3">{isStandalone() ? 'App installée sur l’écran d’accueil' : 'Ouverte dans Safari (pas installée)'}{pwa.offlineReady && ' · prête hors ligne'}</div>
@@ -111,6 +127,7 @@ export function SettingsView() {
         {badgeSupported() && isStandalone() && (
           <>
             <SectionTitle>Badge sur l’icône</SectionTitle>
+            <Why>Le petit chiffre rouge sur l’icône du Cockpit, comme pour Messages.</Why>
             <Block>
               <p className="text-[13.5px] text-ink-2">Affiche sur l’icône le nombre de tâches « Maintenant » et d’éléments à trier. iOS demande d’autoriser les notifications pour cela (l’app n’en envoie aucune).</p>
               {typeof Notification !== 'undefined' && Notification.permission === 'granted'
@@ -121,6 +138,7 @@ export function SettingsView() {
         )}
 
         <SectionTitle>Reports</SectionTitle>
+        <Why>Quand tu reportes une tâche (glisser vers la gauche ou l’horloge), ces réglages décident quand elle revient, et quand une tâche peu importante passe « À la dérive » au lieu de revenir sans cesse.</Why>
         <Block>
           <label className="flex items-center justify-between gap-3">
             <span className="text-[14px] text-ink-2">« Plus tard » repousse de</span>
@@ -128,11 +146,19 @@ export function SettingsView() {
               {[2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d} jours</option>)}
             </select>
           </label>
+          <label className="flex items-center justify-between gap-3">
+            <span className="text-[14px] text-ink-2">À la dérive après</span>
+            <select className="field !w-auto" value={String(meta.driftAfter ?? 3)} onChange={(e) => db.meta.put({ key: 'driftAfter', value: Number(e.target.value) })}>
+              {[2, 3, 4, 5, 6, 8].map((d) => <option key={d} value={d}>{d} reports</option>)}
+            </select>
+          </label>
+          <p className="text-[12.5px] text-ink-3">« À la dérive » ne concerne que les tâches ni importantes ni urgentes. Elles restent dans une section repliée du Cockpit, rien n’est perdu.</p>
         </Block>
 
         <SectionTitle>Sauvegarde</SectionTitle>
+        <Why>Tes données vivent uniquement sur cet iPhone, pas dans un cloud. « Sauvegarder » crée un fichier à ranger dans Fichiers › iCloud Drive. Si tu changes d’iPhone ou supprimes l’icône, « Restaurer » remet tout en place.</Why>
         <Block>
-          <p className="text-[13.5px] text-ink-2">Dernière sauvegarde : <span className="num">{when(meta.lastBackupAt as string)}</span>. Supprimer l’icône de l’app efface tout : garde une copie dans Fichiers ou iCloud Drive.</p>
+          <p className="text-[13.5px] text-ink-2">Dernière sauvegarde : <span className="num">{when(meta.lastBackupAt as string)}</span>. « Sans médias » fait un fichier léger, sans photos ni mémos vocaux.</p>
           <div className="grid grid-cols-2 gap-2">
             <Button variant="primary" onClick={() => doBackup(true)}>Sauvegarder</Button>
             <Button onClick={() => doBackup(false)}>Sans médias</Button>
@@ -144,8 +170,8 @@ export function SettingsView() {
         <SyncSection />
 
         <SectionTitle>Pont app Rappels</SectionTitle>
+        <Why>Le Cockpit ne peut pas faire sonner l’iPhone tout seul : l’app Rappels s’en charge. « Vers Rappels » copie tes tâches importantes ou datées ; le Raccourci « Cockpit → Rappels » les crée avec leurs alarmes. Dans l’autre sens, ce que tu as capturé ou coché dans Rappels revient ici avec « Depuis Rappels ».</Why>
         <Block>
-          <p className="text-[13.5px] text-ink-2">Les relances qui sonnent (écran verrouillé, Watch) passent par l’app Rappels. Le transfert se fait par le presse-papier avec deux Raccourcis.</p>
           <div className="grid grid-cols-2 gap-2">
             <Button variant="primary" onClick={toReminders}>Vers Rappels</Button>
             <Button onClick={() => fromReminders()}>Depuis Rappels</Button>
@@ -157,6 +183,7 @@ export function SettingsView() {
         </Block>
 
         <SectionTitle>Stockage</SectionTitle>
+        <Why>Place utilisée par tes données sur l’iPhone. « Persistant » veut dire qu’iOS ne les effacera pas pour libérer de la place.</Why>
         <Block>
           <p className="num text-[13.5px] text-ink-2">
             {storage.usage !== undefined ? `${bytes(storage.usage)} utilisés` : 'Utilisation inconnue'}

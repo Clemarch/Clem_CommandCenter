@@ -1,97 +1,154 @@
 @import "tailwindcss";
 
-/* Design tokens — Cockpit Éditorial Sombre */
-@theme {
-  --color-bg-0: #111417;
-  --color-bg-1: #171b20;
-  --color-bg-2: #1e242b;
-  --color-bg-3: #262d35;
-  --color-line: #2a323b;
-  --color-ink-1: #e8ecef;
-  --color-ink-2: #a3adb8;
-  --color-ink-3: #6b7682;
-  --color-accent: #e0a458;
-  --color-accent-ink: #1a1408;
-  --color-imp: #d98e6b;
-  --color-urg: #6fa8dc;
-  --color-ok: #7fb58a;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --radius-card: 14px;
+/*
+ * Design « Verre clair » (v0.2) — inspiré d'iOS : fond lumineux, cartes en verre dépoli,
+ * coins arrondis, ombres douces. Mode sombre automatique (ou forcé) via data-theme.
+ * Les classes utilitaires gardent leurs noms (bg-bg-1, text-ink-2…) : seules les valeurs changent.
+ */
+@theme inline {
+  --color-bg-0: var(--c-bg-0);
+  --color-bg-1: var(--c-bg-1);
+  --color-bg-2: var(--c-bg-2);
+  --color-bg-3: var(--c-bg-3);
+  --color-line: var(--c-line);
+  --color-ink-1: var(--c-ink-1);
+  --color-ink-2: var(--c-ink-2);
+  --color-ink-3: var(--c-ink-3);
+  --color-accent: var(--c-accent);
+  --color-accent-ink: var(--c-accent-ink);
+  --color-imp: var(--c-imp);
+  --color-urg: var(--c-urg);
+  --color-ok: var(--c-ok);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+  --radius-card: 20px;
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --c-bg-0: #f2f2f7;
+  --c-bg-1: rgba(255, 255, 255, 0.72);
+  --c-bg-2: rgba(255, 255, 255, 0.86);
+  --c-bg-3: rgba(118, 118, 128, 0.12);
+  --c-line: rgba(60, 60, 67, 0.12);
+  --c-ink-1: #1c1c1e;
+  --c-ink-2: #48484a;
+  --c-ink-3: #8e8e93;
+  --c-accent: #007aff;
+  --c-accent-ink: #ffffff;
+  --c-imp: #ff9500;
+  --c-urg: #5856d6;
+  --c-ok: #34c759;
+  --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(31, 38, 135, 0.07);
+  --glass-blur: saturate(180%) blur(22px);
+  --backdrop: rgba(0, 0, 0, 0.25);
+  --blob-1: rgba(0, 122, 255, 0.16);
+  --blob-2: rgba(255, 149, 0, 0.12);
+  --blob-3: rgba(52, 199, 89, 0.10);
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --nav-h: 64px;
 }
 
-@layer base {
-html, body, #root {
-  height: 100%;
-  background: var(--color-bg-0);
-  color: var(--color-ink-1);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
-  overscroll-behavior: none;
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg-0: #0b0b0f;
+  --c-bg-1: rgba(44, 44, 46, 0.62);
+  --c-bg-2: rgba(58, 58, 60, 0.78);
+  --c-bg-3: rgba(118, 118, 128, 0.24);
+  --c-line: rgba(84, 84, 88, 0.45);
+  --c-ink-1: #f2f2f7;
+  --c-ink-2: #c7c7cc;
+  --c-ink-3: #8e8e93;
+  --c-accent: #0a84ff;
+  --c-imp: #ff9f0a;
+  --c-urg: #7d7aff;
+  --c-ok: #30d158;
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  --backdrop: rgba(0, 0, 0, 0.5);
+  --blob-1: rgba(10, 132, 255, 0.22);
+  --blob-2: rgba(255, 159, 10, 0.10);
+  --blob-3: rgba(48, 209, 88, 0.08);
 }
 
-body { margin: 0; }
-
-input, textarea, select, button { font: inherit; color: inherit; }
-/* ≥ 16 px sinon iOS zoome au focus */
-input, textarea, select { font-size: 16px; }
-
+@layer base {
+  html, body, #root {
+    min-height: 100%;
+    background: var(--c-bg-0);
+    color: var(--c-ink-1);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  body {
+    margin: 0;
+    /* Halo coloré très doux derrière le verre */
+    background-image:
+      radial-gradient(60vmax 45vmax at 0% 0%, var(--blob-1), transparent 70%),
+      radial-gradient(50vmax 40vmax at 100% 30%, var(--blob-2), transparent 70%),
+      radial-gradient(60vmax 45vmax at 30% 100%, var(--blob-3), transparent 70%);
+    background-attachment: fixed;
+  }
+  #root { background: transparent; }
+  input, textarea, select, button { font: inherit; color: inherit; }
+  /* ≥ 16 px sinon iOS zoome au focus */
+  input, textarea, select { font-size: 16px; }
 }
 
 @layer components {
-.num { font-variant-numeric: tabular-nums; }
+  .num { font-variant-numeric: tabular-nums; }
 
-.kicker {
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--color-ink-3);
-  font-weight: 600;
-}
+  .kicker {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--c-ink-3);
+    font-weight: 600;
+  }
 
-.title-xl {
-  font-size: 30px;
-  line-height: 1.1;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
+  .title-xl {
+    font-size: 34px;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
 
-.card {
-  background: var(--color-bg-1);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-}
+  .glass, .card {
+    background: var(--c-bg-1);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border: 0.5px solid var(--c-line);
+    box-shadow: var(--glass-shadow);
+  }
+  .card { border-radius: var(--radius-card); }
 
-.field {
-  width: 100%;
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-line);
-  border-radius: 10px;
-  padding: 10px 12px;
-  outline: none;
-}
-.field:focus { border-color: var(--color-accent); }
+  .field {
+    width: 100%;
+    background: var(--c-bg-2);
+    border: 0.5px solid var(--c-line);
+    border-radius: 12px;
+    padding: 11px 13px;
+    outline: none;
+  }
+  .field:focus { border-color: var(--c-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-accent) 18%, transparent); }
 
-.tap { min-height: 44px; min-width: 44px; }
+  .tap { min-height: 44px; min-width: 44px; }
 
-.safe-top { padding-top: calc(var(--sat) + 8px); }
-.pb-nav { padding-bottom: calc(var(--nav-h) + var(--sab) + 24px); }
+  .safe-top { padding-top: calc(var(--sat) + 8px); }
+  .pb-nav { padding-bottom: calc(var(--nav-h) + var(--sab) + 48px); }
 
+  .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 10px; background: var(--c-bg-3); }
+  .segmented > button { border-radius: 8px; padding: 7px 4px; font-size: 13px; font-weight: 500; color: var(--c-ink-2); }
+  .segmented > button[aria-pressed="true"] { background: var(--c-bg-2); color: var(--c-ink-1); box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-weight: 600; }
 }
 
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes screen-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-.anim-sheet { animation: sheet-in 180ms ease-out; }
-.anim-fade { animation: fade-in 150ms ease-out; }
-.anim-screen { animation: screen-in 160ms ease-out; }
+@keyframes screen-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+.anim-sheet { animation: sheet-in 220ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.anim-fade { animation: fade-in 160ms ease-out; }
+.anim-screen { animation: screen-in 180ms ease-out; }
 
 @media (prefers-reduced-motion: reduce) {
   .anim-sheet, .anim-fade, .anim-screen { animation: none; }

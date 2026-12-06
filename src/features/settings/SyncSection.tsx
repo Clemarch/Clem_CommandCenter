@@ -50,8 +50,8 @@ export function SyncSection() {
   return (
     <>
       <SectionTitle>Synchro automatique</SectionTitle>
+      <p className="px-1 pb-2 text-[13.5px] leading-snug text-ink-3">Plus de copier-coller : via ta boîte aux lettres Cloudflare (gratuite), le Cockpit et l’app Rappels s’échangent tout seuls captures, cochages et relances, à chaque ouverture du Cockpit et aux heures de tes automatisations.</p>
       <div className="card space-y-3 p-4">
-        <p className="text-[13.5px] text-ink-2">Avec ta boîte aux lettres Cloudflare, le Cockpit et l’app Rappels s’échangent captures, cochages et relances tout seuls, sans copier-coller.</p>
         {configured ? (
           <>
             <p className="num text-[13px] text-ink-2">

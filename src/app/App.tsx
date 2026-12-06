@@ -4,7 +4,7 @@ import { BottomNav } from './BottomNav'
 import { PwaProvider, UpdateBanner } from './pwa'
 import { useBoot } from './lifecycle'
 import { CockpitView } from '../features/cockpit/CockpitView'
-import { ListsView } from '../features/lists/ListsView'
+import { ProjectsView } from '../features/projects/ProjectsView'
 import { ListView } from '../features/lists/ListView'
 import { NotesView } from '../features/notes/NotesView'
 import { NoteEditor } from '../features/notes/NoteEditor'
@@ -15,6 +15,7 @@ import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { SearchView } from '../features/search/SearchView'
+import { ProjectView } from '../features/projects/ProjectView'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -24,14 +25,15 @@ function Screens() {
     switch (top.kind) {
       case 'inbox': content = <InboxView />; break
       case 'list': content = <ListView id={top.id} />; break
-      case 'note': content = <NoteEditor id={top.id} />; break
+      case 'note': content = <NoteEditor id={top.id} projectId={top.projectId} />; break
       case 'task': content = <TaskEditor id={top.id} />; break
       case 'settings': content = <SettingsView />; break
       case 'archive': content = <ArchiveView />; break
-      case 'search': content = <SearchView />; break
+      case 'search': content = <SearchView initial={top.q} />; break
+      case 'project': content = <ProjectView id={top.id} />; break
     }
   } else {
-    content = tab === 'cockpit' ? <CockpitView /> : tab === 'lists' ? <ListsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
+    content = tab === 'cockpit' ? <CockpitView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
   return <main key={top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab} className="pb-nav min-h-dvh anim-screen">{content}</main>
 }

@@ -43,6 +43,14 @@ Chaque fusion sur `main` relance les tests puis déploie automatiquement (onglet
 14. **Badge** : Réglages › Activer le badge (iOS demande l'autorisation des notifications ; l'app n'en envoie pas).
 15. **Pont Rappels** : voir [`IOS_REMINDERS_BRIDGE.md`](IOS_REMINDERS_BRIDGE.md).
 
+## Nouveautés V0.2 à tester
+
+1. **Niveaux** : sur une carte, touche « Imp » plusieurs fois (0 → 3 points) puis « Urg ». Ajoute une deadline à demain : l'urgence passe seule à 3. Force-la à 1, puis « Revenir au calcul auto ».
+2. **Fil continu** : crée « Trier les photos », ouvre-le › Fil continu › « Me le rappeler après 1 jour ». Le lendemain il apparaît dans « Fils à relancer » ; touche ＋ pour noter une séance.
+3. **Projet** : Projets › ＋ Projet « Voyage Thaïlande » › icône 🌴 › ajoute 2 tâches et une note. La progression se met à jour quand tu valides une tâche.
+4. **Tags** : dans une note, écris « #voyage » ; la loupe › « #voyage » retrouve la note et les tâches taguées.
+5. **Apparence** : Réglages › Apparence › Auto, puis bascule l'iPhone en mode sombre.
+
 ## Développement local (ordinateur)
 
 ```bash
