@@ -17,18 +17,35 @@ Cockpit ◀─relève─── [to-cockpit]  ◀─dépose─── Raccourci «
 
 ## 1. Installer la boîte aux lettres (une fois, 15 minutes)
 
-Tout se fait dans un navigateur, depuis le Mac ou l'iPhone.
+Tout se fait dans Safari, sur l'iPhone ou le Mac. Sur iPhone, l'éditeur de code de Cloudflare refuse souvent le collage (« Unable to read from the browser's clipboard ») : la méthode A évite tout copier-coller, Cloudflare va chercher le code lui-même sur GitHub.
+
+### Méthode A : depuis GitHub, sans copier-coller (recommandée sur iPhone)
 
 1. **Compte** : crée un compte gratuit sur [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). Aucune carte bancaire n'est demandée.
-2. **Base de données** : menu **Storage & Databases › D1 SQL Database › Create**. Nom : `cockpit-mailbox`. Valide.
-3. **Worker** : menu **Compute (Workers) › Workers & Pages › Create › Start with Hello World**. Nom : `cockpit-mailbox`. Touche **Deploy**.
-4. **Code** : touche **Edit code**, efface tout, colle le contenu de [`worker/mailbox.js`](../worker/mailbox.js) (bouton *Raw* sur GitHub, puis tout sélectionner), puis **Deploy**.
-5. **Lier la base** : dans le Worker, **Settings › Bindings › Add › D1 database**. *Variable name* : `DB` ; base : `cockpit-mailbox`. Enregistre.
-6. **Clé secrète** : crée une clé de 20 caractères ou plus. Le plus simple : app **Mots de passe › ＋ › Nouveau mot de passe**, nom « Cockpit boîte aux lettres », et garde le mot de passe fort proposé. Puis dans le Worker : **Settings › Variables and Secrets › Add**, type **Secret**, nom `TOKEN`, valeur = ta clé. Enregistre et redéploie si demandé.
+2. **Worker** : si tu as déjà créé `cockpit-mailbox` avec « Hello World », garde-le. Sinon : **Compute (Workers) › Workers & Pages › Create › Start with Hello World**, nom `cockpit-mailbox` (exactement), **Deploy**.
+3. **Brancher GitHub** : ouvre le Worker › **Settings › Build › Git repository › Connect**. Choisis **GitHub**, autorise l'app Cloudflare sur le seul dépôt `Clem_CommandCenter`, puis sélectionne ce dépôt.
+4. **Réglages du build** (même écran) :
+   - **Branch** : `main`
+   - **Build command** : laisser vide
+   - **Deploy command** : `npx wrangler deploy`
+   - **Root directory** (ou *Path*) : `worker`
+
+   Enregistre. Cloudflare lance un premier déploiement ; sinon, il partira au prochain changement sur `main`.
+5. **Vérifier** : onglet **Deployments** du Worker, le dernier build doit être vert. La base D1 est **créée et liée automatiquement** (liaison `DB`), rien à recopier. Une base `cockpit-mailbox` créée à la main auparavant ne sert plus : tu peux la supprimer.
+6. **Clé secrète** : crée une clé de 20 caractères ou plus. Le plus simple : app **Mots de passe › ＋ › Nouveau mot de passe**, nom « Cockpit boîte aux lettres », garde le mot de passe fort proposé. Puis dans le Worker : **Settings › Variables and Secrets › Add**, type **Secret**, nom `TOKEN`, valeur = ta clé (ici, le collage se fait dans un champ normal et fonctionne). Les déploiements suivants ne l'effacent pas.
 7. **Test** : ouvre `https://cockpit-mailbox.<ton-sous-domaine>.workers.dev/health` dans Safari. Tu dois lire `ok cockpit-mailbox 1`. L'adresse exacte est affichée en haut de la page du Worker.
 8. **Cockpit** : ouvre l'app depuis son icône › **Réglages › Synchro automatique**. Colle l'adresse (sans `/health`) et la clé, puis **Tester et activer**.
 
-> Alternative en ligne de commande : `worker/wrangler.toml` contient les trois commandes `wrangler`.
+Bonus : chaque mise à jour du Worker publiée sur GitHub se déploie toute seule.
+
+### Méthode B : coller le code (plus simple depuis un ordinateur)
+
+1. Crée la base : **Storage & Databases › D1 SQL Database › Create**, nom `cockpit-mailbox`.
+2. Crée le Worker « Hello World » `cockpit-mailbox`, touche **Edit code**, efface tout et colle le contenu de [`worker/mailbox.js`](../worker/mailbox.js) (bouton *Raw* sur GitHub, puis tout sélectionner), puis **Deploy**. Sur iPhone, si le menu de l'éditeur refuse de coller, essaie un appui long dans la zone de code puis **Coller** dans la bulle d'iOS.
+3. Lie la base : **Settings › Bindings › Add › D1 database**, *Variable name* `DB`, base `cockpit-mailbox`.
+4. Puis les étapes 6 à 8 de la méthode A.
+
+> En ligne de commande : `npx wrangler deploy` dans `worker/`, puis `npx wrangler secret put TOKEN`.
 
 ---
 
@@ -98,7 +115,8 @@ Ajoute d'autres heures si tu veux des relances plus fraîches : chaque passage c
 |---|---|
 | Réglages › Synchro affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
 | « Adresse injoignable » | Adresse mal copiée, ou `/health` ajouté à la fin. |
-| `/health` répond « Worker incomplet » | La liaison D1 `DB` ou le secret `TOKEN` manque (étapes 5 et 6). |
+| « Boîte aux lettres : erreur 500 » | La liaison D1 `DB` ou le secret `TOKEN` manque : vérifie l'onglet Deployments (méthode A, étape 5) et le secret (étape 6). |
+| Build rouge dans Deployments | Le nom du Worker doit être exactement `cockpit-mailbox` et le Root directory `worker`. Ouvre le build pour lire l'erreur, ou envoie-moi une capture. |
 | Rien n'arrive dans Rappels | Lance « Cockpit → Rappels » à la main depuis Raccourcis pour voir l'erreur. Les automatisations n'affichent rien. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |
 
