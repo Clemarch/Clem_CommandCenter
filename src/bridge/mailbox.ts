@@ -1,0 +1,146 @@
+/**
+ * Synchro automatique via la « boîte aux lettres » (Worker Cloudflare, voir worker/mailbox.js).
+ *
+ * - À l'ouverture et toutes les 5 min : le Cockpit relève le casier « to-cockpit »
+ *   (captures, cochages, ajouts déposés par les Raccourcis), importe, puis acquitte.
+ * - Puis il dépose son paquet « to-reminders » (remplace le précédent) s'il a changé.
+ * - En passant en arrière-plan : dernier dépôt.
+ * Hors réseau, rien n'est marqué : tout repart au prochain essai.
+ */
+import { currentDb, captureInbox, getMeta, setMeta } from '../domain/actions'
+import { nowIso } from '../lib/ids'
+import { commitExport, importFromReminders, prepareExport } from './bridgeService'
+import { BRIDGE_HEADER, shortHash } from './remindersBridge'
+
+export interface SyncConfig { url: string; token: string }
+export interface MailboxEntry { seq: number; at?: string; text: string }
+export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean }
+
+export function normalizeUrl(raw: string): string {
+  let u = raw.trim().replace(/\/+$/, '')
+  if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`
+  return u
+}
+
+export async function getSyncConfig(): Promise<SyncConfig | null> {
+  const [url, token] = await Promise.all([getMeta<string>('syncUrl'), getMeta<string>('syncToken')])
+  return url && token ? { url, token } : null
+}
+
+/** Enregistre (ou efface, avec null) l'adresse et la clé. Une nouvelle adresse repart de zéro. */
+export async function setMetaSync(cfg: SyncConfig | null): Promise<void> {
+  await setMeta('syncUrl', cfg ? normalizeUrl(cfg.url) : '')
+  await setMeta('syncToken', cfg ? cfg.token.trim() : '')
+  await setMeta('mailboxPushHash', '')
+  await setMeta('lastSyncError', '')
+}
+
+/** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul) et captures en texte libre (une par dépôt). */
+export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }> } {
+  const lines: string[] = []
+  const plain: Array<{ externalId: string; text: string }> = []
+  for (const e of entries) {
+    const t = e.text.trim()
+    if (!t) continue
+    if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
+    else plain.push({ externalId: `ccin:mb${e.seq}`, text: t })
+  }
+  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain }
+}
+
+/** Empreinte d'un paquet sans sa ligne d'en-tête horodatée. */
+export function packetFingerprint(text: string): string {
+  return shortHash(text.split('\n').slice(1).join('\n'))
+}
+
+async function call(cfg: SyncConfig, path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(cfg.url + path, {
+    ...init,
+    cache: 'no-store',
+    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'text/plain; charset=utf-8' },
+  })
+  if (!res.ok) throw new Error(res.status === 401 ? 'Clé refusée par la boîte aux lettres' : `Boîte aux lettres : erreur ${res.status}`)
+  return res
+}
+
+/** Vérifie l'adresse et la clé (utilisé par Réglages › Synchro). */
+export async function testSync(cfg: SyncConfig): Promise<void> {
+  const health = await fetch(`${cfg.url}/health`, { cache: 'no-store' }).catch(() => null)
+  if (!health?.ok) throw new Error('Adresse injoignable')
+  await call(cfg, '/box/to-cockpit?format=json')
+}
+
+export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pushed'>> {
+  const res = await call(cfg, '/box/to-cockpit?format=json')
+  const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
+  const out = { received: entries.length, captured: 0, added: 0, checked: 0 }
+  if (!entries.length) return out
+  const { packet, plain } = splitEntries(entries)
+  if (packet) {
+    const r = await importFromReminders(packet)
+    out.captured += r.captured
+    out.added += r.added
+    out.checked += r.completeTasks.length + r.checkItems.length
+  }
+  if (plain.length) {
+    const known = new Set((await currentDb().inbox.toArray()).map((i) => i.externalId).filter(Boolean))
+    for (const p of plain) {
+      if (known.has(p.externalId)) continue
+      await captureInbox({ kind: 'text', text: p.text, source: 'reminders', externalId: p.externalId })
+      out.captured++
+    }
+  }
+  await call(cfg, `/box/to-cockpit/ack?upto=${cursor}`, { method: 'POST' })
+  return out
+}
+
+export async function pushOutbox(cfg: SyncConfig, opts: { keepalive?: boolean } = {}): Promise<boolean> {
+  const prep = await prepareExport()
+  const fp = packetFingerprint(prep.text)
+  if (fp === (await getMeta<string>('mailboxPushHash'))) return false
+  await call(cfg, '/box/to-reminders?replace=1', { method: 'POST', body: prep.text, keepalive: opts.keepalive })
+  await commitExport(prep)
+  await setMeta('mailboxPushHash', fp)
+  return true
+}
+
+let running: Promise<SyncSummary | null> | null = null
+
+/** Relève puis dépose. Ne lance jamais deux synchros en même temps ; n'échoue jamais bruyamment. */
+export function syncNow(): Promise<SyncSummary | null> {
+  if (running) return running
+  running = (async () => {
+    const cfg = await getSyncConfig()
+    if (!cfg || !navigator.onLine) return null
+    try {
+      const pulled = await pullInbox(cfg)
+      const pushed = await pushOutbox(cfg)
+      const summary = { ...pulled, pushed }
+      await setMeta('lastSyncAt', nowIso())
+      await setMeta('lastSyncError', '')
+      if (pulled.received || pushed) await setMeta('lastSyncSummary', describe(summary))
+      return summary
+    } catch (e) {
+      await setMeta('lastSyncError', e instanceof Error ? e.message : String(e))
+      return null
+    }
+  })().finally(() => { running = null })
+  return running
+}
+
+/** Dernier dépôt quand l'app passe en arrière-plan. */
+export async function flushOnHide(): Promise<void> {
+  const cfg = await getSyncConfig()
+  if (!cfg || !navigator.onLine || running) return
+  await pushOutbox(cfg, { keepalive: true }).catch(() => undefined)
+}
+
+export function describe(s: SyncSummary): string {
+  const parts: string[] = []
+  if (s.captured) parts.push(`${s.captured} capture${s.captured > 1 ? 's' : ''}`)
+  if (s.added) parts.push(`${s.added} élément${s.added > 1 ? 's' : ''} ajouté${s.added > 1 ? 's' : ''}`)
+  if (s.checked) parts.push(`${s.checked} coché${s.checked > 1 ? 's' : ''}`)
+  if (s.received && !parts.length) parts.push('rien de nouveau reçu')
+  if (s.pushed) parts.push('Rappels mis à jour')
+  return parts.join(' · ') || 'à jour'
+}

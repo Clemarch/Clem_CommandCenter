@@ -15,6 +15,8 @@ import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
 import { badgeSupported, enableBadge } from '../../lib/badge'
 import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
+import { SyncSection } from './SyncSection'
+import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
@@ -81,6 +83,7 @@ export function SettingsView() {
       const t = text ?? (await navigator.clipboard.readText())
       if (!t.trim()) return toast.show('Presse-papier vide')
       const r = await importFromReminders(t)
+      await runPendingAndAnnounce()
       setPaste('')
       toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
     } catch {
@@ -183,6 +186,8 @@ export function SettingsView() {
           <Button variant="ghost" className="w-full" onClick={() => fileRef.current?.click()}>Restaurer une sauvegarde…</Button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => onFile(e.target.files?.[0])} />
         </Block>
+
+        <SyncSection />
 
         <SectionTitle>Pont app Rappels</SectionTitle>
         <Why>Le Cockpit ne peut pas faire sonner l’iPhone tout seul : l’app Rappels s’en charge. « Vers Rappels » copie tes tâches importantes ou datées ; le Raccourci « Cockpit → Rappels » les crée avec leurs alarmes. Dans l’autre sens, ce que tu as capturé ou coché dans Rappels revient ici avec « Depuis Rappels ».</Why>

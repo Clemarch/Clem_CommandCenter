@@ -5,6 +5,7 @@ import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNo
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
 import { runPendingAndAnnounce } from '../domain/jarvis/run'
+import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
 export function useBoot(): { ready: boolean; error?: string } {
@@ -17,6 +18,9 @@ export function useBoot(): { ready: boolean; error?: string } {
       // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
       await runPendingAndAnnounce().catch(() => {})
       await refreshBadge()
+      // Boîte aux lettres Rappels (sans effet si elle n'est pas configurée)
+      // puis exécution des commandes Jarvis qu'elle a apportées
+      void syncNow().then(async (s) => { if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() } })
       // Tâches de fond légères, espacées
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
@@ -43,7 +47,7 @@ export function useBoot(): { ready: boolean; error?: string } {
         if (alive) setState({ ready: false, error: e instanceof Error ? e.message : String(e) })
       }
     })()
-    const onVis = () => (document.visibilityState === 'visible' ? tick() : refreshBadge())
+    const onVis = () => (document.visibilityState === 'visible' ? tick() : (refreshBadge(), void flushOnHide()))
     document.addEventListener('visibilitychange', onVis)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
     return () => { alive = false; document.removeEventListener('visibilitychange', onVis); window.clearInterval(iv) }
