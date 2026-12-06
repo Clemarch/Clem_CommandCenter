@@ -1,0 +1,10 @@
+# Boîte aux lettres Cockpit (Worker Cloudflare « cockpit-mailbox »).
+# Même configuration que worker/wrangler.toml, lue quand Cloudflare construit
+# depuis la racine du dépôt (Root directory laissé vide). Le site du Cockpit,
+# lui, reste sur GitHub Pages : ce fichier ne le concerne pas.
+name = "cockpit-mailbox"
+main = "worker/mailbox.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"

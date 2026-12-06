@@ -55,7 +55,7 @@ Si la liste montre un autre Worker créé par un import GitHub (par exemple `cle
    | **Build command** | laisser **vide** |
    | **Deploy command** | `npx wrangler deploy` (souvent déjà rempli) |
    | **Builds for non-production branches** | **décoché** (sinon chaque brouillon de modification lance un build inutile) |
-   | **Root directory** (parfois **Path**, dans *Advanced settings*) | `worker` : c'est le champ le plus important, il dit à Cloudflare de prendre le dossier de la boîte aux lettres et pas toute l'app |
+   | **Root directory** (parfois **Path**, dans *Advanced settings*) | `worker` (recommandé, build plus rapide). Laissé vide, ça marche aussi : le fichier `wrangler.toml` à la racine du dépôt pointe vers la boîte aux lettres. |
    | Variables du build | aucune |
 
 5. Touche **Connect**.
