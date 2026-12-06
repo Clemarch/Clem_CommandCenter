@@ -13,6 +13,7 @@ import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
 import { JarvisChat } from '../features/jarvis/JarvisChat'
+import { CommandPalette } from '../features/jarvis/CommandPalette'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
 import { TagsView } from '../features/settings/TagsView'
@@ -66,6 +67,7 @@ function Shell() {
       <CaptureSheet />
       <JarvisAnnouncer />
       <JarvisChat />
+      <CommandPalette />
       <UpdateBanner />
     </>
   )

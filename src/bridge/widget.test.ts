@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest'
+import type { Task } from '../db/types'
+import { widgetSnapshot } from './widget'
+
+const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
+const task = (p: Partial<Task>): Task => ({ id: Math.random().toString(36), kind: 'task', title: 'x', status: 'active', importance: 1, importanceSource: 'rule', urgency: 1, urgencySource: 'rule', snoozeCount: 0, tags: [], createdAt: at(1, 9), updatedAt: at(1, 9), ...p })
+
+describe('résumé pour le widget', () => {
+  it('focus, prochains rendez-vous (tâches et calendrier), retards, Inbox', () => {
+    const now = new Date(2026, 11, 7, 9, 0)
+    const s = widgetSnapshot({
+      tasks: [task({ title: 'Lentilles', dueAt: at(7, 8, 30) }), task({ title: 'Impôts', importance: 3, urgency: 3, hardDeadline: at(7, 18) }), task({ title: 'Vieux', dueAt: at(5, 10) })],
+      events: [{ id: 'e', title: 'Réunion', start: at(7, 14), end: at(7, 15) }],
+      inbox: 2, resolutions: [], entries: [], projects: [],
+    }, now)
+    expect(s.focus.map((f) => f.t)).toContain('Impôts')
+    expect(s.next).toEqual([{ h: '14:00', t: 'Réunion', ev: 1 }, { h: '18:00', t: 'Impôts' }])
+    expect(s.late).toBe(1)
+    expect(s.inbox).toBe(2)
+    expect(JSON.stringify(s).length).toBeLessThan(4000)
+  })
+})

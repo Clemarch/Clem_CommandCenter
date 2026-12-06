@@ -4,6 +4,7 @@
  * Deux casiers :
  *   to-reminders  le Cockpit y dépose ce qui doit partir vers l'app Rappels
  *   to-cockpit    les Raccourcis y déposent captures, cochages et ajouts
+ *   widget        le Cockpit y dépose le résumé du jour (lu par le widget Scriptable)
  *
  * Chaque côté dépose, relève, puis acquitte ce qu'il a traité (rien ne se perd
  * si un Raccourci échoue en cours de route).
@@ -24,7 +25,7 @@
  * Fichier autonome : on peut le coller tel quel dans l'éditeur du tableau de bord.
  */
 
-const BOXES = new Set(['to-reminders', 'to-cockpit'])
+const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget'])
 const MAX_BODY = 64 * 1024
 const MAX_PENDING = 500
 const KEEP_DAYS = 30

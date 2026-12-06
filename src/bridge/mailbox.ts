@@ -136,6 +136,7 @@ export function syncNow(): Promise<SyncSummary | null> {
     try {
       const pulled = await pullInbox(cfg)
       const pushed = await pushOutbox(cfg)
+      await import('./widget').then((w) => w.pushWidget(cfg)).catch(() => false)
       const summary = { ...pulled, pushed }
       await setMeta('lastSyncAt', nowIso())
       await setMeta('lastSyncError', '')
