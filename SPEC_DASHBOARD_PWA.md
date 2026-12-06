@@ -10,6 +10,11 @@ Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
 
+## [v13] Suivis : objectifs et heatmap (avance sur la V1.0)
+
+- **Objectif chiffré** par suivi (`goal: { n, per: week | month | year }`, `src/domain/rules/goals.ts`) : fait, attendu à ce jour, statut (atteint, en avance, dans les temps, en retard), barre avec repère « attendu ». Visible sur la ligne du suivi, dans sa fiche, dans « où j'en suis au sport ? », et au radar quand il est en retard à 2 jours ou moins de la fin de la période.
+- **Heatmap** des 26 dernières semaines (une case par jour, lundi en haut) et **jours forts** (« Tu avances surtout le samedi et le dimanche », sur 90 jours).
+
 ## [v12] V0.6 : Planifier et relier
 
 - **Réseau pondéré** (`src/domain/rules/graph.ts`, pur et testé ; `src/domain/network.ts` pour la base, avec cache) : tâches, notes, suivis, projets et listes sont des nœuds avec un poids propre (pression, fraîcheur, activité). Les liens combinent plusieurs raisons, w = 1 − Π(1 − wᵢ) : structure (même projet 0,85, tâche née d'une note 0,95, tâche qui compte pour un suivi 0,85), liens des notes, tags communs (plus forts s'ils sont rares), texte proche (TF-IDF cosinus, 6 voisins au plus), mention d'un nom, activité le même jour, et liens de sens trouvés par l'IA. Les listes ne se relient pas par le texte (« Courses » ≠ course à pied).
