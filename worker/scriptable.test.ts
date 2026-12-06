@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import vm from 'node:vm'
+// @ts-expect-error module JS autonome, sans types
+import { handle } from './mailbox.js'
+
+/** Exécute scriptable/Cockpit Sync.js dans un faux Scriptable branché sur le vrai Worker. */
+const SCRIPT = readFileSync(new URL('../scriptable/Cockpit Sync.js', import.meta.url), 'utf8')
+
+function fakeD1() {
+  const sql = new DatabaseSync(':memory:')
+  return {
+    prepare(q: string) {
+      let a: unknown[] = []
+      const s = {
+        bind(...x: unknown[]) { a = x; return s },
+        async run() { const r = sql.prepare(q).run(...(a as never[])); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } } },
+        async all() { return { results: sql.prepare(q).all(...(a as never[])) } },
+        async first() { return sql.prepare(q).get(...(a as never[])) ?? null },
+      }
+      return s
+    },
+  }
+}
+
+interface Cal { title: string }
+interface Rem { title: string; notes?: string; calendar: Cal; priority: number; dueDate?: Date; dueDateIncludesTime?: boolean; isCompleted: boolean; completionDate?: Date; alarms: Date[]; save(): void; addAlarm(a: Date): void }
+
+let env: { TOKEN: string; DB: ReturnType<typeof fakeD1> }
+let cals: Cal[]
+let store: Rem[]
+let keychain: Record<string, string>
+let notes: string[]
+
+function makeReminder(init: Partial<Rem> & { title: string; calendar: Cal }): Rem {
+  const r: Rem = {
+    priority: 0, isCompleted: false, alarms: [], ...init,
+    save() { if (r.isCompleted && !r.completionDate) r.completionDate = new Date(); if (!store.includes(r)) store.push(r) },
+    addAlarm(a: Date) { r.alarms.push(a) },
+  }
+  return r
+}
+
+async function run(param?: string) {
+  let output: unknown
+  const ctx = {
+    args: { shortcutParameter: param, queryParameters: {} },
+    config: { runsInApp: false },
+    Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
+    Alert: class {},
+    Notification: class { title = ''; body = ''; async schedule() { notes.push(this.body) } },
+    Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
+    Alarm: { fromDate: (d: Date) => d },
+    Calendar: {
+      forReminders: async () => [...cals],
+      createForReminders: async (t: string) => { const c = { title: t }; cals.push(c); return c },
+    },
+    Reminder: Object.assign(function Reminder(this: Rem) { return makeReminder({ title: '', calendar: { title: '' } }) }, {
+      all: async (cs: Cal[]) => store.filter((r) => cs.includes(r.calendar)),
+      allIncomplete: async (cs: Cal[]) => store.filter((r) => cs.includes(r.calendar) && !r.isCompleted),
+      completedBetween: async (a: Date, b: Date, cs: Cal[]) => store.filter((r) => cs.includes(r.calendar) && r.isCompleted && r.completionDate && r.completionDate >= a && r.completionDate <= b),
+    }),
+    Request: class {
+      method = 'GET'; headers = {}; body?: string; response?: { statusCode: number }
+      constructor(public url: string) {}
+      async loadString() {
+        const res: Response = await handle(new Request(this.url, { method: this.method, body: this.method === 'GET' ? undefined : this.body ?? '' }), env)
+        this.response = { statusCode: res.status }
+        return res.text()
+      }
+    },
+    Date, Math, Number, String, encodeURIComponent, console,
+  }
+  await vm.runInNewContext(`(async () => {\n${SCRIPT}\n})()`, ctx)
+  return output as string
+}
+
+const box = (path: string, init: RequestInit = {}) => handle(new Request('https://box.test' + path, { ...init, headers: { Authorization: 'Bearer k' } }), env) as Promise<Response>
+
+beforeEach(() => {
+  env = { TOKEN: 'k', DB: fakeD1() }
+  cals = [{ title: 'Courses perso' }, { title: 'Cockpit · Courses' }]
+  store = []
+  keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
+  notes = []
+})
+
+describe('Scriptable « Cockpit Sync »', () => {
+  it('envoie les captures de l’Inbox et les ajouts manuels, puis coche l’Inbox ; ignore les listes hors Cockpit', async () => {
+    const out1 = await run()
+    expect(cals.map((c) => c.title)).toContain('Cockpit · Inbox')
+    const inbox = cals.find((c) => c.title === 'Cockpit · Inbox')!
+    store.push(makeReminder({ title: 'Rappeler Paul', calendar: inbox }))
+    store.push(makeReminder({ title: 'Beurre', calendar: cals[1] }))
+    store.push(makeReminder({ title: 'Perso', calendar: cals[0] }))
+    const out = await run('push')
+    expect(out1).toContain('0 envoyé')
+    expect(out).toContain('2 envoyé')
+    const text = await (await box('/box/to-cockpit')).text()
+    expect(text).toMatch(/Cockpit · Inbox\|0\|ccin:sc[a-z0-9]+\|Rappeler Paul/)
+    expect(text).toContain('Cockpit · Courses|0||Beurre')
+    expect(text).not.toContain('Perso')
+    expect(store.find((r) => r.title === 'Rappeler Paul')!.isCompleted).toBe(true)
+  })
+
+  it('crée, met à jour, coche et adopte les rappels envoyés par le Cockpit, puis acquitte', async () => {
+    store.push(makeReminder({ title: 'Lait', calendar: cals[1] })) // ajouté à la main, déjà importé dans le Cockpit
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS x\nccid:t1|Cockpit · Tâches|Haute|2026-12-07 09:00|0|Déclarer les impôts\nccid:l1|Cockpit · Courses|Aucune||0|Lait' })
+    expect(await run('pull')).toContain('2 rappel')
+    const t = store.find((r) => r.notes === 'ccid:t1')!
+    expect(t.calendar.title).toBe('Cockpit · Tâches')
+    expect(t.priority).toBe(1)
+    expect(t.dueDate!.getHours()).toBe(9)
+    expect(t.alarms).toHaveLength(1)
+    expect(store.filter((r) => r.title === 'Lait')).toHaveLength(1)
+    expect(store.find((r) => r.title === 'Lait')!.notes).toContain('ccid:l1')
+    expect((await (await box('/box/to-reminders?format=json')).json()).entries).toHaveLength(0)
+
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: 'COCKPIT/1 TO_REMINDERS y\nccid:t1|Cockpit · Tâches|Haute|2026-12-07 09:00|1|Déclarer les impôts' })
+    await run('pull')
+    expect(t.isCompleted).toBe(true)
+    expect(store.filter((r) => r.notes?.includes('ccid:t1'))).toHaveLength(1)
+
+    // Le cochage fait côté Rappels repart vers le Cockpit avec son ccid.
+    await run('push')
+    expect(await (await box('/box/to-cockpit')).text()).toContain('Cockpit · Tâches|1|ccid:t1|Déclarer les impôts')
+  })
+
+  it('clé fausse : notification d’erreur lisible, rien n’est coché', async () => {
+    keychain['cockpit.mailbox.key'] = 'faux'
+    const inbox = { title: 'Cockpit · Inbox' }
+    cals.push(inbox)
+    store.push(makeReminder({ title: 'Idée', calendar: inbox }))
+    await run()
+    expect(notes[0]).toContain('Clé refusée')
+    expect(store[0].isCompleted).toBe(false)
+  })
+})

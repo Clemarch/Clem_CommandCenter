@@ -105,7 +105,29 @@ Bonus : chaque mise à jour de la boîte aux lettres publiée sur GitHub se dép
 
 ---
 
-## 2. Adapter les Raccourcis
+## 2. Côté Rappels : le script « Cockpit Sync » (recommandé)
+
+Un seul script de l'app gratuite **Scriptable** fait tout l'échange avec Rappels, dans les deux sens : [`scriptable/Cockpit Sync.js`](../scriptable/Cockpit%20Sync.js). Les Raccourcis n'ont plus qu'une action chacun.
+
+1. **Installer Scriptable** depuis l'App Store (gratuit), l'ouvrir une fois (il crée son dossier dans iCloud Drive).
+2. **Mettre le script dans Scriptable** : ouvre le fichier `Cockpit Sync.js` (pièce jointe dans le fil du projet, ou sur GitHub), touche **Partager › Enregistrer dans Fichiers › iCloud Drive › Scriptable › Enregistrer**. Il apparaît dans Scriptable sous le nom « Cockpit Sync ».
+3. **Premier lancement** : dans Scriptable, touche **Cockpit Sync**. Il demande l'adresse du Worker (sans `/health`) et la clé `TOKEN`, puis les autorisations d'accès à Rappels et aux notifications : accepte. Il crée la liste `Cockpit · Inbox` s'il le faut et affiche « Synchro faite ✓ ».
+4. **Automatisations** (section 3) : action **Scriptable › Run Script** (« Exécuter le script »), script **Cockpit Sync**.
+
+Paramètre facultatif de l'action : `push` (seulement Rappels → Cockpit), `pull` (seulement Cockpit → Rappels), `reglages` (changer l'adresse ou la clé). Sans paramètre : les deux sens.
+
+### Raccourci de capture « Vers Cockpit » (3 actions, sans Scriptable)
+
+1. **Demander une entrée** : type Texte, question « Quoi ? ».
+2. **Obtenir le contenu de l'URL** : URL `https://cockpit-mailbox.<ton-compte>.workers.dev/box/to-cockpit?key=<ta clé>` ; **Afficher plus** › Méthode **POST** › Corps de la requête **Fichier** › Fichier = *Entrée fournie*.
+3. **Afficher la notification** : « Capturé ✓ ».
+
+La capture arrive dans le Cockpit à sa prochaine ouverture. Sans réseau, le Raccourci échoue : utilise alors la commande « Nouveau rappel » (liste par défaut `Cockpit · Inbox`), que Cockpit Sync rapatriera.
+
+---
+
+## 2 bis. Alternative sans Scriptable : adapter les Raccourcis
+
 
 Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; seules l'entrée et la sortie changent. Dans chacun, ajoute en tête deux actions **Texte** :
 
@@ -155,7 +177,7 @@ App **Raccourcis › Automatisation › ＋**. Pour chacune : **Exécuter imméd
 
 | Déclencheur | Raccourci |
 |---|---|
-| Heure de la journée · 7:00 · tous les jours | Synchro Cockpit |
+| Heure de la journée · 7:00 · tous les jours | Synchro Cockpit (ou directement Scriptable › Cockpit Sync) |
 | Heure de la journée · 13:00 | Synchro Cockpit |
 | Heure de la journée · 19:00 | Synchro Cockpit |
 | App · Rappels · **Est ouverte** | Cockpit → Rappels |
