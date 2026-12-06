@@ -8,7 +8,7 @@
  *
  * Paquet Cockpit → Rappels :
  *   COCKPIT/1 TO_REMINDERS 2026-12-06T09:00:00.000Z
- *   ccid:<uuid>|<liste Rappels>|<priorité Haute/Moyenne/Basse/Aucune>|<échéance « 2026-12-07 09:00 » heure locale, ou vide>|<fait 1/0>|<titre>
+ *   ccid:<uuid>|<liste Rappels>|<priorité Haute/Moyenne/Basse/Aucune, suivie d'options « ;r5 » (relance 5 min après) et « ;alarme » (sonnerie)>|<échéance « 2026-12-07 09:00 » heure locale, ou vide>|<fait 1/0>|<titre>
  *
  * Paquet Rappels → Cockpit :
  *   COCKPIT/1 TO_COCKPIT
@@ -45,6 +45,8 @@ export interface OutgoingReminder {
   ccid: string
   list: string
   priority: ReminderPriority
+  /** Options après la priorité : « r5 » = relance 5 min après l'échéance, « alarme » = sonnerie type réveil. */
+  options?: string
   dueAt?: string
   done: boolean
   title: string
@@ -80,7 +82,13 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
     const next9 = atHour(now) > now ? atHour(now) : atHour(addDays(now, 1))
     due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : next9.toISOString()
   } else if (q === 'U') due = t.windowStart ?? t.dueAt
-  const base = { ccid: t.id, list: TASKS_LIST, priority, dueAt: due, done: t.status === 'done', title: clean(t.title) }
+  else due = t.dueAt
+  // Champs ajoutés par la V0.3 (relance et sonnerie) : lus sans dépendre de leur déclaration.
+  const extra = t as Task & { followUpMin?: number; alarm?: boolean }
+  const opts: string[] = []
+  if (due && extra.followUpMin && extra.followUpMin > 0) opts.push(`r${Math.round(extra.followUpMin)}`)
+  if (due && extra.alarm) opts.push('alarme')
+  const base = { ccid: t.id, list: TASKS_LIST, priority, ...(opts.length ? { options: opts.join(';') } : {}), dueAt: due, done: t.status === 'done', title: clean(t.title) }
   return { ...base, hash: shortHash(JSON.stringify(base)) }
 }
 
@@ -123,7 +131,7 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
  */
 export function buildExportPacket(items: OutgoingReminder[], now: Date, listNames?: string[]): string {
   // Échéance en heure locale « yyyy-MM-dd HH:mm » : format que l'action Raccourcis « Obtenir les dates » comprend.
-  const lines = items.map((r) => [`ccid:${r.ccid}`, r.list, r.priority, r.dueAt ? format(new Date(r.dueAt), 'yyyy-MM-dd HH:mm') : '', r.done ? '1' : '0', r.title].join('|'))
+  const lines = items.map((r) => [`ccid:${r.ccid}`, r.list, r.options ? `${r.priority};${r.options}` : r.priority, r.dueAt ? format(new Date(r.dueAt), 'yyyy-MM-dd HH:mm') : '', r.done ? '1' : '0', r.title].join('|'))
   const head = [`${BRIDGE_HEADER} TO_REMINDERS ${now.toISOString()}`]
   if (listNames) head.push(`#lists:${[...new Set([INBOX_LIST, TASKS_LIST, ...listNames.map(clean)])].join('|')}`)
   return [...head, ...lines].join('\n')
