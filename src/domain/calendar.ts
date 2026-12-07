@@ -1,0 +1,355 @@
+/**
+ * Capture d'événements (V0.14) : un billet, une invitation, une capture, un e-mail partagé ou une
+ * phrase dite à Jarvis devient un événement du Calendrier de l'iPhone.
+ *
+ * - Le Cockpit garde les événements à créer dans meta « calOut » (brouillons) et les dépose dans le
+ *   casier « to-calendar » de la boîte aux lettres (toujours la liste complète des opérations en attente).
+ * - Le script Scriptable « Cockpit Sync » les crée (ou les modifie, ou les retire) dans le bon calendrier,
+ *   puis renvoie dans to-cockpit un dépôt « COCKPIT-CALS/1 » : la liste des calendriers modifiables
+ *   et le résultat de chaque opération.
+ * - Le calendrier est choisi ainsi : celui que la phrase nomme, sinon le calendrier partagé si la phrase
+ *   parle d'Inoushka ou de « nous », sinon le calendrier par défaut (réglable).
+ * - Pour un vol ou un train, des tâches utiles sont ajoutées (enregistrement la veille, départ).
+ */
+import { nowIso, uid } from '../lib/ids'
+import { stripAccents } from '../lib/text'
+import { createTask, currentDb, deleteTask, getMeta, setMeta, updateTask } from './actions'
+import type { CalEvent } from './rules/dashboard'
+import type { Undo } from './actions/undo'
+
+export interface CalInfo { id: string; title: string; color?: string; isDefault?: boolean }
+
+export type DraftStatus = 'draft' | 'pending' | 'added' | 'remove' | 'removed' | 'error'
+
+export interface CalDraft {
+  id: string
+  title: string
+  start: string
+  end: string
+  allDay?: boolean
+  location?: string
+  notes?: string
+  calendarId?: string
+  calendarTitle?: string
+  /** draft : attend ta confirmation ; pending : envoyé au script ; added : dans le Calendrier ; remove : à retirer. */
+  status: DraftStatus
+  iosId?: string
+  error?: string
+  /** Tâches créées avec l'événement (enregistrement, départ) : suivent ses changements d'heure. */
+  taskIds?: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EventInput {
+  title: string
+  start: string
+  end?: string
+  allDay?: boolean
+  location?: string
+  notes?: string
+  /** Nom de calendrier dit par l'utilisateur, « partagé », ou la phrase entière (on y cherche un nom). */
+  calendarHint?: string
+  /** Identifiant de calendrier choisi à la main (feuille d'édition). */
+  calendarId?: string
+  /** Pas de tâches automatiques (l'IA les a déjà proposées). */
+  noAutoTasks?: boolean
+  /** Force la confirmation (proposition) ou l'envoi direct, quel que soit le réglage. */
+  confirm?: boolean
+}
+
+export const CALS_HEADER = 'COCKPIT-CALS/1'
+export const SCRIPTABLE_RUN = 'scriptable:///run/Cockpit%20Sync?mode=agenda'
+
+const norm = (s: string) => stripAccents(s.toLowerCase()).replace(/[’']/g, "'").replace(/[^a-z0-9@.' ]+/g, ' ').replace(/\s+/g, ' ').trim()
+
+// ─── Réglages et calendriers ────────────────────────────────────────────────
+
+export async function getCalendars(): Promise<CalInfo[]> {
+  return (await getMeta<{ at: string; cals: CalInfo[] }>('calendarList'))?.cals ?? []
+}
+
+export interface CalSettings { defaultId?: string; sharedId?: string; ask: boolean }
+
+export async function getCalSettings(): Promise<CalSettings> {
+  const [defaultId, sharedId, ask] = await Promise.all([getMeta<string>('calDefault'), getMeta<string>('calShared'), getMeta<boolean>('calAsk')])
+  return { defaultId: defaultId || undefined, sharedId: sharedId || undefined, ask: ask === true }
+}
+
+/** Mots qui désignent le calendrier partagé avec Inoushka. */
+const SHARED = /\b(?:inoushka|inou|nous deux|pour nous|on (?:va|ira|doit)|tous les deux|toutes les deux|ensemble|commun|partage|couple|famille|notre agenda|notre calendrier)\b/
+
+/**
+ * Choisit le calendrier : nommé dans la phrase, sinon le partagé (Inoushka, « nous »), sinon le défaut,
+ * sinon le calendrier par défaut de l'iPhone. undefined : on ne connaît encore aucun calendrier
+ * (le script choisira son calendrier par défaut).
+ */
+export function pickCalendar(hint: string | undefined, cals: CalInfo[], s: Pick<CalSettings, 'defaultId' | 'sharedId'>): CalInfo | undefined {
+  const byId = (id?: string) => (id ? cals.find((c) => c.id === id) : undefined)
+  const h = ` ${norm(hint ?? '')} `
+  if (h.trim()) {
+    // Le nom le plus long d'abord : « Famille Dupont » avant « Famille »
+    for (const c of [...cals].sort((a, b) => b.title.length - a.title.length)) {
+      const t = norm(c.title)
+      if (t.length >= 3 && h.includes(` ${t} `)) return c
+    }
+    if (SHARED.test(h) || /^ partage /.test(h)) {
+      const shared = byId(s.sharedId)
+      if (shared) return shared
+    }
+  }
+  return byId(s.defaultId) ?? cals.find((c) => c.isDefault) ?? cals[0]
+}
+
+// ─── Brouillons ─────────────────────────────────────────────────────────────
+
+export async function getDrafts(): Promise<CalDraft[]> {
+  return (await getMeta<CalDraft[]>('calOut')) ?? []
+}
+
+async function saveDrafts(list: CalDraft[]) {
+  await setMeta('calOut', list)
+}
+
+async function patchDraft(id: string, f: (d: CalDraft) => CalDraft | null): Promise<CalDraft | null> {
+  const list = await getDrafts()
+  const i = list.findIndex((d) => d.id === id)
+  if (i < 0) return null
+  const next = f(list[i])
+  if (next) list[i] = { ...next, updatedAt: nowIso() }
+  else list.splice(i, 1)
+  await saveDrafts(list)
+  return next
+}
+
+/** Fin par défaut : 1 h après (journée entière : le soir du même jour). */
+export function defaultEnd(start: string, allDay?: boolean): string {
+  const d = new Date(start)
+  if (allDay) { const e = new Date(d); e.setHours(23, 59, 0, 0); return e.toISOString() }
+  return new Date(d.getTime() + 3600_000).toISOString()
+}
+
+/** Journée entière : du début du premier jour à la fin du dernier (hôtel du 12 au 15 = 4 jours). */
+function allDaySpan(start: string, end?: string): { start: string; end: string } {
+  const s = new Date(start); s.setHours(0, 0, 0, 0)
+  const e = new Date(end && new Date(end) > s ? end : s); e.setHours(23, 59, 0, 0)
+  return { start: s.toISOString(), end: e.toISOString() }
+}
+
+/** Tâches utiles autour d'un événement : vol (enregistrement la veille, départ pour l'aéroport), train (départ). */
+export function eventTasks(ev: Pick<CalDraft, 'title' | 'start' | 'allDay' | 'notes' | 'location'>, now: Date = new Date()): Array<{ title: string; dueAt: string; alarm?: boolean; importance: 1 | 2 | 3 }> {
+  if (ev.allDay) return []
+  const start = new Date(ev.start)
+  if (start <= now) return []
+  const text = ` ${norm([ev.title, ev.location, ev.notes].filter(Boolean).join(' '))} `
+  const name = ev.title.length > 50 ? `${ev.title.slice(0, 47)}…` : ev.title
+  const at = (minBefore: number) => new Date(Math.max(start.getTime() - minBefore * 60_000, now.getTime() + 5 * 60_000)).toISOString()
+  const out: Array<{ title: string; dueAt: string; alarm?: boolean; importance: 1 | 2 | 3 }> = []
+  if (/\b(?:vol|avion|flight|aeroport|airport|embarquement|boarding|airlines?|air france|easyjet|ryanair|transavia|vueling|lufthansa|klm|terminal \d)\b/.test(text)) {
+    out.push({ title: `Faire l'enregistrement en ligne — ${name}`, dueAt: at(24 * 60), importance: 2 })
+    out.push({ title: `Partir pour l'aéroport — ${name}`, dueAt: at(150), alarm: true, importance: 3 })
+  } else if (/\b(?:train|tgv|ouigo|sncf|inoui|eurostar|thalys|intercites|ter|gare)\b/.test(text)) {
+    out.push({ title: `Partir pour la gare — ${name}`, dueAt: at(45), alarm: true, importance: 2 })
+  }
+  return out
+}
+
+/**
+ * Ajoute un événement : brouillon (si tu as demandé de confirmer) ou envoyé au Calendrier.
+ * Les tâches liées sont créées tout de suite. Annuler retire tout.
+ */
+export async function addEvent(input: EventInput, now: Date = new Date()): Promise<{ draft: CalDraft; tasks: string[]; undo: Undo }> {
+  const [cals, s] = await Promise.all([getCalendars(), getCalSettings()])
+  const cal = input.calendarId ? cals.find((c) => c.id === input.calendarId) : pickCalendar(input.calendarHint, cals, s)
+  let start = new Date(input.start).toISOString()
+  let end = input.end && new Date(input.end) > new Date(start) ? new Date(input.end).toISOString() : defaultEnd(start, input.allDay)
+  if (input.allDay) ({ start, end } = allDaySpan(start, input.end))
+  const draft: CalDraft = {
+    id: `ccev:${uid().slice(0, 12)}`,
+    title: input.title.trim().slice(0, 140) || 'Événement',
+    start, end,
+    ...(input.allDay ? { allDay: true } : {}),
+    ...(input.location ? { location: input.location.slice(0, 200) } : {}),
+    ...(input.notes ? { notes: input.notes.slice(0, 2000) } : {}),
+    ...(cal ? { calendarId: cal.id, calendarTitle: cal.title } : {}),
+    status: (input.confirm ?? s.ask) ? 'draft' : 'pending',
+    createdAt: nowIso(now), updatedAt: nowIso(now),
+  }
+  const tasks: string[] = []
+  if (!input.noAutoTasks) {
+    for (const t of eventTasks(draft, now)) {
+      tasks.push(await createTask({ title: t.title, dueAt: t.dueAt, alarm: t.alarm, importance: t.importance, tags: ['agenda'] }))
+    }
+  }
+  if (tasks.length) draft.taskIds = tasks
+  await saveDrafts([...(await getDrafts()), draft])
+  void pushCalendarSoon()
+  const undo = async () => { await removeEvent(draft.id) }
+  return { draft, tasks, undo }
+}
+
+/** Modifie un événement (titre, heure, calendrier…). Déjà dans le Calendrier : il y sera modifié. */
+export async function updateEvent(id: string, patch: Partial<Pick<CalDraft, 'title' | 'start' | 'end' | 'allDay' | 'location' | 'notes' | 'calendarId'>>): Promise<CalDraft | null> {
+  const cals = await getCalendars()
+  let shift = 0
+  const next = await patchDraft(id, (d) => {
+    const n: CalDraft = { ...d, ...patch }
+    if (patch.calendarId !== undefined) n.calendarTitle = cals.find((c) => c.id === patch.calendarId)?.title ?? d.calendarTitle
+    if (patch.start) shift = new Date(patch.start).getTime() - new Date(d.start).getTime()
+    if (patch.start && !patch.end) n.end = new Date(new Date(d.end).getTime() + shift).toISOString()
+    if (n.allDay) Object.assign(n, allDaySpan(n.start, n.end))
+    else if (new Date(n.end) <= new Date(n.start)) n.end = defaultEnd(n.start, n.allDay)
+    if (d.status !== 'draft') n.status = 'pending'
+    delete n.error
+    return n
+  })
+  // L'heure change : les tâches liées (enregistrement, départ) suivent
+  if (next && shift && next.taskIds?.length) {
+    for (const tid of next.taskIds) {
+      const t = await currentDb().tasks.get(tid)
+      if (t?.dueAt && t.status !== 'done' && !t.deletedAt) await updateTask(tid, { dueAt: new Date(new Date(t.dueAt).getTime() + shift).toISOString() })
+    }
+  }
+  void pushCalendarSoon()
+  return next
+}
+
+/** Confirme un brouillon : il part vers le Calendrier. */
+export async function confirmEvent(id: string): Promise<void> {
+  await patchDraft(id, (d) => ({ ...d, status: 'pending' }))
+  void pushCalendarSoon()
+}
+
+/** Retire un événement (et ses tâches pas encore faites). S'il est déjà dans le Calendrier, le script l'efface. */
+export async function removeEvent(id: string): Promise<void> {
+  const d = (await getDrafts()).find((x) => x.id === id)
+  if (!d) return
+  for (const tid of d.taskIds ?? []) {
+    const t = await currentDb().tasks.get(tid)
+    if (t && !t.deletedAt && t.status !== 'done') await deleteTask(tid)
+  }
+  // Jamais parti (brouillon) : on l'oublie. Sinon le script doit peut-être l'effacer.
+  await patchDraft(id, (x) => (x.status === 'draft' ? null : { ...x, status: 'remove', taskIds: undefined }))
+  void pushCalendarSoon()
+}
+
+/** Réessaie après une erreur du script. */
+export async function retryEvent(id: string): Promise<void> {
+  await patchDraft(id, (d) => { const n = { ...d, status: 'pending' as const }; delete n.error; return n })
+  void pushCalendarSoon()
+}
+
+/** Ce que l'accueil montre : à confirmer, en route, en erreur, et ce qui vient d'être ajouté (24 h). */
+export function visibleDrafts(list: CalDraft[], now: Date = new Date()): CalDraft[] {
+  return list
+    .filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error'
+      || (d.status === 'added' && now.getTime() - new Date(d.updatedAt).getTime() < 24 * 3600_000 && new Date(d.end) > now))
+    .sort((a, b) => a.start.localeCompare(b.start))
+}
+
+/** Événements pas encore dans le Calendrier, montrés dans l'agenda du jour (le plan en tient compte). */
+export function draftsAsEvents(list: CalDraft[]): CalEvent[] {
+  return list.filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error').map((d) => ({
+    id: d.id, title: d.title, start: d.start, end: d.end, ...(d.allDay ? { allDay: true } : {}),
+    ...(d.calendarTitle ? { calendar: d.calendarTitle } : {}), ...(d.location ? { location: d.location } : {}),
+  }))
+}
+
+// ─── Échange avec le script ─────────────────────────────────────────────────
+
+export interface CalOp { id: string; op: 'save' | 'remove'; t?: string; s?: string; e?: string; a?: number; l?: string; n?: string; cal?: string; calId?: string; ios?: string }
+
+/** Les opérations que le script doit faire. */
+export function opsOf(list: CalDraft[]): CalOp[] {
+  const out: CalOp[] = []
+  for (const d of list) {
+    if (d.status === 'pending') {
+      out.push({
+        id: d.id, op: 'save', t: d.title, s: d.start, e: d.end, a: d.allDay ? 1 : 0,
+        ...(d.location ? { l: d.location } : {}), ...(d.notes ? { n: d.notes } : {}),
+        ...(d.calendarTitle ? { cal: d.calendarTitle } : {}), ...(d.calendarId ? { calId: d.calendarId } : {}), ...(d.iosId ? { ios: d.iosId } : {}),
+      })
+    } else if (d.status === 'remove') out.push({ id: d.id, op: 'remove', ...(d.iosId ? { ios: d.iosId } : {}), s: d.start })
+  }
+  return out
+}
+
+const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0) }
+
+/** Dépose les opérations en attente (si elles ont changé). true si un dépôt a eu lieu. */
+export async function pushCalendarOut(cfg?: { url: string; token: string } | null, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const conf = cfg === undefined ? await (await import('../bridge/mailbox')).getSyncConfig() : cfg
+  if (!conf) return false
+  const ops = opsOf(await getDrafts())
+  const body = JSON.stringify(ops)
+  const fp = ops.length ? hash(body) : ''
+  if (fp === ((await getMeta<string>('calPushHash')) ?? '')) return false
+  if (ops.length) {
+    const res = await fetchImpl(`${conf.url}/box/to-calendar?replace=1`, { method: 'POST', cache: 'no-store', body, headers: { Authorization: `Bearer ${conf.token}`, 'Content-Type': 'text/plain; charset=utf-8' } })
+    if (!res.ok) throw new Error(`Boîte aux lettres : erreur ${res.status}`)
+  }
+  await setMeta('calPushHash', fp)
+  return ops.length > 0
+}
+
+let soon: Promise<unknown> | null = null
+/** Dépôt rapide après un changement (silencieux hors ligne : la synchro suivante réessaie). */
+export function pushCalendarSoon(): Promise<unknown> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve()
+  soon = (soon ?? Promise.resolve()).then(() => pushCalendarOut().catch(() => false))
+  return soon
+}
+
+/** Dépose puis lance le script (bouton « Ajouter maintenant ») : l'événement arrive dans la seconde. */
+export async function addNow(): Promise<void> {
+  await pushCalendarOut().catch(() => false)
+  if (typeof window !== 'undefined') window.location.href = SCRIPTABLE_RUN
+}
+
+interface CalsPacket { cals?: Array<{ id?: unknown; t?: unknown; c?: unknown; d?: unknown }>; done?: Array<{ id?: unknown; op?: unknown; ok?: unknown; ios?: unknown; err?: unknown }> }
+
+/** Lit le retour du script : calendriers modifiables et résultat de chaque opération. */
+export async function applyCalendarBack(text: string, now: Date = new Date()): Promise<{ done: number; errors: number }> {
+  let data: CalsPacket
+  try { data = JSON.parse(text.slice(text.indexOf('\n') + 1)) as CalsPacket } catch { return { done: 0, errors: 0 } }
+  if (Array.isArray(data.cals)) {
+    const cals: CalInfo[] = data.cals.filter((c) => typeof c.id === 'string' && typeof c.t === 'string').slice(0, 50).map((c) => ({
+      id: String(c.id), title: String(c.t).slice(0, 60), ...(typeof c.c === 'string' ? { color: c.c.replace(/^#?/, '#').slice(0, 9) } : {}), ...(c.d ? { isDefault: true } : {}),
+    }))
+    if (cals.length) await setMeta('calendarList', { at: nowIso(now), cals })
+  }
+  let done = 0
+  let errors = 0
+  if (Array.isArray(data.done) && data.done.length) {
+    const list = await getDrafts()
+    for (const r of data.done) {
+      const d = list.find((x) => x.id === r.id)
+      if (!d) continue
+      if (r.ok) {
+        done++
+        if (r.op === 'remove') d.status = 'removed'
+        else if (d.status === 'pending') { d.status = 'added'; if (typeof r.ios === 'string') d.iosId = r.ios }
+        else if (d.status === 'remove' && typeof r.ios === 'string') d.iosId = r.ios // créé juste avant d'être retiré : le prochain passage l'efface
+        delete d.error
+      } else if (d.status === 'pending' || d.status === 'remove') {
+        errors++
+        d.status = d.status === 'remove' ? 'removed' : 'error'
+        d.error = typeof r.err === 'string' ? r.err.slice(0, 200) : 'Erreur du script'
+      }
+      d.updatedAt = nowIso(now)
+    }
+    // Ménage : on oublie ce qui est retiré, et ce qui est passé depuis plus de 2 jours
+    const keep = list.filter((d) => d.status !== 'removed' && !(d.status === 'added' && now.getTime() - new Date(d.end).getTime() > 2 * 864e5))
+    await saveDrafts(keep)
+  }
+  return { done, errors }
+}
+
+/** Date courte lisible : « ven. 12 déc. 10:35 », « sam. 13 déc. (journée) ». */
+export function whenLabel(d: Pick<CalDraft, 'start' | 'allDay'>): string {
+  const x = new Date(d.start)
+  const days = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
+  const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
+  const day = `${days[x.getDay()]} ${x.getDate()} ${months[x.getMonth()]}`
+  return d.allDay ? `${day} (journée)` : `${day} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`
+}

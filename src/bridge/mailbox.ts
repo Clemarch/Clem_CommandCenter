@@ -13,6 +13,9 @@ import { commitExport, importFromReminders, prepareExport } from './bridgeServic
 import { BRIDGE_HEADER, shortHash } from './remindersBridge'
 import type { CalEvent } from '../domain/rules/dashboard'
 
+/** Retour du script après création des événements (voir domain/calendar). */
+const CALS_HEADER = 'COCKPIT-CALS/1'
+
 export interface SyncConfig { url: string; token: string }
 export interface MailboxEntry { seq: number; at?: string; text: string }
 export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean }
@@ -51,18 +54,20 @@ export function parseCalendar(text: string): CalEvent[] | null {
 }
 
 /** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul), agenda (le plus récent) et captures en texte libre (une par dépôt). */
-export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string } {
+export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string; calBack: string[] } {
   const lines: string[] = []
   const plain: Array<{ externalId: string; text: string }> = []
+  const calBack: string[] = []
   let calendar: string | undefined
   for (const e of entries) {
     const t = e.text.trim()
     if (!t) continue
     if (t.startsWith(CAL_HEADER)) calendar = t
+    else if (t.startsWith(CALS_HEADER)) calBack.push(t)
     else if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
     else plain.push({ externalId: `ccin:mb${e.seq}`, text: t })
   }
-  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar }
+  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar, calBack }
 }
 
 /** Empreinte d'un paquet sans sa ligne d'en-tête horodatée. */
@@ -92,7 +97,12 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
   const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
   const out = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
-  const { packet, plain, calendar } = splitEntries(entries)
+  const { packet, plain, calendar, calBack } = splitEntries(entries)
+  // Retour du script (V0.13) : calendriers modifiables, événements créés ou en erreur
+  if (calBack.length) {
+    const { applyCalendarBack } = await import('../domain/calendar')
+    for (const t of calBack) await applyCalendarBack(t)
+  }
   if (calendar) {
     const events = parseCalendar(calendar)
     if (events) await setMeta('calendar', { at: nowIso(), events })
@@ -137,6 +147,7 @@ export function syncNow(): Promise<SyncSummary | null> {
       const pulled = await pullInbox(cfg)
       await import('../domain/focus').then((f) => f.pullFocus(cfg)).catch(() => null)
       const pushed = await pushOutbox(cfg)
+      await import('../domain/calendar').then((c) => c.pushCalendarOut(cfg)).catch(() => false)
       await import('./widget').then((w) => w.pushWidget(cfg)).catch(() => false)
       const summary = { ...pulled, pushed }
       await setMeta('lastSyncAt', nowIso())

@@ -24,7 +24,7 @@ function fakeD1() {
   }
 }
 
-interface Cal { title: string }
+interface Cal { title: string; identifier?: string; color?: { hex: string }; allowsContentModifications?: boolean }
 interface Rem { identifier?: string; title: string; notes?: string; calendar: Cal; priority: number; dueDate?: Date; dueDateIncludesTime?: boolean; isCompleted: boolean; completionDate?: Date; alarms: Date[]; save(): void; addAlarm(a: Date): void }
 
 let env: { TOKEN: string; DB: ReturnType<typeof fakeD1> }
@@ -34,7 +34,9 @@ let keychain: Record<string, string>
 let notes: string[]
 let pending: Array<{ identifier: string; title: string; sound: string; nextTriggerDate: Date }>
 let files: Record<string, string>
-let events: Array<{ identifier: string; title: string; startDate: Date; endDate: Date; isAllDay: boolean; calendar: Cal; location?: string }> | null
+type Ev = { identifier: string; title: string; startDate: Date; endDate: Date; isAllDay: boolean; calendar: Cal; location?: string; notes?: string }
+let events: Ev[] | null
+let evCals: Cal[]
 let seq = 0
 const ids = (): Record<string, string> => JSON.parse(files['/docs/cockpit-ids.json'] ?? '{}')
 /** Rappel relié à un identifiant Cockpit (fichier d'identifiants, ou ancienne ligne dans les notes). */
@@ -72,9 +74,15 @@ async function run(param?: string) {
       static removePending(ids: string[]) { pending = pending.filter((n) => !ids.includes(n.identifier)) }
     },
     Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
-    ...(events ? { CalendarEvent: { between: async (a: Date, b: Date, cs: Cal[]) => events!.filter((e) => cs.includes(e.calendar) && e.endDate > a && e.startDate < b) } } : {}),
+    ...(events ? { CalendarEvent: class {
+      identifier = ''; title = ''; startDate = new Date(); endDate = new Date(); isAllDay = false; calendar: Cal = { title: '' }; location = ''; notes = ''
+      save() { if (!this.identifier) { this.identifier = `EV${++seq}`; events!.push(this) } }
+      remove() { events = events!.filter((e) => e !== this) }
+      static async between(a: Date, b: Date, cs: Cal[]) { return events!.filter((e) => cs.includes(e.calendar) && e.endDate > a && e.startDate < b) }
+    } } : {}),
     Calendar: {
-      forEvents: async () => [...new Set((events ?? []).map((e) => e.calendar))],
+      forEvents: async () => [...new Set([...evCals, ...(events ?? []).map((e) => e.calendar)])],
+      defaultForEvents: async () => evCals[0] ?? null,
       forReminders: async () => [...cals],
       createForReminders: async (t: string) => { const c = { title: t }; cals.push(c); return c },
     },
@@ -109,6 +117,7 @@ beforeEach(() => {
   pending = []
   files = {}
   events = null
+  evCals = []
 })
 
 describe('Scriptable « Cockpit Sync »', () => {
@@ -237,7 +246,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.12')
+    expect(out).toContain('Script V0.13')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
@@ -251,6 +260,45 @@ describe('Scriptable « Cockpit Sync »', () => {
     // Sans accès au calendrier (API absente) : rien ne casse
     events = null
     expect(await run('push')).toContain('Cockpit Sync')
+  })
+
+  it('crée, déplace et retire les événements capturés par le Cockpit, et lui renvoie les calendriers', async () => {
+    const perso = { title: 'Perso', identifier: 'C1', color: { hex: '1BADF8' } }
+    const nous = { title: 'Nous deux', identifier: 'C2' }
+    const feries = { title: 'Jours fériés', identifier: 'C3', allowsContentModifications: false }
+    evCals = [perso, nous, feries]
+    events = []
+    const s0 = new Date(Date.now() + 5 * 864e5); s0.setHours(10, 35, 0, 0)
+    const e0 = new Date(s0.getTime() + 12 * 3600e3)
+    const op = { id: 'ccev:a1', op: 'save', t: 'Vol Paris → Bangkok', s: s0.toISOString(), e: e0.toISOString(), a: 0, l: 'CDG T2E', n: 'Réf. XYZ', cal: 'Perso', calId: 'C1' }
+    await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([op]) })
+    const out = await run('agenda')
+    expect(out).toContain('1 ajouté(s)')
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ title: 'Vol Paris → Bangkok', location: 'CDG T2E', notes: 'Réf. XYZ', calendar: perso, isAllDay: false })
+    expect((await (await box('/box/to-calendar?format=json')).json()).entries).toHaveLength(0)
+    const back = (await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }).entries
+    const cals = back.find((e) => e.text.startsWith('COCKPIT-CALS/1'))!
+    const data = JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1))
+    expect(data.cals.map((c: { t: string }) => c.t)).toEqual(['Perso', 'Nous deux']) // pas les jours fériés
+    expect(data.cals[0]).toMatchObject({ id: 'C1', c: '1BADF8', d: 1 })
+    expect(data.done).toEqual([{ id: 'ccev:a1', op: 'save', ok: 1, ios: events[0].identifier }])
+    expect(back.some((e) => e.text.startsWith('COCKPIT-CAL/1'))).toBe(true) // l'agenda repart aussitôt
+    // Changement de calendrier et d'heure : le même événement est modifié, pas recréé
+    const s1 = new Date(s0.getTime() + 3600e3)
+    await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([{ ...op, s: s1.toISOString(), cal: 'Nous deux', calId: 'C2' }]) })
+    await run('pull')
+    expect(events).toHaveLength(1)
+    expect(events[0].calendar).toBe(nous)
+    expect(events[0].startDate.getTime()).toBe(s1.getTime())
+    // Retiré dans le Cockpit : effacé du Calendrier
+    await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([{ id: 'ccev:a1', op: 'remove', s: s1.toISOString() }]) })
+    expect(await run('agenda')).toContain('1 retiré(s)')
+    expect(events).toHaveLength(0)
+    // Un événement effacé à la main dans Calendrier n'est pas recréé : le Cockpit est prévenu
+    await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([{ ...op, id: 'ccev:b2', ios: 'EV999' }]) })
+    expect(await run('agenda')).toContain('introuvable')
+    expect(events).toHaveLength(0)
   })
 
   it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {

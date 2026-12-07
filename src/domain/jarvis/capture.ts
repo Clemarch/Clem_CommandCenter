@@ -25,6 +25,8 @@ export function splitCapture(text?: string): Capture | null {
 }
 
 const TASKS = /(?:\bt[aâ]ches?\b|\b[àa] faire\b|\btodo\b|\bactions?\b|\bce que (?:je dois|j'ai [àa]) faire\b|\bqu'est-ce que je dois\b|\bextrai[st])/i
+/** Consigne qui demande un événement (V0.13) : l'IA lit les dates et le lieu dans le contenu. */
+const EVENT_WORDS = /\b(?:agenda|calendrier|calendar|[ée]v[ée]nements?|rdv|rendez-vous|billets?|r[ée]servation|invitation|convocation)\b/i
 const NOTE_VERB = /^(?:note[rz]?|prends? note(?: de)?|garde[rz]?|retiens|range[rz]?|classe[rz]?|sauve(?:garde)?[rz]?|archive[rz]?|enregistre[rz]?|m[ée]mo|mets?|ajoute[rz]?|colle[rz]?)\b/i
 const FILLER = /^(?:[çc]a|cela|ceci|ce|cette|ces|les infos?|l'info|tout [çc]a|tout|le tout|la photo|les photos|la capture|le mail|l'e-?mail|le message|ces infos?)\b\s*/i
 
@@ -59,7 +61,7 @@ export function titleFrom(contenu: string, now: Date = new Date()): string {
 /** Ce que la consigne demande, quand c'est clair sans IA. null : à confier à l'IA (ou note de secours). */
 export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Command | null {
   const consigne = c.consigne.trim()
-  if (!consigne || TASKS.test(consigne)) return null
+  if (!consigne || TASKS.test(consigne) || EVENT_WORDS.test(consigne)) return null
   const { rest, projectId } = projectTail(consigne, ctx)
   const isNote = NOTE_VERB.test(rest) || (!rest && projectId)
   if (isNote) {
