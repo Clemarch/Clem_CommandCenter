@@ -24,6 +24,8 @@ import { cachedAiBriefing } from '../../domain/jarvis/run'
 import { askJarvis } from '../jarvis/JarvisChat'
 import { isStandalone, versionLabel } from '../../lib/version'
 import { levelColor } from '../../ui/primitives'
+import { Sheet } from '../../ui/Sheet'
+import { PdfViewer } from '../../ui/PdfViewer'
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -206,33 +208,56 @@ function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarIte
   return lines.join('\n')
 }
 
-/** En voyage : le programme du jour tiré du carnet (note du jour, où on dort, demain). */
+/** En voyage : le programme du jour tiré du carnet (où on dort, demain), le PDF à la bonne page. */
 function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) => void; onProject: (id: string) => void }) {
   const trip = useLiveQuery(async () => {
     const trips = ((await db.meta.get('trips'))?.value ?? {}) as Record<string, TripRecord>
     const d = format(now, 'yyyy-MM-dd')
     return Object.values(trips).find((t) => t.start && t.end && t.start <= d && d <= t.end) ?? null
   }, [now.toDateString()], null)
+  const [dayOpen, setDayOpen] = useState(false)
+  const [pdf, setPdf] = useState<{ find?: string } | null>(null)
   if (!trip) return null
   const day = (d: Date) => format(d, 'yyyy-MM-dd')
   const today = trip.days?.find((d) => d.date === day(now))
   const tomorrow = trip.days?.find((d) => d.date === day(addDays(now, 1)))
   const left = trip.end ? differenceInCalendarDays(new Date(`${trip.end}T00:00`), now) : null
+  // Note de l'étape (rangement V0.12.2) ou, pour un carnet rangé avant, la note du jour
+  const stageNote = today ? trip.notes[today.noteKey ?? ''] ?? trip.notes[`day:${today.date}`] : undefined
+  const header = format(now, 'EEEE d MMMM', { locale: fr }).toLocaleUpperCase('fr')
+  const openDay = () => today?.body ? setDayOpen(true) : stageNote ? onNote(stageNote) : onProject(trip.projectId)
   return (
+    <>
     <section className="card mt-5 p-4">
       <button className="kicker !text-[12px] tap -my-1 text-left" onClick={() => onProject(trip.projectId)}>EN VOYAGE · {trip.title.toUpperCase()}{trip.version ? ` · V${trip.version}` : ''}</button>
       {today ? (
         <>
-          <button className="mt-1 block w-full text-left text-[19px] leading-tight font-semibold" onClick={() => trip.notes[`day:${today.date}`] && onNote(trip.notes[`day:${today.date}`])}>{today.title}</button>
+          <button className="mt-1 block w-full text-left text-[19px] leading-tight font-semibold" onClick={openDay}>{today.title}</button>
           <div className="mt-1 text-[13.5px] text-ink-3">{today.holiday ? 'Férié · ' : ''}{today.sleep ? `On dort : ${today.sleep}` : today.label}</div>
         </>
       ) : <div className="mt-1 text-[15px] text-ink-2">Pas de programme détaillé aujourd’hui : voir l’étape dans le carnet.</div>}
       {tomorrow && <div className="mt-2 text-[13.5px] text-ink-2">Demain · {tomorrow.title}</div>}
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={() => today && trip.notes[`day:${today.date}`] ? onNote(trip.notes[`day:${today.date}`]) : onProject(trip.projectId)}>Programme du jour</button>
+      <div className={`mt-3 grid gap-2 ${trip.pdfId ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={openDay}>Aujourd’hui</button>
         <button className="tap rounded-xl bg-bg-3" onClick={() => trip.notes.essentiel ? onNote(trip.notes.essentiel) : onProject(trip.projectId)}>L’essentiel{left !== null && left >= 0 ? ` · J-${left}` : ''}</button>
+        {trip.pdfId && <button className="tap rounded-xl bg-bg-3" onClick={() => setPdf({ find: today ? header : undefined })}>📄 PDF</button>}
       </div>
     </section>
+      <Sheet open={dayOpen} onClose={() => setDayOpen(false)} title={today ? `${today.label} · ${today.place ?? ''}` : 'Aujourd’hui'}>
+        {today && (
+          <>
+            <div className="text-[17px] font-semibold leading-snug">{today.title}</div>
+            {today.holiday && <div className="mt-1 text-[13px] text-ink-3">Jour férié</div>}
+            <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed">{today.body}</div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              {trip.pdfId ? <button className="tap rounded-xl bg-bg-3" onClick={() => { setDayOpen(false); setPdf({ find: header }) }}>📄 Dans le PDF</button> : <span />}
+              <button className="tap rounded-xl bg-bg-3" onClick={() => { setDayOpen(false); if (stageNote) onNote(stageNote); else onProject(trip.projectId) }}>Toute l’étape</button>
+            </div>
+          </>
+        )}
+      </Sheet>
+      {pdf && trip.pdfId && <PdfViewer attachmentId={trip.pdfId} title={trip.title} find={pdf.find} onClose={() => setPdf(null)} />}
+    </>
   )
 }
 

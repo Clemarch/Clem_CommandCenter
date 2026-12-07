@@ -3,9 +3,10 @@
  * Mémoire : meta « trips » { clé du voyage → projet, version, notes et tâches déjà créées }.
  */
 import { createProject, createTask, currentDb, getMeta, saveNote, setMeta, setNoteMeta } from './actions'
+import { applyMatrixRules } from './rules/matrix'
 import { UndoLog, type Undo } from './actions/undo'
 import { bestMatch } from './jarvis/parse'
-import type { Trip } from './trip'
+import type { Trip, TripDay } from './trip'
 
 export interface TripRecord {
   key: string
@@ -16,8 +17,12 @@ export interface TripRecord {
   end?: string
   notes: Record<string, string>
   tasks: Record<string, string>
-  /** Résumé des jours, pour la carte « En voyage » de l'accueil. */
-  days?: Array<{ date: string; label: string; title: string; sleep?: string; holiday?: boolean }>
+  /** Titre donné à chaque tâche au dernier rangement : une tâche que tu as renommée n'est plus réécrite. */
+  taskTitles?: Record<string, string>
+  /** Les jours (titre, nuit, programme), pour la carte « En voyage » de l'accueil : plus de note par jour. */
+  days?: Array<{ date: string; label: string; title: string; sleep?: string; place?: string; holiday?: boolean; body?: string; noteKey?: string }>
+  /** PDF du carnet gardé sur l'iPhone (pièce jointe), pour le lire dans le Cockpit. */
+  pdfId?: string
   importedAt: string
 }
 
@@ -41,14 +46,38 @@ export async function currentTrip(now: Date = new Date()): Promise<TripRecord | 
   return Object.values(await getTrips()).find((t) => t.start && t.end && t.start <= today && today <= t.end) ?? null
 }
 
+const OVERVIEW = /coup d['’]œil|en bref|vue d['’]ensemble/i
+const SKIPPED = /^sources?\b|^liens\b|^bibliographie/i
+
 function essentialsBody(t: Trip): string {
+  const overview = t.sections.find((s) => OVERVIEW.test(s.title) && s.body)
   return [
     t.subtitle,
     t.start && t.end ? `Du ${t.start.split('-').reverse().join('/')} au ${t.end.split('-').reverse().join('/')}` : '',
     t.versionLabel ? `${t.versionLabel}${t.changes ? ` : ${t.changes}` : ''}` : '',
     '',
     ...t.essentials.map((e) => `• ${e}`),
+    ...(overview ? ['', `▸ ${overview.title}`, overview.body] : []),
   ].filter((x, i) => x !== undefined && (x !== '' || i > 0)).join('\n').trim()
+}
+
+const dayBlock = (d: TripDay) => [`▸ ${d.label} · ${d.title}`, d.holiday ? 'Jour férié.' : '', d.body].filter(Boolean).join('\n')
+
+/**
+ * Les notes : « L'essentiel » (avec le coup d'œil) puis une note par partie du carnet (pays, étape),
+ * qui contient ses jours. Plus de note par jour ni de note « Sources » : le PDF reste lisible dans le Cockpit.
+ */
+export function tripNotes(t: Trip): Array<{ key: string; title: string; body: string }> {
+  const out = [{ key: 'essentiel', title: `L'essentiel · ${t.title}`, body: essentialsBody(t) }]
+  for (const s of t.sections) {
+    if (OVERVIEW.test(s.title) || SKIPPED.test(s.title)) continue
+    const days = t.days.filter((d) => d.section === s.title)
+    if (!s.body && !days.length) continue
+    out.push({ key: s.key, title: s.title, body: [s.body, ...days.map(dayBlock)].filter(Boolean).join('\n\n') })
+  }
+  const loose = t.days.filter((d) => !d.section || !out.some((n) => n.title === d.section))
+  if (loose.length) out.push({ key: 'section:jour-par-jour', title: `Jour par jour · ${t.title}`, body: loose.map(dayBlock).join('\n\n') })
+  return out
 }
 
 export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripImport> {
@@ -75,15 +104,23 @@ export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripI
     createdProject = true
   }
 
-  // Notes : l'essentiel, chaque partie, chaque jour (réécrites à chaque version)
-  const notes: Array<{ key: string; title: string; body: string }> = [
-    { key: 'essentiel', title: `L'essentiel · ${t.title}`, body: essentialsBody(t) },
-    ...t.sections.map((s) => ({ key: s.key, title: s.title, body: s.body })),
-    ...t.days.map((d) => ({ key: `day:${d.date}`, title: `${d.label} · ${d.title}`, body: `${d.holiday ? 'Jour férié.\n\n' : ''}${d.body}` })),
-  ]
+  // Notes : l'essentiel et une par partie (réécrites à chaque version)
+  const notes = tripNotes(t)
   const noteIds: Record<string, string> = { ...(rec?.notes ?? {}) }
   let createdNotes = 0
   let changedNotes = 0
+  let removedNotes = 0
+  // Notes d'un rangement plus ancien qui n'existent plus (une par jour, « Sources ») : à la corbeille
+  for (const [k, id] of Object.entries(noteIds)) {
+    if (notes.some((n) => n.key === k)) continue
+    const old = await db.notes.get(id)
+    if (old && !old.deletedAt) {
+      await log.track(db.notes as never, id)
+      await db.notes.update(id, { deletedAt: now.toISOString(), updatedAt: now.toISOString() })
+      removedNotes++
+    }
+    delete noteIds[k]
+  }
   for (const n of notes) {
     const old = noteIds[n.key] ? await db.notes.get(noteIds[n.key]) : undefined
     if (old && !old.deletedAt) {
@@ -106,22 +143,51 @@ export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripI
     ...t.days.filter((d) => d.date >= today).flatMap((d) => d.todos),
   ]
   const taskIds: Record<string, string> = { ...(rec?.tasks ?? {}) }
+  const taskTitles: Record<string, string> = { ...(rec?.taskTitles ?? {}) }
   let createdTasks = 0
+  let updatedTasks = 0
   for (const x of todos) {
     const existing = taskIds[x.key] ? await db.tasks.get(taskIds[x.key]) : undefined
-    if (existing) continue // déjà là (faite ou non) : on ne la recrée pas
-    taskIds[x.key] = await createTask({ title: x.title, details: x.details, dueAt: x.dueAt, hardDeadline: x.deadline, projectId, tags: ['voyage'] }, log)
+    if (existing) {
+      // Déjà là : jamais recréée (même faite). Encore à faire et pas renommée par toi : titre, niveaux et dates suivent le carnet
+      const untouched = taskTitles[x.key] === undefined || existing.title === taskTitles[x.key]
+      if (existing.status === 'active' && !existing.deletedAt && untouched) {
+        const patch = {
+          title: x.title, details: x.details, dueAt: x.dueAt, hardDeadline: x.deadline, windowEnd: x.windowEnd,
+          importance: existing.importanceSource === 'user' && existing.importance > 0 ? existing.importance : x.importance,
+          importanceSource: existing.importanceSource === 'user' && existing.importance > 0 ? existing.importanceSource : 'rule' as const,
+        }
+        const changed = (Object.keys(patch) as Array<keyof typeof patch>).some((k) => existing[k] !== patch[k])
+        if (changed) {
+          await log.track(db.tasks as never, existing.id)
+          await db.tasks.put(applyMatrixRules({ ...existing, ...patch, updatedAt: now.toISOString() }, now))
+          updatedTasks++
+        }
+      }
+      taskTitles[x.key] = existing.status === 'active' && untouched ? x.title : taskTitles[x.key] ?? existing.title
+      continue
+    }
+    taskIds[x.key] = await createTask({ title: x.title, details: x.details, dueAt: x.dueAt, hardDeadline: x.deadline, windowEnd: x.windowEnd, importance: x.importance, projectId, tags: ['voyage'] }, log)
+    // Niveau posé par le carnet, pas par toi : les règles peuvent encore le monter
+    await db.tasks.update(taskIds[x.key], { importanceSource: 'rule' })
+    taskTitles[x.key] = x.title
     createdTasks++
   }
 
-  const next: TripRecord = { key: t.key, title: t.title, version: t.version ?? rec?.version, projectId, start: t.start, end: t.end, notes: noteIds, tasks: taskIds, days: t.days.map((d) => ({ date: d.date, label: d.label, title: d.title, ...(d.sleep ? { sleep: d.sleep } : {}), ...(d.holiday ? { holiday: true } : {}) })), importedAt: now.toISOString() }
+  const noteOfDay = (d: TripDay) => notes.find((n) => n.title === d.section)?.key ?? (noteIds['section:jour-par-jour'] ? 'section:jour-par-jour' : undefined)
+  const next: TripRecord = {
+    key: t.key, title: t.title, version: t.version ?? rec?.version, projectId, start: t.start, end: t.end, notes: noteIds, tasks: taskIds, taskTitles,
+    days: t.days.map((d) => ({ date: d.date, label: d.label, title: d.title, ...(d.sleep ? { sleep: d.sleep } : {}), ...(d.place ? { place: d.place } : {}), ...(d.holiday ? { holiday: true } : {}), body: d.body, ...(noteOfDay(d) ? { noteKey: noteOfDay(d) } : {}) })),
+    ...(rec?.pdfId ? { pdfId: rec.pdfId } : {}),
+    importedAt: now.toISOString(),
+  }
   await setMeta('trips', { ...trips, [t.key]: next })
 
   const v = t.version ? ` v${t.version}` : ''
   const message = !rec
-    ? `Voyage « ${t.title} »${v} rangé : ${t.days.length} jours, ${t.sections.length} parties${createdTasks ? `, ${createdTasks} tâche${createdTasks > 1 ? 's' : ''} à faire` : ''}${createdProject ? ' (nouveau projet)' : ''}`
-    : rec.version === t.version && !changedNotes && !createdNotes && !createdTasks
+    ? `Voyage « ${t.title} »${v} rangé : ${t.days.length} jours, ${notes.length} notes${createdTasks ? `, ${createdTasks} tâche${createdTasks > 1 ? 's' : ''} à faire` : ''}${createdProject ? ' (nouveau projet)' : ''}`
+    : rec.version === t.version && !changedNotes && !createdNotes && !createdTasks && !updatedTasks && !removedNotes
       ? `« ${t.title} »${v} : déjà à jour`
-      : `« ${t.title} » mis à jour${rec.version && t.version && rec.version !== t.version ? ` (v${rec.version} → v${t.version})` : ''} : ${changedNotes} note${changedNotes > 1 ? 's' : ''} modifiée${changedNotes > 1 ? 's' : ''}${createdNotes ? `, ${createdNotes} nouvelle${createdNotes > 1 ? 's' : ''}` : ''}${createdTasks ? `, ${createdTasks} nouvelle${createdTasks > 1 ? 's' : ''} tâche${createdTasks > 1 ? 's' : ''}` : ''}${t.changes ? `. ${t.changes.slice(0, 140)}${t.changes.length > 140 ? '…' : ''}` : ''}`
+      : `« ${t.title} » mis à jour${rec.version && t.version && rec.version !== t.version ? ` (v${rec.version} → v${t.version})` : ''} : ${changedNotes} note${changedNotes > 1 ? 's' : ''} modifiée${changedNotes > 1 ? 's' : ''}${createdNotes ? `, ${createdNotes} nouvelle${createdNotes > 1 ? 's' : ''}` : ''}${createdTasks ? `, ${createdTasks} nouvelle${createdTasks > 1 ? 's' : ''} tâche${createdTasks > 1 ? 's' : ''}` : ''}${updatedTasks ? `, ${updatedTasks} tâche${updatedTasks > 1 ? 's' : ''} précisée${updatedTasks > 1 ? 's' : ''}` : ''}${removedNotes ? `, ${removedNotes} note${removedNotes > 1 ? 's' : ''} en moins` : ''}${t.changes ? `. ${t.changes.slice(0, 140)}${t.changes.length > 140 ? '…' : ''}` : ''}`
   return { ok: true, message, undo: () => log.undo(), projectId, essentialsNoteId: noteIds.essentiel }
 }

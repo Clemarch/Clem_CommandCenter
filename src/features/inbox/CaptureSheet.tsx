@@ -29,6 +29,7 @@ export function CaptureSheet() {
   const [rec, setRec] = useState<Recording | null>(null)
   const [recMs, setRecMs] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  const pdfRef = useRef<HTMLInputElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -85,6 +86,24 @@ export function CaptureSheet() {
     }
   }
 
+  // Carnet de voyage en PDF (Fichiers → PDF) : gardé pour le lire dans le Cockpit, et rangé en projet, notes, tâches
+  const onPdf = async (f?: File) => {
+    if (!f) return
+    setBusy(true)
+    try {
+      const { importTripPdf } = await import('../../domain/tripPdf')
+      const r = await importTripPdf(f)
+      if (r.ok) setText('')
+      close()
+      showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+    } catch (e) {
+      toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
+    } finally {
+      setBusy(false)
+      if (pdfRef.current) pdfRef.current.value = ''
+    }
+  }
+
   const toggleRec = async () => {
     if (rec) {
       const { blob, durationMs } = await rec.stop()
@@ -132,11 +151,13 @@ export function CaptureSheet() {
           <IconMic />{rec && <span className="num text-[14px]">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>}
         </Button>
         <Button aria-label="Coller" onClick={paste} disabled={busy || !!rec}><IconLink /></Button>
+        <Button aria-label="Importer un PDF" onClick={() => pdfRef.current?.click()} disabled={busy || !!rec} className="text-[14px] font-semibold">PDF</Button>
         <div className="flex-1" />
         <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>Capturer</Button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler.</p>
+      <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => onPdf(e.target.files?.[0])} />
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches, et reste lisible dans l’app.</p>
     </Sheet>
   )
 }
