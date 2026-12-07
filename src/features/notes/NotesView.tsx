@@ -7,6 +7,7 @@ import { IconSearch } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { normalizePhrase } from '../../lib/text'
+import { firstLine, plainText } from '../../lib/markdown'
 import { noteWeights } from '../../domain/actions'
 
 export function NotesView() {
@@ -39,8 +40,8 @@ export function NotesView() {
             <div className="flex gap-2 overflow-x-auto pb-1">
               {toReread.map((n) => (
                 <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card w-44 shrink-0 px-3 py-2.5 text-left">
-                  <div className="truncate text-[14.5px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
-                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-ink-3">{n.body}</div>
+                  <div className="truncate text-[14.5px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-ink-3">{plainText(n.body)}</div>
                 </button>
               ))}
             </div>
@@ -50,8 +51,8 @@ export function NotesView() {
           {shown.length === 0 && <Empty>{q ? 'Aucun résultat.' : 'Pas encore de note. Capture une idée, puis « Note » dans l’Inbox.'}</Empty>}
           {shown.map((n) => (
             <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card block w-full px-4 py-3 text-left active:opacity-70">
-              <div className="truncate text-[16px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
-              <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-2">{n.body}</div>
+              <div className="truncate text-[16px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</div>
+              <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-2">{plainText(n.body)}</div>
               <div className="num mt-1 text-[12px] text-ink-3">{ago(n.updatedAt)}{(linkCounts.get(n.id) ?? 0) > 0 && ` · ${linkCounts.get(n.id)} liens`}</div>
             </button>
           ))}
