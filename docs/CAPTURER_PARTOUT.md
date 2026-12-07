@@ -71,6 +71,20 @@ Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième c
 
 Comme toujours, **Annuler** défait tout, et « non, c'était pour le projet Lyon » corrige.
 
+### Carnet de voyage (V0.12)
+
+Un PDF d'itinéraire au gabarit « Titre / du … au … / Version N du … / jours en capitales » (par exemple « Asie — la suite ») n'a besoin d'aucune consigne. Partage-le par **Vers Cockpit**, ou par ton ancien raccourci vers Rappels : le Cockpit le reconnaît seul et le range ainsi :
+
+- un projet ✈️ au nom du voyage, ou le projet du même nom s'il existe déjà ;
+- une note par jour (« lun. 7 déc. · Journée en longtail… », avec « Jour férié » et « On dort ») et une note par partie (Laos, Sri Lanka, Sources…) ;
+- une note « L'essentiel », avec la version et ce qui a changé ;
+- des tâches datées : « Maintenant : … » pour aujourd'hui, « Mardi 8 au plus tard : … » avec échéance, « Aujourd'hui, à faire : … » et « réserver le longtail… » le jour prévu (seulement pour les jours à venir), et les « à décider » ;
+- sur l'accueil, une carte **En voyage** : le programme du jour, où on dort, demain, et l'essentiel.
+
+À la version suivante (v33…), partage-la de la même façon. Les mêmes notes sont réécrites, sans doublon. Seules les tâches nouvelles s'ajoutent, et une tâche faite ne revient pas. Le message dit ce qui a changé. Une version plus ancienne que celle déjà rangée est ignorée. **Annuler** défait l'import.
+
+Par Rappels, mets d'abord à jour le script **Cockpit Sync** (V0.12) : sans cela, les retours à la ligne du PDF sont perdus en chemin. Le Cockpit s'en sort quand même, mais les titres des jours sont moins nets.
+
 ## 2. Ce qui passe par où
 
 - Le texte d'un PDF ou d'une page est lu sur l'iPhone par le raccourci.

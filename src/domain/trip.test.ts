@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CockpitDB } from '../db/schema'
+import { seed } from '../db/seed'
+import * as A from './actions'
+import { looksLikeTrip, parseTrip } from './trip'
+import { currentTrip, getTrips } from './tripImport'
+import { runPendingJarvisInbox } from './jarvis/run'
+
+/** Carnet fictif au même gabarit qu'un PDF d'itinéraire (texte tel que l'iPhone l'extrait). */
+const carnet = (v: number, extra = '') => `\fVOYAGE TEST
+Japon · Corée
+du lundi 7 décembre 2026 au mardi 5 janvier 2027
+Version ${v} du 6 décembre 2026, 10 h — Kyoto rallongé d'une nuit,
+ryokan choisi.
+L'ESSENTIEL EN HAUT DE PAGE
+
+Réservé : le vol aller.
+Maintenant : le pass JR 7 jours (à acheter avant le départ).
+Mercredi 9 au plus tard : le ryokan de Kyoto (nuit du ven. 11).
+Les amis viennent à Osaka ou pas : à décider.
+
+SOMMAIRE
+• 1. Le voyage en un coup d'œil
+• 2. Japon — Tokyo et Kyoto (jour par jour)
+• 3. Corée — janvier
+
+Voyage test — Version ${v} du 6 décembre 2026, 10 h
+1
+\f1. LE VOYAGE EN UN COUP D'ŒIL
+Tokyo, Kyoto, puis Séoul.
+\f2. JAPON — TOKYO ET KYOTO, JOUR
+PAR JOUR
+LUNDI 7 DÉCEMBRE — Arrivée à Tokyo,
+Shinjuku le soir
+• Après-midi : sieste.
+• Aujourd'hui, à faire : retirer des yens, acheter la carte Suica, et réserver le restaurant de sushis.
+On dort : Shinjuku (nuit 1 sur 2).
+MARDI 8 DÉCEMBRE (férié) — Asakusa et Ueno
+• 19h30 · Dîner à Asakusa ; réserver le bain onsen de demain.
+Comment réserver : sur place.
+On dort : Shinjuku (nuit 2 sur 2). Calme.
+Voyage test — Version ${v} du 6 décembre 2026, 10 h
+2
+\fVENDREDI 11 DÉCEMBRE — Kyoto, Fushimi Inari
+• Temples. ${extra}
+On dort : Kyoto, ryokan (1 nuit).
+\f3. CORÉE — JANVIER
+Séoul, à préparer.
+`
+
+let db: CockpitDB
+beforeEach(async () => {
+  db = new CockpitDB(`trip-${Math.random()}`)
+  A.useDb(db)
+  await seed(db)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 7, 10, 0))
+})
+afterEach(() => vi.useRealTimers())
+
+describe('carnet de voyage : lecture', () => {
+  it('reconnaît le gabarit, pas un texte ordinaire', () => {
+    expect(looksLikeTrip(carnet(1))).toBe(true)
+    expect(looksLikeTrip('Bonjour, merci de renvoyer le contrat du 3 au 5 décembre.'.repeat(20))).toBe(false)
+  })
+  it('titre, période, version, essentiel, parties, jours, tâches', () => {
+    const t = parseTrip(carnet(4))!
+    expect(t).toMatchObject({ key: 'voyage-test', title: 'Voyage test', subtitle: 'Japon · Corée', start: '2026-12-07', end: '2027-01-05', version: 4, versionLabel: 'Version 4 du 6 décembre 2026, 10 h' })
+    expect(t.changes).toBe("Kyoto rallongé d'une nuit, ryokan choisi.")
+    expect(t.essentials).toEqual(['Réservé : le vol aller.', 'Maintenant : le pass JR 7 jours (à acheter avant le départ).', 'Mercredi 9 au plus tard : le ryokan de Kyoto (nuit du ven. 11).', 'Les amis viennent à Osaka ou pas : à décider.'])
+    expect(t.todos.map((x) => [x.title, x.deadline?.slice(0, 10)])).toEqual([
+      ['Réserver le pass JR 7 jours (à acheter avant le départ)', undefined],
+      ['Réserver le ryokan de Kyoto (nuit du ven. 11)', new Date(2026, 11, 9, 20).toISOString().slice(0, 10)],
+      ['Décider : Les amis viennent à Osaka ou pas', undefined],
+    ])
+    // Une partie faite seulement de jours ne donne pas de note à part
+    expect(t.sections.map((s) => s.title)).toEqual(["Le voyage en un coup d'œil", 'Corée — janvier'])
+    expect(t.days.map((d) => [d.date, d.label, d.title, d.sleep, d.holiday])).toEqual([
+      ['2026-12-07', 'lun. 7 déc.', 'Arrivée à Tokyo, Shinjuku le soir', 'Shinjuku (nuit 1 sur 2)', undefined],
+      ['2026-12-08', 'mar. 8 déc.', 'Asakusa et Ueno', 'Shinjuku (nuit 2 sur 2)', true],
+      ['2026-12-11', 'ven. 11 déc.', 'Kyoto, Fushimi Inari', 'Kyoto, ryokan (1 nuit)', undefined],
+    ])
+    expect(t.days[0].todos.map((x) => x.title)).toEqual(['Retirer des yens', 'Acheter la carte Suica', 'Réserver le restaurant de sushis'])
+    expect(t.days[1].todos.map((x) => [x.title, new Date(x.dueAt!).getHours()])).toEqual([['Réserver le bain onsen de demain', 19]])
+    expect(t.days[0].body).not.toContain('Version 4')
+  })
+})
+
+describe('carnet de voyage : texte mis à plat (ancien script de synchro)', () => {
+  it('retrouve version, jours, nuits et tâches', () => {
+    const t = parseTrip(carnet(4).replace(/[\n\f]+/g, ' '))!
+    expect(t).toMatchObject({ title: 'Voyage test', version: 4, start: '2026-12-07' })
+    expect(t.days.map((d) => [d.date, d.sleep])).toEqual([['2026-12-07', 'Shinjuku (nuit 1 sur 2)'], ['2026-12-08', 'Shinjuku (nuit 2 sur 2)'], ['2026-12-11', 'Kyoto, ryokan (1 nuit)']])
+    expect(t.days[0].todos.map((x) => x.title)).toEqual(['Retirer des yens', 'Acheter la carte Suica', 'Réserver le restaurant de sushis'])
+    expect(t.todos.length).toBeGreaterThanOrEqual(2)
+    // Lignes gardées par Cockpit Sync V0.12 (séparateur U+2029)
+    expect(parseTrip(carnet(4).replace(/\n/g, '\u2029'))?.sections.length).toBe(2)
+  })
+})
+
+describe('carnet de voyage : rangement par la feuille de partage ou Rappels', () => {
+  it('crée projet, notes et tâches ; la version suivante met à jour sans doublon', async () => {
+    await A.captureInbox({ kind: 'text', text: `Jarvis\n---\n${carnet(4)}`, source: 'reminders' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.message).toBe('Voyage « Voyage test » v4 rangé : 3 jours, 2 parties, 7 tâches à faire (nouveau projet)')
+    const project = (await db.projects.toArray()).find((p) => p.name === 'Voyage test')!
+    expect(project.emoji).toBe('✈️')
+    const notes = await db.notes.toArray()
+    expect(notes.length).toBe(6)
+    expect(notes.every((n) => n.projectId === project.id && n.tags.includes('voyage'))).toBe(true)
+    expect(notes.find((n) => n.title === "L'essentiel · Voyage test")!.body).toContain('• Maintenant : le pass JR')
+    expect(notes.find((n) => n.title.startsWith('mar. 8 déc.'))!.body.startsWith('Jour férié.')).toBe(true)
+    expect((await db.tasks.toArray()).map((t) => t.title).sort((a, b) => a.localeCompare(b, 'fr'))).toEqual([
+      'Acheter la carte Suica', 'Décider : Les amis viennent à Osaka ou pas', 'Réserver le bain onsen de demain', 'Réserver le pass JR 7 jours (à acheter avant le départ)',
+      'Réserver le restaurant de sushis', 'Réserver le ryokan de Kyoto (nuit du ven. 11)', 'Retirer des yens',
+    ])
+    expect((await currentTrip())?.days?.[0]).toMatchObject({ title: 'Arrivée à Tokyo, Shinjuku le soir', sleep: 'Shinjuku (nuit 1 sur 2)' })
+
+    // Une tâche faite ne revient pas ; la v5 réécrit les notes et ajoute ce qui est nouveau
+    const yens = (await db.tasks.toArray()).find((t) => t.title === 'Retirer des yens')!
+    await A.completeTask(yens.id)
+    await A.captureInbox({ kind: 'text', text: carnet(5, 'Réserver le dîner kaiseki.'), source: 'reminders' })
+    const [r2] = await runPendingJarvisInbox()
+    expect(r2.message).toMatch(/^« Voyage test » mis à jour \(v4 → v5\) : 2 notes modifiées, 1 nouvelle tâche\. Kyoto rallongé/)
+    expect(await db.notes.count()).toBe(6)
+    expect((await db.tasks.toArray()).filter((t) => t.title === 'Retirer des yens').length).toBe(1)
+    expect((await db.tasks.toArray()).some((t) => t.title === 'Réserver le dîner kaiseki')).toBe(true)
+    expect((await getTrips())['voyage-test'].version).toBe(5)
+
+    // Une version plus ancienne est ignorée ; Annuler défait un import
+    await A.captureInbox({ kind: 'text', text: carnet(3), source: 'reminders' })
+    const [r3] = await runPendingJarvisInbox()
+    expect(r3.message).toMatch(/version 3 : plus ancienne que la 5/)
+    await r2.undo!()
+    expect((await getTrips())['voyage-test'].version).toBe(4)
+    expect((await db.tasks.toArray()).some((t) => t.title === 'Réserver le dîner kaiseki')).toBe(false)
+  })
+  it('un carnet déjà dans l’Inbox (arrivé avant) est rangé aussi', async () => {
+    const id = await A.captureInbox({ kind: 'text', text: carnet(1), source: 'reminders' })
+    await db.inbox.update(id, { autoTried: true })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.ok).toBe(true)
+    expect((await db.inbox.get(id))?.status).toBe('triaged')
+  })
+})
