@@ -168,12 +168,13 @@ Pour une mise à jour par copier-coller : sur la carte **Cockpit Sync**, touche 
 Partout (automatisations et raccourci de capture), tu ajoutes la même action :
 
 1. Dans l'éditeur du raccourci, touche **Ajouter une action** (ou le champ de recherche en bas **Rechercher des apps et actions**).
-2. Tape `Scriptable`. Sous l'en-tête **Scriptable**, touche **Run Script**. (Ne prends pas « Run Inline Script ».)
+2. Tape `Scriptable`. Sous l'en-tête **Scriptable**, touche **Run Script**. (Ne prends pas « Run Inline Script ».) **Depuis iOS 27**, l'action s'appelle **Run saved script named** : prends celle-là.
 3. Le bloc ajouté se lit **Run `Script`** : le mot **Script** est en bleu. Touche ce mot bleu, puis choisis **Cockpit Sync** dans la liste.
 4. Touche la **petite flèche ›** (ou « Afficher plus ») à droite du bloc pour le déplier. Tu vois :
    - **Parameter** : laisse vide pour les deux sens. Tape `push` pour seulement Rappels → Cockpit, `pull` pour seulement Cockpit → Rappels.
    - **Run In App** : **désactivé** (gris).
    - **Show When Run** : **désactivé** (gris). Il est activé par défaut : s'il reste vert, Scriptable s'ouvre en plein écran à chaque passage.
+   - **iOS 27 (« Run saved script named »)** : le champ **Parameter** n'apparaît qu'après avoir réglé **Input Type** sur **Text**. Règle-le dès que la consigne donne un Parameter (`pull`, `push`, `focus:bascule`, *App actuelle*…).
 
 ---
 
@@ -291,7 +292,8 @@ La liste autorisée se règle dans le Cockpit (bouton **Focus** de l'accueil ou 
 **B. Le mode de concentration « Cockpit » (2 minutes)**
 1. **Réglages** › **Concentration** › **+** › **Personnalisé** › nom `Cockpit` (icône au choix). Choisis qui peut te notifier pendant le focus.
 2. App **Raccourcis** › **+** › nomme le raccourci exactement `Focus Cockpit`.
-3. Action **Si** : *Entrée du raccourci* **est** `0`.
+3. Touche le bloc **Recevoir** en haut (« Recevoir *Apps et 18 de plus* depuis *Nulle part* ») : **désélectionne tout** et ne garde que **Texte**. Sans ça, iOS ne propose que « possède n'importe quelle valeur » et pas « est ». Laisse « S'il n'y a aucune entrée : Continuer ».
+   Puis action **Si** : *Entrée du raccourci* **est** `0` (touche « possède n'importe quelle valeur » pour choisir **est**, puis tape `0`).
    - Dans le **Si** : action **Définir la concentration** › **Désactiver** › *Cockpit*.
    - Dans le **Sinon** : action **Ajuster la date** › **Ajouter** *Entrée du raccourci* **minutes** à *Date actuelle*, puis **Définir la concentration** › **Activer** › *Cockpit* › **Jusqu'à** › **Heure** › *Date ajustée*.
 4. Dans le Cockpit, bouton **Focus** › active « Activer aussi le mode de concentration iOS ». Au lancement d'une session, le Cockpit ouvre ce raccourci ; reviens ensuite dans le Cockpit (flèche en haut à gauche).
@@ -355,6 +357,8 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 | Pas de ligne « Agenda » ni « Script V0.7 » dans la fenêtre | L'ancien script tourne encore : recolle-le (2.2), à la place de l'ancien, sous le même nom `Cockpit Sync`. |
 | « Agenda : pas d'accès au Calendrier » | Réglages de l'iPhone › Apps › Scriptable › Calendriers › **Accès complet**. |
 | Le focus ne bloque rien | Lance **Cockpit Focus** dans Scriptable : il doit dire « Focus en cours ». Sinon, ouvre le Cockpit (il dépose la session dans la boîte aux lettres) et vérifie la synchro. Puis vérifie l'automatisation (3.8 C) : « Exécuter immédiatement », et le nom exact `Cockpit` du mode de concentration. |
+| Le Cockpit apparaît deux fois dans les apps de la concentration ou de l'automatisation | Il est installé deux fois sur l'écran d'accueil (deux « Sur l'écran d'accueil », par exemple avant et après une mise à jour). Pour iOS, chaque installation est une app à part, avec ses propres données. Ouvre les deux : garde celle qui a tes tâches, supprime l'autre (appui long › Supprimer l'app). En attendant, coche les deux, ça ne gêne rien. |
+| Dans « Focus Cockpit », pas de choix « est » après *Entrée du raccourci* | Le raccourci accepte « Apps et 18 de plus » : limite **Recevoir** à **Texte** (3.8 B, étape 3). |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |
 
 ## 5. Ce que fait le Worker (référence)
