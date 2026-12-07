@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { Button, SectionTitle } from '../../ui/primitives'
+import { Button } from '../../ui/primitives'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { aiStatus } from '../../domain/jarvis/ai'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 
-const GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md#5-jarvis-ia-gratuit'
+export const AI_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md#5-jarvis-ia-gratuit'
 
 /** Réglages › Jarvis IA : interrupteur, test de la clé Groq côté Worker, compteur du jour. */
 export function AiSection() {
@@ -46,16 +46,9 @@ export function AiSection() {
 
   return (
     <>
-      <SectionTitle>Jarvis IA</SectionTitle>
-      <p className="px-1 pb-2 text-[13.5px] leading-snug text-ink-3">
-        Quand Jarvis local ne comprend pas, ou qu’une phrase enchaîne plusieurs demandes, une IA gratuite (Groq) prend le relais via ta boîte aux lettres.
-        Sûre d’elle, elle agit (avec Annuler) ; sinon elle propose dans l’Inbox. Elle transcrit aussi tes mémos vocaux.
-        Pour les commandes, seuls la phrase et les noms de tes listes, suivis, projets et tâches en cours sont envoyés.
-        Quand tu poses une question (« comment je prépare le Vietnam ? »), Jarvis y ajoute les objets les plus liés à ta question, et des extraits de notes si tu l’autorises ci-dessous. Groq ne s’entraîne pas sur ces données.
-      </p>
       <div className="card space-y-3 p-4">
         <label className="flex items-center justify-between gap-3">
-          <span className="text-[14px] text-ink-2">Utiliser Jarvis IA</span>
+          <span className="text-[14px] text-ink-2">Jarvis IA (Groq, gratuit) quand Jarvis local ne suffit pas</span>
           <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={meta.enabled} onChange={(e) => db.meta.put({ key: 'aiEnabled', value: e.target.checked })} />
         </label>
         <label className="flex items-center justify-between gap-3">
@@ -70,7 +63,6 @@ export function AiSection() {
           {paused && ' En pause après un refus du serveur : « Tester l’IA » la relance.'}
           {meta.lastError && !status && <> Dernier souci : {meta.lastError}.</>}
         </p>
-        <a className="block text-[14px] font-semibold text-accent" href={GUIDE} target="_blank" rel="noreferrer">Activer l’IA (2 minutes, gratuit)</a>
       </div>
     </>
   )

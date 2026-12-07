@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNav } from '../app/nav'
-import { SectionTitle } from './primitives'
 import { relatedTo, type RelatedItem } from '../domain/network'
 import type { NodeType } from '../domain/rules/graph'
 import { ItemChip } from '../features/jarvis/JarvisChat'
@@ -16,7 +15,10 @@ export function Related({ type, id, onNavigate, exclude = [] }: { type: NodeType
   if (!shown.length) return null
   return (
     <>
-      <SectionTitle right={<button className="text-[13px] text-accent" onClick={() => { onNavigate?.(); push({ kind: 'network', focus: `${type}:${id}` }) }}>Réseau ›</button>}>Lié à</SectionTitle>
+      <div className="mt-4 mb-1.5 flex items-baseline justify-between px-1">
+        <span className="kicker">Lié à</span>
+        <button className="text-[13px] text-accent" onClick={() => { onNavigate?.(); push({ kind: 'network', focus: `${type}:${id}` }) }}>Réseau ›</button>
+      </div>
       <div className="space-y-1.5">
         {shown.map((x) => <ItemChip key={x.type + x.id} it={{ type: x.type, id: x.id, label: x.label, detail: x.via ?? 'lien indirect' }} onGo={() => onNavigate?.()} />)}
       </div>

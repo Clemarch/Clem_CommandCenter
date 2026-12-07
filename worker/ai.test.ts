@@ -33,6 +33,13 @@ describe('Jarvis IA (relais Groq)', () => {
     expect((await handle(new Request('https://box.example/ai/chat', { method: 'POST' }), env, fakeFetch)).status).toBe(401)
     expect((await handle(req('/ai/status'), { ...env, GROQ_KEY: undefined }, fakeFetch)).status).toBe(503)
   })
+  it('recherche web : outil browser_search, sans sortie JSON', async () => {
+    await handle(req('/ai/chat', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: 'site pour réserver' }], json: true, search: true }) }), env, fakeFetch)
+    const sent = JSON.parse(String(calls.at(-1)!.init.body))
+    expect(sent.tools).toEqual([{ type: 'browser_search' }])
+    expect(sent.model).toBe('openai/gpt-oss-20b')
+    expect(sent.response_format).toBeUndefined()
+  })
   it('relaie une conversation avec la clé Groq côté serveur, modèle par défaut, JSON', async () => {
     const r = await handle(req('/ai/chat', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: 'salut' }], json: true, model: 'inconnu' }) }), env, fakeFetch)
     expect(await r.json()).toEqual({ content: '{"actions":[]}', model: 'openai/gpt-oss-20b' })

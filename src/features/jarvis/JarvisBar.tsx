@@ -7,6 +7,7 @@ import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis
 import { listen, speechSupported, type Listening } from '../../lib/speech'
 import { isQuestionFor } from '../../domain/jarvis/answer'
 import { askJarvis } from './JarvisChat'
+import { asksForSite, findSiteForTask } from '../../domain/jarvis/site'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
 export function useJarvisToast() {
@@ -60,7 +61,7 @@ export const JARVIS_EXAMPLES = [
 ]
 
 /** Barre du Cockpit : tape ou dicte. Une commande est exécutée ; sinon la phrase devient une tâche. */
-export function JarvisBar({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void } = {}) {
+export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; onDone?: () => void; taskId?: string } = {}) {
   const show = useJarvisToast()
   const toast = useToast()
   const [text, setText] = useState('')
@@ -74,6 +75,14 @@ export function JarvisBar({ autoFocus, onDone }: { autoFocus?: boolean; onDone?:
     if (!t || busy) return
     setBusy(true)
     try {
+      // Sur une page de tâche : « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
+      if (taskId && asksForSite(t)) {
+        setText('')
+        onDone?.()
+        toast.show('Je cherche le site sur le web…')
+        show(await findSiteForTask(taskId))
+        return
+      }
       if (await isQuestionFor(t)) { setText(''); onDone?.(); void askJarvis(t); return }
       const r = await runJarvis(t, { fallback: 'task' })
       setText('')
@@ -104,7 +113,7 @@ export function JarvisBar({ autoFocus, onDone }: { autoFocus?: boolean; onDone?:
         <input
           ref={input}
           className="field !pr-11"
-          placeholder={listening ? 'Je t’écoute…' : 'Tâche, commande ou question…'}
+          placeholder={listening ? 'Je t’écoute…' : taskId ? 'Sur cette tâche : « trouve-moi le site »…' : 'Tâche, commande ou question…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           enterKeyHint="send"

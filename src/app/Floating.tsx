@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNav } from './nav'
 import { Sheet } from '../ui/Sheet'
 import { IconBack, IconMic } from '../ui/icons'
-import { JarvisBar } from '../features/jarvis/JarvisBar'
+import { JarvisBar, useJarvisToast } from '../features/jarvis/JarvisBar'
+import { findSiteForTask } from '../domain/jarvis/site'
 
 /** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
 function useScrolled(px = 90) {
@@ -42,6 +43,9 @@ export function FloatingButtons() {
   const scrolled = useScrolled()
   const typing = useTyping()
   const [open, setOpen] = useState(false)
+  const top = stack[stack.length - 1]
+  const taskId = top?.kind === 'task' ? top.id : undefined
+  const toast = useJarvisToast()
   // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé
   const showJarvis = !typing && (stack.length > 0 || tab !== 'cockpit' || scrolled)
   const showBack = !typing && stack.length > 0 && scrolled
@@ -59,7 +63,10 @@ export function FloatingButtons() {
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title="Jarvis">
         <div className="pb-2">
-          {open && <JarvisBar autoFocus onDone={() => setOpen(false)} />}
+          {open && <JarvisBar autoFocus taskId={taskId} onDone={() => setOpen(false)} />}
+          {taskId && (
+            <button className="mt-2 w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent" onClick={() => { setOpen(false); void findSiteForTask(taskId).then(toast) }}>🔎 Trouver le site pour faire cette tâche</button>
+          )}
           <p className="mt-2 px-1 text-[12.5px] text-ink-3">Une tâche (« appeler le garage demain 9h »), une commande (« reporte les impôts à lundi », « autorise Instagram 5 min ») ou une question (« j’ai quoi demain ? »).</p>
         </div>
       </Sheet>

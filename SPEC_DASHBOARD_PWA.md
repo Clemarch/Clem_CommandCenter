@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v21 — V0.15 construite (tâches à heure fixe en créneaux d'1 h dans le calendrier ESSEC, exceptions de focus immédiates, tâches en haut de l'accueil, Jarvis et Retour flottants, pages de tâche compactes, notes utiles et tri intelligent des notes). v20 — V0.13 construite (focus : pomodoros, +5, notifications à l'heure app fermée, bilan ; Jarvis répond sur le voyage). v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v21], [v20], [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v22 — V0.16 construite (Jarvis trouve le site pour réaliser une tâche et l'ajoute, page de tâche encore resserrée, titres de groupe plus lisibles, Réglages condensés avec raccourcis repliés). v21 — V0.15 construite (tâches à heure fixe en créneaux d'1 h dans le calendrier ESSEC, exceptions de focus immédiates, tâches en haut de l'accueil, Jarvis et Retour flottants, pages de tâche compactes, notes utiles et tri intelligent des notes). v20 — V0.13 construite (focus : pomodoros, +5, notifications à l'heure app fermée, bilan ; Jarvis répond sur le voyage). v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v22], [v21], [v20], [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,13 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v22] V0.16 : Jarvis sur la tâche ouverte, pages resserrées
+
+- **« Trouve-moi le site pour faire ça »** (`jarvis/site.ts`) : depuis le bouton Jarvis flottant sur une page de tâche (la phrase, ou le bouton « 🔎 Trouver le site pour faire cette tâche »), ou depuis le lien sous les détails. Recherche web Groq (`browser_search`, modèles GPT-OSS, relayée par `/ai/chat` avec `search: true`), repli sur les sites connus de l'IA marqués « à vérifier ». Seules les adresses http(s) de la réponse sont gardées (une par domaine, sans moteurs de recherche) et ajoutées aux détails sous « Pour le faire : », avec Annuler.
+- **Page de tâche** : groupes Priorité, Quand, Rangement (le type Tâche / Fil continu y passe) ; dates sur une ligne avec ✕ ; détails sur 2 lignes qui s'allongent ; « Lié à » en petit titre.
+- **Titres de groupe** (`.kicker`) plus contrastés partout (ink-2, gras).
+- **Réglages** : apparence et version en une carte ; Jarvis, Calendrier, Tâches, Données ; tous les raccourcis, scripts, guides, badge et l'ancien pont Rappels à la main dans une section repliée (`Fold`). Textes obsolètes retirés.
 
 ## [v21] V0.15 : retours du 7 décembre
 

@@ -15,7 +15,7 @@
  *   POST /box/<casier>/ack?upto=<n>      efface ce qui a été relevé (jusqu'à n inclus)
  *
  *   GET  /ai/status                      « ok » si l'IA est configurée (secret GROQ_KEY)
- *   POST /ai/chat                        JSON { messages, json? } → réponse du modèle (Groq, gratuit)
+ *   POST /ai/chat                        JSON { messages, json?, search? } → réponse du modèle (Groq, gratuit ; search : recherche web)
  *   POST /ai/transcribe                  corps = audio → { text } (Whisper, français)
  *
  *   POST /capture                        (V0.10) feuille de partage « Vers Cockpit » : photos, captures d'écran,
@@ -97,9 +97,14 @@ async function handleAi(request, env, path, fetchImpl) {
     const messages = Array.isArray(input?.messages) ? input.messages.slice(0, 12) : null
     if (!messages || JSON.stringify(messages).length > 24000) return reply('Messages invalides', 400)
     const model = CHAT_MODELS.has(input.model) ? input.model : (env.AI_MODEL || 'openai/gpt-oss-20b')
-    const body = { model, messages, temperature: 0.1, max_completion_tokens: Number.isInteger(input.maxTokens) ? Math.min(8000, Math.max(200, input.maxTokens)) : 1200, ...(input.json ? { response_format: { type: 'json_object' } } : {}) }
+    // Recherche web (V0.16, « trouve-moi le site pour ça ») : outil browser_search de Groq, modèles GPT-OSS seulement,
+    // incompatible avec la sortie JSON ; effort de raisonnement bas pour limiter les pages lues
+    const search = input.search === true
+    const body = search
+      ? { model: model.startsWith('openai/gpt-oss') ? model : 'openai/gpt-oss-20b', messages, temperature: 0.1, max_completion_tokens: 2000, tools: [{ type: 'browser_search' }], tool_choice: 'required', reasoning_effort: 'low' }
+      : { model, messages, temperature: 0.1, max_completion_tokens: Number.isInteger(input.maxTokens) ? Math.min(8000, Math.max(200, input.maxTokens)) : 1200, ...(input.json ? { response_format: { type: 'json_object' } } : {}) }
     const r = await fetchImpl(`${GROQ}/chat/completions`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    await countUsage(env.DB, 'chat')
+    await countUsage(env.DB, search ? 'search' : 'chat')
     if (!r.ok) return reply(`IA : erreur ${r.status}${r.status === 429 ? ' (quota du jour atteint)' : ''}`, r.status === 429 ? 429 : 502)
     const j = await r.json()
     return reply(JSON.stringify({ content: j?.choices?.[0]?.message?.content ?? '', model }), 200, 'application/json; charset=utf-8')
