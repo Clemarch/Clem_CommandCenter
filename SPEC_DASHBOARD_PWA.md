@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v15 — V0.9 construite (mode focus avec liste blanche d'apps). Les sections [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v17 — V0.11 construite (focus plus simple : profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v17], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,12 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v17] V0.11 : Focus plus simple
+
+- **Profils** (meta `focusProfiles`, par défaut Travail profond 50 min, Admin 25 min, Lecture 30 min) : boutons « En un geste » dans la feuille Focus, « Garder » enregistre la durée et les apps comme profil. Jarvis : `focusStart.profile` (« focus lecture », « mode admin 40 min »), `focusProfile` (créer, modifier, « enregistre ce focus comme profil X », supprimer, avec Annuler). L'IA connaît les noms des profils.
+- **Exceptions courtes** : `focusAllow.forMin` (« autorise Instagram 2 min ») → `passes` [{ app, until }] dans la session, respectées par `isAllowed` et par le script.
+- **Bouton de l'écran verrouillé** : le script Cockpit Focus accepte `focus:bascule`, `focus:<profil>`, `focus:<minutes>`, `focus:stop`. Il écrit l'état dans le casier `focus` (`origin: 'iphone'`) et renvoie les minutes (0 = coupé) au raccourci « Focus Cockpit ». Le casier porte aussi les profils, la liste par défaut et la dernière durée (`focusState`). À chaque synchro, `pullFocus` → `adoptFocus` adopte un lancement ou un arrêt venu de l'iPhone (une seule fois, meta `focusSeenAt`) : la session est comptée comme les autres, sans relancer le raccourci iOS.
 
 ## [v15] V0.9 : Mode focus
 

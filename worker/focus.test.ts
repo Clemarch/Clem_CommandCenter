@@ -40,8 +40,12 @@ async function run(app: string, inApp = false) {
     Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
     Request: class {
       timeoutInterval = 0
+      method = 'GET'
+      body = ''
+      headers: Record<string, string> = {}
       constructor(public url: string) {}
       async loadJSON() { fetches++; const res: Response = await handle(new Request(this.url), env); return res.json() }
+      async loadString() { const res: Response = await handle(new Request(this.url, { method: this.method, body: this.body || undefined, headers: this.headers }), env); return res.text() }
     },
     Date, Math, JSON, String, encodeURIComponent, console,
   }
@@ -89,5 +93,27 @@ describe('Cockpit Focus (Scriptable)', () => {
     await post({ until: new Date(Date.now() + 5 * 60_000).toISOString(), title: 'Impôts', allow: [] })
     expect(await run('', true)).toBe('ok')
     expect(notes).toEqual(['alert:Focus en cours'])
+  })
+  it('bouton de l’écran verrouillé : bascule, profils, durée, exceptions courtes', async () => {
+    const profiles = [{ name: 'Lecture', minutes: 30, allow: ['Livres'] }, { name: 'Travail profond', minutes: 50, allow: ['Musique'] }]
+    await post({ at: new Date().toISOString(), origin: 'cockpit', until: null, allow: ['Messages'], defaultAllow: ['Messages'], lastMinutes: 40, profiles })
+    expect(await run('focus:bascule')).toBe('40')
+    const state = async () => JSON.parse((await (await box('/box/focus?format=json')).json()).entries.at(-1).text)
+    expect(await state()).toMatchObject({ origin: 'iphone', minutes: 40, title: 'Focus', allow: ['Messages'], profiles })
+    expect(notes.at(-1)).toMatch(/^Focus 40 min \| Jusqu’à .+ Autorisées : Messages\./)
+    expect(await run('Instagram')).toBe('bloquer')
+    expect(await run('focus:bascule')).toBe('0')
+    expect((await state()).until).toBeNull()
+    expect(await run('Instagram')).toBe('ok')
+    expect(await run('focus:lecture')).toBe('30')
+    expect(await state()).toMatchObject({ title: 'Lecture', profile: 'Lecture', allow: ['Livres'] })
+    expect(await run('Livres')).toBe('ok')
+    expect(await run('focus:travail 20')).toBe('20')
+    expect(await run('focus:stop')).toBe('0')
+    // Exception courte posée par le Cockpit
+    await post({ until: new Date(Date.now() + 20 * 60_000).toISOString(), allow: [], passes: [{ app: 'Instagram', until: new Date(Date.now() + 60_000).toISOString() }] })
+    delete keychain['cockpit.focus.state']
+    expect(await run('Instagram')).toBe('ok')
+    expect(await run('YouTube')).toBe('bloquer')
   })
 })

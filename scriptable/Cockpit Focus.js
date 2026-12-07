@@ -13,6 +13,10 @@
  *
  * La liste autorisée se règle dans le Cockpit, ou à la voix : « pendant le focus, autorise WhatsApp ».
  * Lancé à la main dans Scriptable, il affiche l'état de la session et la liste.
+ *
+ * V0.11, bouton de l'écran verrouillé : avec le paramètre « focus:bascule » (ou « focus:lecture »,
+ * « focus:45 », « focus:stop »), il lance ou coupe le focus sans ouvrir le Cockpit, et renvoie
+ * le nombre de minutes (0 = coupé) pour le raccourci « Focus Cockpit ». Le Cockpit l'adopte à sa synchro.
  */
 
 const K_URL = 'cockpit.mailbox.url'
@@ -52,17 +56,68 @@ async function state(force) {
   }
 }
 
+async function writeState(data) {
+  const req = new Request(Keychain.get(K_URL) + '/box/focus?replace=1&key=' + encodeURIComponent(Keychain.get(K_KEY)))
+  req.method = 'POST'
+  req.headers = { 'Content-Type': 'text/plain; charset=utf-8' }
+  req.body = JSON.stringify(data)
+  req.timeoutInterval = 8
+  await req.loadString()
+  Keychain.set(K_STATE, JSON.stringify({ fetched: Date.now(), data }))
+}
+
+function findProfile(q, profiles) {
+  const k = key(String(q).replace(/^(?:le |mon )?profil\s+/i, ''))
+  if (!k) return null
+  const list = profiles || []
+  return list.find((p) => key(p.name) === k) || list.find((p) => key(p.name).indexOf(k) === 0 || (k.length >= 4 && key(p.name).split(' ').indexOf(k) >= 0)) || null
+}
+
+/** « focus:bascule », « focus:lecture », « focus:45 », « focus:stop » : renvoie les minutes (0 = coupé). */
+async function command(cmd) {
+  if (!Keychain.contains(K_URL) || !Keychain.contains(K_KEY)) throw new Error('Lance d’abord « Cockpit Sync » une fois.')
+  const s = (await state(true)) || {}
+  const now = new Date()
+  const active = s.until && new Date(s.until) > now
+  const m = cmd.trim().match(/^(bascule|toggle|lance|start|demarre|stop|arrete|fin)?\s*(.*)$/i)
+  const verb = key(m[1] || (m[2] ? 'lance' : 'bascule'))
+  const rest = m[2].trim()
+  const base = { profiles: s.profiles || [], defaultAllow: s.defaultAllow || s.allow || [], lastMinutes: s.lastMinutes || 25 }
+  const n = new Notification()
+  n.threadIdentifier = 'cockpit-focus'
+  if (verb === 'stop' || verb === 'arrete' || verb === 'fin' || ((verb === 'bascule' || verb === 'toggle') && active)) {
+    await writeState(Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: s.id || null, start: null, until: null, minutes: null, title: '', allow: base.defaultAllow, passes: [] }))
+    n.title = 'Focus arrêté'
+    n.body = active ? (s.title || 'Focus') + ' · ' + Math.max(0, Math.round((now - new Date(s.start || now)) / 60000)) + ' min' : 'Il n’y avait pas de focus en cours.'
+    await n.schedule()
+    return '0'
+  }
+  const num = rest.match(/(\d{1,3})/)
+  const profile = findProfile(rest.replace(/\d{1,3}\s*(?:min(?:utes?)?|m)?/i, '').trim(), base.profiles)
+  const minutes = Math.max(1, Math.min(240, num ? Number(num[1]) : profile ? profile.minutes : base.lastMinutes))
+  const until = new Date(now.getTime() + minutes * 60000)
+  const allow = profile ? profile.allow : base.defaultAllow
+  await writeState(Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: 'ip' + now.getTime(), start: now.toISOString(), until: until.toISOString(), minutes, title: profile ? profile.name : 'Focus', profile: profile ? profile.name : undefined, allow, passes: [] }))
+  n.title = 'Focus ' + minutes + ' min' + (profile ? ' · ' + profile.name : '')
+  n.body = 'Jusqu’à ' + until.toLocaleTimeString().slice(0, 5) + '. Autorisées : ' + (allow.join(', ') || 'aucune') + '.'
+  await n.schedule()
+  return String(minutes)
+}
+
 function verdict(app, s, now) {
   if (!s || !s.until || new Date(s.until) <= now) return 'ok'
   if (!app) return 'ok'
   // Plan B (si l'action « Obtenir l'app actuelle » manque) : « * » bloque toute app cochée dans l'automatisation
   if (app === '*') return 'bloquer'
   const k = key(app)
-  return ALWAYS.concat(s.allow || []).some((a) => key(a) === k) ? 'ok' : 'bloquer'
+  const passes = (s.passes || []).filter((p) => new Date(p.until) > now).map((p) => p.app)
+  return ALWAYS.concat(s.allow || [], passes).some((a) => key(a) === k) ? 'ok' : 'bloquer'
 }
 
 async function main() {
   const app = String(args.shortcutParameter || (args.queryParameters || {}).app || '').trim()
+  const cmd = app.match(/^focus\s*:\s*(.*)$/i)
+  if (cmd) return command(cmd[1])
   const now = new Date()
   const s = await state(config.runsInApp)
   const v = verdict(app, s, now)
