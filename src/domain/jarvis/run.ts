@@ -35,6 +35,8 @@ export interface JarvisResult {
 
 /** Une correction vaut pendant 30 minutes après l'action. */
 export const LAST_TTL_MIN = 30
+/** Notes mises en forme d'un coup (un appel IA par note, voire plus pour les longues). */
+export const FORMAT_MAX = 15
 let lastUndo: { id: string; undo: Undo } | null = null
 
 export async function getRules(): Promise<LangRule[]> {
@@ -260,6 +262,37 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         return { ...r, message: `Annulé : ${last.title ?? ''}`, command: cmd, touched: undefined }
       }
       return { ok: false, message: 'Rien à annuler : je ne retrouve pas ma dernière action', command: cmd }
+    }
+    case 'formatNotes': {
+      const { formatBody, isFormatted } = await import('../notes/format')
+      const all = (await db.notes.filter((n) => !n.deletedAt).toArray()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const picked = cmd.noteIds ? all.filter((n) => cmd.noteIds!.includes(n.id)) : all.filter((n) => cmd.all || n.projectId === cmd.projectId)
+      // une note précise est toujours refaite ; en lot, on saute celles déjà mises en forme
+      const todo = picked.filter((n) => n.body.trim() && (cmd.noteIds || !isFormatted(n.body)))
+      if (!todo.length) return { ok: false, message: picked.length ? 'Ces notes sont déjà mises en forme' : 'Aucune note trouvée', command: cmd }
+      const batch = todo.slice(0, FORMAT_MAX)
+      const ep = await aiEndpoint()
+      let changed = 0
+      let ai = false
+      for (const n of batch) {
+        const r = await formatBody(n.title, n.body, ep)
+        if (ep) await bumpAiCount()
+        ai ||= r.ai
+        if (r.body.trim() === n.body.trim()) continue
+        await saveNote({ id: n.id, title: n.title, body: r.body }, log)
+        changed++
+      }
+      if (!changed) return { ok: false, message: ep ? 'Rien à changer : la mise en forme aurait modifié le texte, j’ai préféré ne pas toucher' : 'Rien à changer sans l’IA (hors ligne ?)', command: cmd }
+      const one = batch.length === 1 ? batch[0] : undefined
+      const rest = todo.length - batch.length
+      const how = ai ? '' : ' (version simple, sans l’IA)'
+      return {
+        ok: true,
+        message: `${one ? `Note mise en forme : ${one.title || 'sans titre'}` : `${changed} notes mises en forme`}${how}${rest > 0 ? ` · encore ${rest}, redemande pour la suite` : ''}`,
+        undo, command: cmd, ai,
+        screen: one ? { kind: 'note', id: one.id } : cmd.projectId ? { kind: 'project', id: cmd.projectId } : undefined,
+        ...(one ? { touched: { type: 'note' as const, id: one.id, created: false, title: one.title } } : {}),
+      }
     }
     case 'focusStart': {
       const { startFocus } = await import('../focus')

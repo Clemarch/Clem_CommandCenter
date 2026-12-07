@@ -39,6 +39,7 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 | Suivis | « +1 sport », « +1 escalade en salle », « +2 lecture », « j'ai fait de l'escalade », « un point en culture » |
 | Fils continus | « nouveau fil : apprendre le thaï », « séance photos : album 2019 », « j'ai avancé sur le tri des photos » |
 | Notes | « note : le code du portail est 1234 », « mémo : … », « idée : … », « retiens que la clé est chez la voisine » |
+| Mettre en forme des notes | « mets en forme la note Japon », « structure les notes du projet Vietnam », « mets à jour mes notes avec des titres et du gras », « rends cette note plus lisible ». Titres, gras, listes, tableaux, blocs repliables, sans rien ajouter ni retirer ; un seul Annuler. En lot : 15 notes à la fois, celles déjà mises en forme sont sautées. Aussi le bouton **✨ Mettre en forme** dans une note. Seule fois où le texte d'une note part à l'IA, parce que tu le demandes ; hors ligne, une mise en forme simple est faite sur place. |
 | Courses en vrac | « il manque du café », « on n'a plus de beurre », « acheter des piles » (sans date : liste Courses) |
 | Supprimer | « supprime la tâche plombier », « efface le lait et le beurre des courses », « vire la note code du portail » |
 | Transformer | « transforme trier les photos en fil tous les 3 jours », « passe appeler la banque en note », « passe trier les photos en tâche » |

@@ -70,6 +70,20 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     ta.current?.setSelectionRange(pos, pos)
   }
 
+  const [formatting, setFormatting] = useState(false)
+  /** Titres, gras, listes… par l'IA (ou en local hors ligne), avec Annuler. */
+  const formatNow = async () => {
+    setFormatting(true)
+    try {
+      await flush()
+      const { execute } = await import('../../domain/jarvis/run')
+      const r = await execute({ kind: 'formatNotes', noteIds: [id] })
+      const fresh = await db.notes.get(id)
+      if (fresh) setBody(fresh.body)
+      toast.show(r.message, r.undo ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) setBody(n.body) } } : undefined)
+    } finally { setFormatting(false) }
+  }
+
   const flush = async () => {
     window.clearTimeout(timer.current)
     if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body, projectId })
@@ -108,6 +122,11 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
           </div>
         )}
         {editing && focused && <FormatBar target={ta} onApply={apply} onDone={() => { ta.current?.blur(); setEditing(false) }} />}
+        {note && !editing && body.trim() && (
+          <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={formatNow}>
+            {formatting ? 'Mise en forme…' : '✨ Mettre en forme'}
+          </button>
+        )}
         {note && (
           <div className="card mt-3 space-y-3 p-3">
             <label className="flex items-center gap-3">

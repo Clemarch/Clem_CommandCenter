@@ -69,6 +69,8 @@ export type Command =
   | { kind: 'focusStart'; minutes: number; taskId?: string; title?: string }
   | { kind: 'focusStop' }
   | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean }
+  /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
+  | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {
@@ -300,6 +302,10 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     if (ctx.last) { const c = parseCorrection(corr.rest, ctx, now, corr.strong); if (c) return c }
     return corr.strong ? null : parseCommand(corr.rest, { ...ctx, last: undefined }, now)
   }
+
+  // « Mets en forme la note Japon », « structure les notes du projet Vietnam », « mets à jour mes notes avec des titres et du gras »
+  const fmt = parseFormatNotes(text, ctx)
+  if (fmt) return fmt
 
   // Note (et ses synonymes : mémo, idée, retiens que…)
   if ((m = text.match(/^(?:nouvelle note|note|noter|prends? note|prendre note)(?:\s+que|\s*:)?\s+([\s\S]+)$/i))
@@ -588,6 +594,39 @@ function parseLearn(text: string, ctx: Ctx): Command | null {
   }
   const l = findList(right.replace(/^(?:la |ma |dans la |dans )?(?:liste\s+(?:de |des |du )?)?/i, ''), noRules)
   if (l) return { kind: 'learn', rule: { word, listId: l.id, at }, label: `« ${word} » = la liste ${l.name}` }
+  return null
+}
+
+const FORMAT_VERB = /\b(?:(?:re)?met(?:s|tre|z)? (?:en forme|en page|au propre|en ordre)|(?:re)?formate[rz]?|structure[rz]?|(?:fais|fait|faire) la mise en (?:forme|page)|mise en (?:forme|page)|embelli[rst]?|rends?\b.*\blisibles?)\b/
+const FORMAT_WORD = /\b(?:forme|format(?:ting|age)?|formate|titres?|gras|structur\w*|lisibles?|mise en page|markdown|headings?)\b/
+
+/** « Mets en forme / structure / mets à jour (avec titres et gras) » + une ou des notes. */
+export function parseFormatNotes(text: string, ctx: Ctx): Command | null {
+  const s = simple(text)
+  if (!/\bnotes?\b/.test(s)) return null
+  // « note : structure du mémoire » est une note à créer, pas une demande de mise en forme
+  if (/^(?:nouvelle note|note|noter|prends? note|memo|idee)\s*:/.test(s)) return null
+  if (!FORMAT_VERB.test(s) && !(/\b(?:mets?|met|mettre|remets?) a jour\b|\bameliore[rz]?\b|\barrange[rz]?\b/.test(s) && FORMAT_WORD.test(s))) return null
+  // projet : « les notes du projet Vietnam », « mes notes Vietnam »
+  const pm = text.match(/notes?\s+(?:du|de|dans le|pour le)\s+projet\s+(.+?)(?:\s+(?:pour|avec|en|afin)\b.*)?$/i)
+  if (pm) { const p = findProject(pm[1], ctx); if (p) return { kind: 'formatNotes', projectId: p.id } }
+  // toutes : « toutes les notes », « mes notes », « les notes » sans autre précision
+  if (/\btoutes?\b.*\bnotes\b|\b(?:mes|les|nos) notes\b(?!\s+(?:sur|de la|du|de|qui))/.test(s)) {
+    const after = text.replace(/^.*?\bnotes\b/i, '').replace(/^\s*(?:pour|avec|en|afin)\b.*$/i, '').trim()
+    const p = after ? findProject(after.replace(/^(?:de |du |sur )/i, ''), ctx, 0.6) : undefined
+    return p ? { kind: 'formatNotes', projectId: p.id } : { kind: 'formatNotes', all: true }
+  }
+  // une note : « la note Japon », « cette note », « ma note sur le pass JR »
+  const nm = text.match(/\bnote\s+(.+?)(?:\s+(?:pour|avec|en|afin)\s+(?:qu|que|de|d'|y|la|le|les|mettre|avoir|faire|des|du)\b.*)?$/i)
+  const q = nm?.[1]?.replace(/^(?:sur |à propos de |a propos de |de |du |« )/i, '').replace(/[»"]/g, '').trim()
+  const q2 = q?.replace(/\s+(?:(?:plus )?lisibles?|au propre|en forme|en page|en ordre)\s*$/i, '').trim()
+  if (q2 && !/^(?:pour|avec|en)\b/i.test(q2)) {
+    // « Japon » suffit pour « Japon : infos pratiques » : tous les mots demandés sont dans le titre
+    const qt = tokenize(q2)
+    const n = findNote(q2, ctx, 0.5) ?? (qt.length ? (ctx.notes ?? []).filter((x) => { const nt = new Set(tokenize(x.title)); return qt.every((w) => nt.has(w)) }).sort((a, b) => a.title.length - b.title.length)[0] : undefined)
+    if (n) return { kind: 'formatNotes', noteIds: [n.id] }
+  }
+  if (ctx.last?.type === 'note') return { kind: 'formatNotes', noteIds: [ctx.last.id] }
   return null
 }
 
