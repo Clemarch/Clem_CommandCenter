@@ -52,7 +52,7 @@ const K_CAL = 'cockpit.calendar.hash'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.7'
+const VERSION = 'V0.12'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -105,6 +105,14 @@ function migrateIds(reminders) {
   return n
 }
 const clean = (s) => String(s || '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦').trim()
+/** Un long rappel de l'Inbox (PDF ou page partagés) garde ses lignes : le Cockpit en a besoin pour le ranger. */
+const PARA = '\u2029'
+function inboxText(r) {
+  const t = String(r.title || '')
+  const n = String(r.notes || '')
+  const all = (t.length + n.length > 400 && n ? t + '\n' + n : t).replace(/\r\n?/g, '\n').replace(/\|/g, '¦').trim()
+  return all.length <= 400 || all.indexOf('\n') < 0 ? clean(all) : all.split('\n').map((l) => l.trim()).join(PARA)
+}
 
 /** « Haute;r5;alarme » → niveau Rappels, relance en minutes, sonnerie. */
 function parsePrio(p) {
@@ -236,7 +244,7 @@ async function push(cfg, lists) {
         id = 'ccin:sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
         setId(r, id)
       }
-      lines.push([list, '0', id, clean(r.title) + dueText(r)].join('|'))
+      lines.push([list, '0', id, inboxText(r) + dueText(r)].join('|'))
       inbox.push(r)
     } else if (!id) {
       lines.push([list, '0', '', clean(r.title)].join('|'))

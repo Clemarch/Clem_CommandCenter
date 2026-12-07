@@ -474,12 +474,21 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   const auto = await autoFileEnabled()
   // Mémos vocaux : transcrits d'abord (si l'IA est là), puis traités comme du texte
   await transcribePendingAudio(onlyId)
-  const pending = await db.inbox.filter((i) => i.status === 'new' && !i.autoTried && Boolean(i.text) && (!onlyId || i.id === onlyId)).toArray()
+  const { looksLikeTrip: isTrip } = await import('../trip')
+  // Un carnet de voyage déjà dans l'Inbox (arrivé avant la V0.12) est rangé lui aussi
+  const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text)) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const jarvis = isJarvisText(item.text)
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »
     const shared = jarvis ? splitCapture(item.text) : null
+    // Carnet de voyage (PDF d'itinéraire), par la feuille de partage ou par Rappels : rangé jour par jour
+    const tripText = shared ? shared.contenu : item.text
+    if (isTrip(tripText)) {
+      const r = await runTripImport(item.id, tripText!)
+      if (r) out.push(r)
+      continue
+    }
     if (shared) {
       const r = await runCapture(item.id, shared)
       if (r) out.push(r)
@@ -540,6 +549,21 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     out.push(r)
   }
   return out
+}
+
+/** Carnet de voyage : un projet, une note par jour et par partie, des tâches datées ; mis à jour à chaque version. */
+async function runTripImport(itemId: string, text: string): Promise<JarvisResult | null> {
+  const db = currentDb()
+  const { parseTrip } = await import('../trip')
+  const { importTrip } = await import('../tripImport')
+  const trip = parseTrip(text)
+  if (!trip) return null
+  const r = await importTrip(trip)
+  await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+  const undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
+  const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
+  await logJarvis(trip.title, 'trip', res)
+  return res
 }
 
 /**

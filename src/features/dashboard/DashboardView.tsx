@@ -5,6 +5,7 @@ import { addDays, differenceInCalendarDays, format, isSameDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import type { InboxItem, Project, Resolution, ResolutionEntry, Task } from '../../db/types'
+import type { TripRecord } from '../../domain/tripImport'
 import { useNow } from '../../app/lifecycle'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
@@ -112,6 +113,7 @@ export function DashboardView() {
   }
 
   const blocks: Record<string, ReactNode> = {
+    trip: <TripCard key="trip" now={now} onNote={(id) => push({ kind: 'note', id })} onProject={(id) => push({ kind: 'project', id })} />,
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
     now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} />,
@@ -120,9 +122,9 @@ export function DashboardView() {
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
-  const order = part === 'morning' ? ['agenda', 'focus', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
-    : ['review', 'streaks', 'radar', 'focus', 'projects']
+  const order = part === 'morning' ? ['trip', 'agenda', 'focus', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['trip', 'now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
+    : ['review', 'trip', 'streaks', 'radar', 'focus', 'projects']
 
   return (
     <>
@@ -202,6 +204,36 @@ function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarIte
     lines.push(`Reste prévu aujourd'hui : ${review.leftToday.length} ; prévu demain : ${tomorrow}`)
   }
   return lines.join('\n')
+}
+
+/** En voyage : le programme du jour tiré du carnet (note du jour, où on dort, demain). */
+function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) => void; onProject: (id: string) => void }) {
+  const trip = useLiveQuery(async () => {
+    const trips = ((await db.meta.get('trips'))?.value ?? {}) as Record<string, TripRecord>
+    const d = format(now, 'yyyy-MM-dd')
+    return Object.values(trips).find((t) => t.start && t.end && t.start <= d && d <= t.end) ?? null
+  }, [now.toDateString()], null)
+  if (!trip) return null
+  const day = (d: Date) => format(d, 'yyyy-MM-dd')
+  const today = trip.days?.find((d) => d.date === day(now))
+  const tomorrow = trip.days?.find((d) => d.date === day(addDays(now, 1)))
+  const left = trip.end ? differenceInCalendarDays(new Date(`${trip.end}T00:00`), now) : null
+  return (
+    <section className="card mt-5 p-4">
+      <button className="kicker !text-[12px] tap -my-1 text-left" onClick={() => onProject(trip.projectId)}>EN VOYAGE · {trip.title.toUpperCase()}{trip.version ? ` · V${trip.version}` : ''}</button>
+      {today ? (
+        <>
+          <button className="mt-1 block w-full text-left text-[19px] leading-tight font-semibold" onClick={() => trip.notes[`day:${today.date}`] && onNote(trip.notes[`day:${today.date}`])}>{today.title}</button>
+          <div className="mt-1 text-[13.5px] text-ink-3">{today.holiday ? 'Férié · ' : ''}{today.sleep ? `On dort : ${today.sleep}` : today.label}</div>
+        </>
+      ) : <div className="mt-1 text-[15px] text-ink-2">Pas de programme détaillé aujourd’hui : voir l’étape dans le carnet.</div>}
+      {tomorrow && <div className="mt-2 text-[13.5px] text-ink-2">Demain · {tomorrow.title}</div>}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={() => today && trip.notes[`day:${today.date}`] ? onNote(trip.notes[`day:${today.date}`]) : onProject(trip.projectId)}>Programme du jour</button>
+        <button className="tap rounded-xl bg-bg-3" onClick={() => trip.notes.essentiel ? onNote(trip.notes.essentiel) : onProject(trip.projectId)}>L’essentiel{left !== null && left >= 0 ? ` · J-${left}` : ''}</button>
+      </div>
+    </section>
+  )
 }
 
 function NowCard({ task, next, onDone, onSnooze, onOpen }: { task: Task; next?: { start: Date; end: Date }; onDone: () => void; onSnooze: () => void; onOpen: () => void }) {

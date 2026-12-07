@@ -32,6 +32,8 @@
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus'])
 const MAX_BODY = 64 * 1024
+// Casier to-cockpit et /capture : un carnet de voyage ou un long PDF partagé peut dépasser 64 Ko
+const MAX_BIG = 1024 * 1024
 const MAX_PENDING = 500
 const KEEP_DAYS = 30
 
@@ -258,7 +260,7 @@ async function handleCapture(request, env, fetchImpl) {
   parts.push(...[...new Set(texts)])
   if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
   const consigne = input.consigne.replace(/\s+/g, ' ').replace(/^\s*(?:ok |hey |dis )?jarvis\b[\s,:!.-]*/i, '').trim()
-  const contenu = parts.join('\n\n').trim().replace(/\n-{3,}\n/g, '\n— — —\n').slice(0, MAX_BODY - 600)
+  const contenu = parts.join('\n\n').trim().replace(/\n-{3,}\n/g, '\n— — —\n').slice(0, MAX_BIG - 600)
   if (!contenu && !consigne) return reply('Rien à capturer : partage une image, un texte ou dicte une consigne', 400)
   const body = contenu ? `Jarvis ${consigne}\n---\n${contenu}` : `Jarvis ${consigne}`
   const db = env.DB
@@ -303,7 +305,7 @@ export async function handle(request, env, fetchImpl = fetch) {
   if (request.method === 'POST') {
     const body = (await request.text()).replace(/\r\n/g, '\n').trim()
     if (!body) return reply('Corps vide', 400)
-    if (body.length > MAX_BODY) return reply('Trop long', 413)
+    if (body.length > (box === 'to-cockpit' ? MAX_BIG : MAX_BODY)) return reply('Trop long', 413)
     const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString()
     await db.prepare('DELETE FROM entries WHERE at < ?').bind(cutoff).run()
     if (url.searchParams.get('replace') === '1') await db.prepare('DELETE FROM entries WHERE box = ?').bind(box).run()

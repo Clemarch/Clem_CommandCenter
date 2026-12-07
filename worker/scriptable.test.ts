@@ -179,6 +179,21 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(await (await box('/box/to-cockpit')).text()).toMatch(/\nInbox\|0\|ccin:sc[a-z0-9]+\|Mettre mes lentilles \(le 07\/12 à 08:30\)/)
   })
 
+  it('un long rappel de l’Inbox (PDF partagé) garde ses lignes ; un court reste sur une ligne', async () => {
+    const inbox = { title: 'Inbox' }
+    cals.push(inbox)
+    const pdf = 'ASIE — LA SUITE\nMalaisie · Thaïlande\n' + 'LUNDI 7 DÉCEMBRE — Longtail | snorkeling\n'.repeat(12)
+    store.push(makeReminder({ title: pdf, calendar: inbox }))
+    store.push(makeReminder({ title: 'Appeler\nPaul', calendar: inbox }))
+    await run('push')
+    const text = await (await box('/box/to-cockpit')).text()
+    const long = text.split('\n').find((l) => l.includes('ASIE'))!
+    expect(long).toContain('ASIE — LA SUITE\u2029Malaisie · Thaïlande\u2029LUNDI 7 DÉCEMBRE — Longtail ¦ snorkeling')
+    expect(text).toMatch(/\|Appeler Paul(\n|$)/)
+    const { parseImportPacket } = await import('../src/bridge/remindersBridge')
+    const item = parseImportPacket(text.split('\n').filter((l) => !l.startsWith('#cursor')).join('\n')).items.find((i) => i.title.startsWith('ASIE'))!
+    expect(item.title.split('\n').slice(0, 3)).toEqual(['ASIE — LA SUITE', 'Malaisie · Thaïlande', 'LUNDI 7 DÉCEMBRE — Longtail ¦ snorkeling'])
+  })
   it('programme notification, relance et sonnerie ; renvoie les alarmes Horloge des 24 h', async () => {
     const soon = new Date(Date.now() + 3 * 3600e3)
     const p = (n: number) => String(n).padStart(2, '0')
@@ -222,7 +237,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.7')
+    expect(out).toContain('Script V0.12')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))

@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v17 — V0.11 construite (focus plus simple : profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,14 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v18] V0.12 : Carnets de voyage
+
+- **Lecture locale** (`src/domain/trip.ts`, sans IA ni limite de taille) : `looksLikeTrip` (période « du … au … » + jours « LUNDI 7 DÉCEMBRE — … » ou « Version N du … » + parties numérotées), `parseTrip` → titre, sous-titre, période, version et changements, « L'essentiel » (une ligne par rubrique), parties (titres du sommaire), jours (date déduite de la période, férié, « On dort », texte recollé par `reflow`), tâches (`Maintenant`, `<Jour> N au plus tard` → échéance, `à décider`, `Aujourd'hui, à faire : …` découpé par verbe, `réserver le/la…` à l'impératif avec l'heure de la puce). Pieds de page retirés. `unflatten` remet les lignes d'un texte mis à plat (ancien Cockpit Sync).
+- **Rangement** (`src/domain/tripImport.ts`, meta `trips`) : projet lié (ou du même nom, ou créé avec ✈️), notes `essentiel` / `section:*` / `day:AAAA-MM-JJ` réécrites à chaque version (tag `voyage`), tâches par clé stable (jamais recréées, même faites), jours passés ignorés, version plus ancienne refusée, Annuler global (UndoLog). Résumé des jours gardé pour l'accueil.
+- **Entrée** : `runPendingOnce` reconnaît un carnet avant tout le reste (feuille de partage, Rappels, texte collé), y compris un carnet arrivé avant la V0.12 et resté dans l'Inbox.
+- **Chemin Rappels** : Cockpit Sync V0.12 garde les lignes d'un long rappel de l'Inbox (U+2029 dans le paquet, notes ajoutées au-delà de 400 caractères) ; le Cockpit les décode. Casier `to-cockpit` et `/capture` : 1 Mo au lieu de 64 Ko.
+- **Accueil** : carte « En voyage » (matin, journée, soir) : titre du jour, férié, où on dort, demain, boutons « Programme du jour » et « L'essentiel · J-n ».
 
 ## [v17] V0.11 : Focus plus simple
 
