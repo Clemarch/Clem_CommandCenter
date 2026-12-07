@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
@@ -9,7 +9,11 @@ beforeEach(async () => {
   db = new CockpitDB(`jarvis-${Math.random()}`)
   A.useDb(db)
   await seed(db)
+  // Heure fixe en journée : avant 4 h, « demain » veut dire le jour qui commence (et le test dépendrait de l'heure)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 7, 10, 0))
 })
+afterEach(() => vi.useRealTimers())
 
 describe('Jarvis : exécution', () => {
   it('ajoute aux courses, puis Annuler retire', async () => {
