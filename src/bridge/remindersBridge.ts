@@ -180,7 +180,8 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
       const parts = line.split('|')
       if (parts.length < 4) continue
       const [list, done, id, ...rest] = parts
-      const title = rest.join('|').trim()
+      // U+2029 : retour à la ligne d'un long rappel (PDF partagé), encodé par Cockpit Sync V0.12
+      const title = rest.join('|').replace(/\u2029/g, '\n').trim()
       if (!title) continue
       items.push({ list: reminderListName(list), done: TRUE.has(done.trim().toLowerCase()), title, ...parseId(id) })
     }

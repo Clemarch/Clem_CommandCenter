@@ -1,0 +1,337 @@
+/**
+ * Carnets de voyage (V0.12) : un PDF d'itinéraire partagé au Cockpit (« Asie — la suite », version 32…)
+ * devient un projet vivant :
+ * - une note par jour (programme, « On dort : … ») et par partie (Laos, Sri Lanka, sources…) ;
+ * - une note « L'essentiel » (le haut de page), mise à jour à chaque version ;
+ * - des tâches datées pour ce qui est à réserver ou à faire (« Maintenant : … », « Mardi 8 au plus tard : … »,
+ *   « Aujourd'hui, à faire : … », « réserver le longtail… ») ;
+ * - à la version suivante, les mêmes notes sont réécrites (pas de doublon), les tâches nouvelles s'ajoutent,
+ *   et celles déjà faites ne reviennent pas.
+ *
+ * Le découpage est local (aucune IA, aucune limite de taille) : il suit le gabarit du carnet
+ * (titre, « du … au … », « Version N du … », jours en capitales « LUNDI 7 DÉCEMBRE — … »).
+ */
+import { stripAccents } from '../lib/text'
+
+export interface TripDay {
+  /** AAAA-MM-JJ */
+  date: string
+  label: string
+  title: string
+  holiday?: boolean
+  sleep?: string
+  body: string
+  todos: TripTodo[]
+}
+
+export interface TripTodo {
+  /** Clé stable d'une version à l'autre (date + texte normalisé). */
+  key: string
+  title: string
+  details: string
+  dueAt?: string
+  deadline?: string
+}
+
+export interface TripSection { key: string; title: string; body: string }
+
+export interface Trip {
+  key: string
+  title: string
+  subtitle?: string
+  start?: string
+  end?: string
+  version?: number
+  versionLabel?: string
+  changes?: string
+  essentials: string[]
+  todos: TripTodo[]
+  days: TripDay[]
+  sections: TripSection[]
+}
+
+const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre']
+const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi']
+const SHORT_DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
+const SHORT_MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
+const plain = (s: string) => stripAccents(s.toLowerCase())
+const monthOf = (s: string) => MONTHS.indexOf(plain(s))
+const p2 = (n: number) => String(n).padStart(2, '0')
+const ymd = (y: number, m: number, d: number) => `${y}-${p2(m + 1)}-${p2(d)}`
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+export const slug = (s: string) => plain(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+const DAY_RE = /^(LUNDI|MARDI|MERCREDI|JEUDI|VENDREDI|SAMEDI|DIMANCHE)\s+(\d{1,2})(?:ER)?\s+(JANVIER|F[ÉE]VRIER|MARS|AVRIL|MAI|JUIN|JUILLET|AO[ÛU]T|SEPTEMBRE|OCTOBRE|NOVEMBRE|D[ÉE]CEMBRE)(?:\s+(\d{4}))?\s*(?:\(([^)]*)\))?\s*(?:—|–|-)\s*(.*)$/
+const SECTION_RE = /^(\d{1,2})\.\s+([A-ZÀ-ÝŒ0-9'’ ,—–-]{3,})$/
+const RANGE_RE = /\bdu\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})\s+au\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})/iu
+const VERSION_RE = /^Version\s+(\d+)\s+du\s+(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})(?:,\s*(\d{1,2})\s*h(\d{2})?)?\s*(?:—|–|-)?\s*(.*)$/iu
+
+/**
+ * Texte mis à plat sur une seule ligne (ancien script Cockpit Sync, certains copier-coller) :
+ * on remet un retour à la ligne avant les repères du gabarit.
+ */
+export function unflatten(text: string): string {
+  const t = text.replace(/\u2029/g, '\n')
+  if ((t.match(/\n/g)?.length ?? 0) > t.length / 400) return t
+  // Pieds de page « Titre — Version 32 du 6 décembre 2026, 10 h 3 »
+  const head = t.match(/^\s*\f?\s*([A-ZÀ-ÝŒ0-9'’ —–-]{4,}?)\s+(?=\p{Lu}\p{Ll})/u)?.[1]?.trim()
+  const esc = head ? head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : ''
+  const flatT = esc ? t.replace(new RegExp(`\\s*${esc}\\s+—\\s*Version\\s+\\d+\\s+du\\s+\\d{1,2}\\s+\\p{L}+\\s+\\d{4}(?:,\\s*\\d{1,2}\\s*h(?:\\d{2})?)?(?:\\s+\\d{1,3})?(?=\\s|$)`, 'giu'), ' ') : t
+  const day = '(?:LUNDI|MARDI|MERCREDI|JEUDI|VENDREDI|SAMEDI|DIMANCHE)\\s+\\d{1,2}\\s+(?:JANVIER|F[ÉE]VRIER|MARS|AVRIL|MAI|JUIN|JUILLET|AO[ÛU]T|SEPTEMBRE|OCTOBRE|NOVEMBRE|D[ÉE]CEMBRE)'
+  return flatT
+    // Titre en capitales collé au sous-titre : « ASIE — LA SUITE Malaisie · … »
+    .replace(/^(\s*[A-ZÀ-ÝŒ0-9'’ —–-]{4,}?)\s+(?=\p{Lu}\p{Ll})/u, '$1\n')
+    .replace(new RegExp(`\\s+(?=${day}\\b(?:\\s*\\([^)]*\\))?\\s*—)`, 'g'), '\n\n')
+    .replace(/\s+(?=\d{1,2}\.\s+[A-ZÀ-ÝŒ'’ ]{4,}[A-ZÀ-Ý](?:\s|$))/g, '\n')
+    .replace(/\s+(?=L['’]ESSENTIEL\b|SOMMAIRE\b|Version\s+\d+\s+du\b|du\s+\p{L}+\s+\d{1,2}(?:er)?\s+\p{L}+\s+\d{4}\s+au\b)/gu, '\n')
+    .replace(/\s+(?=•|On dort\s*:|Maintenant\s*:|Réservé\s*:|\p{Lu}\p{Ll}+\s+\d{1,2}\s+au plus tard\s*:)/gu, '\n')
+}
+
+/** Ressemble à un carnet de voyage (titre, période « du … au … », jours en capitales) ? */
+export function looksLikeTrip(raw?: string): boolean {
+  if (!raw || raw.length < 400) return false
+  const text = unflatten(raw)
+  const head = text.slice(0, 1500)
+  if (!RANGE_RE.test(head)) return false
+  const days = text.split('\n').filter((l) => DAY_RE.test(l.trim())).length
+  return days >= 2 || (/^\s*Version\s+\d+\s+du/im.test(head) && /\n\s*\d\.\s+[A-ZÀ-Ý]/.test(text))
+}
+
+/** Retire les pieds de page (« Titre — Version 32 du … » et numéros de page). */
+function cleanLines(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/\f/g, '\n').split('\n').map((l) => l.replace(/\s+$/, ''))
+  const footer = lines.find((l) => / — Version \d+ du /.test(l) && !/^\s*Version/.test(l))?.replace(/\s+\d+\s*$/, '').trim()
+  return lines.filter((l) => {
+    const t = l.trim()
+    if (/^\d{1,3}$/.test(t)) return false
+    if (footer && t.replace(/\s+\d+$/, '') === footer) return false
+    return true
+  }).map((l) => l.trim())
+}
+
+/** Recolle les lignes coupées par la mise en page du PDF ; garde puces, rubriques et paragraphes. */
+export function reflow(body: string): string {
+  const out: string[] = []
+  for (const l of body.split('\n')) {
+    const prev = out[out.length - 1]
+    const starts = /^(?:•|[-–]\s|On dort\s*:|\d{1,2}h\d{0,2}\s*·|(?:Où|Quand|Comment|Prix|Horaires?|Ce que c'est|Ce qu'on y voit|À savoir|Attention|Réserver|Tenue|Argent|Heure|Se déplacer)\b[^:]{0,30}:)/
+    if (prev && l && !starts.test(l) && !/[.!?:»)]$/.test(prev) || (prev && l && /^\p{Ll}/u.test(l) && !starts.test(l))) out[out.length - 1] = `${prev} ${l}`
+    else out.push(l)
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
+function isoAt(date: string, h = 9, m = 0): string {
+  const [y, mo, d] = date.split('-').map(Number)
+  return new Date(y, mo - 1, d, h, m).toISOString()
+}
+
+/** « Mardi 8 », « mer. 9 », « dim. 13 » → date du voyage (le mois et l'année sont déduits du début). */
+function dateFromWords(s: string, startIso?: string): string | undefined {
+  const m = plain(s).match(/\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|lun|mar|mer|jeu|ven|sam|dim)\.?\s+(\d{1,2})(?:\s+([a-z]+))?/)
+  if (!m || !startIso) return undefined
+  const [sy, sm, sd] = startIso.split('-').map(Number)
+  const day = +m[1]
+  let month = m[2] ? MONTHS.indexOf(m[2]) : -1
+  let year = sy
+  if (month < 0) month = day >= sd ? sm - 1 : sm % 12
+  if (month < sm - 1) year++
+  if (!m[2] && day < sd && sm === 12) year = sy + 1
+  return ymd(year, month, day)
+}
+
+function todoTitle(raw: string): string {
+  let t = oneLine(raw).replace(/^(?:et|puis)\s+/i, '').replace(/[.;,\s]+$/, '')
+  if (/^(?:les?|la|l'|l’|un|une|des|le\s)/i.test(t)) t = `Réserver ${t}`
+  t = cap(t)
+  if (t.length > 110) t = `${t.slice(0, 107).replace(/\s+\S*$/, '')}…`
+  return t
+}
+
+const keyOf = (date: string | undefined, title: string) => `${date ?? 'x'}:${slug(title).slice(0, 60)}`
+
+/** Tâches d'une journée : « Aujourd'hui, à faire : … » et les « réserver … » à l'impératif. */
+function dayTodos(date: string, body: string): TripTodo[] {
+  const out: TripTodo[] = []
+  const seen = new Set<string>()
+  const add = (title: string, details: string, h = 9, m = 0) => {
+    const k = keyOf(date, title)
+    if (seen.has(k) || title.length < 6) return
+    seen.add(k)
+    out.push({ key: k, title, details: oneLine(details), dueAt: isoAt(date, h, m) })
+  }
+  const bullets = body.replace(/^On dort\s*:.*$/gim, '').split(/\n(?=•)/)
+  for (const b of bullets) {
+    const flat = oneLine(b.replace(/^•\s*/, ''))
+    const time = flat.match(/^(?:vers\s+)?(\d{1,2})h(\d{2})?\s*·/i)
+    const h = time ? +time[1] : 9
+    const mi = time?.[2] ? +time[2] : 0
+    const todo = flat.match(/^(?:aujourd'hui|aujourd’hui|ce (?:matin|soir)|maintenant)?,?\s*à faire\s*:\s*(.+)$/i)
+    if (todo) {
+      // « acheter le ferry …, le billet du téléphérique …, réserver le chauffeur, et demander … » : une tâche par verbe
+      const parts = todo[1].replace(/\.\s.*$/, '').split(/,\s*(?=(?:et\s+)?(?:acheter|réserver|demander|prendre|retirer|payer|appeler|vérifier|confirmer|imprimer|télécharger|changer)\b)/i)
+      for (const p of parts) add(todoTitle(p), flat, h, mi)
+      continue
+    }
+    const re = /(?:^|[;:.]\s+|,\s+|\bet\s+|·\s*)(réserver\s+(?!:)(?:le|la|les|l'|l’|un|une|des|du|sa|son|ses|notre|nos)\b[^.;:]*)/gi
+    let r: RegExpExecArray | null
+    while ((r = re.exec(flat))) add(todoTitle(r[1]), flat, h, mi)
+  }
+  return out
+}
+
+/** Haut de page : « Maintenant : … », « Mardi 8 au plus tard : … », « Aujourd'hui (dim. 6) : … ». */
+function essentialTodos(items: string[], startIso?: string, versionDate?: string): TripTodo[] {
+  const out: TripTodo[] = []
+  for (const it of items) {
+    if (/:\s*à décider\.?$/i.test(it)) {
+      const q = oneLine(it.replace(/\s*:\s*à décider\.?$/i, '')).split(/(?<=\.)\s+/).pop() ?? it
+      const title = `Décider : ${q}`.slice(0, 110)
+      out.push({ key: keyOf(undefined, title), title, details: it, ...(versionDate ? { dueAt: isoAt(versionDate, 18) } : {}) })
+      continue
+    }
+    const m = it.match(/^([^:]{2,60}?)\s*:\s*(.+)$/)
+    if (!m) continue
+    const label = m[1].trim()
+    const text = m[2].trim()
+    if (/^maintenant$/i.test(label)) {
+      const title = todoTitle(text)
+      out.push({ key: keyOf(undefined, title), title, details: it, ...(versionDate ? { dueAt: isoAt(versionDate, 18) } : {}) })
+    } else if (/au plus tard$/i.test(label)) {
+      const d = dateFromWords(label, startIso)
+      const title = todoTitle(text)
+      out.push({ key: keyOf(d, title), title, details: it, ...(d ? { deadline: isoAt(d, 20) } : {}) })
+    }
+  }
+  return out
+}
+
+export function parseTrip(raw: string): Trip | null {
+  if (!looksLikeTrip(raw)) return null
+  const text = unflatten(raw)
+  const flat = text !== raw.replace(/\u2029/g, '\n')
+  const lines = cleanLines(text)
+  const head = lines.slice(0, 40).join('\n')
+  const nonEmpty = lines.filter(Boolean)
+  const rawTitle = nonEmpty[0] ?? 'Voyage'
+  const title = rawTitle === rawTitle.toUpperCase() ? cap(rawTitle.toLowerCase()).replace(/\b(asie|europe|afrique|amérique|océanie)\b/gi, (w) => cap(w)) : rawTitle
+  const range = head.match(RANGE_RE)
+  let start: string | undefined
+  let end: string | undefined
+  if (range) {
+    const sm = monthOf(range[2]); const em = monthOf(range[5])
+    if (sm >= 0) start = ymd(+range[3], sm, +range[1])
+    if (em >= 0) end = ymd(+range[6], em, +range[4])
+  }
+  const subtitle = nonEmpty[1] && !RANGE_RE.test(nonEmpty[1]) && !VERSION_RE.test(nonEmpty[1]) ? nonEmpty[1] : undefined
+
+  // Version et ce qui a changé (jusqu'à la ligne vide ou « L'ESSENTIEL »)
+  let version: number | undefined
+  let versionLabel: string | undefined
+  let versionDate: string | undefined
+  let changes: string | undefined
+  const vi = lines.findIndex((l) => VERSION_RE.test(l))
+  let i = 0
+  if (vi >= 0) {
+    const v = lines[vi].match(VERSION_RE)!
+    version = +v[1]
+    const mo = monthOf(v[3])
+    if (mo >= 0) versionDate = ymd(+v[4], mo, +v[2])
+    versionLabel = `Version ${v[1]} du ${v[2]} ${v[3]} ${v[4]}${v[5] ? `, ${v[5]} h${v[6] ?? ''}` : ''}`
+    const more: string[] = [v[7]]
+    for (i = vi + 1; i < lines.length && lines[i] && !/^L['’]ESSENTIEL|^SOMMAIRE/i.test(lines[i]); i++) more.push(lines[i])
+    changes = oneLine(more.join(' ')) || undefined
+  }
+
+  // L'essentiel en haut de page
+  const essentials: string[] = []
+  const ei = lines.findIndex((l) => /^L['’]ESSENTIEL/i.test(l))
+  if (ei >= 0) {
+    let cur = ''
+    for (let j = ei + 1; j < lines.length; j++) {
+      const l = lines[j]
+      if (/^SOMMAIRE$/i.test(l) || SECTION_RE.test(l) || DAY_RE.test(l)) break
+      if (!l) { if (cur) { essentials.push(oneLine(cur)); cur = '' } continue }
+      if (/^[A-ZÀ-Ý0-9]/.test(l) && cur && /[.)]$/.test(cur.trim())) { essentials.push(oneLine(cur)); cur = l } else cur += ` ${l}`
+    }
+    if (cur.trim()) essentials.push(oneLine(cur))
+  }
+
+  // Titres des parties tels qu'écrits dans le sommaire (« • 2. Malaisie — Langkawi, 3 au 6 décembre (jour par jour) »)
+  const toc = new Map<string, string>()
+  for (const l of lines) {
+    const t = l.match(/^[•·-]\s*(\d{1,2})\.\s+(.+)$/)
+    if (t && !toc.has(t[1])) toc.set(t[1], t[2].trim())
+  }
+
+  // Parties et jours
+  const days = new Map<string, TripDay>()
+  const sections: TripSection[] = []
+  let section: { title: string; lines: string[] } | null = null
+  let day: { d: TripDay; lines: string[] } | null = null
+  const flushDay = () => {
+    if (!day) return
+    const body = reflow(day.lines.join('\n')).trim()
+    const sleep = [...body.matchAll(/^On dort\s*:\s*(.+)$/gim)].pop()?.[1]?.replace(/\.\s.*$/, '').replace(/\.$/, '').trim()
+    const prev = days.get(day.d.date)
+    if (prev) {
+      // Même date dans deux parties (jour de passage) : on met bout à bout
+      prev.body = `${prev.body}\n\n— ${day.d.title} —\n${body}`
+      prev.sleep = sleep ?? prev.sleep
+      prev.todos = [...prev.todos, ...dayTodos(day.d.date, body).filter((t) => !prev.todos.some((x) => x.key === t.key))]
+    } else days.set(day.d.date, { ...day.d, body, sleep, todos: dayTodos(day.d.date, body) })
+    day = null
+  }
+  const flushSection = () => {
+    if (!section) return
+    const body = reflow(section.lines.join('\n')).trim()
+    if (body) sections.push({ key: `section:${slug(section.title).slice(0, 50)}`, title: section.title, body })
+    section = null
+  }
+  const startAt = ei >= 0 ? ei : Math.max(vi, 0)
+  for (let j = startAt; j < lines.length; j++) {
+    const l = lines[j]
+    const sm = l.match(SECTION_RE)
+    if (sm && l === l.toUpperCase() && j > (ei >= 0 ? ei : 0) + 2) {
+      flushDay(); flushSection()
+      section = { title: toc.get(sm[1]) ?? cap(sm[2].toLowerCase().replace(/\s+/g, ' ').trim()), lines: [] }
+      continue
+    }
+    const dm = l.match(DAY_RE)
+    if (dm && start) {
+      flushDay()
+      const mo = monthOf(dm[3])
+      const sy = +start.slice(0, 4); const smo = +start.slice(5, 7) - 1
+      const year = dm[4] ? +dm[4] : mo < smo ? sy + 1 : sy
+      let t = dm[6].trim()
+      if (flat && t.length > 70) {
+        // Titre et texte collés : on garde le début, le reste va dans la note du jour
+        const cut = t.slice(0, 70).replace(/\s+\S*$/, '')
+        day = null
+        lines.splice(j + 1, 0, t.slice(cut.length).trim())
+        t = `${cut}…`
+      }
+      // Le titre du jour continue sur la ligne suivante tant qu'elle est courte
+      while (j + 1 < lines.length && lines[j + 1] && lines[j + 1].length < 48 && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
+      const date = ymd(year, mo, +dm[2])
+      const dt = new Date(year, mo, +dm[2])
+      day = { d: { date, label: `${SHORT_DAYS[dt.getDay()]} ${+dm[2]} ${SHORT_MONTHS[mo]}`, title: oneLine(t), holiday: /f[ée]ri[ée]/i.test(dm[5] ?? '') || undefined, body: '', todos: [] }, lines: [] }
+      continue
+    }
+    if (day) day.lines.push(l)
+    else if (section) {
+      // Fin d'un titre de partie coupé (« … JOUR » / « PAR JOUR »)
+      if (!section.lines.some(Boolean) && l && l === l.toUpperCase() && l.length < 30 && /\p{Lu}/u.test(l)) continue
+      section.lines.push(l)
+    }
+  }
+  flushDay(); flushSection()
+
+  return {
+    key: slug(title), title, subtitle, start, end, version, versionLabel, changes, essentials,
+    todos: essentialTodos(essentials, start, versionDate), days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)), sections,
+  }
+}
+
+export { DAYS }
