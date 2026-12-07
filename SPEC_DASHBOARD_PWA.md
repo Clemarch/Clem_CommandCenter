@@ -17,6 +17,7 @@ Les ajouts de la v7 sont signalés par **[v7]**.
 - **Entrée** : `runPendingOnce` reconnaît un carnet avant tout le reste (feuille de partage, Rappels, texte collé), y compris un carnet arrivé avant la V0.12 et resté dans l'Inbox.
 - **Chemin Rappels** : Cockpit Sync V0.12 garde les lignes d'un long rappel de l'Inbox (U+2029 dans le paquet, notes ajoutées au-delà de 400 caractères) ; le Cockpit les décode. Casier `to-cockpit` et `/capture` : 1 Mo au lieu de 64 Ko.
 - **Accueil** : carte « En voyage » (matin, journée, soir) : titre du jour, férié, où on dort, demain, boutons « Programme du jour » et « L'essentiel · J-n ».
+- **V0.12.1 (correctif)** : un carnet déjà rangé comme tâche géante par l'ancien Cockpit Sync (titre > 400 caractères) est repris à la synchro : la tâche devient le carnet puis disparaît (Annuler la rend et ne la reprend plus, meta `tripRescueSkip`). Titres envoyés aux Rappels coupés à 300 caractères ; casier `to-reminders` à 1 Mo (fin de l'erreur 413).
 
 ## [v16] V0.10 : Capturer partout
 

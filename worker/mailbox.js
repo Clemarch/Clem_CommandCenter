@@ -305,7 +305,7 @@ export async function handle(request, env, fetchImpl = fetch) {
   if (request.method === 'POST') {
     const body = (await request.text()).replace(/\r\n/g, '\n').trim()
     if (!body) return reply('Corps vide', 400)
-    if (body.length > (box === 'to-cockpit' ? MAX_BIG : MAX_BODY)) return reply('Trop long', 413)
+    if (body.length > (box === 'to-cockpit' || box === 'to-reminders' ? MAX_BIG : MAX_BODY)) return reply('Trop long', 413)
     const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString()
     await db.prepare('DELETE FROM entries WHERE at < ?').bind(cutoff).run()
     if (url.searchParams.get('replace') === '1') await db.prepare('DELETE FROM entries WHERE box = ?').bind(box).run()

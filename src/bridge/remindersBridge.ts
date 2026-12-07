@@ -71,7 +71,11 @@ export function shortHash(s: string): string {
   return (h >>> 0).toString(16).padStart(8, '0')
 }
 
-const clean = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦').trim()
+/** Une ligne de paquet ; un titre géant (texte collé, PDF) est coupé pour ne pas bloquer la synchro. */
+const clean = (s: string) => {
+  const t = s.replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦').trim()
+  return t.length > 300 ? `${t.slice(0, 297).replace(/\s+\S*$/, '')}…` : t
+}
 
 function taskReminder(t: Task, now: Date): OutgoingReminder {
   const q = quadrant(t)

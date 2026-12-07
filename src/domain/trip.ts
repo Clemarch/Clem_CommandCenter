@@ -241,7 +241,7 @@ export function parseTrip(raw: string): Trip | null {
     versionLabel = `Version ${v[1]} du ${v[2]} ${v[3]} ${v[4]}${v[5] ? `, ${v[5]} h${v[6] ?? ''}` : ''}`
     const more: string[] = [v[7]]
     for (i = vi + 1; i < lines.length && lines[i] && !/^L['’]ESSENTIEL|^SOMMAIRE/i.test(lines[i]); i++) more.push(lines[i])
-    changes = oneLine(more.join(' ')) || undefined
+    changes = oneLine(more.join(' ')).replace(/^[\s,;:—–-]+/, '') || undefined
   }
 
   // L'essentiel en haut de page

@@ -456,6 +456,16 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   // Un carnet de voyage déjà dans l'Inbox (arrivé avant la V0.12) est rangé lui aussi
   const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text)) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
+  // Un carnet de voyage rangé en tâche avant la V0.12 (texte géant dans le titre) : on le range en voyage
+  if (!onlyId) {
+    const skip = new Set((await getMeta<string[]>('tripRescueSkip')) ?? [])
+    const giant = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && (t.title?.length ?? 0) > 400 && !skip.has(t.id)).toArray()
+    for (const t of giant) {
+      if (!isTrip(t.title)) continue
+      const r = await runTripImport(t.id, [t.title, t.details].filter(Boolean).join('\n'), 'task')
+      if (r) out.push(r)
+    }
+  }
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const jarvis = isJarvisText(item.text)
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »
@@ -530,15 +540,28 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
 }
 
 /** Carnet de voyage : un projet, une note par jour et par partie, des tâches datées ; mis à jour à chaque version. */
-async function runTripImport(itemId: string, text: string): Promise<JarvisResult | null> {
+async function runTripImport(itemId: string, text: string, from: 'inbox' | 'task' = 'inbox'): Promise<JarvisResult | null> {
   const db = currentDb()
   const { parseTrip } = await import('../trip')
   const { importTrip } = await import('../tripImport')
   const trip = parseTrip(text)
   if (!trip) return null
   const r = await importTrip(trip)
-  await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-  const undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
+  let undo: (() => Promise<void>) | undefined
+  if (from === 'task') {
+    // Le carnet était devenu une tâche géante (avant la V0.12) : on la retire, Annuler la remet
+    const { deleteTask } = await import('../actions')
+    const undoDelete = await deleteTask(itemId)
+    undo = async () => {
+      await r.undo?.(); await undoDelete()
+      // Annulé : on ne la reprend plus d'office
+      const skip = (await getMeta<string[]>('tripRescueSkip')) ?? []
+      await setMeta('tripRescueSkip', [...skip, itemId])
+    }
+  } else {
+    await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+    undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
+  }
   const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
   await logJarvis(trip.title, 'trip', res)
   return res
