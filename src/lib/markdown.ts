@@ -190,10 +190,14 @@ export function parseInline(s: string): Inline[] {
       for (const r of INLINE_RULES) {
         r.re.lastIndex = i
         const m = r.re.exec(s)
-        if (m) {
+        // La fin du motif est lue AVANT make() : make() relance parseInline sur le contenu, qui réutilise
+        // ces mêmes expressions (lastIndex remis à 0) ; relire lastIndex après faisait reculer i et bouclait
+        // sans fin sur « **hello** » : l'onglet Notes se figeait (V0.17).
+        const end = r.re.lastIndex
+        if (m && end > i) {
           if (buf) { out.push({ t: 'text', v: buf }); buf = '' }
           out.push(r.make(m))
-          i = r.re.lastIndex
+          i = end
           continue outer
         }
       }

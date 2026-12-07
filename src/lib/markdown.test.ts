@@ -101,3 +101,16 @@ describe('extractActions et mise en forme', () => {
     expect(extractActions('- [ ] **Appeler** le garage', now).map((a) => a.title)).toEqual(['Appeler le garage'])
   })
 })
+
+describe('mise en forme imbriquée : jamais de boucle sans fin (V0.17)', () => {
+  it('« **hello** », un lien ou du code dans du gras, des marques en rafale', () => {
+    expect(plainText('**hôtel à Hội An** et _chambre **haute**_')).toBe('hôtel à Hội An et chambre haute')
+    expect(plainText('==**https://booking.com**==')).toBe('booking.com')
+    expect(plainText('~~`code` hier~~')).toBe('code hier')
+    for (const c of ['~', '*', '_', '=', '`', '[', 'h']) {
+      const t = performance.now()
+      plainText(c.repeat(3000))
+      expect(performance.now() - t).toBeLessThan(2000)
+    }
+  })
+})
