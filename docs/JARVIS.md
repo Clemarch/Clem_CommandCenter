@@ -4,6 +4,7 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 
 ## 1. Dans l'app
 
+- **Bouton Jarvis flottant** (rond bleu en bas à droite, sur toutes les pages, V0.15) : la même barre, d'où que tu sois. Sur une page de tâche, il sait laquelle est ouverte : « trouve-moi le site pour faire ça » (ou le bouton « 🔎 Trouver le site ») cherche sur le web le site pour réserver, acheter ou faire la démarche, et ajoute les adresses aux détails de la tâche, avec Annuler (V0.16). Sans recherche web disponible, l'IA propose les sites qu'elle connaît, marqués « à vérifier ».
 - **Barre du Cockpit** (« Tâche ou commande pour Jarvis… ») : tape une phrase, ou touche le **micro**. Le micro utilise la reconnaissance vocale de Safari. Si iOS la refuse dans l'app installée, le champ s'ouvre : touche alors 🎙 sur le clavier pour dicter.
 - **Capture (＋)** : une phrase qui commence par « Jarvis » est exécutée tout de suite au lieu d'aller dans l'Inbox.
 - Le **?** de la barre montre des exemples ; touche-en un pour l'essayer.

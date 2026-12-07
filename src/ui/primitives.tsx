@@ -95,3 +95,25 @@ export function TagChips({ tags, onTag }: { tags: string[]; onTag?: (t: string) 
     </span>
   )
 }
+
+/** Section repliable (réglages, guides) : un titre, une ligne d'aide, le contenu caché par défaut. */
+export function Fold({ title, hint, children, open }: { title: string; hint?: string; children: ReactNode; open?: boolean }) {
+  return (
+    <details className="card group" open={open}>
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{title}</span>
+          {hint && <span className="block text-[12.5px] text-ink-3">{hint}</span>}
+        </span>
+        <span className="text-ink-3 transition-transform group-open:rotate-90" aria-hidden>›</span>
+      </summary>
+      <div className="space-y-3 border-t border-line px-4 py-3">{children}</div>
+    </details>
+  )
+}
+
+/** Petit titre de groupe, bien lisible (réglages, pages denses). */
+export function GroupTitle({ children }: { children: ReactNode }) {
+  return <h2 className="kicker mt-5 mb-1.5 px-1">{children}</h2>
+}
+

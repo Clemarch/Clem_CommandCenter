@@ -18,6 +18,8 @@ import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
 import { Related } from '../../ui/Related'
 import { usefulNotes, type NoteHint } from '../../domain/network'
+import { findSiteForTask } from '../../domain/jarvis/site'
+import { useJarvisToast } from '../jarvis/JarvisBar'
 import { LinksIn } from '../../ui/Links'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
@@ -25,12 +27,12 @@ type RecMode = 'none' | 'fixed' | 'afterCompletion'
 function DateField({ label, value, onChange, hint }: { label: string; value?: string; onChange: (v?: string) => void; hint?: string }) {
   return (
     <label className="block">
-      <span className="text-[13.5px] text-ink-2">{label}</span>
-      <div className="mt-1 flex gap-2">
-        <input type="datetime-local" className="field num" value={toLocalInput(value)} onChange={(e) => onChange(fromLocalInput(e.target.value))} />
-        {value && <Button variant="ghost" onClick={() => onChange(undefined)} aria-label={`Effacer ${label}`}>Effacer</Button>}
+      <div className="flex items-center gap-2">
+        <span className="w-[92px] shrink-0 text-[13.5px] leading-tight text-ink-2">{label}</span>
+        <input type="datetime-local" className="field num min-w-0 flex-1 !py-2 text-[15px]" value={toLocalInput(value)} onChange={(e) => onChange(fromLocalInput(e.target.value))} />
+        {value && <button type="button" className="tap -mr-1 shrink-0 px-1 text-[15px] text-ink-3" onClick={() => onChange(undefined)} aria-label={`Effacer ${label}`}>✕</button>}
       </div>
-      {hint && <span className="mt-1 block text-[12.5px] text-ink-3">{hint}</span>}
+      {hint && <span className="mt-1 block text-[12px] text-ink-3">{hint}</span>}
     </label>
   )
 }
@@ -57,12 +59,13 @@ function UsefulNotes({ taskId }: { taskId: string }) {
 }
 
 function Group({ children }: { children: React.ReactNode }) {
-  return <div className="card space-y-3 p-3.5">{children}</div>
+  return <div className="card space-y-2.5 p-3">{children}</div>
 }
 
 export function TaskEditor({ id }: { id: string }) {
   const { pop, push } = useNav()
   const toast = useToast()
+  const showJ = useJarvisToast()
   const a = useTaskActions()
   const task = useLiveQuery(() => db.tasks.get(id), [id])
   const history = useLiveQuery(async () => {
@@ -128,10 +131,6 @@ export function TaskEditor({ id }: { id: string }) {
 
         <UsefulNotes taskId={id} />
 
-        <div className="segmented" role="radiogroup" aria-label="Type">
-          <button type="button" aria-pressed={!isThread} onClick={() => save({ kind: 'task' })}>Tâche</button>
-          <button type="button" aria-pressed={isThread} onClick={() => save({ kind: 'thread', recurrence: undefined, nudgeEveryDays: task.nudgeEveryDays ?? 7, lastSessionAt: task.lastSessionAt ?? new Date().toISOString(), urgency: 0, urgencySource: 'rule' })}>Fil continu</button>
-        </div>
 
         {isThread ? (
           <Group>
@@ -160,31 +159,32 @@ export function TaskEditor({ id }: { id: string }) {
           </Group>
         ) : (
           <Group>
+            <div className="kicker">Priorité</div>
             <div>
-              <div className="mb-1 flex items-baseline justify-between text-[13.5px]"><span className="font-semibold">Importance</span><span className="text-[12px] text-ink-3">{task.importanceSource === 'user' ? 'ton choix' : 'pré-remplie'}</span></div>
+              <div className="mb-0.5 px-0.5 text-[12.5px] text-ink-2">Importance</div>
               <LevelPicker axis="importance" level={task.importance} onChange={(l) => setTaskLevel(id, 'importance', l)} />
             </div>
             <div>
-              <div className="mb-1 flex items-baseline justify-between text-[13.5px]">
-                <span className="font-semibold">Urgence</span>
-                {task.urgencySource === 'user'
-                  ? <button className="text-[12.5px] text-accent" onClick={() => resetTaskUrgency(id)}>Revenir au calcul auto{autoUrgency !== task.urgency ? ` (niveau ${autoUrgency})` : ''}</button>
-                  : <span className="text-[12px] text-ink-3">calculée depuis l’échéance</span>}
-              </div>
+              <div className="mb-0.5 px-0.5 text-[12.5px] text-ink-2">Urgence</div>
               <LevelPicker axis="urgency" level={task.urgency} onChange={(l) => setTaskLevel(id, 'urgency', l)} />
             </div>
-            <p className="text-[12px] text-ink-3"><span className="font-semibold text-ink-2">{profile.label}.</span> Une deadline obligatoire monte l’importance à « Importante ».</p>
+            <p className="text-[12px] text-ink-3">
+              <span className="font-semibold text-ink-2">{profile.label}.</span> Urgence {task.urgencySource === 'user' ? 'choisie' : 'calculée depuis l’échéance'}.
+              {task.urgencySource === 'user' && <button className="ml-1 text-accent" onClick={() => resetTaskUrgency(id)}>Calcul auto{autoUrgency !== task.urgency ? ` (niveau ${autoUrgency})` : ''}</button>}
+            </p>
           </Group>
         )}
 
-        <textarea className="field min-h-16" placeholder="Détails, lien, contexte…" value={details} onChange={(e) => setDetails(e.target.value)} onBlur={() => details !== (task.details ?? '') && save({ details: details || undefined })} />
+        <textarea className="field min-h-0" rows={Math.min(6, Math.max(2, details.split('\n').length))} placeholder="Détails, lien, contexte…" value={details} onChange={(e) => setDetails(e.target.value)} onBlur={() => details !== (task.details ?? '') && save({ details: details || undefined })} />
         <LinksIn text={task.details} />
+        {live && !isThread && <button className="-mt-1 px-1 text-[13.5px] font-semibold text-accent" onClick={async () => { toast.show('Je cherche le site sur le web…'); showJ(await findSiteForTask(id)) }}>🔎 Trouver le site pour le faire</button>}
         {task.attachmentIds?.map((aid) => <AttachmentView key={aid} id={aid} />)}
 
         {!isThread && (
           <Group>
+            <div className="kicker">Quand</div>
             <DateField label="Deadline obligatoire" value={task.hardDeadline} onChange={(v) => save({ hardDeadline: v })} />
-            <DateField label="Me la remontrer le" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+            <DateField label="Me la remontrer" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
             {(task.dueAt || task.hardDeadline) && (
               <div className="flex items-center gap-3">
                 <select className="field flex-1" aria-label="Relancer" value={task.followUpMin ?? 0} onChange={(e) => save({ followUpMin: Number(e.target.value) || undefined })}>
@@ -235,9 +235,17 @@ export function TaskEditor({ id }: { id: string }) {
         )}
 
         <Group>
+          <div className="kicker">Rangement</div>
+          <div className="flex items-center gap-3">
+            <span className="w-20 shrink-0 text-[14px] text-ink-2">Type</span>
+            <div className="segmented flex-1" role="radiogroup" aria-label="Type">
+              <button type="button" aria-pressed={!isThread} onClick={() => save({ kind: 'task' })}>Tâche</button>
+              <button type="button" aria-pressed={isThread} onClick={() => save({ kind: 'thread', recurrence: undefined, nudgeEveryDays: task.nudgeEveryDays ?? 7, lastSessionAt: task.lastSessionAt ?? new Date().toISOString(), urgency: 0, urgencySource: 'rule' })}>Fil continu</button>
+            </div>
+          </div>
           <label className="flex items-center gap-3">
             <span className="w-20 shrink-0 text-[14px] text-ink-2">Projet</span>
-            <select className="field" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined, stageId: undefined })}>
+            <select className="field !py-2" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined, stageId: undefined })}>
               <option value="">Aucun</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
             </select>
@@ -245,7 +253,7 @@ export function TaskEditor({ id }: { id: string }) {
           {stages.length > 0 && (
             <label className="flex items-center gap-3">
               <span className="w-20 shrink-0 text-[14px] text-ink-2">Étape</span>
-              <select className="field" value={task.stageId ?? ''} onChange={(e) => save({ stageId: e.target.value || undefined })}>
+              <select className="field !py-2" value={task.stageId ?? ''} onChange={(e) => save({ stageId: e.target.value || undefined })}>
                 <option value="">Aucune</option>
                 {stages.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
               </select>
@@ -257,7 +265,7 @@ export function TaskEditor({ id }: { id: string }) {
           </div>
           <label className="flex items-center gap-3">
             <span className="w-20 shrink-0 text-[14px] text-ink-2">Suivi</span>
-            <select className="field" value={task.resolutionId ?? ''} onChange={(e) => save({ resolutionId: e.target.value || undefined })}>
+            <select className="field !py-2" value={task.resolutionId ?? ''} onChange={(e) => save({ resolutionId: e.target.value || undefined })}>
               <option value="">Aucun</option>
               {resolutions.map((r) => <option key={r.id} value={r.id}>{r.name} (+1 {isThread ? 'par séance' : 'quand c’est fait'})</option>)}
             </select>

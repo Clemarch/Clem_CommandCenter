@@ -3,12 +3,12 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { formatDistanceToNow } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
-import { Button, SectionTitle } from '../../ui/primitives'
+import { Button } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { describe as describeSync, getSyncConfig, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
 
-const GUIDE_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/SYNCHRO_BOITE_AUX_LETTRES.md'
+export const SYNC_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/SYNCHRO_BOITE_AUX_LETTRES.md'
 
 const ago = (iso?: string) => (iso ? formatDistanceToNow(new Date(iso), { addSuffix: true, locale: fr }) : 'jamais')
 
@@ -51,8 +51,6 @@ export function SyncSection() {
 
   return (
     <>
-      <SectionTitle>Synchro automatique</SectionTitle>
-      <p className="px-1 pb-2 text-[13.5px] leading-snug text-ink-3">Plus de copier-coller : via ta boîte aux lettres Cloudflare (gratuite), le Cockpit et l’app Rappels s’échangent tout seuls captures, cochages et relances, à chaque ouverture du Cockpit et aux heures de tes automatisations.</p>
       <div className="card space-y-3 p-4">
         {configured ? (
           <>
@@ -65,7 +63,6 @@ export function SyncSection() {
               <Button variant="primary" disabled={busy} onClick={now}>{busy ? 'Synchro…' : 'Synchroniser'}</Button>
               <Button variant="ghost" onClick={async () => { await setMetaSync(null); toast.show('Synchro désactivée') }}>Désactiver</Button>
             </div>
-            <ShareSetup />
           </>
         ) : (
           <>
@@ -74,16 +71,16 @@ export function SyncSection() {
             <Button variant="primary" className="w-full" disabled={busy || !url || !token} onClick={save}>{busy ? 'Test…' : 'Tester et activer'}</Button>
           </>
         )}
-        <a className="block text-[13.5px] text-urg" href={GUIDE_URL} target="_blank" rel="noreferrer">Installer la boîte aux lettres →</a>
+        {!configured && <a className="block text-[13.5px] text-urg" href={SYNC_GUIDE} target="_blank" rel="noreferrer">Installer la boîte aux lettres →</a>}
       </div>
     </>
   )
 }
 
-const CAPTURE_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/CAPTURER_PARTOUT.md'
+export const CAPTURE_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/CAPTURER_PARTOUT.md'
 
 /** Feuille de partage « Vers Cockpit » (V0.10) : de quoi remplir le raccourci sans rien retaper. */
-function ShareSetup() {
+export function ShareSetup() {
   const toast = useToast()
   const copy = async (what: 'url' | 'header') => {
     const cfg = await getSyncConfig()
@@ -92,7 +89,7 @@ function ShareSetup() {
     try { await navigator.clipboard.writeText(text); toast.show(what === 'url' ? 'Adresse copiée' : 'En-tête copié (garde-le secret)') } catch { toast.show(text) }
   }
   return (
-    <div className="space-y-2 border-t border-line pt-3">
+    <div className="space-y-2">
       <p className="text-[14px] font-semibold">Partager vers le Cockpit</p>
       <p className="text-[12.5px] text-ink-3">Photos, captures d’écran, e-mails, liens : Partager › Vers Cockpit, puis dis quoi en faire (« note ça pour la Thaïlande », « crée les tâches »). Les images sont lues par l’IA.</p>
       <div className="grid grid-cols-2 gap-2">
