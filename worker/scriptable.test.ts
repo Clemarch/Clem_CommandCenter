@@ -278,3 +278,14 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(store[0].isCompleted).toBe(false)
   })
 })
+
+describe('scripts Scriptable : version visible en haut', () => {
+  it('chaque script annonce sa version juste après l’en-tête, et Cockpit Sync affiche la même', () => {
+    for (const name of ['Cockpit Sync', 'Cockpit Focus', 'Cockpit Widget']) {
+      const lines = readFileSync(new URL(`../scriptable/${name}.js`, import.meta.url), 'utf8').split('\n')
+      expect(lines[3]).toMatch(new RegExp(`^// ===== ${name.toUpperCase()} — VERSION V\\d+\\.\\d+ \\(\\d{2}/\\d{2}/\\d{4}\\) =====$`))
+    }
+    const sync = readFileSync(new URL('../scriptable/Cockpit Sync.js', import.meta.url), 'utf8')
+    expect(sync.split('\n')[3]).toContain(`VERSION ${sync.match(/const VERSION = '(V[\d.]+)'/)![1]} `)
+  })
+})

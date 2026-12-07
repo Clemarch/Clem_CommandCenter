@@ -1,6 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: orange; icon-glyph: hourglass-half;
+// ===== COCKPIT FOCUS — VERSION V0.11 (07/12/2026) =====
 
 /**
  * Cockpit Focus : le gardien du mode focus (liste blanche).
