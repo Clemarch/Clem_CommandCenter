@@ -20,6 +20,10 @@ export interface TripDay {
   title: string
   holiday?: boolean
   sleep?: string
+  /** Lieu de l'étape (tiré de « On dort », sinon celui de la veille) : Koh Lipe, Chiang Mai… */
+  place?: string
+  /** Partie du carnet qui contient ce jour (« Thaïlande — du 6 au 28 décembre »). */
+  section?: string
   body: string
   todos: TripTodo[]
 }
@@ -30,7 +34,12 @@ export interface TripTodo {
   title: string
   details: string
   dueAt?: string
+  /** Échéance ferme (réserver, « au plus tard ») : l'urgence monte toute seule en s'en approchant. */
   deadline?: string
+  /** Fin de fenêtre (acheter, demander, décider) : l'urgence monte aussi, sans rendre la tâche importante. */
+  windowEnd?: string
+  /** 1 utile · 2 importante · 3 critique (jamais 0 pour un carnet). */
+  importance: 1 | 2 | 3
 }
 
 export interface TripSection { key: string; title: string; body: string }
@@ -141,12 +150,49 @@ function dateFromWords(s: string, startIso?: string): string | undefined {
   return ymd(year, month, day)
 }
 
-function todoTitle(raw: string): string {
+function todoTitle(raw: string, max = 110): string {
   let t = oneLine(raw).replace(/^(?:et|puis)\s+/i, '').replace(/[.;,\s]+$/, '')
   if (/^(?:les?|la|l'|l’|un|une|des|le\s)/i.test(t)) t = `Réserver ${t}`
   t = cap(t)
-  if (t.length > 110) t = `${t.slice(0, 107).replace(/\s+\S*$/, '')}…`
+  if (t.length > max) t = `${t.slice(0, max - 3).replace(/\s+\S*$/, '')}…`
   return t
+}
+
+/** « jeu. 3 déc. » */
+export function dayLabel(date: string): string {
+  const [y, m, d] = date.split('-').map(Number)
+  return `${SHORT_DAYS[new Date(y, m - 1, d).getDay()]} ${d} ${SHORT_MONTHS[m - 1]}`
+}
+const nextDate = (date: string) => {
+  const [y, m, d] = date.split('-').map(Number)
+  const n = new Date(y, m - 1, d + 1)
+  return ymd(n.getFullYear(), n.getMonth(), n.getDate())
+}
+
+/** « Koh Lipe, près de Sunrise Beach (nuit 1 sur 3) » → « Koh Lipe » ; un train de nuit n'est pas un lieu. */
+export function placeOf(sleep?: string): string | undefined {
+  if (!sleep) return undefined
+  let p = sleep.replace(/\s*\(.*$/, '').split(',')[0].trim()
+  if (/^(?:train|bus|bateau|ferry|avion|vol|car)\b/i.test(p)) return undefined
+  p = p.replace(/^(?:village|ville|île|ile) de\s+/i, '').replace(/^(?:bungalow|h[ôo]tel|chambre|tente|cabane|maison)\b[^,]*?\b(?:sur|dans|au bord de)\s+(?:le |la |l['’])?/i, '')
+  return p ? cap(p) : undefined
+}
+
+/**
+ * Titre qui se suffit à lui-même : on retire les renvois (« voir l'encadré »), la suite après « , et »,
+ * on remplace « demain » par la date, puis on ajoute l'étape et le jour : « … — Koh Yao Noi, mer. 9 déc. ».
+ */
+function withContext(title: string, date: string, place?: string): string {
+  let t = title.replace(/…$/, '').replace(/\s*\(voir[^)]*\)?/gi, '').split(/,\s+et\s+/)[0].replace(/[\s,;.]+$/, '')
+  t = t.replace(/\b(pour|de|du) demain\b/gi, (_, w: string) => `${/^(de|du)$/i.test(w) ? 'du' : w} ${dayLabel(nextDate(date))}`).replace(/\bdemain\b/gi, dayLabel(nextDate(date)))
+  // « le ferry de dimanche » → « le ferry du dim. 6 déc. » (le prochain dimanche après ce jour)
+  t = t.replace(/\b(de|pour)\s+(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b(?!\s+\d)/gi, (_, w: string, wd: string) => {
+    let d = date
+    for (let i = 0; i < 7; i++) { d = nextDate(d); const [y, m, dd] = d.split('-').map(Number); if (DAYS[new Date(y, m - 1, dd).getDay()] === wd.toLowerCase()) break }
+    return `${w.toLowerCase() === 'de' ? 'du' : w} ${dayLabel(d)}`
+  })
+  if (t.length > 90) t = `${t.slice(0, 87).replace(/\s+\S*$/, '')}…`
+  return `${t} — ${place ? `${place}, ` : ''}${dayLabel(date)}`
 }
 
 const keyOf = (date: string | undefined, title: string) => `${date ?? 'x'}:${slug(title).slice(0, 60)}`
@@ -159,7 +205,11 @@ function dayTodos(date: string, body: string): TripTodo[] {
     const k = keyOf(date, title)
     if (seen.has(k) || title.length < 6) return
     seen.add(k)
-    out.push({ key: k, title, details: oneLine(details), dueAt: isoAt(date, h, m) })
+    const at = isoAt(date, h, m)
+    // Réserver : échéance ferme (importante) ; acheter, demander… : fenêtre (utile)
+    out.push(/^réserver\b/i.test(title)
+      ? { key: k, title, details: oneLine(details), dueAt: at, deadline: at, importance: 2 }
+      : { key: k, title, details: oneLine(details), dueAt: at, windowEnd: at, importance: 1 })
   }
   const bullets = body.replace(/^On dort\s*:.*$/gim, '').split(/\n(?=•)/)
   for (const b of bullets) {
@@ -186,9 +236,12 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
   const out: TripTodo[] = []
   for (const it of items) {
     if (/:\s*à décider\.?$/i.test(it)) {
-      const q = oneLine(it.replace(/\s*:\s*à décider\.?$/i, '')).split(/(?<=\.)\s+/).pop() ?? it
+      const all = oneLine(it.replace(/\s*:\s*à décider\.?$/i, ''))
+      const q = all.split(/(?<=\.)\s+/).pop() ?? it
       const title = `Décider : ${q}`.slice(0, 110)
-      out.push({ key: keyOf(undefined, title), title, details: it, ...(versionDate ? { dueAt: isoAt(versionDate, 18) } : {}) })
+      // « Ils restent… » ne dit pas qui : on garde la phrase d'avant (« Les parents sont avec nous à Langkawi. »)
+      const shown = /^(?:ils|elles|il|elle|on|ça|cela)\b/i.test(q) ? todoTitle(`Décider : ${all}`, 150) : title
+      out.push({ key: keyOf(undefined, title), title: shown, details: it, importance: 2, ...(versionDate ? { dueAt: isoAt(versionDate, 18), windowEnd: isoAt(versionDate, 20) } : {}) })
       continue
     }
     const m = it.match(/^([^:]{2,60}?)\s*:\s*(.+)$/)
@@ -196,12 +249,12 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
     const label = m[1].trim()
     const text = m[2].trim()
     if (/^maintenant$/i.test(label)) {
-      const title = todoTitle(text)
-      out.push({ key: keyOf(undefined, title), title, details: it, ...(versionDate ? { dueAt: isoAt(versionDate, 18) } : {}) })
+      const key = keyOf(undefined, todoTitle(text))
+      out.push({ key, title: todoTitle(text, 150), details: it, importance: 3, ...(versionDate ? { dueAt: isoAt(versionDate, 18), windowEnd: isoAt(versionDate, 20) } : {}) })
     } else if (/au plus tard$/i.test(label)) {
       const d = dateFromWords(label, startIso)
-      const title = todoTitle(text)
-      out.push({ key: keyOf(d, title), title, details: it, ...(d ? { deadline: isoAt(d, 20) } : {}) })
+      const key = keyOf(d, todoTitle(text))
+      out.push({ key, title: todoTitle(text, 150), details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
     }
   }
   return out
@@ -286,7 +339,8 @@ export function parseTrip(raw: string): Trip | null {
   const flushSection = () => {
     if (!section) return
     const body = reflow(section.lines.join('\n')).trim()
-    if (body) sections.push({ key: `section:${slug(section.title).slice(0, 50)}`, title: section.title, body })
+    // Une partie faite seulement de jours est gardée (vide) : ses jours y seront rangés
+    sections.push({ key: `section:${slug(section.title).slice(0, 50)}`, title: section.title, body })
     section = null
   }
   const startAt = ei >= 0 ? ei : Math.max(vi, 0)
@@ -316,7 +370,7 @@ export function parseTrip(raw: string): Trip | null {
       while (j + 1 < lines.length && lines[j + 1] && lines[j + 1].length < 48 && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
       const date = ymd(year, mo, +dm[2])
       const dt = new Date(year, mo, +dm[2])
-      day = { d: { date, label: `${SHORT_DAYS[dt.getDay()]} ${+dm[2]} ${SHORT_MONTHS[mo]}`, title: oneLine(t), holiday: /f[ée]ri[ée]/i.test(dm[5] ?? '') || undefined, body: '', todos: [] }, lines: [] }
+      day = { d: { date, label: `${SHORT_DAYS[dt.getDay()]} ${+dm[2]} ${SHORT_MONTHS[mo]}`, title: oneLine(t), holiday: /f[ée]ri[ée]/i.test(dm[5] ?? '') || undefined, ...(section ? { section: (section as { title: string }).title } : {}), body: '', todos: [] }, lines: [] }
       continue
     }
     if (day) day.lines.push(l)
@@ -328,9 +382,19 @@ export function parseTrip(raw: string): Trip | null {
   }
   flushDay(); flushSection()
 
+  // Chaque jour connaît son étape ; ses tâches disent où et quand
+  const dayList = [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
+  let lastPlace: string | undefined
+  for (const d of dayList) {
+    const p = placeOf(d.sleep)
+    d.place = p ?? lastPlace
+    if (p) lastPlace = p
+    d.todos = d.todos.map((x) => ({ ...x, title: withContext(x.title, d.date, d.place) }))
+  }
+
   return {
     key: slug(title), title, subtitle, start, end, version, versionLabel, changes, essentials,
-    todos: essentialTodos(essentials, start, versionDate), days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)), sections,
+    todos: essentialTodos(essentials, start, versionDate), days: dayList, sections,
   }
 }
 

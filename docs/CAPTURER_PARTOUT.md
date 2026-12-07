@@ -71,19 +71,25 @@ Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième c
 
 Comme toujours, **Annuler** défait tout, et « non, c'était pour le projet Lyon » corrige.
 
-### Carnet de voyage (V0.12)
+### Carnet de voyage (V0.12, revu en V0.12.2)
 
-Un PDF d'itinéraire au gabarit « Titre / du … au … / Version N du … / jours en capitales » (par exemple « Asie — la suite ») n'a besoin d'aucune consigne. Partage-le par **Vers Cockpit**, ou par ton ancien raccourci vers Rappels : le Cockpit le reconnaît seul et le range ainsi :
+Un PDF d'itinéraire au gabarit « Titre / du … au … / Version N du … / jours en capitales » (par exemple « Asie — la suite ») n'a besoin d'aucune consigne. Deux chemins :
 
-- un projet ✈️ au nom du voyage, ou le projet du même nom s'il existe déjà ;
-- une note par jour (« lun. 7 déc. · Journée en longtail… », avec « Jour férié » et « On dort ») et une note par partie (Laos, Sri Lanka, Sources…) ;
-- une note « L'essentiel », avec la version et ce qui a changé ;
-- des tâches datées : « Maintenant : … » pour aujourd'hui, « Mardi 8 au plus tard : … » avec échéance, « Aujourd'hui, à faire : … » et « réserver le longtail… » le jour prévu (seulement pour les jours à venir), et les « à décider » ;
-- sur l'accueil, une carte **En voyage** : le programme du jour, où on dort, demain, et l'essentiel.
+- **Le plus simple (V0.12.2)** : dans le Cockpit, **＋ → PDF**, puis choisis le PDF dans Fichiers. Le PDF est lu sur l'iPhone (rien n'est envoyé), rangé, **et gardé pour le lire dans l'app**, hors ligne.
+- Ou partage-le par **Vers Cockpit**, ou par ton raccourci vers Rappels : le texte est rangé de la même façon, mais sans le PDF à lire.
 
-À la version suivante (v33…), partage-la de la même façon. Les mêmes notes sont réécrites, sans doublon. Seules les tâches nouvelles s'ajoutent, et une tâche faite ne revient pas. Le message dit ce qui a changé. Une version plus ancienne que celle déjà rangée est ignorée. **Annuler** défait l'import.
+Ce que le Cockpit en fait :
 
-Par Rappels, mets d'abord à jour le script **Cockpit Sync** (V0.12) : sans cela, les retours à la ligne du PDF sont perdus en chemin. Le Cockpit s'en sort quand même, mais les titres des jours sont moins nets.
+- un projet ✈️ au nom du voyage, ou le projet du même nom s'il existe déjà, avec **Lire le carnet** (le PDF) ;
+- une note **« L'essentiel »** (version, ce qui a changé, le haut de page et le coup d'œil) ;
+- **une note par partie** du carnet (Malaisie, Thaïlande, Laos, Sri Lanka…), qui contient ses jours. Plus de note par jour ni de note « Sources » : environ 7 notes au lieu de 30 ;
+- des tâches qui se comprennent seules : **l'étape et le jour** à la fin (« Réserver le longtail du lun. 7 déc. — Koh Lipe, dim. 6 déc. »), « demain » et « dimanche » remplacés par la date, les renvois (« voir l'encadré ») retirés ;
+- **une importance et une urgence sur chaque tâche**, jamais 0 : « Maintenant » et « au plus tard » sont critiques, réserver est important, acheter ou demander est utile. L'urgence monte seule en approchant de l'échéance (Bientôt, puis Urgent à 3 jours, Immédiat la veille) ;
+- sur l'accueil, une carte **En voyage** : le titre du jour, où on dort, demain, et trois boutons : **Aujourd'hui** (le programme du jour), **L'essentiel**, **PDF** (ouvert à la page du jour).
+
+À la version suivante (v33…), refais la même chose. Les mêmes notes sont réécrites, sans doublon. Les tâches nouvelles s'ajoutent. Les tâches encore à faire suivent le carnet (titre, dates, niveaux), sauf si tu les as renommées. Une tâche faite ne revient pas. Une version plus ancienne que celle déjà rangée est ignorée. **Annuler** défait l'import.
+
+Un carnet rangé avant la V0.12.2 (une note par jour) se remet en ordre au prochain envoi : les notes par jour partent à la corbeille, les tâches reçoivent leur contexte et leurs niveaux.
 
 ## 2. Ce qui passe par où
 

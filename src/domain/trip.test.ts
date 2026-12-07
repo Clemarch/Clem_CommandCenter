@@ -5,6 +5,7 @@ import * as A from './actions'
 import { looksLikeTrip, parseTrip } from './trip'
 import { currentTrip, getTrips } from './tripImport'
 import { runPendingJarvisInbox } from './jarvis/run'
+import { importTripPdf, tripOfProject } from './tripPdf'
 
 /** Carnet fictif au même gabarit qu'un PDF d'itinéraire (texte tel que l'iPhone l'extrait). */
 const carnet = (v: number, extra = '') => `\fVOYAGE TEST
@@ -73,15 +74,24 @@ describe('carnet de voyage : lecture', () => {
       ['Réserver le ryokan de Kyoto (nuit du ven. 11)', new Date(2026, 11, 9, 20).toISOString().slice(0, 10)],
       ['Décider : Les amis viennent à Osaka ou pas', undefined],
     ])
-    // Une partie faite seulement de jours ne donne pas de note à part
-    expect(t.sections.map((s) => s.title)).toEqual(["Le voyage en un coup d'œil", 'Corée — janvier'])
+    // Une partie faite seulement de jours est gardée : ses jours y seront rangés
+    expect(t.sections.map((s) => s.title)).toEqual(["Le voyage en un coup d'œil", 'Japon — Tokyo et Kyoto (jour par jour)', 'Corée — janvier'])
+    expect(t.days.map((d) => [d.place, d.section])).toEqual([
+      ['Shinjuku', 'Japon — Tokyo et Kyoto (jour par jour)'], ['Shinjuku', 'Japon — Tokyo et Kyoto (jour par jour)'], ['Kyoto', 'Japon — Tokyo et Kyoto (jour par jour)'],
+    ])
     expect(t.days.map((d) => [d.date, d.label, d.title, d.sleep, d.holiday])).toEqual([
       ['2026-12-07', 'lun. 7 déc.', 'Arrivée à Tokyo, Shinjuku le soir', 'Shinjuku (nuit 1 sur 2)', undefined],
       ['2026-12-08', 'mar. 8 déc.', 'Asakusa et Ueno', 'Shinjuku (nuit 2 sur 2)', true],
       ['2026-12-11', 'ven. 11 déc.', 'Kyoto, Fushimi Inari', 'Kyoto, ryokan (1 nuit)', undefined],
     ])
-    expect(t.days[0].todos.map((x) => x.title)).toEqual(['Retirer des yens', 'Acheter la carte Suica', 'Réserver le restaurant de sushis'])
-    expect(t.days[1].todos.map((x) => [x.title, new Date(x.dueAt!).getHours()])).toEqual([['Réserver le bain onsen de demain', 19]])
+    // Chaque tâche dit où et quand ; « demain » devient une date ; réserver = importante avec échéance, le reste = utile
+    expect(t.days[0].todos.map((x) => [x.title, x.importance, !!x.deadline, !!x.windowEnd])).toEqual([
+      ['Retirer des yens — Shinjuku, lun. 7 déc.', 1, false, true],
+      ['Acheter la carte Suica — Shinjuku, lun. 7 déc.', 1, false, true],
+      ['Réserver le restaurant de sushis — Shinjuku, lun. 7 déc.', 2, true, false],
+    ])
+    expect(t.days[1].todos.map((x) => [x.title, new Date(x.dueAt!).getHours()])).toEqual([['Réserver le bain onsen du mer. 9 déc. — Shinjuku, mar. 8 déc.', 19]])
+    expect(t.todos.map((x) => x.importance)).toEqual([3, 3, 2])
     expect(t.days[0].body).not.toContain('Version 4')
   })
 })
@@ -91,10 +101,10 @@ describe('carnet de voyage : texte mis à plat (ancien script de synchro)', () =
     const t = parseTrip(carnet(4).replace(/[\n\f]+/g, ' '))!
     expect(t).toMatchObject({ title: 'Voyage test', version: 4, start: '2026-12-07' })
     expect(t.days.map((d) => [d.date, d.sleep])).toEqual([['2026-12-07', 'Shinjuku (nuit 1 sur 2)'], ['2026-12-08', 'Shinjuku (nuit 2 sur 2)'], ['2026-12-11', 'Kyoto, ryokan (1 nuit)']])
-    expect(t.days[0].todos.map((x) => x.title)).toEqual(['Retirer des yens', 'Acheter la carte Suica', 'Réserver le restaurant de sushis'])
+    expect(t.days[0].todos.map((x) => x.title)).toEqual(['Retirer des yens — Shinjuku, lun. 7 déc.', 'Acheter la carte Suica — Shinjuku, lun. 7 déc.', 'Réserver le restaurant de sushis — Shinjuku, lun. 7 déc.'])
     expect(t.todos.length).toBeGreaterThanOrEqual(2)
     // Lignes gardées par Cockpit Sync V0.12 (séparateur U+2029)
-    expect(parseTrip(carnet(4).replace(/\n/g, '\u2029'))?.sections.length).toBe(2)
+    expect(parseTrip(carnet(4).replace(/\n/g, '\u2029'))?.sections.length).toBe(3)
   })
 })
 
@@ -102,29 +112,39 @@ describe('carnet de voyage : rangement par la feuille de partage ou Rappels', ()
   it('crée projet, notes et tâches ; la version suivante met à jour sans doublon', async () => {
     await A.captureInbox({ kind: 'text', text: `Jarvis\n---\n${carnet(4)}`, source: 'reminders' })
     const [r] = await runPendingJarvisInbox()
-    expect(r.message).toBe('Voyage « Voyage test » v4 rangé : 3 jours, 2 parties, 7 tâches à faire (nouveau projet)')
+    expect(r.message).toBe('Voyage « Voyage test » v4 rangé : 3 jours, 3 notes, 7 tâches à faire (nouveau projet)')
     const project = (await db.projects.toArray()).find((p) => p.name === 'Voyage test')!
     expect(project.emoji).toBe('✈️')
     const notes = await db.notes.toArray()
-    expect(notes.length).toBe(6)
+    // L'essentiel (avec le coup d'œil), puis une note par partie : plus de note par jour
+    expect(notes.map((n) => n.title).sort()).toEqual(['Corée — janvier', 'Japon — Tokyo et Kyoto (jour par jour)', "L'essentiel · Voyage test"])
     expect(notes.every((n) => n.projectId === project.id && n.tags.includes('voyage'))).toBe(true)
     expect(notes.find((n) => n.title === "L'essentiel · Voyage test")!.body).toContain('• Maintenant : le pass JR')
-    expect(notes.find((n) => n.title.startsWith('mar. 8 déc.'))!.body.startsWith('Jour férié.')).toBe(true)
-    expect((await db.tasks.toArray()).map((t) => t.title).sort((a, b) => a.localeCompare(b, 'fr'))).toEqual([
-      'Acheter la carte Suica', 'Décider : Les amis viennent à Osaka ou pas', 'Réserver le bain onsen de demain', 'Réserver le pass JR 7 jours (à acheter avant le départ)',
-      'Réserver le restaurant de sushis', 'Réserver le ryokan de Kyoto (nuit du ven. 11)', 'Retirer des yens',
+    expect(notes.find((n) => n.title.startsWith("L'essentiel"))!.body).toContain("▸ Le voyage en un coup d'œil\nTokyo, Kyoto, puis Séoul.")
+    expect(notes.find((n) => n.title.startsWith('Japon'))!.body).toContain('▸ mar. 8 déc. · Asakusa et Ueno\nJour férié.')
+    const tasks = await db.tasks.toArray()
+    expect(tasks.map((t) => t.title).sort((a, b) => a.localeCompare(b, 'fr'))).toEqual([
+      'Acheter la carte Suica — Shinjuku, lun. 7 déc.', 'Décider : Les amis viennent à Osaka ou pas', 'Réserver le bain onsen du mer. 9 déc. — Shinjuku, mar. 8 déc.', 'Réserver le pass JR 7 jours (à acheter avant le départ)',
+      'Réserver le restaurant de sushis — Shinjuku, lun. 7 déc.', 'Réserver le ryokan de Kyoto (nuit du ven. 11)', 'Retirer des yens — Shinjuku, lun. 7 déc.',
     ])
-    expect((await currentTrip())?.days?.[0]).toMatchObject({ title: 'Arrivée à Tokyo, Shinjuku le soir', sleep: 'Shinjuku (nuit 1 sur 2)' })
+    // Jamais 0 : chaque tâche a une importance et une urgence, et l'urgence monte avec l'échéance
+    expect(tasks.every((t) => t.importance >= 1 && t.urgency >= 1)).toBe(true)
+    const ryokan = tasks.find((t) => t.title.startsWith('Réserver le ryokan'))!
+    expect([ryokan.importance, ryokan.urgency]).toEqual([3, 2])
+    await A.sweepTasks(new Date(2026, 11, 9, 8))
+    expect((await db.tasks.get(ryokan.id))!.urgency).toBe(3)
+    expect((await currentTrip())?.days?.[0]).toMatchObject({ title: 'Arrivée à Tokyo, Shinjuku le soir', sleep: 'Shinjuku (nuit 1 sur 2)', place: 'Shinjuku', noteKey: 'section:japon-tokyo-et-kyoto-jour-par-jour' })
+    expect((await currentTrip())?.days?.[0].body).toContain('Aujourd')
 
     // Une tâche faite ne revient pas ; la v5 réécrit les notes et ajoute ce qui est nouveau
-    const yens = (await db.tasks.toArray()).find((t) => t.title === 'Retirer des yens')!
+    const yens = (await db.tasks.toArray()).find((t) => t.title.startsWith('Retirer des yens'))!
     await A.completeTask(yens.id)
     await A.captureInbox({ kind: 'text', text: carnet(5, 'Réserver le dîner kaiseki.'), source: 'reminders' })
     const [r2] = await runPendingJarvisInbox()
     expect(r2.message).toMatch(/^« Voyage test » mis à jour \(v4 → v5\) : 2 notes modifiées, 1 nouvelle tâche\. Kyoto rallongé/)
-    expect(await db.notes.count()).toBe(6)
-    expect((await db.tasks.toArray()).filter((t) => t.title === 'Retirer des yens').length).toBe(1)
-    expect((await db.tasks.toArray()).some((t) => t.title === 'Réserver le dîner kaiseki')).toBe(true)
+    expect(await db.notes.count()).toBe(3)
+    expect((await db.tasks.toArray()).filter((t) => t.title.startsWith('Retirer des yens')).length).toBe(1)
+    expect((await db.tasks.toArray()).some((t) => t.title === 'Réserver le dîner kaiseki — Kyoto, ven. 11 déc.')).toBe(true)
     expect((await getTrips())['voyage-test'].version).toBe(5)
 
     // Une version plus ancienne est ignorée ; Annuler défait un import
@@ -133,7 +153,28 @@ describe('carnet de voyage : rangement par la feuille de partage ou Rappels', ()
     expect(r3.message).toMatch(/version 3 : plus ancienne que la 5/)
     await r2.undo!()
     expect((await getTrips())['voyage-test'].version).toBe(4)
-    expect((await db.tasks.toArray()).some((t) => t.title === 'Réserver le dîner kaiseki')).toBe(false)
+    expect((await db.tasks.toArray()).some((t) => t.title.startsWith('Réserver le dîner kaiseki'))).toBe(false)
+  })
+  it('un carnet rangé à l’ancienne (une note par jour, tâches sans contexte ni niveaux) est remis en ordre au prochain envoi', async () => {
+    await A.captureInbox({ kind: 'text', text: carnet(4), source: 'reminders' })
+    await runPendingJarvisInbox()
+    // On simule le rangement V0.12 : notes par jour, tâches nues, pas de mémoire des titres (sauf une tâche renommée)
+    const rec = (await getTrips())['voyage-test']
+    const dayNote = await A.saveNote({ title: 'lun. 7 déc. · Arrivée', body: 'x', projectId: rec.projectId })
+    const tasks = await db.tasks.toArray()
+    for (const t of tasks) await db.tasks.update(t.id, { title: t.title.replace(/ — .*$/, ''), importance: 0, importanceSource: 'rule', urgency: 0 })
+    const sushi = tasks.find((t) => t.title.startsWith('Réserver le restaurant'))!
+    await db.tasks.update(sushi.id, { title: 'Sushis chez Jiro' }) // renommée à la main : on n'y touche plus
+    await A.setMeta('trips', { 'voyage-test': { ...rec, notes: { ...rec.notes, 'day:2026-12-07': dayNote.id }, taskTitles: { [Object.keys(rec.tasks).find((k) => rec.tasks[k] === sushi.id)!]: 'Réserver le restaurant de sushis — Shinjuku, lun. 7 déc.' } } })
+    await A.captureInbox({ kind: 'text', text: carnet(4), source: 'reminders' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.message).toMatch(/6 tâches précisées, 1 note en moins/)
+    expect((await db.notes.get(dayNote.id))?.deletedAt).toBeTruthy()
+    const after = await db.tasks.toArray()
+    expect(after.find((t) => t.id === sushi.id)!.title).toBe('Sushis chez Jiro')
+    expect(after.filter((t) => t.id !== sushi.id).every((t) => / — |^Décider|^Réserver le (pass|ryokan)/.test(t.title) && t.importance >= 1 && t.urgency >= 1)).toBe(true)
+    await r.undo!()
+    expect((await db.notes.get(dayNote.id))?.deletedAt).toBeFalsy()
   })
   it('un carnet déjà dans l’Inbox (arrivé avant) est rangé aussi', async () => {
     const id = await A.captureInbox({ kind: 'text', text: carnet(1), source: 'reminders' })
@@ -163,3 +204,27 @@ describe('carnet de voyage : rangement par la feuille de partage ou Rappels', ()
   })
 })
 
+describe('carnet de voyage : PDF importé dans le Cockpit', () => {
+  it('le PDF est gardé (lecteur), son texte rangé comme un carnet ; Annuler retire tout', async () => {
+    const pdf = new Blob(['%PDF-1.4 faux'], { type: 'application/pdf' })
+    const r = await importTripPdf(pdf, async () => carnet(4))
+    expect(r.message).toMatch(/^Voyage « Voyage test » v4 rangé : 3 jours, 3 notes, 7 tâches.* · PDF lisible dans le Cockpit$/)
+    const trip = (await tripOfProject(r.projectId!))!
+    expect(trip.pdfId).toBeTruthy()
+    expect((await db.attachments.get(trip.pdfId!))?.mime).toBe('application/pdf')
+    // Le ménage des pièces jointes garde le PDF d'un carnet
+    await A.purgeTrash()
+    expect(await db.attachments.get(trip.pdfId!)).toBeTruthy()
+    // Un nouvel envoi par Rappels (sans PDF) garde le PDF
+    await A.captureInbox({ kind: 'text', text: carnet(5), source: 'reminders' })
+    await runPendingJarvisInbox()
+    expect((await getTrips())['voyage-test'].pdfId).toBe(trip.pdfId)
+    await r.undo!()
+    expect(await db.attachments.get(trip.pdfId!)).toBeUndefined()
+  })
+  it('un PDF qui n’est pas un carnet est refusé sans rien créer', async () => {
+    const r = await importTripPdf(new Blob(['x']), async () => 'Facture du 3 décembre')
+    expect(r.ok).toBe(false)
+    expect(await db.attachments.count()).toBe(0)
+  })
+})

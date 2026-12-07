@@ -29,7 +29,7 @@ const d = (iso?: string) => (iso ? new Date(iso) : undefined)
 
 /**
  * Urgence calculée depuis l'échéance la plus proche (deadline, fenêtre) :
- * passée ou < 24 h → 3 · < 72 h → 2 · < 7 j → 1 · sinon 0. Fenêtre ouverte → au moins 2.
+ * passée ou < 24 h → 3 · < 72 h → 2 · plus loin → 1 (une échéance n'est jamais « pas pressé »). Sans date → 0. Fenêtre ouverte → au moins 2.
  */
 export function urgencyFromDates(t: Pick<Task, 'hardDeadline' | 'windowStart' | 'windowEnd'>, now: Date): Level {
   const ws = d(t.windowStart)
@@ -37,7 +37,8 @@ export function urgencyFromDates(t: Pick<Task, 'hardDeadline' | 'windowStart' | 
   const candidates = [d(t.hardDeadline), ws, we].filter(Boolean) as Date[]
   if (candidates.length === 0) return 0
   const minutes = Math.min(...candidates.map((c) => differenceInMinutes(c, now)))
-  let level: Level = minutes <= 24 * 60 ? 3 : minutes <= 72 * 60 ? 2 : minutes <= 7 * 24 * 60 ? 1 : 0
+  // Une échéance n'est jamais « pas pressé » : au moins « Bientôt », puis l'urgence monte en s'en approchant
+  let level: Level = minutes <= 24 * 60 ? 3 : minutes <= 72 * 60 ? 2 : 1
   if (ws && we && ws <= now && now <= we && level < 2) level = 2
   return level
 }
