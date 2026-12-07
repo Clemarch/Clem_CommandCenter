@@ -67,7 +67,7 @@ export function isJarvisText(text?: string): boolean {
 }
 
 /** Meilleur élément dont le nom correspond à la requête (mots racinisés), ou undefined. */
-function bestMatch<T>(query: string, items: T[], names: (t: T) => string[], min = 0.5): T | undefined {
+export function bestMatch<T>(query: string, items: T[], names: (t: T) => string[], min = 0.5): T | undefined {
   const qPhrase = ` ${normalizePhrase(query)} `
   const q = new Set(tokenize(query))
   let best: { item: T; score: number } | undefined
@@ -92,7 +92,7 @@ function findList(query: string, ctx: Ctx) {
   return bestMatch(query.replace(/\bliste( de)?\b/gi, ''), ctx.lists, (l) => [l.name, l.slug.replace(/-/g, ' ')], 0.6)
 }
 
-function findResolution(query: string, ctx: Ctx) {
+export function findResolution(query: string, ctx: Ctx) {
   const words = new Set(simple(query).split(/[^a-z0-9]+/).filter(Boolean).map(stem))
   let best: { id: string; score: number } | undefined
   for (const r of ctx.resolutions) {

@@ -12,6 +12,8 @@ import { ResolutionsView } from '../features/resolutions/ResolutionsView'
 import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
+import { JarvisChat } from '../features/jarvis/JarvisChat'
+import { CommandPalette } from '../features/jarvis/CommandPalette'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
 import { TagsView } from '../features/settings/TagsView'
@@ -19,6 +21,8 @@ import { SettingsView } from '../features/settings/SettingsView'
 import { SearchView } from '../features/search/SearchView'
 import { ProjectView } from '../features/projects/ProjectView'
 import { DashboardView } from '../features/dashboard/DashboardView'
+import { NetworkView } from '../features/network/NetworkView'
+import { ReviewView } from '../features/review/ReviewView'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -36,6 +40,8 @@ function Screens() {
       case 'project': content = <ProjectView id={top.id} />; break
       case 'tags': content = <TagsView />; break
       case 'tasks': content = <CockpitView />; break
+      case 'network': content = <NetworkView focus={top.focus} />; break
+      case 'review': content = <ReviewView />; break
     }
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
@@ -60,6 +66,8 @@ function Shell() {
       <BottomNav />
       <CaptureSheet />
       <JarvisAnnouncer />
+      <JarvisChat />
+      <CommandPalette />
       <UpdateBanner />
     </>
   )

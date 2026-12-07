@@ -249,6 +249,26 @@ Sur iOS 26.2 ou plus, l'option **Urgent** d'un rappel (à activer à la main dan
 
 ---
 
+### 3.5 Ton agenda dans le Cockpit (V0.6)
+
+La nouvelle version de « Cockpit Sync » envoie aussi les événements de ton calendrier pour les 14 prochains jours (lecture seule, seulement quand ils changent ; anniversaires et jours fériés ignorés). Le Cockpit les affiche dans l'agenda (en vert, 📅), et « organise ma journée » ou « trouve-moi 1 h » évitent tes rendez-vous.
+
+1. Recolle le script (section 2.2).
+2. Lance-le une fois depuis Scriptable : iOS demande l'accès au **Calendrier**, touche **Autoriser l'accès complet**.
+3. Pour ne rien envoyer : en haut du script, remplace `const CALENDAR = true` par `false`. Pour ignorer un calendrier : ajoute son nom dans `CAL_SKIP`.
+
+### 3.6 Widget d'écran d'accueil (V0.6)
+
+Le Cockpit dépose un petit résumé du jour (focus, prochains rendez-vous, retards, Inbox, séries) dans la boîte aux lettres à chaque synchro. Le script **Cockpit Widget** l'affiche.
+
+1. Ouvre [le script](https://raw.githubusercontent.com/Clemarch/Clem_CommandCenter/main/scriptable/Cockpit%20Widget.js), sélectionne tout, copie.
+2. Scriptable › **+** › colle › touche le titre en haut et nomme-le **Cockpit Widget** › **OK**.
+3. Lance-le une fois dans Scriptable : il affiche l'aperçu (sinon il dit quoi faire).
+4. Écran d'accueil › appui long sur un espace vide › **+** (en haut à gauche) › cherche **Scriptable** › taille **moyenne** › **Ajouter le widget**.
+5. Appui long sur le widget › **Modifier le widget** › **Script** : **Cockpit Widget**. « When Interacting » : **Open URL** (le lien est déjà réglé).
+
+Il utilise l'adresse et la clé enregistrées par Cockpit Sync. iOS le rafraîchit de lui-même (environ toutes les 15 à 30 minutes). Il existe aussi en petite taille et sur l'écran verrouillé (rectangulaire).
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.

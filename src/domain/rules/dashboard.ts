@@ -59,9 +59,12 @@ export function focusOfDay(tasks: Task[], now: Date, n = 3): Task[] {
   return out
 }
 
-export interface AgendaItem { id: string; title: string; start: Date; end: Date; kind: 'task' | 'deadline' }
+export interface AgendaItem { id: string; title: string; start: Date; end: Date; kind: 'task' | 'deadline' | 'event'; where?: string }
 export interface FreeSlot { start: Date; end: Date; minutes: number }
-export interface Agenda { items: AgendaItem[]; free: FreeSlot[]; dayStart: Date; dayEnd: Date }
+export interface Agenda { items: AgendaItem[]; free: FreeSlot[]; dayStart: Date; dayEnd: Date; allDay: CalEvent[] }
+
+/** Événement du calendrier de l'iPhone (envoyé par le script Cockpit Sync), en lecture seule. */
+export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string }
 
 /** Une tâche datée à 9 h pile sans heure choisie compte « dans la journée » : on n'affiche que les heures précises. */
 function hasClock(iso: string): boolean {
@@ -73,8 +76,8 @@ function hasClock(iso: string): boolean {
  * Agenda du jour : tâches à heure précise (30 min par défaut) et deadlines du jour,
  * puis les créneaux libres d'au moins 1 h entre maintenant et 20 h.
  */
-export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number; endHour?: number; slotMin?: number; durationMin?: number } = {}): Agenda {
-  const { startHour = 8, endHour = 20, slotMin = 60, durationMin = 30 } = opts
+export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number; endHour?: number; slotMin?: number; durationMin?: number; events?: CalEvent[] } = {}): Agenda {
+  const { startHour = 8, endHour = 20, slotMin = 60, durationMin = 30, events = [] } = opts
   const day0 = startOfDay(now)
   const dayStart = new Date(day0.getTime() + startHour * 3600_000)
   const dayEnd = new Date(day0.getTime() + endHour * 3600_000)
@@ -89,6 +92,15 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
       items.push({ id: t.id, title: t.title, start: new Date(end.getTime() - durationMin * 60_000), end, kind: 'deadline' })
     }
   }
+  const allDay: CalEvent[] = []
+  const dayEnd0 = endOfDay(now)
+  for (const e of events) {
+    const start = new Date(e.start)
+    const end = new Date(e.end)
+    if (end <= day0 || start > dayEnd0) continue
+    if (e.allDay) { allDay.push(e); continue }
+    items.push({ id: e.id, title: e.title, start, end, kind: 'event', where: e.location || undefined })
+  }
   items.sort((a, b) => a.start.getTime() - b.start.getTime())
   const free: FreeSlot[] = []
   let cursor = new Date(Math.max(now.getTime(), dayStart.getTime()))
@@ -101,7 +113,7 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
     if (it.end > cursor) cursor = it.end
     if (cursor >= dayEnd) break
   }
-  return { items, free, dayStart, dayEnd }
+  return { items, free, dayStart, dayEnd, allDay }
 }
 
 export type RadarTone = 'alert' | 'warn' | 'calm'

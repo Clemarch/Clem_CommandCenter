@@ -19,7 +19,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ show }}>
       {children}
       {toast && (
-        <div className="fixed inset-x-3 z-50 anim-fade" style={{ bottom: 'calc(var(--nav-h) + var(--sab) + 22px)' }} role="status">
+        <div className="toast fixed inset-x-3 z-50 anim-fade" style={{ bottom: 'calc(var(--nav-h) + var(--sab) + 22px)' }} role="status">
           <div className="glass flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: 'var(--c-bg-2)' }}>
             <span className="flex-1 text-[15px] text-ink-1">{toast.message}</span>
             {toast.action && (

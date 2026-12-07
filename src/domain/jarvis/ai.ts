@@ -23,9 +23,9 @@ export const SURE = 0.75
 const MAX_TASKS = 60
 const MAX_ITEMS = 80
 
-type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[] }
+export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[] }
 
-function localIso(d: Date): string {
+export function localIso(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
   const days = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi']
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())} (${days[d.getDay()]})`
@@ -103,7 +103,7 @@ function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
   return refs[kind][+m[2] - 1]
 }
 
-function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Command | null {
+export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Command | null {
   switch (a.type) {
     case 'task': {
       const title = str(a.title, 140)

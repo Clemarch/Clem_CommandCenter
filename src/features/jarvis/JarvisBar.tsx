@@ -5,6 +5,8 @@ import { Sheet } from '../../ui/Sheet'
 import { IconMic } from '../../ui/icons'
 import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
 import { listen, speechSupported, type Listening } from '../../lib/speech'
+import { isQuestionFor } from '../../domain/jarvis/answer'
+import { askJarvis } from './JarvisChat'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
 export function useJarvisToast() {
@@ -25,7 +27,9 @@ export function JarvisAnnouncer() {
   const { push } = useNav()
   useEffect(() => {
     const drain = () => {
-      const rs = takeAnnounced()
+      const all = takeAnnounced()
+      for (const q of all.filter((r) => r.question)) void askJarvis(q.question!)
+      const rs = all.filter((r) => !r.question)
       if (rs.length === 1) show(rs[0])
       else if (rs.length > 1) {
         const ok = rs.filter((r) => r.ok).length
@@ -40,6 +44,7 @@ export function JarvisAnnouncer() {
 }
 
 export const JARVIS_EXAMPLES = [
+  ['Questions', 'j’ai quoi demain ?', 'organise ma journée', 'trouve-moi 1h demain pour le dossier', 'qu’est-ce qui est en retard ?', 'où j’en suis au sport ?', 'qu’est-ce que j’ai sur le Vietnam ?', 'bilan de la semaine'],
   ['Listes', 'ajoute du lait et des œufs aux courses', 'courses : pain, beurre', 'j’ai acheté le lait'],
   ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
   ['Cocher, reporter', 'plombier c’est fait', 'reporte les impôts à lundi', 'repousse le dentiste à plus tard'],
@@ -64,6 +69,7 @@ export function JarvisBar() {
     if (!t || busy) return
     setBusy(true)
     try {
+      if (await isQuestionFor(t)) { setText(''); void askJarvis(t); return }
       const r = await runJarvis(t, { fallback: 'task' })
       setText('')
       show(r)
@@ -91,7 +97,7 @@ export function JarvisBar() {
         <input
           ref={input}
           className="field !pr-11"
-          placeholder={listening ? 'Je t’écoute…' : 'Tâche ou commande…'}
+          placeholder={listening ? 'Je t’écoute…' : 'Tâche, commande ou question…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           enterKeyHint="send"
@@ -101,7 +107,7 @@ export function JarvisBar() {
         <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-11 w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}><IconMic /></button>
       </form>
       <Sheet open={help} onClose={() => setHelp(false)} title="Ce que Jarvis comprend">
-        <p className="px-1 text-[13.5px] text-ink-3">Tape ou dicte une phrase. Jarvis l’exécute tout de suite, avec Annuler. S’il ne reconnaît pas de commande, la phrase devient une tâche. Tout marche hors ligne. Touche un exemple pour l’essayer.</p>
+        <p className="px-1 text-[13.5px] text-ink-3">Tape ou dicte une phrase. Une commande est exécutée tout de suite, avec Annuler. Une question ouvre la discussion : Jarvis répond, cite tes tâches et notes, et propose des actions que tu valides. Sans commande ni question, la phrase devient une tâche. Les questions courantes marchent hors ligne ; les autres passent par l’IA. Touche un exemple pour l’essayer.</p>
         <div className="mt-3 space-y-3 pb-2">
           {JARVIS_EXAMPLES.map(([title, ...ex]) => (
             <div key={title}>

@@ -15,7 +15,7 @@ import { fromLocalInput, toLocalInput } from '../../lib/format'
 import { AttachmentView } from '../../ui/Attachment'
 import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
-import { RelatedNotes } from '../../ui/RelatedNotes'
+import { Related } from '../../ui/Related'
 import { LinksIn } from '../../ui/Links'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
@@ -240,7 +240,7 @@ export function TaskEditor({ id }: { id: string }) {
           </>
         )}
 
-        <RelatedNotes type="task" id={id} />
+        <Related type="task" id={id} />
 
         {task.snoozeCount > 0 && <p className="num px-1 text-[13px] text-ink-3">Reportée {task.snoozeCount} fois{task.lastSnoozedAt && `, la dernière ${format(new Date(task.lastSnoozedAt), 'd MMM', { locale: fr })}`}. C’est normal.</p>}
 

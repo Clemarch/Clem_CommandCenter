@@ -1,4 +1,4 @@
-# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA)
+# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond)
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
@@ -69,6 +69,33 @@ La phrase attend dans Rappels jusqu'au prochain passage du Raccourci « Rappels 
 - Les tâches sont retrouvées par leurs mots (« plombier » trouve « Appeler le plombier »). Si deux tâches se ressemblent, la plus proche gagne : vérifie le bandeau, et Annuler si besoin.
 - Pas de suppression par la voix : supprimer reste un geste dans l'app.
 - Chaque commande est journalisée localement (comprise ou non) : c'est ce qui servira à mesurer l'usage avant de choisir une IA en V0.4.
+
+## 4 bis. Poser une question (V0.6)
+
+Dans la barre, une question ouvre la discussion avec Jarvis au lieu d'exécuter une commande. Il répond, cite tes tâches, notes, suivis et projets (touche-les pour les ouvrir) et propose des actions : **rien ne s'applique sans « Appliquer »**. Pose une question de suite dans le champ du bas (« et demain ? »).
+
+Sans IA, hors ligne :
+
+| Tu demandes | Jarvis répond |
+| --- | --- |
+| « j'ai quoi demain ? », « qu'est-ce que j'ai aujourd'hui » | l'agenda du jour (tâches, deadlines, rendez-vous du calendrier) et un plan à appliquer |
+| « qu'est-ce que j'ai cette semaine ? » | ce qui est daté d'ici dimanche |
+| « qu'est-ce qui est en retard ? » | retards, reports en série, dérive ; « Tout reporter à demain » |
+| « par quoi je commence ? » | le focus du jour ; « Caler ça dans ma journée » |
+| « organise ma journée », « fais-moi un plan pour demain » | des blocs horaires dans tes trous ; « Appliquer ce plan » donne l'heure à chaque tâche (les rappels suivent) |
+| « trouve-moi 1h30 demain pour le dossier CAF » | le premier créneau libre ; « Bloquer » crée la tâche à cette heure (ou cale la tâche existante) |
+| « où j'en suis au sport ? » | semaine, mois, année, dernière fois, série |
+| « où en est le projet roadtrip ? » | tâches faites / total, étape en cours, prochaine étape |
+| « qu'est-ce que j'ai sur le Vietnam ? » | les objets les plus liés (réseau) |
+| « bilan de la semaine » | le résumé de la revue (écran « Ma semaine ») |
+
+Avec l'IA : toutes les autres questions (« comment je prépare le Vietnam ? », « qu'est-ce que je néglige ? », « regroupe ce qui concerne la maison »). Jarvis reçoit l'agenda, le focus, le radar, la semaine et les objets les plus liés à ta question, choisis par le réseau pondéré, avec des extraits de notes si le réglage « l'IA peut lire des extraits de mes notes » est activé (Réglages › Jarvis IA). « Demander à l'IA plutôt » relance une question courante auprès de l'IA.
+
+Durée d'une tâche dans le plan : ajoute un tag `#30min`, `#2h`… sinon Jarvis estime (15 min pour appeler, payer, réserver ; 45 min pour un fil ; 1 h si importante ; 30 min sinon).
+
+**Par Siri** : « Jarvis, j'ai quoi demain » dicté dans la liste Inbox de Rappels ouvre la discussion avec la réponse à la prochaine ouverture du Cockpit.
+
+**Réseau** (accueil › « Réseau : thèmes et liens », ou « Réseau › » sous « Lié à ») : les thèmes, les objets importants sans lien, une vue en étoile autour de chaque objet, et les rattachements proposés par l'IA (une fois par jour).
 
 ## 5. Jarvis IA (gratuit)
 

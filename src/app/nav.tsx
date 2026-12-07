@@ -12,6 +12,8 @@ export type Screen =
   | { kind: 'project'; id: string }
   | { kind: 'tags' }
   | { kind: 'tasks' }
+  | { kind: 'network'; focus?: string }
+  | { kind: 'review' }
 
 interface NavApi {
   tab: Tab
