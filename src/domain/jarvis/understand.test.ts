@@ -130,3 +130,25 @@ describe('Jarvis : synonymes', () => {
     expect(p('je vais devoir renouveler mon passeport')).toMatchObject({ kind: 'task', title: 'Renouveler mon passeport' })
   })
 })
+
+describe('Jarvis : mode focus', () => {
+  it('démarrer', () => {
+    expect(p('focus 30 min sur les impôts')).toEqual({ kind: 'focusStart', minutes: 30, taskId: 'T4' })
+    expect(p('lance une session de travail d’une heure sur le plombier')).toEqual({ kind: 'focusStart', minutes: 60, taskId: 'T1' })
+    expect(p('pomodoro')).toEqual({ kind: 'focusStart', minutes: 25 })
+    expect(p('mode focus 1h30')).toEqual({ kind: 'focusStart', minutes: 90 })
+    expect(p('concentre-moi trois quarts d’heure sur la présentation client')).toEqual({ kind: 'focusStart', minutes: 45, title: 'La présentation client' })
+    expect(p('deep work 45 minutes')).toEqual({ kind: 'focusStart', minutes: 45 })
+  })
+  it('arrêter et régler les apps autorisées', () => {
+    expect(p('arrête le focus')).toEqual({ kind: 'focusStop' })
+    expect(p('stop session')).toEqual({ kind: 'focusStop' })
+    expect(p('pendant le focus, autorise WhatsApp et Spotify')).toEqual({ kind: 'focusAllow', add: ['WhatsApp', 'Spotify'], remove: [] })
+    expect(p('autorise Messages pendant le focus')).toEqual({ kind: 'focusAllow', add: ['Messages'], remove: [] })
+    expect(p('interdis YouTube')).toEqual({ kind: 'focusAllow', add: [], remove: ['YouTube'] })
+    expect(p('pendant le focus bloque Instagram')).toEqual({ kind: 'focusAllow', add: [], remove: ['Instagram'] })
+    expect(p('pendant le focus, n’autorise que Messages et Plans')).toEqual({ kind: 'focusAllow', add: ['Messages', 'Plans'], remove: [], only: true })
+    // « bloque 1h demain » n'est pas une interdiction d'app
+    expect(p('bloque 1h demain pour le dossier')?.kind).not.toBe('focusAllow')
+  })
+})

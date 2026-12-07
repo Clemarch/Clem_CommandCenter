@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { openFocus } from '../focus/Focus'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addDays, differenceInCalendarDays, format, isSameDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
@@ -153,6 +154,7 @@ export function DashboardView() {
           {part !== 'evening'
             ? <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
             : <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
+          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => openFocus()}>Focus</button>
           <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
           {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
         </div>

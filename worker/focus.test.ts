@@ -1,0 +1,93 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import vm from 'node:vm'
+// @ts-expect-error module JS autonome, sans types
+import { handle } from './mailbox.js'
+
+/** Exécute scriptable/Cockpit Focus.js dans un faux Scriptable branché sur le vrai Worker. */
+const SCRIPT = readFileSync(new URL('../scriptable/Cockpit Focus.js', import.meta.url), 'utf8')
+
+function fakeD1() {
+  const sql = new DatabaseSync(':memory:')
+  return {
+    prepare(q: string) {
+      let a: unknown[] = []
+      const s = {
+        bind(...x: unknown[]) { a = x; return s },
+        async run() { const r = sql.prepare(q).run(...(a as never[])); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } } },
+        async all() { return { results: sql.prepare(q).all(...(a as never[])) } },
+        async first() { return sql.prepare(q).get(...(a as never[])) ?? null },
+      }
+      return s
+    },
+  }
+}
+
+let env: { TOKEN: string; DB: ReturnType<typeof fakeD1> }
+let keychain: Record<string, string>
+let notes: string[]
+let fetches: number
+
+async function run(app: string, inApp = false) {
+  let output: unknown
+  const ctx = {
+    args: { shortcutParameter: app, queryParameters: {} },
+    config: { runsInApp: inApp },
+    Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
+    Alert: class { title = ''; message = ''; addAction() {} async present() { notes.push(`alert:${this.title}`) } },
+    Notification: class { title = ''; body = ''; threadIdentifier = ''; async schedule() { notes.push(`${this.title} | ${this.body}`) } },
+    Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
+    Request: class {
+      timeoutInterval = 0
+      constructor(public url: string) {}
+      async loadJSON() { fetches++; const res: Response = await handle(new Request(this.url), env); return res.json() }
+    },
+    Date, Math, JSON, String, encodeURIComponent, console,
+  }
+  await vm.runInNewContext(`(async () => {\n${SCRIPT}\n})()`, ctx)
+  return output as string
+}
+
+const box = (path: string, init: RequestInit = {}) => handle(new Request('https://box.test' + path, { ...init, headers: { Authorization: 'Bearer k' } }), env) as Promise<Response>
+const post = (s: object) => box('/box/focus?replace=1', { method: 'POST', body: JSON.stringify(s) })
+
+beforeEach(() => {
+  env = { TOKEN: 'k', DB: fakeD1() }
+  keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
+  notes = []
+  fetches = 0
+})
+
+describe('Cockpit Focus (Scriptable)', () => {
+  it('sans session : tout est permis', async () => {
+    expect(await run('Instagram')).toBe('ok')
+    await post({ until: null, title: '', allow: ['WhatsApp'] })
+    delete keychain['cockpit.focus.state']
+    expect(await run('Instagram')).toBe('ok')
+    expect(notes).toEqual([])
+  })
+  it('pendant le focus : liste blanche, apps de secours toujours ouvertes, cache de 60 s', async () => {
+    await post({ until: new Date(Date.now() + 20 * 60_000).toISOString(), title: 'Impôts', allow: ['WhatsApp', 'Téléphone'] })
+    expect(await run('Instagram')).toBe('bloquer')
+    expect(notes[0]).toMatch(/^Focus : Impôts \| Encore (19|20) min\. Instagram n’est pas autorisée\. Autorisées : WhatsApp, Téléphone\./)
+    expect(await run('whatsapp')).toBe('ok')
+    expect(await run('Phone')).toBe('ok')
+    expect(await run('Réglages')).toBe('ok')
+    expect(await run('Raccourcis')).toBe('ok')
+    expect(fetches).toBe(1)
+    expect(await run('*')).toBe('bloquer')
+    // Session finie : l'heure suffit, même avec l'état en cache
+    keychain['cockpit.focus.state'] = JSON.stringify({ fetched: Date.now(), data: { until: new Date(Date.now() - 1000).toISOString(), allow: [] } })
+    expect(await run('Instagram')).toBe('ok')
+  })
+  it('sans réseau ni réglages : ne bloque jamais', async () => {
+    keychain = {}
+    expect(await run('Instagram')).toBe('ok')
+  })
+  it('lancé à la main : affiche l’état', async () => {
+    await post({ until: new Date(Date.now() + 5 * 60_000).toISOString(), title: 'Impôts', allow: [] })
+    expect(await run('', true)).toBe('ok')
+    expect(notes).toEqual(['alert:Focus en cours'])
+  })
+})

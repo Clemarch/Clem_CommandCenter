@@ -66,6 +66,9 @@ export type Command =
   | { kind: 'cancelLast' }
   | { kind: 'learn'; rule: LangRule; label: string }
   | { kind: 'batch'; commands: Command[] }
+  | { kind: 'focusStart'; minutes: number; taskId?: string; title?: string }
+  | { kind: 'focusStop' }
+  | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {
@@ -279,6 +282,10 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
 
   // « Annule », « annule ça » : défait ce que Jarvis vient de faire
   if (/^(?:annule[rz]?|d[ée]fais|undo)(?:[- ](?:le|la|les|[çc]a|tout|ce que tu viens de faire|la derni[eè]re(?: action)?))?$/i.test(text)) return { kind: 'cancelLast' }
+
+  // Mode focus : « focus 30 min sur les impôts », « arrête le focus », « pendant le focus, autorise WhatsApp »
+  const focus = parseFocus(text, ctx)
+  if (focus) return focus
 
   // « Retiens que quand je dis X, c'est… » : une règle de langage
   const learned = parseLearn(text, ctx)
@@ -664,4 +671,68 @@ function parseReorganize(text: string, ctx: Ctx, now: Date): Command | null {
   }
   void now
   return null
+}
+
+
+// ─── V0.9 : mode focus ───────────────────────────────────────────────────────
+
+/** « 30 min », « 1h30 », « une heure », « une demi-heure », « trois quarts d'heure » → minutes. */
+export function durationIn(text: string): { minutes?: number; rest: string } {
+  const t = simple(text)
+  const pats: Array<[RegExp, (m: RegExpMatchArray) => number]> = [
+    [/\b(\d{1,2})\s*h(?:eures?)?\s*(\d{1,2})(?:\s*(?:min\w*|mn))?\b/, (m) => +m[1] * 60 + +m[2]],
+    [/\b(\d{1,2}(?:[.,]5)?)\s*h(?:eures?)?\b/, (m) => Math.round(parseFloat(m[1].replace(',', '.')) * 60)],
+    [/\b(\d{1,3})\s*(?:min\w*|mn)\b/, (m) => +m[1]],
+    [/\b(?:une |1 )?demi[- ]heure\b/, () => 30],
+    [/\btrois quarts? d'heure\b/, () => 45],
+    [/\bun quart d'heure\b/, () => 15],
+    [/\b(?:une|1) heure et demie\b/, () => 90],
+    [/\b(une|deux|trois|quatre) heures?\b/, (m) => 60 * ({ une: 1, deux: 2, trois: 3, quatre: 4 } as Record<string, number>)[m[1]]],
+    [/\b(cinq|dix|quinze|vingt|vingt-cinq|trente|quarante|quarante-cinq|cinquante) minutes?\b/, (m) => ({ cinq: 5, dix: 10, quinze: 15, vingt: 20, 'vingt-cinq': 25, trente: 30, quarante: 40, 'quarante-cinq': 45, cinquante: 50 } as Record<string, number>)[m[1]]],
+  ]
+  for (const [re, f] of pats) {
+    const m = t.match(re)
+    if (m) return { minutes: f(m), rest: clean(text.slice(0, m.index) + ' ' + text.slice((m.index ?? 0) + m[0].length)) }
+  }
+  return { rest: text }
+}
+
+function parseFocus(text: string, ctx: Ctx): Command | null {
+  const s = simple(text)
+  // Arrêter
+  if (/^(?:arr[eê]te[rz]?|stop(?:pe)?|termine[rz]?|fini[rs]?|coupe[rz]?|fin d[eu]|j'ai fini)\s+(?:le |la |mon |ma |du |de la )?(?:focus|session|concentration|pomodoro|deep work)(?: de travail)?$/.test(s)
+    || /^(?:focus|session|pomodoro) (?:termine|fini)e?$/.test(s)) return { kind: 'focusStop' }
+
+  // Liste blanche : « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « n'autorise que Messages »
+  const ctxRe = /\s*(?:,\s*)?(?:pendant (?:le |la |les |mes )?(?:focus|sessions?(?: de travail)?|concentration)|en focus)\s*(?:,\s*)?/i
+  const inFocus = ctxRe.test(text)
+  const body = text.replace(ctxRe, ' ').trim()
+  let m: RegExpMatchArray | null
+  if ((m = body.match(/^(?:n'autorise(?:r)? que|autorise[rz]? seulement|autorise[rz]? uniquement|seules? (?:les apps? )?autoris[ée]es? ?:?)\s+(.+)$/i))) return { kind: 'focusAllow', add: splitApps(m[1]), remove: [], only: true }
+  if ((m = body.match(/^(?:autorise[rz]?|ajoute[rz]? (?:aux? )?apps? autoris[ée]es|laisse(?:-moi)? (?:passer |utiliser |ouvrir )?)\s+(?:l'app(?:li(?:cation)?)?\s+|les apps?\s+)?(.+)$/i)) && (inFocus || /^autorise/i.test(body))) {
+    return { kind: 'focusAllow', add: splitApps(m[1]), remove: [] }
+  }
+  if ((m = body.match(/^(?:interdis|n'autorise plus|retire[rz]? des apps autoris[ée]es|enl[eè]ve[rz]? des apps autoris[ée]es|bloque[rz]?)\s+(?:l'app(?:li(?:cation)?)?\s+|les apps?\s+)?(.+)$/i)) && (inFocus || !/^bloque/i.test(body) || /^bloque[rz]? l'app/i.test(body))) {
+    if (/^bloque/i.test(body) && /\b(?:demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|cr[ée]neau|\d{1,2}h)\b/i.test(m[1])) return null
+    return { kind: 'focusAllow', add: [], remove: splitApps(m[1]) }
+  }
+
+  // Démarrer
+  m = text.match(/^(?:(?:lance[rz]?|d[ée]marre[rz]?|commence[rz]?|active[rz]?|go|on fait|je fais|je me mets en|mets[- ]moi en)\s+)?(?:un |une |le |la |mon |ma |mode )?(?:focus|session(?: de travail| de focus| de concentration)?|concentration|pomodoro|deep work|mode concentration)\b(.*)$/i)
+    ?? text.match(/^(?:concentre[- ]moi|je me concentre)\b(.*)$/i)
+  if (!m) return null
+  const isPomodoro = /pomodoro/i.test(text)
+  let rest = m[1].replace(/^\s*(?:de |d')?/i, ' ')
+  const d = durationIn(rest)
+  rest = d.rest
+  const minutes = d.minutes ?? (isPomodoro ? 25 : 25)
+  if (minutes < 1 || minutes > 240) return null
+  rest = clean(rest.replace(/^(?:de |d'|pendant |sur |pour |avec )?/i, '').replace(/^(?:la t[âa]che |le fil |le projet |mon |ma |mes )/i, ''))
+  if (!rest) return { kind: 'focusStart', minutes }
+  const t = findTaskByWords(rest, ctx)
+  return t ? { kind: 'focusStart', minutes, taskId: t.id } : { kind: 'focusStart', minutes, title: cap(rest) }
+}
+
+function splitApps(s: string): string[] {
+  return s.split(/\s*,\s*|\s+et\s+|\s+ou\s+|\s*\+\s*/i).map((x) => clean(x).replace(/^(?:l'app(?:li(?:cation)?)?\s+|les? |la )/i, '')).filter(Boolean)
 }

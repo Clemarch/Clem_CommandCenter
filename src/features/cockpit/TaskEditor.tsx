@@ -5,6 +5,7 @@ import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import type { Recurrence, Task, ThreadSession } from '../../db/types'
 import { Header, Button, SectionTitle, LevelPicker } from '../../ui/primitives'
+import { openFocus } from '../focus/Focus'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { deleteTask, deleteThreadSession, logThreadSession, resetTaskUrgency, reviveTask, setTaskLevel, setTaskStatus, setTaskTags, updateTask } from '../../domain/actions'
@@ -244,6 +245,9 @@ export function TaskEditor({ id }: { id: string }) {
 
         {task.snoozeCount > 0 && <p className="num px-1 text-[13px] text-ink-3">Reportée {task.snoozeCount} fois{task.lastSnoozedAt && `, la dernière ${format(new Date(task.lastSnoozedAt), 'd MMM', { locale: fr })}`}. C’est normal.</p>}
 
+        {(task.status === 'active' || task.status === 'drift') && (
+          <Button variant="tinted" className="mt-2 w-full py-3" onClick={() => openFocus({ taskId: task.id, title: task.title })}>Focus sur {isThread ? 'ce fil' : 'cette tâche'}</Button>
+        )}
         <div className="grid grid-cols-2 gap-2 pt-2">
           {task.status === 'active' || task.status === 'drift' ? (
             <>
