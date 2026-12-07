@@ -1,5 +1,5 @@
 /**
- * Capture d'événements (V0.13) : un billet, une invitation, une capture, un e-mail partagé ou une
+ * Capture d'événements (V0.14) : un billet, une invitation, une capture, un e-mail partagé ou une
  * phrase dite à Jarvis devient un événement du Calendrier de l'iPhone.
  *
  * - Le Cockpit garde les événements à créer dans meta « calOut » (brouillons) et les dépose dans le

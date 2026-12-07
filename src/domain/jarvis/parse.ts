@@ -70,7 +70,8 @@ export type Command =
   | { kind: 'cancelLast' }
   | { kind: 'learn'; rule: LangRule; label: string }
   | { kind: 'batch'; commands: Command[] }
-  | { kind: 'focusStart'; minutes?: number; taskId?: string; title?: string; profile?: string }
+  | { kind: 'focusStart'; minutes?: number; taskId?: string; title?: string; profile?: string; rounds?: number }
+  | { kind: 'focusExtend'; minutes: number }
   | { kind: 'focusProfile'; name: string; minutes?: number; allow?: string[]; fromCurrent?: boolean; remove?: boolean }
   | { kind: 'focusStop' }
   | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean }
@@ -751,6 +752,12 @@ function parseFocus(text: string, ctx: Ctx): Command | null {
   // Arrêter
   if (/^(?:arr[eê]te[rz]?|stop(?:pe)?|termine[rz]?|fini[rs]?|coupe[rz]?|fin d[eu]|j'ai fini)\s+(?:le |la |mon |ma |du |de la )?(?:focus|session|concentration|pomodoro|deep work)(?: de travail)?$/.test(s)
     || /^(?:focus|session|pomodoro) (?:termine|fini)e?$/.test(s)) return { kind: 'focusStop' }
+  // Prolonger : « +10 min », « encore 5 minutes », « prolonge le focus de 10 min », « rajoute 5 min au focus »
+  let em: RegExpMatchArray | null
+  if ((em = s.match(/^(?:\+\s*(\d{1,3})\s*(?:min\w*|mn)?|encore (\d{1,3}) ?(?:min\w*|mn)(?: de focus)?|(?:prolonge[rz]?|rallonge[rz]?) (?:le |la |mon |ma )?(?:focus|session|pomodoro)(?: de)? (\d{1,3}) ?(?:min\w*|mn)?|(?:rajoute[rz]?|ajoute[rz]?) (\d{1,3}) ?(?:min\w*|mn) (?:au|a la|de) (?:focus|session|pomodoro))$/))) {
+    const n = +(em[1] ?? em[2] ?? em[3] ?? em[4])
+    if (n >= 1 && n <= 120) return { kind: 'focusExtend', minutes: n }
+  }
 
   // Profils : « crée un profil focus Sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil Écriture »
   let pm: RegExpMatchArray | null
@@ -798,19 +805,25 @@ function parseFocus(text: string, ctx: Ctx): Command | null {
   }
 
   // Démarrer
-  m = text.match(/^(?:(?:lance[rz]?|d[ée]marre[rz]?|commence[rz]?|active[rz]?|go|on fait|je fais|je me mets en|mets[- ]moi en)\s+)?(?:un |une |le |la |mon |ma |mode )?(?:focus|session(?: de travail| de focus| de concentration)?|concentration|pomodoro|deep work|mode concentration)\b(.*)$/i)
+  m = text.match(/^(?:(?:lance[rz]?|d[ée]marre[rz]?|commence[rz]?|active[rz]?|go|on fait|je fais|je me mets en|mets[- ]moi en)\s+)?(?:un |une |le |la |mon |ma |mode |(?:\d|deux|trois|quatre|cinq|six) )?(?:focus|session(?: de travail| de focus| de concentration)?|concentration|pomodoros?|deep work|mode concentration)\b(.*)$/i)
     ?? text.match(/^(?:concentre[- ]moi|je me concentre)\b(.*)$/i)
   if (!m) return null
-  const isPomodoro = /pomodoro/i.test(text)
+  // « pomodoro », « 3 pomodoros sur le rapport » : le profil Pomodoro (séances enchaînées avec pauses)
+  const pomo = /pomodoros?/i.test(text) ? ctx.focusProfiles?.find((p) => simple(p.name) === 'pomodoro') : undefined
+  const roundsM = text.match(/\b(\d|deux|trois|quatre|cinq|six)\s+pomodoros\b/i)
+  const rounds = roundsM ? (({ deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6 } as Record<string, number>)[roundsM[1].toLowerCase()] ?? +roundsM[1]) : undefined
   let rest = m[1].replace(/^\s*(?:de |d')?/i, ' ')
   const d = durationIn(rest)
   rest = d.rest
-  const minutes = d.minutes ?? (isPomodoro ? 25 : 25)
-  if (minutes < 1 || minutes > 240) return null
+  // Sans durée : le dernier réglage (ou le profil)
+  // « pomodoro » sans profil Pomodoro : 25 min, la durée classique
+  const minutes = d.minutes ?? (/pomodoros?/i.test(text) && !pomo ? 25 : undefined)
+  if (minutes !== undefined && (minutes < 1 || minutes > 240)) return null
   rest = clean(rest.replace(/^(?:de |d'|pendant |sur |pour |avec )?/i, '').replace(/^(?:la t[âa]che |le fil |le projet |mon |ma |mes )/i, ''))
-  if (!rest) return { kind: 'focusStart', minutes }
+  const base: Extract<Command, { kind: 'focusStart' }> = { kind: 'focusStart', ...(minutes ? { minutes } : {}), ...(pomo ? { profile: pomo.name } : {}), ...(rounds && rounds > 1 ? { rounds } : {}) }
+  if (!rest) return base
   const t = findTaskByWords(rest, ctx)
-  return t ? { kind: 'focusStart', minutes, taskId: t.id } : { kind: 'focusStart', minutes, title: cap(rest) }
+  return t ? { ...base, taskId: t.id } : { ...base, title: cap(rest) }
 }
 
 function findFocusProfile(q: string, ctx: Ctx): { name: string; minutes: number } | undefined {

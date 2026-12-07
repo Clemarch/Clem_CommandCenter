@@ -277,7 +277,7 @@ Au premier passage de Cockpit Sync entre 5 h et 11 h (par exemple l'automatisati
 
 Pour capturer sans passer par Rappels (feuille de partage avec photos, captures, e-mails et vocaux, toucher le dos, raccourci direct) : voir [Capturer partout](CAPTURER_PARTOUT.md).
 
-### 3.8 Mode focus : bloquer les autres apps (V0.9)
+### 3.8 Mode focus : bloquer les autres apps (V0.9, revu en V0.13)
 
 Une app web ne peut pas bloquer d'autres apps. Le vrai verrou (Temps d'écran) est réservé aux apps natives. Le montage ci-dessous s'en approche : pendant une session de focus lancée depuis le Cockpit, toute app hors de ta **liste autorisée** te renvoie à l'écran d'accueil, avec une notification « Encore 12 min sur Impôts ». Réglages, Raccourcis, Scriptable, Téléphone et Horloge restent toujours ouverts. Tu peux couper le mode toi-même : c'est une barrière, pas une prison.
 
@@ -322,8 +322,16 @@ Un seul bouton lance le focus ou l'arrête, sans ouvrir le Cockpit. Le blocage m
 Le premier appui lance un focus de la durée de ton dernier focus, avec ta liste autorisée. Le suivant l'arrête. Pour un profil, fais un raccourci par profil, avec en Parameter `focus:lecture`, `focus:admin` ou `focus:travail 40`. `focus:stop` arrête toujours.
 
 **Profils et exceptions**
-- Profils : la feuille Focus du Cockpit propose **Travail profond** (50 min, Musique), **Admin** (25 min, Mail, Messages, Safari, Calendrier, Fichiers) et **Lecture** (30 min, Livres, Kindle, Musique). Règle une durée et des apps, puis **Garder** pour en faire un profil. À la voix : « focus lecture », « crée un profil sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil écriture », « supprime le profil sport ».
+- Profils : la feuille Focus du Cockpit propose **Pomodoro** (4 × 25 min, pauses de 5 min, Musique), **Travail profond** (50 min, Musique), **Admin** (25 min, Mail, Messages, Safari, Calendrier, Fichiers) et **Lecture** (30 min, Livres, Kindle, Musique). Règle une durée, un enchaînement et des apps, puis **Garder** pour en faire un profil. **Modifier** : touche un profil pour le reprendre et le changer (garde-le sous le même nom), ✕ pour le supprimer. À la voix : « focus lecture », « pomodoro », « 3 pomodoros sur le rapport », « crée un profil sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil écriture », « supprime le profil sport ».
 - Exception courte : « autorise Instagram 2 min ». L'app passe 2 minutes, puis elle est de nouveau bloquée. La liste ne change pas.
+
+**E. Pomodoros, prolonger, arrêt à l'heure (V0.13)**
+- **Enchaîner** (feuille Focus) : 2, 3 ou 4 séances avec une pause de 5, 10 ou 15 min. Pendant la pause, toutes les apps sont permises ; la séance suivante rebloque toute seule. Le bandeau montre « Séance 2/4 » ou « Pause · reprise à 10:55 ».
+- **+5** dans le bandeau, ou « +10 min », « encore 5 minutes » à Jarvis : prolonge la séance en cours.
+- **À l'heure, même Cockpit fermé** : avec le script Cockpit Focus **V0.13**, les fins de séance, de pause et du focus arrivent en notification à la bonne heure. Le script les programme dès qu'il tourne une fois après le lancement (à l'ouverture d'une app, ou par le bouton de l'écran verrouillé). Le blocage s'arrête de lui-même à l'heure, et le Cockpit compte la session à sa prochaine ouverture.
+- Sans durée (« focus », bouton « Sur mesure »), le Cockpit reprend ta dernière durée.
+- **Bilan** : en haut de la feuille Focus, les 7 derniers jours (barres par jour, total, jours d'affilée, sujet principal). À Jarvis : « combien de focus cette semaine ? ».
+- Le bouton de l'écran verrouillé lance aussi un profil à pomodoros (`focus:pomodoro`) ; le mode de concentration iOS dure alors tout l'enchaînement.
 
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 

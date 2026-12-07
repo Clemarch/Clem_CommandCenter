@@ -78,6 +78,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"cancel"}  (annuler la dernière action de Jarvis)
 - {"type":"focus","minutes":25?,"task":"T1"?,"title":"sujet"?,"profile":"Lecture"?}  (session de concentration chronométrée ; profile = un des profils de focus listés)
 - {"type":"focusStop"}
+- {"type":"focusExtend","minutes":10}  (prolonger le focus en cours : « encore 10 min »)
 - {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?,"forMin":2?}  (apps autorisées pendant le focus ; forMin = exception de quelques minutes)
 - {"type":"focusProfile","name":"Sport","minutes":45?,"allow":["Musique"]?,"remove":true?}  (créer, modifier ou supprimer un profil de focus)
 - {"type":"formatNotes","project":"P1"?,"all":true?}  (mettre en forme / structurer des notes existantes : titres, gras, listes ; jamais créer une note pour ça)
@@ -233,6 +234,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       return { kind: 'focusStart', ...(minutes || !profile ? { minutes: minutes ?? 25 } : {}), ...(profile ? { profile } : {}), ...(taskId ? { taskId } : str(a.title, 80) ? { title: str(a.title, 80) } : {}) }
     }
     case 'focusStop': return { kind: 'focusStop' }
+    case 'focusExtend': { const n = Number(a.minutes); return n >= 1 && n <= 120 ? { kind: 'focusExtend', minutes: Math.round(n) } : null }
     case 'focusAllow': {
       const apps = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x, 40)).filter((x): x is string => !!x).slice(0, 20) : [])
       const add = apps(a.add)
@@ -335,6 +337,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'focusStart': return `Focus${c.profile ? ` ${c.profile}` : ''}${c.minutes ? ` ${c.minutes} min` : ''}${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
       case 'focusStop': return 'Arrêter le focus'
       case 'event': return `Agenda : ${c.title}${fmt(c.start)}`
+      case 'focusExtend': return `Prolonger le focus de ${c.minutes} min`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')

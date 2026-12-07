@@ -71,7 +71,7 @@ Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième c
 
 Comme toujours, **Annuler** défait tout, et « non, c'était pour le projet Lyon » corrige.
 
-### Événement dans le Calendrier (V0.13)
+### Événement dans le Calendrier (V0.14)
 
 « mets au calendrier », « ajoute avec Inoushka », « rendez-vous » sur un billet, une invitation ou une réservation : un événement dans le calendrier choisi, avec les tâches utiles (enregistrement la veille d'un vol). Voir [Événements vers le Calendrier](CALENDRIER.md).
 

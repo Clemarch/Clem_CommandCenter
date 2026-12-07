@@ -1,4 +1,4 @@
-# Événements vers le Calendrier (V0.13)
+# Événements vers le Calendrier (V0.14)
 
 Un billet, une invitation, une capture d'écran, un e-mail ou une phrase dite à Jarvis devient un événement du Calendrier de l'iPhone, dans le calendrier de ton choix (le tien, ou celui partagé avec Inoushka).
 
