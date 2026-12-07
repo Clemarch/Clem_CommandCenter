@@ -43,7 +43,7 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 | Courses en vrac | « il manque du café », « on n'a plus de beurre », « acheter des piles » (sans date : liste Courses) |
 | Supprimer | « supprime la tâche plombier », « efface le lait et le beurre des courses », « vire la note code du portail » |
 | Transformer | « transforme trier les photos en fil tous les 3 jours », « passe appeler la banque en note », « passe trier les photos en tâche » |
-| Focus | « focus 30 min sur les impôts », « lance une session de travail d'une heure », « pomodoro », « arrête le focus », « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « pendant le focus, n'autorise que Messages », « focus lecture », « crée un profil sport de 45 min avec Musique », « autorise Instagram 2 min » (montage : [synchro §3.8](SYNCHRO_BOITE_AUX_LETTRES.md)) |
+| Focus | « focus 30 min sur les impôts », « lance une session de travail d'une heure », « pomodoro », « 3 pomodoros sur le rapport », « +10 min », « arrête le focus », « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « pendant le focus, n'autorise que Messages », « focus lecture », « crée un profil sport de 45 min avec Musique », « autorise Instagram 2 min » (montage : [synchro §3.8](SYNCHRO_BOITE_AUX_LETTRES.md)) |
 | Déplacer | « mets réserver l'hôtel dans le projet Vietnam », « sors le plombier du projet », « déplace le pain dans cadeaux inoushka », « range appeler maman dans les courses » |
 | Projets | « nouveau projet déménagement » |
 
@@ -117,8 +117,14 @@ Sans IA, hors ligne :
 | « où en est le projet roadtrip ? » | tâches faites / total, étape en cours, prochaine étape |
 | « qu'est-ce que j'ai sur le Vietnam ? » | les objets les plus liés (réseau) |
 | « bilan de la semaine » | le résumé de la revue (écran « Ma semaine ») |
+| « où on dort jeudi ? », « où on dort ce soir » | la nuit prévue par le carnet de voyage, et la note de l'étape |
+| « qu'est-ce qu'on fait demain ? », « on fait quoi aujourd'hui » | le jour du carnet : étape, titre, premières heures du programme, où on dort, ce qu'il reste à faire ce jour-là |
+| « qu'est-ce qui reste à réserver ? » | les réservations du voyage encore à faire, la plus pressée d'abord |
+| « quand est-ce qu'on est à Chiang Mai ? » | les jours passés à cet endroit, et dans combien de jours |
+| « dans combien de jours on part ? », « … on rentre ? » | le compte à rebours du voyage |
+| « combien de focus cette semaine ? » | minutes de focus sur 7 jours, par jour, séances menées au bout, sujet principal, focus en cours |
 
-Avec l'IA : toutes les autres questions (« comment je prépare le Vietnam ? », « qu'est-ce que je néglige ? », « regroupe ce qui concerne la maison »). Jarvis reçoit l'agenda, le focus, le radar, la semaine et les objets les plus liés à ta question, choisis par le réseau pondéré, avec des extraits de notes si le réglage « l'IA peut lire des extraits de mes notes » est activé (Réglages › Jarvis IA). « Demander à l'IA plutôt » relance une question courante auprès de l'IA.
+Avec l'IA : toutes les autres questions (« comment je prépare le Vietnam ? », « qu'est-ce que je néglige ? », « regroupe ce qui concerne la maison »). Jarvis reçoit l'agenda, le focus, le radar, la semaine, les jours à venir du voyage en cours et les objets les plus liés à ta question, choisis par le réseau pondéré, avec des extraits de notes si le réglage « l'IA peut lire des extraits de mes notes » est activé (Réglages › Jarvis IA). « Demander à l'IA plutôt » relance une question courante auprès de l'IA.
 
 Durée d'une tâche dans le plan : ajoute un tag `#30min`, `#2h`… sinon Jarvis estime (15 min pour appeler, payer, réserver ; 45 min pour un fil ; 1 h si importante ; 30 min sinon).
 

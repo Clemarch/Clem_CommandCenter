@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v20 — V0.13 construite (focus : pomodoros, +5, notifications à l'heure app fermée, bilan ; Jarvis répond sur le voyage). v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v20], [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,13 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v20] V0.13 : Focus impeccable, Jarvis répond sur le voyage
+
+- **Pomodoros** (`focus.ts`) : `cycle { rounds, rest }` sur la session et les profils (profil **Pomodoro** 4 × 25 / 5, ajouté aussi aux profils déjà enregistrés tant qu'il n'est pas supprimé : `focusPomodoroRemoved`). `focusPhase` déduit séance ou pause de l'heure (rien à tenir à jour, app fermée comprise), `isAllowed` laisse tout passer en pause, `workedMinutes` ne compte que le travail.
+- **Réglage** : sans durée, la dernière (`focusLastMinutes`) ; `extendFocus` (+5 du bandeau, « +10 min », « encore 5 minutes ») ; feuille : en cours (+5, Arrêter), bilan 7 jours (`focusWeek` : minutes par jour, séances, jours d'affilée, sujet principal), profils modifiables (reprendre, ✕), « Enchaîner » 1 à 4 × avec pause 5/10/15, apps choisies pour cette session.
+- **Script Cockpit Focus V0.13** : même calcul de phase (pause = « ok »), notifications programmées (`setTriggerDate`) pour chaque fin de séance, de pause et du focus, une fois par session (Keychain `cockpit.focus.scheduled`), retirées si la session s'arrête, change ou se prolonge ; `focus:pomodoro` renvoie la durée totale pour le mode iOS.
+- **Jarvis répond sur le voyage et le focus** (`jarvis/tripAnswer.ts`, sans réseau) : où on dort, programme d'un jour, reste à réserver, quand on est à un endroit, compte à rebours, combien de focus. Reconnu même sans « ? ». L'IA reçoit les 14 prochains jours du voyage (`tripContext`).
 
 ## [v19] V0.12.2 : Carnets de voyage, retours
 
