@@ -69,7 +69,7 @@ async function rememberLast(text: string, r: JarvisResult, now: Date = new Date(
 
 export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const db = currentDb()
-  const [lists, listItems, resolutions, projects, tasks, notes, last, rules] = await Promise.all([
+  const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles] = await Promise.all([
     db.lists.filter((l) => !l.deletedAt).toArray(),
     db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(),
     db.resolutions.filter((r) => !r.deletedAt).toArray(),
@@ -78,6 +78,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     db.notes.filter((n) => !n.deletedAt).toArray(),
     lastAction(now),
     getRules(),
+    import('../focus').then((f) => f.getProfiles()).catch(() => []),
   ])
   return {
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
@@ -88,6 +89,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     notes: notes.map((n) => ({ id: n.id, title: n.title })),
     last,
     rules,
+    focusProfiles: focusProfiles.map((p) => ({ name: p.name, minutes: p.minutes })),
   }
 }
 
@@ -296,10 +298,10 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'focusStart': {
       const { startFocus } = await import('../focus')
-      const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title })
+      const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title, profile: cmd.profile })
       const end = new Date(f.end)
       const hh = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
-      return { ok: true, message: `Focus ${f.minutes} min${f.taskId || cmd.title ? ` : ${f.title}` : ''} · jusqu'à ${hh} · autorisées : ${f.allow.join(', ') || 'aucune'}`, undo: async () => { const { stopFocus } = await import('../focus'); await stopFocus() }, command: cmd }
+      return { ok: true, message: `Focus ${f.minutes} min${f.taskId || cmd.title || cmd.profile ? ` : ${f.title}` : ''} · jusqu'à ${hh} · autorisées : ${f.allow.join(', ') || 'aucune'}`, undo: async () => { const { stopFocus } = await import('../focus'); await stopFocus() }, command: cmd }
     }
     case 'focusStop': {
       const { stopFocus } = await import('../focus')
@@ -307,8 +309,28 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (!r) return { ok: false, message: 'Pas de focus en cours', command: cmd }
       return { ok: true, message: `Focus terminé : ${r.actualMin} min sur ${r.session.title}`, command: cmd }
     }
+    case 'focusProfile': {
+      const F = await import('../focus')
+      const before = await F.getProfiles()
+      const restore = async () => { await currentDb().meta.put({ key: 'focusProfiles', value: before }); void F.pushFocus() }
+      if (cmd.remove) {
+        await F.deleteProfile(cmd.name)
+        return { ok: true, message: `Profil de focus supprimé : ${cmd.name}`, undo: restore, command: cmd }
+      }
+      const cur = cmd.fromCurrent ? await F.currentFocus() : null
+      const old = F.findProfile(cmd.name, before)
+      const p = { name: cmd.name, minutes: cmd.minutes ?? cur?.minutes ?? old?.minutes ?? 25, allow: cmd.allow ?? cur?.allow ?? old?.allow ?? await F.getAllow() }
+      await F.saveProfile(p)
+      return { ok: true, message: `Profil de focus ${old ? 'modifié' : 'créé'} : ${p.name} · ${p.minutes} min · autorisées : ${p.allow.join(', ') || 'aucune'}. Dis « focus ${p.name.toLowerCase()} » pour le lancer`, undo: restore, command: cmd }
+    }
     case 'focusAllow': {
       const { changeAllow, getAllow } = await import('../focus')
+      if (cmd.forMin) {
+        const { allowFor } = await import('../focus')
+        const s = await allowFor(cmd.add, cmd.forMin)
+        if (!s) return { ok: false, message: 'Pas de focus en cours', command: cmd }
+        return { ok: true, message: `${cmd.add.join(', ')} autorisé${cmd.add.length > 1 ? 's' : ''} ${cmd.forMin} min, puis de nouveau bloqué${cmd.add.length > 1 ? 's' : ''}`, command: cmd }
+      }
       const before = await getAllow()
       const list = await changeAllow({ add: cmd.add, remove: cmd.remove, only: cmd.only })
       return { ok: true, message: `Pendant le focus, apps autorisées : ${list.join(', ') || 'aucune (sauf Téléphone et Réglages)'}`, undo: async () => { await changeAllow({ add: before, only: true }) }, command: cmd }

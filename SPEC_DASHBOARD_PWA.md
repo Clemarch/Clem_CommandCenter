@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage »). Les sections [v19], [v18], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -26,6 +26,12 @@ Les ajouts de la v7 sont signalés par **[v7]**.
 - **Chemin Rappels** : Cockpit Sync V0.12 garde les lignes d'un long rappel de l'Inbox (U+2029 dans le paquet, notes ajoutées au-delà de 400 caractères) ; le Cockpit les décode. Casier `to-cockpit` et `/capture` : 1 Mo au lieu de 64 Ko.
 - **Accueil** : carte « En voyage » (matin, journée, soir) : titre du jour, férié, où on dort, demain, boutons « Programme du jour » et « L'essentiel · J-n ».
 - **V0.12.1 (correctif)** : un carnet déjà rangé comme tâche géante par l'ancien Cockpit Sync (titre > 400 caractères) est repris à la synchro : la tâche devient le carnet puis disparaît (Annuler la rend et ne la reprend plus, meta `tripRescueSkip`). Titres envoyés aux Rappels coupés à 300 caractères ; casier `to-reminders` à 1 Mo (fin de l'erreur 413).
+
+## [v17] V0.11 : Focus plus simple
+
+- **Profils** (meta `focusProfiles`, par défaut Travail profond 50 min, Admin 25 min, Lecture 30 min) : boutons « En un geste » dans la feuille Focus, « Garder » enregistre la durée et les apps comme profil. Jarvis : `focusStart.profile` (« focus lecture », « mode admin 40 min »), `focusProfile` (créer, modifier, « enregistre ce focus comme profil X », supprimer, avec Annuler). L'IA connaît les noms des profils.
+- **Exceptions courtes** : `focusAllow.forMin` (« autorise Instagram 2 min ») → `passes` [{ app, until }] dans la session, respectées par `isAllowed` et par le script.
+- **Bouton de l'écran verrouillé** : le script Cockpit Focus accepte `focus:bascule`, `focus:<profil>`, `focus:<minutes>`, `focus:stop`. Il écrit l'état dans le casier `focus` (`origin: 'iphone'`) et renvoie les minutes (0 = coupé) au raccourci « Focus Cockpit ». Le casier porte aussi les profils, la liste par défaut et la dernière durée (`focusState`). À chaque synchro, `pullFocus` → `adoptFocus` adopte un lancement ou un arrêt venu de l'iPhone (une seule fois, meta `focusSeenAt`) : la session est comptée comme les autres, sans relancer le raccourci iOS.
 
 ## [v16] V0.10 : Capturer partout
 

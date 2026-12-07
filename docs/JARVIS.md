@@ -43,7 +43,7 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 | Courses en vrac | « il manque du café », « on n'a plus de beurre », « acheter des piles » (sans date : liste Courses) |
 | Supprimer | « supprime la tâche plombier », « efface le lait et le beurre des courses », « vire la note code du portail » |
 | Transformer | « transforme trier les photos en fil tous les 3 jours », « passe appeler la banque en note », « passe trier les photos en tâche » |
-| Focus | « focus 30 min sur les impôts », « lance une session de travail d'une heure », « pomodoro », « arrête le focus », « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « pendant le focus, n'autorise que Messages » (montage : [synchro §3.8](SYNCHRO_BOITE_AUX_LETTRES.md)) |
+| Focus | « focus 30 min sur les impôts », « lance une session de travail d'une heure », « pomodoro », « arrête le focus », « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « pendant le focus, n'autorise que Messages », « focus lecture », « crée un profil sport de 45 min avec Musique », « autorise Instagram 2 min » (montage : [synchro §3.8](SYNCHRO_BOITE_AUX_LETTRES.md)) |
 | Déplacer | « mets réserver l'hôtel dans le projet Vietnam », « sors le plombier du projet », « déplace le pain dans cadeaux inoushka », « range appeler maman dans les courses » |
 | Projets | « nouveau projet déménagement » |
 

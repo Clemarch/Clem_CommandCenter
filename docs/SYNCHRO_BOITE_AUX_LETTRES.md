@@ -310,6 +310,21 @@ Sans le mode « Cockpit » (partie B), saute l'étape 3 : le script vérifie alo
 
 Chaque session est mesurée (minutes prévues et réelles). Une session de 5 minutes ou plus sur un fil continu compte comme une séance.
 
+**D. Le bouton Focus de l'écran verrouillé (V0.11, 2 minutes)**
+
+Un seul bouton lance le focus ou l'arrête, sans ouvrir le Cockpit. Le blocage marche tout de suite, et le Cockpit compte la session à sa prochaine ouverture.
+
+1. **Raccourcis** › **+** › nomme-le `Bouton Focus`.
+2. Action Scriptable **Run Script** : Script = **Cockpit Focus**, Parameter = `focus:bascule`, **Show When Run** désactivé.
+3. Action **Exécuter le raccourci** › **Focus Cockpit** (partie B), avec en entrée le *Résultat* de Run Script. Saute cette étape sans le mode « Cockpit ».
+4. Mets **Bouton Focus** sur l'écran verrouillé et dans le Centre de contrôle ([Capturer partout §6](CAPTURER_PARTOUT.md)), ou sur le toucher du dos.
+
+Le premier appui lance un focus de la durée de ton dernier focus, avec ta liste autorisée. Le suivant l'arrête. Pour un profil, fais un raccourci par profil, avec en Parameter `focus:lecture`, `focus:admin` ou `focus:travail 40`. `focus:stop` arrête toujours.
+
+**Profils et exceptions**
+- Profils : la feuille Focus du Cockpit propose **Travail profond** (50 min, Musique), **Admin** (25 min, Mail, Messages, Safari, Calendrier, Fichiers) et **Lecture** (30 min, Livres, Kindle, Musique). Règle une durée et des apps, puis **Garder** pour en faire un profil. À la voix : « focus lecture », « crée un profil sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil écriture », « supprime le profil sport ».
+- Exception courte : « autorise Instagram 2 min ». L'app passe 2 minutes, puis elle est de nouveau bloquée. La liste ne change pas.
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.

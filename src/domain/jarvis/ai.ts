@@ -46,6 +46,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (ctx.projects.length) lines.push('Projets : ' + ctx.projects.map((p) => `${add('P', p.id)}=${p.name}`).join(' ; '))
   const tasks = ctx.tasks.slice(0, MAX_TASKS)
   if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
+  if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
   const last = ctx.last
   if (last) {
     const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
@@ -74,9 +75,10 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"toList","task":"T1","list":"L1"}  (la tâche devient un élément de liste)
 - {"type":"moveItem","item":"I1","list":"L2"}  (déplacer un élément vers une autre liste)
 - {"type":"cancel"}  (annuler la dernière action de Jarvis)
-- {"type":"focus","minutes":25,"task":"T1"?,"title":"sujet"?}  (session de concentration chronométrée)
+- {"type":"focus","minutes":25?,"task":"T1"?,"title":"sujet"?,"profile":"Lecture"?}  (session de concentration chronométrée ; profile = un des profils de focus listés)
 - {"type":"focusStop"}
-- {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?}  (apps autorisées pendant le focus)
+- {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?,"forMin":2?}  (apps autorisées pendant le focus ; forMin = exception de quelques minutes)
+- {"type":"focusProfile","name":"Sport","minutes":45?,"allow":["Musique"]?,"remove":true?}  (créer, modifier ou supprimer un profil de focus)
 - {"type":"formatNotes","project":"P1"?,"all":true?}  (mettre en forme / structurer des notes existantes : titres, gras, listes ; jamais créer une note pour ça)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
@@ -217,16 +219,26 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
     }
     case 'cancel': return { kind: 'cancelLast' }
     case 'focus': {
-      const minutes = typeof a.minutes === 'number' && a.minutes >= 1 && a.minutes <= 240 ? Math.round(a.minutes) : 25
+      const minutes = typeof a.minutes === 'number' && a.minutes >= 1 && a.minutes <= 240 ? Math.round(a.minutes) : undefined
       const taskId = ref(refs, 'T', a.task)
-      return { kind: 'focusStart', minutes, ...(taskId ? { taskId } : str(a.title, 80) ? { title: str(a.title, 80) } : {}) }
+      const profile = str(a.profile, 40)
+      return { kind: 'focusStart', ...(minutes || !profile ? { minutes: minutes ?? 25 } : {}), ...(profile ? { profile } : {}), ...(taskId ? { taskId } : str(a.title, 80) ? { title: str(a.title, 80) } : {}) }
     }
     case 'focusStop': return { kind: 'focusStop' }
     case 'focusAllow': {
       const apps = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x, 40)).filter((x): x is string => !!x).slice(0, 20) : [])
       const add = apps(a.add)
       const remove = apps(a.remove)
-      return add.length || remove.length ? { kind: 'focusAllow', add, remove, ...(a.only === true ? { only: true } : {}) } : null
+      const forMin = typeof a.forMin === 'number' && a.forMin >= 1 && a.forMin <= 60 ? Math.round(a.forMin) : undefined
+      return add.length || remove.length ? { kind: 'focusAllow', add, remove, ...(a.only === true ? { only: true } : {}), ...(forMin && add.length ? { forMin } : {}) } : null
+    }
+    case 'focusProfile': {
+      const pname = str(a.name, 40)
+      if (!pname) return null
+      if (a.remove === true) return { kind: 'focusProfile', name: pname, remove: true }
+      const allow = Array.isArray(a.allow) ? a.allow.map((x) => str(x, 40)).filter((x): x is string => !!x).slice(0, 20) : undefined
+      const minutes = typeof a.minutes === 'number' && a.minutes >= 1 && a.minutes <= 240 ? Math.round(a.minutes) : undefined
+      return { kind: 'focusProfile', name: pname, ...(minutes ? { minutes } : {}), ...(allow ? { allow } : {}) }
     }
     case 'tidy': return { kind: 'tidy' }
     case 'formatNotes': {
@@ -295,9 +307,10 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'cancelLast': return 'Annuler la dernière action'
       case 'learn': return `Retenir : ${c.label}`
       case 'batch': return summarize(c.commands, ctx)
-      case 'focusStart': return `Focus ${c.minutes} min${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
+      case 'focusProfile': return c.remove ? `Supprimer le profil de focus ${c.name}` : `Profil de focus : ${c.name}${c.minutes ? ` (${c.minutes} min)` : ''}`
+      case 'focusStart': return `Focus${c.profile ? ` ${c.profile}` : ''}${c.minutes ? ` ${c.minutes} min` : ''}${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
       case 'focusStop': return 'Arrêter le focus'
-      case 'focusAllow': return `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
+      case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')
 }

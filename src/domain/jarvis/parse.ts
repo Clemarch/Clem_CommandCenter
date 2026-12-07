@@ -22,6 +22,8 @@ export interface Ctx {
   last?: LastAction
   /** Règles de langage apprises (« apprendre… » = un fil tous les 2 jours). */
   rules?: LangRule[]
+  /** Profils de focus (« focus lecture »). */
+  focusProfiles?: Array<{ name: string; minutes: number }>
 }
 
 /** Dernière chose créée ou modifiée par Jarvis. */
@@ -66,9 +68,10 @@ export type Command =
   | { kind: 'cancelLast' }
   | { kind: 'learn'; rule: LangRule; label: string }
   | { kind: 'batch'; commands: Command[] }
-  | { kind: 'focusStart'; minutes: number; taskId?: string; title?: string }
+  | { kind: 'focusStart'; minutes?: number; taskId?: string; title?: string; profile?: string }
+  | { kind: 'focusProfile'; name: string; minutes?: number; allow?: string[]; fromCurrent?: boolean; remove?: boolean }
   | { kind: 'focusStop' }
-  | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean }
+  | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean; forMin?: number }
   /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
   | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }
 
@@ -742,6 +745,31 @@ function parseFocus(text: string, ctx: Ctx): Command | null {
   if (/^(?:arr[eê]te[rz]?|stop(?:pe)?|termine[rz]?|fini[rs]?|coupe[rz]?|fin d[eu]|j'ai fini)\s+(?:le |la |mon |ma |du |de la )?(?:focus|session|concentration|pomodoro|deep work)(?: de travail)?$/.test(s)
     || /^(?:focus|session|pomodoro) (?:termine|fini)e?$/.test(s)) return { kind: 'focusStop' }
 
+  // Profils : « crée un profil focus Sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil Écriture »
+  let pm: RegExpMatchArray | null
+  if ((pm = text.match(/^(?:enregistre[rz]?|sauve(?:garde)?[rz]?|garde[rz]?)\s+(?:ce |le )?(?:focus|r[ée]glage)(?: actuel)?\s+(?:comme|en|sous le nom(?: de)?)\s+(?:profil\s+)?(.+)$/i))) {
+    return { kind: 'focusProfile', name: cap(clean(pm[1].replace(/^profil\s+/i, ''))), fromCurrent: true }
+  }
+  if ((pm = text.match(/^(?:supprime[rz]?|efface[rz]?|retire[rz]?)\s+(?:le )?profil(?: (?:de )?focus)?\s+(.+)$/i))) {
+    const p = findFocusProfile(pm[1], ctx)
+    return p ? { kind: 'focusProfile', name: p.name, remove: true } : null
+  }
+  if ((pm = text.match(/^(?:cr[ée]e[rz]?|ajoute[rz]?|nouveau|fais(?:-moi)?)\s+(?:un |le )?(?:nouveau )?profil(?: (?:de )?focus)?\s*:?\s+(.+)$/i))) {
+    let rest = pm[1]
+    let allow: string[] | undefined
+    const w = rest.match(/\s+(?:avec|autoris(?:ant|e[rz]?)|apps?\s*:)\s+(.+)$/i)
+    if (w) { allow = /^(?:rien|aucune(?: app)?)$/i.test(w[1].trim()) ? [] : splitApps(w[1]); rest = rest.slice(0, w.index) }
+    const d = durationIn(rest)
+    const name = cap(clean(d.rest.replace(/\s+(?:de|d'|pour|pendant)\s*$/i, '')))
+    return name ? { kind: 'focusProfile', name, ...(d.minutes ? { minutes: d.minutes } : {}), ...(allow ? { allow } : {}) } : null
+  }
+  // « focus lecture », « mode admin », « lance le profil travail profond 40 min »
+  if ((pm = text.match(/^(?:(?:lance[rz]?|d[ée]marre[rz]?|active[rz]?|passe[rz]? en|mets?(?:-moi)? en)\s+)?(?:le |mon |un )?(?:focus|profil|mode|session)\s+(.+)$/i))) {
+    const d = durationIn(pm[1])
+    const p = findFocusProfile(clean(d.rest.replace(/^(?:de |d')/i, '')), ctx)
+    if (p) return { kind: 'focusStart', profile: p.name, ...(d.minutes ? { minutes: d.minutes } : {}) }
+  }
+
   // Liste blanche : « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « n'autorise que Messages »
   const ctxRe = /\s*(?:,\s*)?(?:pendant (?:le |la |les |mes )?(?:focus|sessions?(?: de travail)?|concentration)|en focus)\s*(?:,\s*)?/i
   const inFocus = ctxRe.test(text)
@@ -749,6 +777,12 @@ function parseFocus(text: string, ctx: Ctx): Command | null {
   let m: RegExpMatchArray | null
   if ((m = body.match(/^(?:n'autorise(?:r)? que|autorise[rz]? seulement|autorise[rz]? uniquement|seules? (?:les apps? )?autoris[ée]es? ?:?)\s+(.+)$/i))) return { kind: 'focusAllow', add: splitApps(m[1]), remove: [], only: true }
   if ((m = body.match(/^(?:autorise[rz]?|ajoute[rz]? (?:aux? )?apps? autoris[ée]es|laisse(?:-moi)? (?:passer |utiliser |ouvrir )?)\s+(?:l'app(?:li(?:cation)?)?\s+|les apps?\s+)?(.+)$/i)) && (inFocus || /^autorise/i.test(body))) {
+    // « autorise Instagram 2 min » : une exception courte, la liste ne change pas
+    const d = durationIn(m[1])
+    if (d.minutes && d.minutes <= 60) {
+      const apps = splitApps(clean(d.rest.replace(/\s+(?:pendant|pour)\s*$/i, '')))
+      if (apps.length) return { kind: 'focusAllow', add: apps, remove: [], forMin: d.minutes }
+    }
     return { kind: 'focusAllow', add: splitApps(m[1]), remove: [] }
   }
   if ((m = body.match(/^(?:interdis|n'autorise plus|retire[rz]? des apps autoris[ée]es|enl[eè]ve[rz]? des apps autoris[ée]es|bloque[rz]?)\s+(?:l'app(?:li(?:cation)?)?\s+|les apps?\s+)?(.+)$/i)) && (inFocus || !/^bloque/i.test(body) || /^bloque[rz]? l'app/i.test(body))) {
@@ -770,6 +804,13 @@ function parseFocus(text: string, ctx: Ctx): Command | null {
   if (!rest) return { kind: 'focusStart', minutes }
   const t = findTaskByWords(rest, ctx)
   return t ? { kind: 'focusStart', minutes, taskId: t.id } : { kind: 'focusStart', minutes, title: cap(rest) }
+}
+
+function findFocusProfile(q: string, ctx: Ctx): { name: string; minutes: number } | undefined {
+  const k = simple(q.replace(/^(?:le |mon )?profil\s+/i, '')).trim()
+  if (!k || !ctx.focusProfiles?.length) return undefined
+  return ctx.focusProfiles.find((p) => simple(p.name) === k)
+    ?? ctx.focusProfiles.find((p) => simple(p.name).startsWith(k) || (k.length >= 4 && simple(p.name).split(' ').includes(k)))
 }
 
 function splitApps(s: string): string[] {

@@ -1,6 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: tachometer-alt;
+// ===== COCKPIT WIDGET — VERSION V0.12 (07/12/2026) =====
 
 /**
  * Cockpit Widget : le résumé du jour sur l'écran d'accueil (ou l'écran verrouillé).

@@ -135,6 +135,7 @@ export function syncNow(): Promise<SyncSummary | null> {
     if (!cfg || !navigator.onLine) return null
     try {
       const pulled = await pullInbox(cfg)
+      await import('../domain/focus').then((f) => f.pullFocus(cfg)).catch(() => null)
       const pushed = await pushOutbox(cfg)
       await import('./widget').then((w) => w.pushWidget(cfg)).catch(() => false)
       const summary = { ...pulled, pushed }
