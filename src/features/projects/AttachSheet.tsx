@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Sheet } from '../../ui/Sheet'
 import { setListProject, setNoteMeta, setTaskProject } from '../../domain/actions'
+import { firstLine } from '../../lib/markdown'
 import { stripAccents } from '../../lib/text'
 
 export type AttachKind = 'task' | 'note' | 'list'
@@ -18,7 +19,7 @@ export function AttachSheet({ projectId, kind, onClose }: { projectId: string; k
       kind === 'task' ? (await db.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift') && t.projectId !== projectId).toArray())
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((t) => ({ id: t.id, label: t.title, projectId: t.projectId, sub: t.kind === 'thread' ? 'Fil continu' : undefined }))
       : kind === 'note' ? (await db.notes.filter((n) => !n.deletedAt && n.projectId !== projectId).toArray())
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((n) => ({ id: n.id, label: n.title || n.body.split('\n')[0] || 'Sans titre', projectId: n.projectId }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((n) => ({ id: n.id, label: n.title || firstLine(n.body) || 'Sans titre', projectId: n.projectId }))
       : (await db.lists.filter((l) => !l.deletedAt && l.projectId !== projectId).toArray()).map((l) => ({ id: l.id, label: l.name, projectId: l.projectId }))
     return items.map((i) => ({ ...i, other: i.projectId ? projects.get(i.projectId)?.name : undefined }))
   }, [kind, projectId], [])

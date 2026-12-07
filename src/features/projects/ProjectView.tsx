@@ -20,6 +20,7 @@ import { useAttachmentUrl } from '../../ui/Attachment'
 import { CoverSheet } from './CoverSheet'
 import { StagesSection } from './Stages'
 import { AttachSheet, type AttachKind } from './AttachSheet'
+import { firstLine } from '../../lib/markdown'
 import { differenceInCalendarDays, format } from 'date-fns'
 import { PdfViewer } from '../../ui/PdfViewer'
 import type { TripRecord } from '../../domain/tripImport'
@@ -152,7 +153,7 @@ export function ProjectView({ id }: { id: string }) {
           {notes.length === 0 && <Empty>Pas encore de note dans ce projet.</Empty>}
           {notes.map((n) => (
             <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card block w-full px-4 py-3 text-left">
-              <div className="truncate text-[16px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
+              <div className="truncate text-[16px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</div>
               <div className="text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
             </button>
           ))}
