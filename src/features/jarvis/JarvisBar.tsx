@@ -49,9 +49,13 @@ export const JARVIS_EXAMPLES = [
   ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
   ['Cocher, reporter', 'plombier c’est fait', 'reporte les impôts à lundi', 'repousse le dentiste à plus tard'],
   ['Relances et réglages', 'mettre mes lentilles demain 8h30, rappel 5 min après', 'ajoute une relance de 10 min à lentilles', 'mets une sonnerie sur lentilles', 'mets impôts en critique'],
+  ['Corriger Jarvis', 'non, je voulais un fil continu tous les 2 jours', 'non, plutôt jeudi 18h', 'non, mets-le dans les courses', 'non, c’est une note', 'annule'],
+  ['Réorganiser', 'supprime le plombier et les impôts', 'efface le lait des courses', 'mets réserver l’hôtel dans le projet Vietnam', 'transforme trier les photos en fil tous les 3 jours', 'passe appeler la banque en note', 'déplace le pain dans cadeaux inoushka'],
+  ['Apprendre ton langage', 'retiens que quand je dis bouffe, c’est la liste Courses', 'retiens que quand je dis apprendre, c’est un fil tous les 2 jours'],
   ['Ranger', 'supprime les doublons', 'corrige les rappels', 'renomme lentilles en Mettre les lentilles'],
   ['Suivis et fils', '+1 sport', '+1 escalade en salle', 'séance photos : album 2019', 'nouveau fil : apprendre le thaï'],
-  ['Notes et projets', 'note : le code du portail est 1234', 'nouveau projet déménagement'],
+  ['Notes et projets', 'note : le code du portail est 1234', 'mémo : rendez-vous chez le dentiste reporté', 'idée : une appli de recettes', 'retiens que la clé est chez la voisine', 'nouveau projet déménagement'],
+  ['Courses en vrac', 'il manque du café', 'on n’a plus de beurre', 'acheter des piles'],
 ]
 
 /** Barre du Cockpit : tape ou dicte. Une commande est exécutée ; sinon la phrase devient une tâche. */

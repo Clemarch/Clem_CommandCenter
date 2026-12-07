@@ -18,6 +18,7 @@ import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 import { SyncSection } from './SyncSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { AiSection } from './AiSection'
+import { JarvisRules } from './JarvisRules'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
@@ -173,6 +174,9 @@ export function SettingsView() {
           <p className="text-[12.5px] text-ink-3">Une capture comme « mettre mes lentilles demain 8h30 » ou « courses : lait » devient directement une tâche datée ou un élément de liste, avec Annuler. Les autres attendent dans l’Inbox.</p>
           <p className="text-[13.5px] text-ink-2">Commandes comprises : <span className="num">{jarvisStats.ok}</span> · non comprises : <span className="num">{jarvisStats.missed}</span> (ces dernières sont gardées dans l’Inbox).</p>
           <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">Créer le Raccourci « Jarvis » pour Siri</a>
+        </Block>
+        <Block>
+          <JarvisRules />
         </Block>
 
         <AiSection />

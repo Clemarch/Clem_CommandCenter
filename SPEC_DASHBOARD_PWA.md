@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v12 — V0.6 construite (Jarvis répond, réseau pondéré, plan du jour, agenda iPhone, widget). Les sections [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v14 — V0.8 construite (Jarvis se corrige, réorganise en langage libre et apprend ton langage). Les sections [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,14 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v14] V0.8 : Jarvis comprend tout
+
+- **Corrections** (`stripCorrection`, `parseCorrection` dans `src/domain/jarvis/parse.ts`) : une phrase qui commence par « non », « tu t'es trompé », « corrige », « plutôt », « je voulais »… s'applique à la **dernière action** de Jarvis (meta `jarvisLast`, valable 30 min) : fil continu ou tâche, relance du fil tous les N jours, répétition, date, projet, liste, note, titre, niveaux, ou « annule ». « Je voulais » seul est faible : si la suite est une commande complète, c'est une nouvelle demande.
+- **Réorganisation en langage libre** (`parseReorganize`) : supprimer (plusieurs à la fois), transformer en fil, tâche ou note, déplacer dans un projet ou une liste, sortir d'un projet, relancer un fil tous les N jours. Nouvelles commandes `delete`, `toNote`, `toList`, `moveItem`, `moveNote`, `cancelLast`, `learn`, `batch`, et `edit` étendu (thread, nudgeEveryDays, dueAt, projectId, recurrence). Toutes annulables.
+- **Règles apprises** (meta `jarvisRules`) : dictées (« retiens que quand je dis bouffe, c'est la liste Courses ») ou retenues après une correction en fil continu (« apprendre… » = un fil tous les 2 jours). Appliquées à la création de tâches et à la recherche de listes, projets et suivis. Visibles et effaçables dans Réglages › Jarvis.
+- **Synonymes** : mémo, idée, retiens que (notes) ; il manque, on n'a plus, acheter (liste Courses) ; bouclé, rendu, posté (cocher) ; recule, glisse (reporter) ; nouveau sujet, chantier (fils) ; il faudrait que je, je vais devoir (tâches).
+- **IA** : le contexte envoyé mentionne la dernière action, et le modèle connaît les nouvelles actions (delete, toNote, toList, moveItem, cancel, edit étendu).
 
 ## [v13] Suivis : objectifs et heatmap (avance sur la V1.0)
 

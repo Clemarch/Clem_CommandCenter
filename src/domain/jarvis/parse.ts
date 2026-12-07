@@ -16,12 +16,40 @@ export interface Ctx {
   resolutions: Array<{ id: string; name: string; slug: string; description: string; autoTrack?: string }>
   projects: Array<{ id: string; name: string }>
   tasks: Array<{ id: string; title: string; kind: 'task' | 'thread' }>
+  /** Titres des notes (pour « supprime la note… ») : jamais envoyés à l'IA par ce biais. */
+  notes?: Array<{ id: string; title: string }>
+  /** Ce que Jarvis vient de faire (moins de 30 min) : cible des corrections « non, je voulais… ». */
+  last?: LastAction
+  /** Règles de langage apprises (« apprendre… » = un fil tous les 2 jours). */
+  rules?: LangRule[]
+}
+
+/** Dernière chose créée ou modifiée par Jarvis. */
+export interface LastAction {
+  at: string
+  text: string
+  type: 'task' | 'note' | 'listItem' | 'project'
+  id: string
+  /** Vrai si Jarvis l'a créée (une correction peut alors la transformer ou la supprimer). */
+  created: boolean
+  title?: string
+}
+
+/** Règle apprise : un mot de l'utilisateur → un réglage. */
+export interface LangRule {
+  word: string
+  thread?: boolean
+  nudgeEveryDays?: number
+  projectId?: string
+  listId?: string
+  resolutionId?: string
+  at: string
 }
 
 export type Command =
   | { kind: 'listAdd'; listId: string; items: string[] }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; followUpMin?: number; alarm?: boolean }
+  | { kind: 'task'; title: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -30,6 +58,14 @@ export type Command =
   | { kind: 'project'; name: string; startDate?: string }
   | { kind: 'edit'; taskId: string; patch: TaskPatch }
   | { kind: 'tidy' }
+  | { kind: 'delete'; target: { type: 'task' | 'note' | 'listItem'; id: string } }
+  | { kind: 'toNote'; taskId: string }
+  | { kind: 'toList'; taskId: string; listId: string }
+  | { kind: 'moveItem'; itemId: string; listId: string }
+  | { kind: 'moveNote'; noteId: string; projectId: string | null }
+  | { kind: 'cancelLast' }
+  | { kind: 'learn'; rule: LangRule; label: string }
+  | { kind: 'batch'; commands: Command[] }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {
@@ -38,6 +74,14 @@ export interface TaskPatch {
   importance?: Level
   urgency?: Level
   title?: string
+  /** true : devient un fil continu ; false : redevient une tâche. */
+  thread?: boolean
+  nudgeEveryDays?: number
+  dueAt?: string | null
+  projectId?: string | null
+  recurrence?: { every: number; unit: 'day' | 'week' | 'month' } | null
+  /** Règle à retenir après une correction. */
+  learn?: LangRule
 }
 
 // Mots qui renvoient à un suivi, en plus de son nom et de sa description
@@ -88,11 +132,21 @@ export function bestMatch<T>(query: string, items: T[], names: (t: T) => string[
   return best?.item
 }
 
+/** Règle apprise dont le mot est dans la requête (« courses » → la liste Courses). */
+function ruled<K extends 'listId' | 'projectId' | 'resolutionId'>(query: string, ctx: Ctx, key: K): string | undefined {
+  const q = ` ${simple(query).replace(/[^a-z0-9']+/g, ' ')} `
+  return ctx.rules?.find((r) => r[key] && q.includes(` ${r.word} `))?.[key]
+}
+
 function findList(query: string, ctx: Ctx) {
+  const id = ruled(query, ctx, 'listId')
+  if (id) { const l = ctx.lists.find((x) => x.id === id); if (l) return l }
   return bestMatch(query.replace(/\bliste( de)?\b/gi, ''), ctx.lists, (l) => [l.name, l.slug.replace(/-/g, ' ')], 0.6)
 }
 
 export function findResolution(query: string, ctx: Ctx) {
+  const rid = ruled(query, ctx, 'resolutionId')
+  if (rid) { const r = ctx.resolutions.find((x) => x.id === rid); if (r) return r }
   const words = new Set(simple(query).split(/[^a-z0-9]+/).filter(Boolean).map(stem))
   let best: { id: string; score: number } | undefined
   for (const r of ctx.resolutions) {
@@ -137,10 +191,16 @@ function levels(text: string): { text: string; importance?: Level; urgency?: Lev
   return { text: clean(t), importance, urgency }
 }
 
+function findProject(query: string, ctx: Ctx, min = 0.4) {
+  const id = ruled(query, ctx, 'projectId')
+  if (id) { const p = ctx.projects.find((x) => x.id === id); if (p) return p }
+  return bestMatch(query, ctx.projects, (x) => [x.name], min)
+}
+
 function projectIn(text: string, ctx: Ctx): { text: string; projectId?: string } {
   const m = text.match(/\s*[\s,(]\s*(?:pour|dans|au|du) (?:le )?projet\s+(.+?)\)?\s*$/i)
   if (m) {
-    const p = bestMatch(m[1], ctx.projects, (x) => [x.name], 0.4)
+    const p = findProject(m[1], ctx)
     if (p) return { text: clean(text.slice(0, m.index)), projectId: p.id }
   }
   return { text }
@@ -181,6 +241,12 @@ export function parseTask(raw: string, ctx: Ctx, now: Date = new Date()) {
   return c?.kind === 'task' ? c : null
 }
 
+/** Règle de création qui s'applique à un titre (son mot est dans le titre). */
+function ruleFor(title: string, ctx: Ctx): LangRule | undefined {
+  const t = ` ${simple(title).replace(/[^a-z0-9']+/g, ' ')} `
+  return ctx.rules?.find((r) => (r.thread || r.projectId) && !r.listId && !r.resolutionId && t.includes(` ${r.word} `))
+}
+
 function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | null {
   const opts = extractReminderOptions(raw)
   let text = opts.text
@@ -192,8 +258,13 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   if (d) text = d.rest
   const title = cap(clean(text.replace(/^(?:de |d')/i, '')))
   if (!title) return null
+  // Règles apprises : « apprendre… » devient un fil tous les 2 jours, etc.
+  const rule = ruleFor(title, ctx)
+  if (rule?.thread) thread = true
+  const nudge = thread ? rule?.nudgeEveryDays : undefined
   return {
-    kind: 'task', title, tags, projectId: proj.projectId, importance: lv.importance, urgency: lv.urgency, thread,
+    kind: 'task', title, tags, projectId: proj.projectId ?? rule?.projectId, importance: lv.importance, urgency: lv.urgency, thread,
+    ...(nudge ? { nudgeEveryDays: nudge } : {}),
     followUpMin: opts.followUpMin, alarm: opts.alarm,
     dueAt: d && !d.deadline ? new Date(d.date.getTime() - (opts.earlyMin ?? 0) * 60_000).toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
@@ -206,8 +277,27 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
   const s = simple(text)
   let m: RegExpMatchArray | null
 
-  // Note
-  if ((m = text.match(/^(?:nouvelle note|note|noter|prends? note|prendre note)(?:\s+que|\s*:)?\s+([\s\S]+)$/i))) {
+  // « Annule », « annule ça » : défait ce que Jarvis vient de faire
+  if (/^(?:annule[rz]?|d[ée]fais|undo)(?:[- ](?:le|la|les|[çc]a|tout|ce que tu viens de faire|la derni[eè]re(?: action)?))?$/i.test(text)) return { kind: 'cancelLast' }
+
+  // « Retiens que quand je dis X, c'est… » : une règle de langage
+  const learned = parseLearn(text, ctx)
+  if (learned) return learned
+
+  // « Non, tu t'es trompé, je voulais un fil continu tous les 2 jours » : corrige la dernière action
+  const corr = stripCorrection(text)
+  if (corr.found) {
+    if (!corr.rest) return ctx.last ? { kind: 'cancelLast' } : null
+    const fresh = corr.strong && !(VERB_START.test(corr.rest) && !PRONOUN.test(corr.rest)) ? null : parseCommand(corr.rest, { ...ctx, last: undefined }, now)
+    if (fresh) return fresh
+    if (ctx.last) { const c = parseCorrection(corr.rest, ctx, now, corr.strong); if (c) return c }
+    return corr.strong ? null : parseCommand(corr.rest, { ...ctx, last: undefined }, now)
+  }
+
+  // Note (et ses synonymes : mémo, idée, retiens que…)
+  if ((m = text.match(/^(?:nouvelle note|note|noter|prends? note|prendre note)(?:\s+que|\s*:)?\s+([\s\S]+)$/i))
+    || (m = text.match(/^(?:nouveau m[ée]mo|nouvelle id[ée]e|m[ée]mo|id[ée]e|pense[- ]b[êe]te|[àa] retenir|info)\s*:\s*([\s\S]+)$/i))
+    || (m = text.match(/^(?:retiens|souviens[- ]toi|garde en t[êe]te)\s+(?:que\s+|qu')([\s\S]+)$/i))) {
     const body = m[1].trim()
     const proj = projectIn(body, ctx)
     const first = proj.text.split(/[.\n!?]/)[0]
@@ -239,7 +329,7 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
   }
 
   // Cocher : tâche ou élément de liste
-  if ((m = text.match(/^(?:coche[rz]?|termine[rz]?|valide[rz]?|j'ai (?:fini|termin[ée]|fait|achet[ée]|pris|r[ée]gl[ée]|pay[ée]|envoy[ée]|appel[ée])|c'est fait\s*:?|fait\s*:)\s+(.+)$/i)) || (m = text.match(/^(.+?)\s*(?:,\s*)?(?:c'est fait|est fait|c'est r[ée]gl[ée]|termin[ée]e?)$/i))) {
+  if ((m = text.match(/^(?:coche[rz]?|termine[rz]?|valide[rz]?|j'ai (?:fini|termin[ée]|fait|achet[ée]|pris|r[ée]gl[ée]|pay[ée]|envoy[ée]|appel[ée]|boucl[ée]|rendu|post[ée]|d[ée]pos[ée]|r[ée]cup[ée]r[ée]|r[ée]serv[ée]|lu|vu)|c'est fait\s*:?|c'est bon pour|ok pour|check|boucle[rz]?|fait\s*:)\s+(.+)$/i)) || (m = text.match(/^(.+?)\s*(?:,\s*)?(?:c'est fait|est fait|c'est r[ée]gl[ée]|termin[ée]e?)$/i))) {
     const target = m[1].replace(/\s+(?:dans|de|des|sur) (?:la liste |les |le |la )?(\S+)$/i, (all, l) => (findList(l, ctx) ? '' : all))
     const t = findTask(target, ctx, 'task')
     if (t) return { kind: 'complete', taskId: t.id }
@@ -283,8 +373,12 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     if (t) return { kind: 'edit', taskId: t.id, patch: { title: cap(clean(m[2])) } }
   }
 
+  // Transformer, déplacer, supprimer (réorganisation en langage libre)
+  const reorg = parseReorganize(text, ctx, now)
+  if (reorg) return reorg
+
   // Reporter
-  if ((m = text.match(/^(?:reporte[rz]?|repousse[rz]?|d[ée]cale[rz]?|remets?|d[ée]place[rz]?)\s+(.+)$/i))) {
+  if ((m = text.match(/^(?:reporte[rz]?|repousse[rz]?|d[ée]cale[rz]?|remets?|d[ée]place[rz]?|recule[rz]?|glisse[rz]?|pousse[rz]?|bascule[rz]?)\s+(.+)$/i))) {
     let rest = m[1]
     let to: SnoozeKindOrDate | undefined
     if (/\b(a|à) plus tard\b|\bplus tard\b/i.test(rest)) { to = 'later'; rest = rest.replace(/\s*(?:à|a)?\s*plus tard/i, '') }
@@ -309,16 +403,265 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     if (l) return { kind: 'listAdd', listId: l.id, items: splitItems(m[2]) }
   }
 
+  // « Il manque du lait », « on n'a plus de café », « acheter des piles » : la liste Courses
+  if ((m = text.match(/^(?:il (?:me |nous )?manque|on n'a plus|on a plus|il n'y a plus|y a plus|plus de|ach[eè]te[rz]?|rach[eè]te[rz]?|pense[rz]? [àa] acheter)\s+(.+)$/i)) && !findDate(m[1], now)) {
+    const l = ctx.lists.find((x) => x.slug === 'courses') ?? findList('courses', ctx)
+    if (l) return { kind: 'listAdd', listId: l.id, items: splitItems(m[1].replace(/^(?:de |d')/i, '')) }
+  }
+
   // Fil continu
-  if ((m = text.match(/^(?:nouveau fil(?: continu)?|fil continu)\s*:?\s+(.+)$/i))) return buildTask(m[1], ctx, now, true)
+  if ((m = text.match(/^(?:nouveau (?:fil|sujet|chantier)(?: continu| de fond| rouge)?|fil (?:continu|rouge)|sujet de fond)\s*:?\s+(.+)$/i))) {
+    const ev = parseEvery(m[1])
+    const c = buildTask(ev.text, ctx, now, true)
+    return c?.kind === 'task' && ev.every ? { ...c, nudgeEveryDays: daysOf(ev.every) } : c
+  }
 
   // Tâche explicite
-  if ((m = text.match(/^(?:rappelle[- ]moi|rappelle[- ]toi|n'oublie pas|il faut que je|il faut|je dois|faut que je|t[âa]che\s*:?|nouvelle t[âa]che\s*:?|[àa] faire\s*:?|ajoute (?:une )?t[âa]che\s*:?|pense[rz]? [àa]|todo\s*:?)\s*(?:de |d'|que )?(.+)$/i))) {
+  if ((m = text.match(/^(?:rappelle[- ]moi|rappelle[- ]toi|n'oublie pas|(?:ne )?pas oublier|il faut que je|il faudrait que je|faudrait que je|il faut|je dois|faut que je|j'ai besoin de|il me faut|je vais devoir|pr[ée]vois|pr[ée]voir|[àa] pr[ée]voir|t[âa]che\s*:?|nouvelle t[âa]che\s*:?|[àa] faire\s*:?|ajoute (?:une )?t[âa]che\s*:?|pense[rz]? [àa]|todo\s*:?)\s*(?:de |d'|que )?(.+)$/i))) {
     return buildTask(m[1], ctx, now)
   }
 
   // Tâche implicite : une phrase avec une date (« appeler le plombier demain 18h »)
   if (findDate(text, now) && !/\?$/.test(text) && !/^(?:quand|qu'est|quoi|est-ce)/.test(s)) return buildTask(text, ctx, now)
 
+  return null
+}
+
+
+// ─── V0.8 : corrections, règles apprises, réorganisation ─────────────────────
+
+const NUMS: Record<string, number> = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, quinze: 15, vingt: 20, trente: 30 }
+const VERB_START = /^(?:ajoute|rajoute|mets|met|note|cr[ée]e|rappelle|coche|reporte|repousse|d[ée]cale|supprime|efface|nouveau|nouvelle|il faut|je dois|achète|achete)\b/i
+const PRONOUN = /^\S+[- ](?:le|la|les|l[àa])\b|^\S+ (?:[çc]a|l'|le|la)\b/i
+
+/** « tous les 2 jours », « chaque semaine », « une fois par mois » : retire l'expression du texte. */
+export function parseEvery(text: string): { text: string; every?: { n: number; unit: 'day' | 'week' | 'month' } } {
+  const re = /[,\s]*(?:avec (?:un |une )?(?:rappel|relance)s?\s*|et (?:un |une )?(?:rappel|relance)\s*|(?:rappel|relance)s?\s*|qui (?:revient|se r[ée]p[eè]te|me relance)\s*)?(?:tous les|toutes les|chaque|une fois (?:par|tous les|toutes les))\s*(\d{1,3}|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente)?\s*(jours?|semaines?|mois)\b/i
+  const m = text.match(re)
+  if (!m) return { text }
+  const n = m[1] ? (NUMS[m[1].toLowerCase()] ?? Number(m[1])) : 1
+  const u = simple(m[2])
+  const unit = u.startsWith('jour') ? 'day' : u.startsWith('semaine') ? 'week' : 'month'
+  return { text: clean(text.slice(0, m.index) + ' ' + text.slice((m.index ?? 0) + m[0].length)), every: { n: Math.max(1, Math.min(365, n)), unit } }
+}
+const daysOf = (e: { n: number; unit: 'day' | 'week' | 'month' }) => e.n * (e.unit === 'day' ? 1 : e.unit === 'week' ? 7 : 30)
+
+const CORRECTION = /^(?:non+|nan|mais non|non pas [çc]a|pas [çc]a|corrige(?!\s+(?:les|mes|tous|toutes|des|la t[âa]che|le titre))(?:[- ](?:le|la|moi [çc]a)| [çc]a)?|correction|rectifie(?:[- ](?:le|la))?|erreur|tu t'es tromp[ée]e?|t'es tromp[ée]e?|tu t'es plant[ée]e?|tu as fait (?:une )?erreur|je me suis tromp[ée]e?|c'est pas [çc]a|oups|attends|en fait|plut[ôo]t|change[- ](?:le|la|[çc]a)|modifie[- ](?:le|la|[çc]a)|je voulais(?: dire)?|j'voulais(?: dire)?|je pensais|c'[ée]tait)(?=$|[\s,.:!;-])[\s,.:!;-]*/i
+const WEAK = /^(?:je voulais|j'voulais|je pensais|en fait|c'[ée]tait)/i
+
+/** Retire les mots de correction en tête (« non, tu t'es trompé, je voulais… »). */
+export function stripCorrection(text: string): { found: boolean; strong: boolean; rest: string } {
+  let rest = text
+  let found = false
+  let strong = false
+  for (let i = 0; i < 6; i++) {
+    const m = rest.match(CORRECTION)
+    if (!m) break
+    found = true
+    if (!WEAK.test(m[0])) strong = true
+    rest = rest.slice(m[0].length)
+  }
+  return { found, strong, rest: clean(rest) }
+}
+
+/** Mot retenu d'un titre pour une règle (« Apprendre le thaï » → « apprendre »). */
+function keyWord(title: string): string | undefined {
+  const STOP = new Set(['faire', 'le', 'la', 'les', 'un', 'une', 'des', 'mon', 'ma', 'mes', 'nouveau', 'nouvelle'])
+  return simple(title).split(/[^a-z0-9']+/).find((w) => w.length >= 3 && !STOP.has(w))
+}
+
+/** Applique une correction à la dernière action de Jarvis. */
+function parseCorrection(raw: string, ctx: Ctx, now: Date, strong: boolean): Command | null {
+  const last = ctx.last
+  if (!last) return null
+  let t = raw.replace(/^(?:c'est|c'[ée]tait|ce sera|ce serait|ça doit [êe]tre|il fallait|fallait|fais[- ]en|mets[- ]le|mets[- ]la|passe[- ]le|passe[- ]la|transforme[- ]le|transforme[- ]la|range[- ]le|range[- ]la|d[ée]place[- ]le|d[ée]place[- ]la)\s+/i, '')
+  const r = simple(t)
+  if (/^(?:annule[rz]?|supprime[rz]?|efface[rz]?|laisse tomber|oublie|retire[rz]?|enl[eè]ve[rz]?|vire[rz]?)(?:[- ](?:le|la|les|[çc]a|tout))?$|^(?:rien|aucune?)$/.test(r)) return { kind: 'cancelLast' }
+
+  if (last.type === 'note') {
+    // « non, c'est une tâche » : la note devient une tâche (ou un fil)
+    if (/\b(?:tache|fil|rappel)\b/.test(r)) {
+      const ev = parseEvery(t)
+      const task = buildTask(`${last.title ?? ''} ${ev.text.replace(/\b(?:une |un )?(?:t[âa]che|fil(?: continu)?|rappel)\b/gi, '')}`, ctx, now, /\bfil\b/.test(r))
+      if (task?.kind !== 'task') return null
+      return { kind: 'batch', commands: [{ kind: 'delete', target: { type: 'note', id: last.id } }, ev.every && task.thread ? { ...task, nudgeEveryDays: daysOf(ev.every) } : task] }
+    }
+    const pm = t.match(/(?:dans|pour|au|sur|avec) (?:le )?projet\s+(.+)$/i)
+    const p = pm ? findProject(pm[1], ctx) : undefined
+    if (p) return { kind: 'moveNote', noteId: last.id, projectId: p.id }
+    return null
+  }
+
+  if (last.type === 'listItem') {
+    const lm = t.match(/^(?:dans|aux?|sur|[àa]|en|pour)\s+(?:la liste\s+(?:de |des |du )?)?(.+)$/i)
+    const l = lm ? findList(lm[1], ctx) : undefined
+    if (l) return { kind: 'moveItem', itemId: last.id, listId: l.id }
+    if (/\b(?:tache|fil|rappel)\b/.test(r) && last.title) {
+      const task = buildTask(`${last.title} ${t.replace(/\b(?:une |un )?(?:t[âa]che|fil(?: continu)?|rappel)\b/gi, '')}`, ctx, now, /\bfil\b/.test(r))
+      return task ? { kind: 'batch', commands: [{ kind: 'delete', target: { type: 'listItem', id: last.id } }, task] } : null
+    }
+    return null
+  }
+
+  if (last.type !== 'task') return null
+
+  // Devient une note, ou part dans une liste
+  if (/^(?:une |en |un )?(?:note|m[ée]mo|id[ée]e)\b/.test(r) || /\b(?:en|une) note$/.test(r)) return { kind: 'toNote', taskId: last.id }
+  const lm = t.match(/(?:^|\s)(?:dans|aux|au|sur|[àa])\s+(?:la liste\s+(?:de |des |du )?|ma liste\s+(?:de |des |du )?|les |le )?([^,]+)$/i)
+  const list = lm && !/projet/i.test(lm[1]) ? findList(lm[1], ctx) : undefined
+  if (list && !findDate(lm![1], now)) return { kind: 'toList', taskId: last.id, listId: list.id }
+
+  const patch: TaskPatch = {}
+  // Fil continu ou tâche
+  if (/\bfil\b|\bsujet\b|\bchantier\b|\bthread\b/.test(r)) { patch.thread = true; t = t.replace(/\b(?:en |un |une )?(?:fil(?: continu| rouge)?|sujet(?: de fond)?|chantier)\b/gi, ' ') }
+  else if (/\b(?:une |en )?tache\b/.test(r)) { patch.thread = false; t = t.replace(/\b(?:en |une )?t[âa]che(?: normale| simple)?\b/gi, ' ') }
+  // Fréquence
+  const ev = parseEvery(t)
+  t = ev.text
+  if (ev.every) {
+    const asThread = patch.thread ?? (ctx.tasks.find((x) => x.id === last.id)?.kind === 'thread')
+    if (asThread) patch.nudgeEveryDays = daysOf(ev.every)
+    else patch.recurrence = { every: ev.every.n, unit: ev.every.unit }
+  }
+  if (/\b(?:sans (?:rappel|relance|repetition)|pas de (?:rappel|repetition))\b/.test(simple(t))) { patch.recurrence = null; t = t.replace(/sans (?:rappel|relance|r[ée]p[ée]tition)|pas de (?:rappel|r[ée]p[ée]tition)/i, ' ') }
+  // Projet
+  const pm = t.match(/(?:dans|pour|au|sur|avec) (?:le )?projet\s+(.+)$/i)
+  if (pm) { const p = findProject(pm[1], ctx); if (p) { patch.projectId = p.id; t = t.slice(0, pm.index) } }
+  else if (/\b(?:sans|hors) projet\b/i.test(t)) { patch.projectId = null; t = t.replace(/\b(?:sans|hors) projet\b/i, ' ') }
+  // Titre
+  const tm = t.match(/(?:appelle[- ]l[ae]|renomme[- ]l[ae]|intitul[ée]e?|le titre (?:c'est|est)|nomme[- ]l[ae])\s+[«"]?(.+?)[»"]?$/i)
+  if (tm) { patch.title = cap(clean(tm[1])); t = t.slice(0, tm.index) }
+  // Relance, sonnerie, niveaux, date
+  const opts = extractReminderOptions(t); t = opts.text
+  if (opts.followUpMin) patch.followUpMin = opts.followUpMin
+  if (opts.alarm) patch.alarm = true
+  const lv = levels(t); t = lv.text
+  if (lv.importance !== undefined) patch.importance = lv.importance
+  if (lv.urgency !== undefined) patch.urgency = lv.urgency
+  if (/\bsans date\b|\bpas de date\b/i.test(t)) { patch.dueAt = null; t = t.replace(/\bsans date\b|\bpas de date\b/i, ' ') }
+  const d = patch.thread ? null : findDate(t, now)
+  if (d) { patch.dueAt = d.date.toISOString(); t = d.rest }
+  // Rien reconnu : « non, je voulais dire Appeler la plombière » = le bon titre
+  const leftover = clean(t.replace(/^(?:avec|et|mais|pour|en|un|une|de|d')\s+/i, ''))
+  if (!Object.keys(patch).length) {
+    if (strong && leftover && last.created && !VERB_START.test(leftover)) patch.title = cap(leftover)
+    else return null
+  }
+  // Une correction en fil continu sur une tâche créée par Jarvis : on retient la règle pour la suite
+  if (patch.thread && last.created) {
+    const w = keyWord(last.title ?? ctx.tasks.find((x) => x.id === last.id)?.title ?? '')
+    if (w) patch.learn = { word: w, thread: true, ...(patch.nudgeEveryDays ? { nudgeEveryDays: patch.nudgeEveryDays } : {}), at: now.toISOString() }
+  }
+  return { kind: 'edit', taskId: last.id, patch }
+}
+
+/** « Retiens que quand je dis courses, c'est la liste Courses » ; « …apprendre, c'est un fil tous les 2 jours ». */
+function parseLearn(text: string, ctx: Ctx): Command | null {
+  const m = text.match(/^(?:retiens|souviens[- ]toi|rappelle[- ]toi|apprends|m[ée]morise|note bien|n'oublie pas)\s+(?:bien\s+)?(?:que\s+|qu')?(?:quand|si|lorsque|chaque fois que)\s+je\s+(?:dis|parle de|te dis)\s+[«"]?(.+?)[»"]?\s*,?\s*(?:c'est|ça veut dire|ca veut dire|ça signifie|cela veut dire|je parle de|il s'agit de|tu fais|tu mets|tu cr[ée]es|=|alors)\s+(.+)$/i)
+  if (!m) return null
+  const word = simple(clean(m[1].replace(ARTICLE, ''))).replace(/[^a-z0-9' ]+/g, ' ').trim()
+  if (!word) return null
+  const right = m[2]
+  const rs = simple(right)
+  const at = new Date().toISOString()
+  const noRules = { ...ctx, rules: [] }
+  if (/\bfil\b|\bsujet\b/.test(rs)) {
+    const ev = parseEvery(right)
+    const nudge = ev.every ? daysOf(ev.every) : undefined
+    return { kind: 'learn', rule: { word, thread: true, ...(nudge ? { nudgeEveryDays: nudge } : {}), at }, label: `« ${word} » = un fil continu${nudge ? `, relance tous les ${nudge} jours` : ''}` }
+  }
+  let x: RegExpMatchArray | null
+  if ((x = right.match(/(?:le |du |au )?projet\s+(.+)$/i))) {
+    const p = findProject(x[1], noRules)
+    return p ? { kind: 'learn', rule: { word, projectId: p.id, at }, label: `« ${word} » = le projet ${p.name}` } : null
+  }
+  if ((x = right.match(/(?:le |au |du )?suivi\s+(.+)$/i))) {
+    const r = findResolution(x[1], noRules)
+    return r ? { kind: 'learn', rule: { word, resolutionId: r.id, at }, label: `« ${word} » = le suivi ${r.name}` } : null
+  }
+  const l = findList(right.replace(/^(?:la |ma |dans la |dans )?(?:liste\s+(?:de |des |du )?)?/i, ''), noRules)
+  if (l) return { kind: 'learn', rule: { word, listId: l.id, at }, label: `« ${word} » = la liste ${l.name}` }
+  return null
+}
+
+function findNote(q: string, ctx: Ctx, min = 0.6) {
+  return bestMatch(q.replace(ARTICLE, '').replace(/^(?:sur |à propos de |a propos de )/i, ''), ctx.notes ?? [], (n) => [n.title], min)
+}
+
+type Target = { type: 'task' | 'note' | 'listItem'; id: string; listId?: string }
+/** Ce que désigne un bout de phrase : tâche, note ou élément de liste. */
+function findTarget(raw: string, ctx: Ctx): Target | undefined {
+  let q = clean(raw)
+  if (/^(?:la |les )?notes?\s+/i.test(q)) { const n = findNote(q.replace(/^(?:la |les )?notes?\s+/i, ''), ctx, 0.5); return n ? { type: 'note', id: n.id } : undefined }
+  q = q.replace(/^(?:la |les )?(?:t[âa]ches?|fils?(?: continus?)?|rappels?|[ée]l[ée]ments?)\s+/i, '')
+  let listId: string | undefined
+  const lm = q.match(/\s+(?:de|des|du|dans|sur) (?:la liste |les |le |la |ma liste )?([^\s]+(?: [^\s]+)?)$/i)
+  if (lm) { const l = findList(lm[1], ctx); if (l) { listId = l.id; q = q.slice(0, lm.index) } }
+  if (!listId) { const t = findTaskByWords(q, ctx); if (t) return { type: 'task', id: t.id } }
+  const it = bestMatch(q.replace(ARTICLE, ''), ctx.listItems.filter((i) => !listId || i.listId === listId), (i) => [i.text], 0.6)
+  if (it) return { type: 'listItem', id: it.id, listId: it.listId }
+  const n = findNote(q, ctx)
+  return n ? { type: 'note', id: n.id } : undefined
+}
+
+/** Supprimer, transformer, déplacer, en langage libre. */
+function parseReorganize(text: string, ctx: Ctx, now: Date): Command | null {
+  let m: RegExpMatchArray | null
+  // Transformer : « transforme trier les photos en fil continu tous les 3 jours », « passe X en note »
+  if ((m = text.match(/^(?:transforme[rz]?|change[rz]?|convertis|passe[rz]?|fais|mets?)\s+(?:la t[âa]che\s+|le fil\s+)?(.+?)\s+en\s+(?:un |une )?(fil(?: continu)?|sujet|t[âa]che(?: normale| simple)?|note)\b(.*)$/i))) {
+    const t = findTaskByWords(m[1], ctx)
+    if (t) {
+      const what = simple(m[2])
+      if (what === 'note') return { kind: 'toNote', taskId: t.id }
+      const ev = parseEvery(m[3] ?? '')
+      const thread = !what.startsWith('tache')
+      const patch: TaskPatch = { thread }
+      if (ev.every) { if (thread) patch.nudgeEveryDays = daysOf(ev.every); else patch.recurrence = { every: ev.every.n, unit: ev.every.unit } }
+      return { kind: 'edit', taskId: t.id, patch }
+    }
+  }
+  // Fréquence d'un fil : « relance trier les photos tous les 3 jours »
+  if ((m = text.match(/^(?:relance[- ]moi (?:pour |sur )?|rappelle[- ]moi )(.+?)\s+((?:tous les|toutes les|chaque|une fois par).+)$/i))) {
+    const t = findTaskByWords(m[1], ctx, 'thread')
+    const ev = parseEvery(m[2])
+    if (t && ev.every && !ev.text) return { kind: 'edit', taskId: t.id, patch: { nudgeEveryDays: daysOf(ev.every) } }
+  }
+  // Déplacer dans un projet : « mets / range / déplace X dans le projet Vietnam »
+  if ((m = text.match(/^(?:d[ée]place[rz]?|range[rz]?|bouge[rz]?|classe[rz]?|transf[eè]re[rz]?|mets|met|ajoute[rz]?|rattache[rz]?|associe[rz]?|relie[rz]?)\s+(.+?)\s+(?:dans|au|à|a|vers|sous|avec|sur)\s+(?:le )?(?:projet|dossier)\s+(.+)$/i))) {
+    const p = findProject(m[2], ctx)
+    const target = p ? findTarget(m[1], ctx) : undefined
+    if (p && target?.type === 'task') return { kind: 'edit', taskId: target.id, patch: { projectId: p.id } }
+    if (p && target?.type === 'note') return { kind: 'moveNote', noteId: target.id, projectId: p.id }
+  }
+  // Sortir d'un projet
+  if ((m = text.match(/^(?:sors|retire[rz]?|enl[eè]ve[rz]?)\s+(.+?)\s+(?:du|de son) projet(?:\s+.+)?$/i))) {
+    const target = findTarget(m[1], ctx)
+    if (target?.type === 'task') return { kind: 'edit', taskId: target.id, patch: { projectId: null } }
+    if (target?.type === 'note') return { kind: 'moveNote', noteId: target.id, projectId: null }
+  }
+  // Déplacer vers une liste : « déplace le lait dans cadeaux inoushka », « range appeler maman dans les courses »
+  if ((m = text.match(/^(?:d[ée]place[rz]?|range[rz]?|bouge[rz]?|transf[eè]re[rz]?|classe[rz]?)\s+(.+?)\s+(?:dans|vers|sur|aux|au)\s+(?:la liste\s+(?:de |des |du )?|ma liste\s+(?:de |des |du )?|les |le )?(.+)$/i))) {
+    const l = findList(m[2], ctx)
+    if (l) {
+      const target = findTarget(m[1], ctx)
+      if (target?.type === 'listItem') return { kind: 'moveItem', itemId: target.id, listId: l.id }
+      if (target?.type === 'task') return { kind: 'toList', taskId: target.id, listId: l.id }
+    }
+  }
+  // Supprimer : « supprime la tâche plombier », « efface le lait et le pain des courses », « vire la note sur l'hôtel »
+  if ((m = text.match(/^(?:supprime[rz]?|efface[rz]?|vire[rz]?|d[ée]gage[rz]?|enl[eè]ve[rz]?|retire[rz]?|jette[rz]?|oublie[rz]?|laisse tomber|[ée]limine[rz]?)\s+(.+)$/i))) {
+    let body = m[1]
+    let suffix = ''
+    const lm = body.match(/\s+(?:de|des|du|dans) (?:la liste |les |le |la |ma liste )?([^\s,]+(?: [^\s,]+)?)$/i)
+    if (lm && findList(lm[1], ctx)) { suffix = ` de ${lm[1]}`; body = body.slice(0, lm.index) }
+    const split = body.split(/\s*,\s*|\s+et\s+/i).filter(Boolean)
+    const each = split.length > 1 ? split.map((x) => findTarget(x + suffix, ctx)) : []
+    const targets = each.length && each.every(Boolean) && new Set(each.map((x) => x!.id)).size === each.length ? each : [findTarget(body + suffix, ctx)]
+    if (targets.length && targets.every(Boolean)) {
+      const cmds: Command[] = targets.map((x) => ({ kind: 'delete', target: { type: x!.type, id: x!.id } }))
+      return cmds.length === 1 ? cmds[0] : { kind: 'batch', commands: cmds }
+    }
+  }
+  void now
   return null
 }

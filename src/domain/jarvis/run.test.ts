@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
-import { runJarvis, runPendingJarvisInbox } from './run'
+import { getRules, runJarvis, runPendingJarvisInbox } from './run'
 
 let db: CockpitDB
 beforeEach(async () => {
@@ -75,5 +75,48 @@ describe('rangement automatique des captures', () => {
     const t = (await db.tasks.get(r.id))!
     expect(t.title).toBe('Dentiste')
     expect(new Date(t.dueAt!).getDay()).toBe(4)
+  })
+})
+
+describe('Jarvis V0.8 : se corrige et apprend', () => {
+  it('« non, je voulais un fil tous les 2 jours » transforme la tâche et retient la règle', async () => {
+    const r1 = await runJarvis('il faut apprendre le thaï')
+    expect(r1.message).toMatch(/^Tâche créée : Apprendre le thaï/)
+    const r2 = await runJarvis('non tu t’es trompé, corrige, je voulais en fil continu avec rappel tous les 2 jours')
+    expect(r2.ok).toBe(true)
+    expect(r2.message).toMatch(/devient un fil continu.*relance tous les 2 jours.*retenu/)
+    const t = (await db.tasks.toArray())[0]
+    expect(t).toMatchObject({ kind: 'thread', nudgeEveryDays: 2, title: 'Apprendre le thaï' })
+    expect(t.dueAt).toBeUndefined()
+    expect((await getRules())[0]).toMatchObject({ word: 'apprendre', thread: true, nudgeEveryDays: 2 })
+    // La règle sert ensuite
+    const r3 = await runJarvis('il faut apprendre la guitare')
+    expect(r3.message).toMatch(/^Fil continu créé : Apprendre la guitare · relance tous les 2 jours/)
+    // « annule » défait la dernière action
+    const r4 = await runJarvis('annule')
+    expect(r4.ok).toBe(true)
+    expect((await db.tasks.filter((x) => !x.deletedAt).toArray()).map((x) => x.title)).toEqual(['Apprendre le thaï'])
+  })
+  it('la correction suit la liste, la note, la date', async () => {
+    await runJarvis('rappelle-moi d’acheter des piles')
+    const r = await runJarvis('non, mets-le dans les courses')
+    expect(r.message).toMatch(/^Rangé dans Courses : Acheter des piles/)
+    expect(await db.tasks.filter((x) => !x.deletedAt).count()).toBe(0)
+    const items = await db.listItems.toArray()
+    expect(items.map((i) => i.text)).toEqual(['Acheter des piles'])
+    // La correction suivante vise l'élément de liste
+    const r2 = await runJarvis('non, dans cadeaux inoushka')
+    expect(r2.message).toMatch(/^Déplacé dans Cadeaux Inoushka/)
+    await r2.undo!()
+    const courses = (await db.lists.where('slug').equals('courses').first())!
+    expect((await db.listItems.get(items[0].id))!.listId).toBe(courses.id)
+  })
+  it('supprime et réorganise plusieurs éléments en une phrase', async () => {
+    await runJarvis('ajoute du lait, du pain et du beurre aux courses')
+    const r = await runJarvis('efface le lait et le beurre des courses')
+    expect(r.message).toMatch(/Retiré de la liste : Lait · Retiré de la liste : Beurre/)
+    expect((await db.listItems.filter((i) => !i.deletedAt).toArray()).map((i) => i.text)).toEqual(['Pain'])
+    await r.undo!()
+    expect(await db.listItems.filter((i) => !i.deletedAt).count()).toBe(3)
   })
 })

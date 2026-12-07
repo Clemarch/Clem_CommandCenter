@@ -46,6 +46,13 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (ctx.projects.length) lines.push('Projets : ' + ctx.projects.map((p) => `${add('P', p.id)}=${p.name}`).join(' ; '))
   const tasks = ctx.tasks.slice(0, MAX_TASKS)
   if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
+  const last = ctx.last
+  if (last) {
+    const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
+    const i = k ? refs[k].indexOf(last.id) : -1
+    const what = last.type === 'task' ? 'tâche' : last.type === 'listItem' ? 'élément de liste' : last.type
+    lines.push(`Dernière action de Jarvis : ${last.created ? 'créé' : 'modifié'} ${what}${k && i >= 0 ? ` ${k}${i + 1} « ${last.title ?? ''} »` : ''} (phrase : « ${last.text.slice(0, 120)} »)`)
+  }
   return { text: lines.join('\n'), refs }
 }
 
@@ -61,7 +68,12 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"session","task":"T1","note":"texte"?}
 - {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
 - {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
-- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance)
+- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
+- {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"}  (supprimer)
+- {"type":"toNote","task":"T1"}  (la tâche devient une note)
+- {"type":"toList","task":"T1","list":"L1"}  (la tâche devient un élément de liste)
+- {"type":"moveItem","item":"I1","list":"L2"}  (déplacer un élément vers une autre liste)
+- {"type":"cancel"}  (annuler la dernière action de Jarvis)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
@@ -69,6 +81,7 @@ Règles :
 - "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
 - "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
 - "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
+- Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
 - importance/urgency : 3 seulement si "critique"/"immédiat", 2 pour "important"/"urgent".
@@ -156,8 +169,41 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       if (LEVEL(a.importance) !== undefined) patch.importance = LEVEL(a.importance)
       if (LEVEL(a.urgency) !== undefined) patch.urgency = LEVEL(a.urgency)
       if (str(a.title, 140)) patch.title = str(a.title, 140)
+      if (typeof a.thread === 'boolean') patch.thread = a.thread
+      if (typeof a.nudgeEveryDays === 'number' && a.nudgeEveryDays >= 1 && a.nudgeEveryDays <= 365) patch.nudgeEveryDays = Math.round(a.nudgeEveryDays)
+      if (a.due === null) patch.dueAt = null
+      else if (dateOf(a.due, now)) patch.dueAt = dateOf(a.due, now)
+      if (a.project === null) patch.projectId = null
+      else if (ref(refs, 'P', a.project)) patch.projectId = ref(refs, 'P', a.project)
+      if (a.every === null) patch.recurrence = null
+      else if (a.every && typeof a.every === 'object') {
+        const e = a.every as { n?: unknown; unit?: unknown }
+        const n = typeof e.n === 'number' && e.n >= 1 && e.n <= 365 ? Math.round(e.n) : 1
+        if (e.unit === 'day' || e.unit === 'week' || e.unit === 'month') patch.recurrence = { every: n, unit: e.unit }
+      }
       return Object.keys(patch).length ? { kind: 'edit', taskId, patch } : null
     }
+    case 'delete': {
+      const taskId = ref(refs, 'T', a.task)
+      if (taskId) return { kind: 'delete', target: { type: 'task', id: taskId } }
+      const itemId = ref(refs, 'I', a.item)
+      return itemId ? { kind: 'delete', target: { type: 'listItem', id: itemId } } : null
+    }
+    case 'toNote': {
+      const taskId = ref(refs, 'T', a.task)
+      return taskId ? { kind: 'toNote', taskId } : null
+    }
+    case 'toList': {
+      const taskId = ref(refs, 'T', a.task)
+      const listId = ref(refs, 'L', a.list)
+      return taskId && listId ? { kind: 'toList', taskId, listId } : null
+    }
+    case 'moveItem': {
+      const itemId = ref(refs, 'I', a.item)
+      const listId = ref(refs, 'L', a.list)
+      return itemId && listId ? { kind: 'moveItem', itemId, listId } : null
+    }
+    case 'cancel': return { kind: 'cancelLast' }
     case 'tidy': return { kind: 'tidy' }
     case 'project': {
       const name = str(a.name, 80)
@@ -212,6 +258,14 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'project': return `Projet : ${c.name}`
       case 'edit': return `Modifier : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'tidy': return 'Ranger les doublons'
+      case 'delete': return `Supprimer : ${c.target.type === 'task' ? name(ctx?.tasks, c.target.id, 'title') : c.target.type === 'listItem' ? name(ctx?.listItems, c.target.id, 'text') : name(ctx?.notes, c.target.id, 'title')}`
+      case 'toNote': return `En note : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'toList': return `${name(ctx?.lists, c.listId, 'name')} ← ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'moveItem': return `${name(ctx?.lists, c.listId, 'name')} ← ${name(ctx?.listItems, c.itemId, 'text')}`
+      case 'moveNote': return `Ranger la note : ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'cancelLast': return 'Annuler la dernière action'
+      case 'learn': return `Retenir : ${c.label}`
+      case 'batch': return summarize(c.commands, ctx)
     }
   }).join(' + ')
 }
