@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Header, Button, SectionTitle } from '../../ui/primitives'
@@ -10,6 +11,10 @@ import { createTaskFromNote, deleteNote, dismissNoteAction, noteOpened, pendingN
 import { relDay } from '../../lib/format'
 import { TagInput } from '../../ui/TagInput'
 import { uid } from '../../lib/ids'
+import { RichText } from '../../ui/RichText'
+import { toggleCheckAt } from '../../lib/markdown'
+import { applyFormat, continueList, type Edit } from '../../lib/mdEdit'
+import { FormatBar } from './FormatBar'
 
 export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
@@ -22,10 +27,15 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   const loaded = useRef(false)
   const counted = useRef(false)
   const timer = useRef<number | undefined>(undefined)
+  // Lecture (mise en forme) ou écriture (texte + barre de mise en forme)
+  const [editing, setEditing] = useState(!initialId)
+  const [focused, setFocused] = useState(false)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  const pendingSel = useRef<[number, number] | null>(null)
 
   useEffect(() => {
     if (note && !counted.current) { counted.current = true; void noteOpened(note.id) }
-    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); loaded.current = true }
+    if (note && !loaded.current) { setTitle(note.title); setBody(note.body); if (!note.body.trim()) setEditing(true); loaded.current = true }
   }, [note])
 
   // Sauvegarde automatique (débounce 600 ms) + recalcul des liens
@@ -39,6 +49,41 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
 
   const actions = useLiveQuery(() => pendingNoteActions(id), [id, note?.body, note?.dismissedActions?.length], [])
 
+  // Hauteur du texte = son contenu (la page défile, pas la zone de texte) ; sélection après une action de la barre
+  useLayoutEffect(() => {
+    const el = ta.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+    if (pendingSel.current) { el.setSelectionRange(...pendingSel.current); pendingSel.current = null }
+  }, [body, editing])
+
+  const apply = (e: Edit) => { pendingSel.current = [e.start, e.end]; setBody(e.value) }
+
+  /** Passe en écriture, curseur au début de la ligne touchée. */
+  const editAt = (line?: number) => {
+    const pos = line === undefined ? body.length : body.split('\n').slice(0, line).reduce((n, l) => n + l.length + 1, 0)
+    pendingSel.current = [pos, pos]
+    // rendu synchrone puis focus dans le même geste : sinon iOS n'ouvre pas le clavier
+    flushSync(() => setEditing(true))
+    ta.current?.focus()
+    ta.current?.setSelectionRange(pos, pos)
+  }
+
+  const [formatting, setFormatting] = useState(false)
+  /** Titres, gras, listes… par l'IA (ou en local hors ligne), avec Annuler. */
+  const formatNow = async () => {
+    setFormatting(true)
+    try {
+      await flush()
+      const { execute } = await import('../../domain/jarvis/run')
+      const r = await execute({ kind: 'formatNotes', noteIds: [id] })
+      const fresh = await db.notes.get(id)
+      if (fresh) setBody(fresh.body)
+      toast.show(r.message, r.undo ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) setBody(n.body) } } : undefined)
+    } finally { setFormatting(false) }
+  }
+
   const flush = async () => {
     window.clearTimeout(timer.current)
     if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body, projectId })
@@ -46,10 +91,42 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
 
   return (
     <>
-      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button>} />
+      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
       <div className="px-4">
         <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <textarea className="mt-2 min-h-[40dvh] w-full resize-none bg-transparent text-[16.5px] leading-relaxed outline-none placeholder:text-ink-3" placeholder="Écris librement. Les liens se font tout seuls." value={body} onChange={(e) => setBody(e.target.value)} onBlur={flush} />
+        {editing ? (
+          <textarea
+            ref={ta}
+            className="mt-2 min-h-[40dvh] w-full resize-none overflow-hidden bg-transparent text-[16.5px] leading-relaxed outline-none placeholder:text-ink-3"
+            placeholder="Écris librement. Les liens se font tout seuls. # titre, - liste, [ ] case…"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => { setFocused(false); void flush() }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                const el = e.currentTarget
+                if (el.selectionStart !== el.selectionEnd) return
+                const r = continueList(el.value, el.selectionStart)
+                if (r) { e.preventDefault(); apply(r) }
+              } else if (e.key === 'Tab') {
+                e.preventDefault()
+                const el = e.currentTarget
+                apply(applyFormat(el.value, el.selectionStart, el.selectionEnd, e.shiftKey ? 'outdent' : 'indent'))
+              }
+            }}
+          />
+        ) : (
+          <div className="mt-2 min-h-[30dvh] text-[16.5px] leading-relaxed" onClick={(e) => { if (e.target === e.currentTarget) editAt() }}>
+            {body.trim() ? <RichText text={body} onCheck={(l) => setBody((b) => toggleCheckAt(b, l))} onEdit={editAt} /> : <p className="text-ink-3" onClick={() => editAt()}>Touche pour écrire…</p>}
+          </div>
+        )}
+        {editing && focused && <FormatBar target={ta} onApply={apply} onDone={() => { ta.current?.blur(); setEditing(false) }} />}
+        {note && !editing && body.trim() && (
+          <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={formatNow}>
+            {formatting ? 'Mise en forme…' : '✨ Mettre en forme'}
+          </button>
+        )}
         {note && (
           <div className="card mt-3 space-y-3 p-3">
             <label className="flex items-center gap-3">

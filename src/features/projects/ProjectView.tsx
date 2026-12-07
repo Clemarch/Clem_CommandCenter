@@ -20,7 +20,10 @@ import { useAttachmentUrl } from '../../ui/Attachment'
 import { CoverSheet } from './CoverSheet'
 import { StagesSection } from './Stages'
 import { AttachSheet, type AttachKind } from './AttachSheet'
+import { firstLine } from '../../lib/markdown'
 import { differenceInCalendarDays, format } from 'date-fns'
+import { PdfViewer } from '../../ui/PdfViewer'
+import type { TripRecord } from '../../domain/tripImport'
 
 const EMOJIS = ['🌴', '✈️', '🏠', '💼', '🎓', '💪', '🎨', '📸', '💰', '❤️', '🧰', '🌱']
 
@@ -38,6 +41,9 @@ export function ProjectView({ id }: { id: string }) {
   const [quick, setQuick] = useState('')
   const [quickThread, setQuickThread] = useState(false)
   const [showDone, setShowDone] = useState(false)
+  const [pdfOpen, setPdfOpen] = useState(false)
+  // Carnet de voyage lié à ce projet : son PDF se lit ici
+  const trip = useLiveQuery(async () => Object.values(((await db.meta.get('trips'))?.value ?? {}) as Record<string, TripRecord>).find((t) => t.projectId === id) ?? null, [id], null)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [coverOpen, setCoverOpen] = useState(false)
   const [attach, setAttach] = useState<AttachKind | null>(null)
@@ -107,6 +113,15 @@ export function ProjectView({ id }: { id: string }) {
           )}
         </div>
 
+        {trip?.pdfId && (
+          <button className="card tap mt-3 flex w-full items-center gap-3 p-3 text-left" onClick={() => setPdfOpen(true)}>
+            <span className="text-[22px]">📄</span>
+            <span className="flex-1"><span className="block text-[15px] font-semibold">Lire le carnet</span><span className="block text-[12.5px] text-ink-3">PDF{trip.version ? ` · version ${trip.version}` : ''} · hors ligne</span></span>
+            <IconChevron className="text-ink-3" />
+          </button>
+        )}
+        {pdfOpen && trip?.pdfId && <PdfViewer attachmentId={trip.pdfId} title={trip.title} onClose={() => setPdfOpen(false)} />}
+
         <StagesSection project={project} now={now} />
 
         <SectionTitle count={active.length}>Tâches & fils</SectionTitle>
@@ -138,7 +153,7 @@ export function ProjectView({ id }: { id: string }) {
           {notes.length === 0 && <Empty>Pas encore de note dans ce projet.</Empty>}
           {notes.map((n) => (
             <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card block w-full px-4 py-3 text-left">
-              <div className="truncate text-[16px] font-semibold">{n.title || n.body.split('\n')[0] || 'Sans titre'}</div>
+              <div className="truncate text-[16px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</div>
               <div className="text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
             </button>
           ))}

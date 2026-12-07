@@ -48,8 +48,12 @@ export function extractActions(body: string, now: Date = new Date()): FoundActio
   const out: FoundAction[] = []
   const seen = new Set<string>()
   const pieces = body.split(/\n|(?<=[.!?;])\s+/).map((p) => p.trim()).filter(Boolean)
-  for (const piece of pieces) {
-    if (/^[-*•]?\s*\[x\]/i.test(piece)) continue // case déjà cochée
+  for (const raw0 of pieces) {
+    if (/^[-*•]?\s*\[x\]/i.test(raw0)) continue // case déjà cochée
+    if (/^#{1,3}\s|^\||^```/.test(raw0)) continue // titres, tableaux, code : pas des choses à faire
+    // sans les marques de mise en forme (**gras**, citation, bloc repliable…)
+    const piece = raw0.replace(/^(?:>\s?|[▸▾▶▼]\s*)/, '').replace(/\*\*|~~|==|`/g, '').trim()
+    if (!piece) continue
     const s = simple(piece)
     const m = s.match(TRIGGERS)
     if (!m) continue

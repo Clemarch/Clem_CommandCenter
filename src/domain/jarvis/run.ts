@@ -35,6 +35,8 @@ export interface JarvisResult {
 
 /** Une correction vaut pendant 30 minutes après l'action. */
 export const LAST_TTL_MIN = 30
+/** Notes mises en forme d'un coup (un appel IA par note, voire plus pour les longues). */
+export const FORMAT_MAX = 15
 let lastUndo: { id: string; undo: Undo } | null = null
 
 export async function getRules(): Promise<LangRule[]> {
@@ -263,6 +265,37 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       }
       return { ok: false, message: 'Rien à annuler : je ne retrouve pas ma dernière action', command: cmd }
     }
+    case 'formatNotes': {
+      const { formatBody, isFormatted } = await import('../notes/format')
+      const all = (await db.notes.filter((n) => !n.deletedAt).toArray()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      const picked = cmd.noteIds ? all.filter((n) => cmd.noteIds!.includes(n.id)) : all.filter((n) => cmd.all || n.projectId === cmd.projectId)
+      // une note précise est toujours refaite ; en lot, on saute celles déjà mises en forme
+      const todo = picked.filter((n) => n.body.trim() && (cmd.noteIds || !isFormatted(n.body)))
+      if (!todo.length) return { ok: false, message: picked.length ? 'Ces notes sont déjà mises en forme' : 'Aucune note trouvée', command: cmd }
+      const batch = todo.slice(0, FORMAT_MAX)
+      const ep = await aiEndpoint()
+      let changed = 0
+      let ai = false
+      for (const n of batch) {
+        const r = await formatBody(n.title, n.body, ep)
+        if (ep) await bumpAiCount()
+        ai ||= r.ai
+        if (r.body.trim() === n.body.trim()) continue
+        await saveNote({ id: n.id, title: n.title, body: r.body }, log)
+        changed++
+      }
+      if (!changed) return { ok: false, message: ep ? 'Rien à changer : la mise en forme aurait modifié le texte, j’ai préféré ne pas toucher' : 'Rien à changer sans l’IA (hors ligne ?)', command: cmd }
+      const one = batch.length === 1 ? batch[0] : undefined
+      const rest = todo.length - batch.length
+      const how = ai ? '' : ' (version simple, sans l’IA)'
+      return {
+        ok: true,
+        message: `${one ? `Note mise en forme : ${one.title || 'sans titre'}` : `${changed} notes mises en forme`}${how}${rest > 0 ? ` · encore ${rest}, redemande pour la suite` : ''}`,
+        undo, command: cmd, ai,
+        screen: one ? { kind: 'note', id: one.id } : cmd.projectId ? { kind: 'project', id: cmd.projectId } : undefined,
+        ...(one ? { touched: { type: 'note' as const, id: one.id, created: false, title: one.title } } : {}),
+      }
+    }
     case 'focusStart': {
       const { startFocus } = await import('../focus')
       const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title, profile: cmd.profile })
@@ -478,6 +511,16 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   // Un carnet de voyage déjà dans l'Inbox (arrivé avant la V0.12) est rangé lui aussi
   const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text)) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
+  // Un carnet de voyage rangé en tâche avant la V0.12 (texte géant dans le titre) : on le range en voyage
+  if (!onlyId) {
+    const skip = new Set((await getMeta<string[]>('tripRescueSkip')) ?? [])
+    const giant = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && (t.title?.length ?? 0) > 400 && !skip.has(t.id)).toArray()
+    for (const t of giant) {
+      if (!isTrip(t.title)) continue
+      const r = await runTripImport(t.id, [t.title, t.details].filter(Boolean).join('\n'), 'task')
+      if (r) out.push(r)
+    }
+  }
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const jarvis = isJarvisText(item.text)
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »
@@ -552,15 +595,28 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
 }
 
 /** Carnet de voyage : un projet, une note par jour et par partie, des tâches datées ; mis à jour à chaque version. */
-async function runTripImport(itemId: string, text: string): Promise<JarvisResult | null> {
+async function runTripImport(itemId: string, text: string, from: 'inbox' | 'task' = 'inbox'): Promise<JarvisResult | null> {
   const db = currentDb()
   const { parseTrip } = await import('../trip')
   const { importTrip } = await import('../tripImport')
   const trip = parseTrip(text)
   if (!trip) return null
   const r = await importTrip(trip)
-  await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-  const undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
+  let undo: (() => Promise<void>) | undefined
+  if (from === 'task') {
+    // Le carnet était devenu une tâche géante (avant la V0.12) : on la retire, Annuler la remet
+    const { deleteTask } = await import('../actions')
+    const undoDelete = await deleteTask(itemId)
+    undo = async () => {
+      await r.undo?.(); await undoDelete()
+      // Annulé : on ne la reprend plus d'office
+      const skip = (await getMeta<string[]>('tripRescueSkip')) ?? []
+      await setMeta('tripRescueSkip', [...skip, itemId])
+    }
+  } else {
+    await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+    undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
+  }
   const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
   await logJarvis(trip.title, 'trip', res)
   return res

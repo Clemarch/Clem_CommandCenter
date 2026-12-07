@@ -5,6 +5,7 @@ import { Header, SectionTitle, Empty } from '../../ui/primitives'
 import { IconSearch } from '../../ui/icons'
 import { useNav, type Screen } from '../../app/nav'
 import { normalizePhrase } from '../../lib/text'
+import { firstLine } from '../../lib/markdown'
 import { tagKey } from '../../domain/rules/tags'
 
 interface Hit { key: string; label: string; sub?: string; screen: Screen }
@@ -36,7 +37,7 @@ export function SearchView({ initial }: { initial?: string }) {
     const items: Hit[] = data.items.filter((i) => match(i.text, i.url)).slice(0, 30)
       .map((i) => ({ key: i.id, label: i.text, sub: `${data.lists.get(i.listId)?.name ?? 'Liste'}${i.done ? ' · coché' : ''}`, screen: { kind: 'list', id: i.listId } }))
     const notes: Hit[] = data.notes.filter((n) => hasTag(n.tags) || match(n.title, n.body)).slice(0, 30)
-      .map((n) => ({ key: n.id, label: n.title || n.body.slice(0, 60), screen: { kind: 'note', id: n.id } }))
+      .map((n) => ({ key: n.id, label: n.title || firstLine(n.body).slice(0, 60), screen: { kind: 'note', id: n.id } }))
     return { projects, tasks, items, notes }
   }, [data, q])
 

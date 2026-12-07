@@ -20,13 +20,13 @@ describe('matrice Important × Urgent', () => {
   it('une deadline obligatoire monte l’importance à 2 au moins', () => {
     const t = applyMatrixRules(task({ hardDeadline: new Date(2026, 11, 20).toISOString() }), NOW)
     expect(t.importance).toBe(2)
-    expect(t.urgency).toBe(0)
+    expect(t.urgency).toBe(1) // une échéance lointaine reste « Bientôt »
   })
-  it('urgence calculée depuis l’échéance : < 24 h → 3, < 72 h → 2, < 7 j → 1', () => {
+  it('urgence calculée depuis l’échéance : < 24 h → 3, < 72 h → 2, plus loin → 1', () => {
     expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 7, 8).toISOString() }, NOW)).toBe(3)
     expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 8, 18).toISOString() }, NOW)).toBe(2)
     expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 11).toISOString() }, NOW)).toBe(1)
-    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 30).toISOString() }, NOW)).toBe(0)
+    expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 30).toISOString() }, NOW)).toBe(1)
     expect(urgencyFromDates({ hardDeadline: new Date(2026, 11, 1).toISOString() }, NOW)).toBe(3)
   })
   it('ne baisse JAMAIS l’importance, même posée par une règle', () => {

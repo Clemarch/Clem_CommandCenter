@@ -79,6 +79,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"focusStop"}
 - {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?,"forMin":2?}  (apps autorisées pendant le focus ; forMin = exception de quelques minutes)
 - {"type":"focusProfile","name":"Sport","minutes":45?,"allow":["Musique"]?,"remove":true?}  (créer, modifier ou supprimer un profil de focus)
+- {"type":"formatNotes","project":"P1"?,"all":true?}  (mettre en forme / structurer des notes existantes : titres, gras, listes ; jamais créer une note pour ça)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
@@ -240,6 +241,10 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       return { kind: 'focusProfile', name: pname, ...(minutes ? { minutes } : {}), ...(allow ? { allow } : {}) }
     }
     case 'tidy': return { kind: 'tidy' }
+    case 'formatNotes': {
+      const projectId = ref(refs, 'P', a.project)
+      return projectId ? { kind: 'formatNotes', projectId } : { kind: 'formatNotes', all: true }
+    }
     case 'project': {
       const name = str(a.name, 80)
       if (!name) return null
@@ -293,6 +298,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'project': return `Projet : ${c.name}`
       case 'edit': return `Modifier : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'tidy': return 'Ranger les doublons'
+      case 'formatNotes': return c.projectId ? `Mettre en forme les notes de ${name(ctx?.projects, c.projectId, 'name')}` : c.all ? 'Mettre en forme toutes les notes' : 'Mettre en forme la note'
       case 'delete': return `Supprimer : ${c.target.type === 'task' ? name(ctx?.tasks, c.target.id, 'title') : c.target.type === 'listItem' ? name(ctx?.listItems, c.target.id, 'text') : name(ctx?.notes, c.target.id, 'title')}`
       case 'toNote': return `En note : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'toList': return `${name(ctx?.lists, c.listId, 'name')} ← ${name(ctx?.tasks, c.taskId, 'title')}`
