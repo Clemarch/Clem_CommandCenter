@@ -18,13 +18,15 @@
  *   POST /ai/chat                        JSON { messages, json? } → réponse du modèle (Groq, gratuit)
  *   POST /ai/transcribe                  corps = audio → { text } (Whisper, français)
  *
- *   GET  /telegram/setup                 (V0.10, avec la clé) branche le bot Telegram « Jarvis » sur ce Worker
- *   POST /telegram                       appelé par Telegram (en-tête secret), sans la clé du Cockpit
+ *   POST /capture                        (V0.10) feuille de partage « Vers Cockpit » : photos, captures d'écran,
+ *                                        texte, e-mail, lien + une consigne (« note ça pour la Thaïlande »).
+ *                                        Les images sont lues par l'IA (Groq vision) ; le tout est déposé
+ *                                        dans to-cockpit sous la forme « Jarvis <consigne>\n---\n<contenu> ».
  *
  * Clé : en-tête « Authorization: Bearer <clé> » ou paramètre « ?key=<clé> ».
  * Réglages Cloudflare : variable secrète TOKEN, liaison D1 nommée DB ;
  * pour Jarvis IA (V0.4), variable secrète GROQ_KEY (clé gratuite sur console.groq.com).
- * La clé Groq reste ici, jamais dans l'app. Bot Telegram (V0.10) : variable secrète TG_TOKEN (donnée par @BotFather).
+ * La clé Groq reste ici, jamais dans l'app.
  * Fichier autonome : on peut le coller tel quel dans l'éditeur du tableau de bord.
  */
 
@@ -121,133 +123,152 @@ async function handleAi(request, env, path, fetchImpl) {
 }
 
 
-// ─── Bot Telegram « Jarvis » (V0.10) ─────────────────────────────────────────
-// Écrire ou envoyer un vocal au bot dépose « Jarvis <phrase> » dans le casier to-cockpit :
-// le Cockpit l'exécute à sa prochaine ouverture (ou synchro). « J'ai quoi aujourd'hui ? » est
-// répondu tout de suite à partir du résumé du jour déposé pour le widget.
-// Seule la conversation liée (« /start <code> ») est écoutée ; le code vient de /telegram/setup.
+// ─── Capture partagée (V0.10) ───────────────────────────────────────────────
+// Le raccourci « Vers Cockpit » envoie un formulaire : champ « consigne » (dictée ou tapée, peut être vide),
+// champ « texte » (texte, lien, e-mail, texte d'un PDF) et des fichiers images. Les images sont
+// retranscrites par un modèle vision (3 par appel), puis tout part dans to-cockpit. Le Cockpit
+// décide quoi en faire (note dans un projet, tâches extraites…) à sa prochaine ouverture.
+// Rien n'est gardé ici en dehors du texte déposé (effacé une fois relevé).
 
-const TG = 'https://api.telegram.org'
+const VISION_MODEL = 'qwen/qwen3.8-27b'
+const VISION_BATCH = 3
+const MAX_IMAGES = 9
+const MAX_IMAGE = 8 * 1024 * 1024
+const VISION_PROMPT = `Tu lis des photos ou des captures d'écran envoyées à une app personnelle de tâches et de notes.
+Retranscris en français, fidèlement et sans rien inventer, toutes les informations utiles : textes, prix, tarifs, horaires, dates, adresses, numéros, noms, conditions.
+Garde les tableaux et grilles tarifaires sous forme de tableau Markdown. Garde la langue d'origine des noms propres.
+Si une image n'a pas de texte, décris-la en une ou deux phrases. Sépare les images par une ligne « --- image suivante --- ».
+Commence par une ligne « # Titre » de 3 à 7 mots qui dit ce que c'est (ex. « # Tarifs ferry Koh Tao 2026 »), puis le contenu, sans introduction ni commentaire.`
 
-async function sha(text) {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-/** Secret d'en-tête pour Telegram et code de liaison, dérivés de la clé du Cockpit (jamais la clé elle-même). */
-async function tgSecrets(env) {
-  const h = await sha('cockpit-telegram:' + env.TOKEN)
-  return { header: h.slice(0, 48), code: String(parseInt(h.slice(48, 56), 16) % 1000000).padStart(6, '0') }
-}
-
-async function tgCall(env, method, body, fetchImpl) {
-  const r = await fetchImpl(`${TG}/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  return r.json().catch(() => ({ ok: false }))
-}
-
-async function boundChat(db) {
-  const row = await db.prepare("SELECT body FROM entries WHERE box = 'tg-chat' ORDER BY seq DESC LIMIT 1").first()
-  return row ? String(row.body) : null
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf)
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
 }
 
-async function deposit(db, text) {
-  await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), text.slice(0, MAX_BODY)).run()
+const isImageType = (t) => /^image\//i.test(t || '')
+function sniffImage(buf) {
+  const b = new Uint8Array(buf.slice(0, 12))
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg'
+  if (b[0] === 0x89 && b[1] === 0x50) return 'image/png'
+  if (b[0] === 0x47 && b[1] === 0x49) return 'image/gif'
+  if (b[8] === 0x57 && b[9] === 0x45) return 'image/webp'
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'image/heic'
+  return ''
 }
 
-/** Réponse immédiate aux questions sur la journée, à partir du résumé du widget. */
-async function todayAnswer(db) {
-  const row = await db.prepare("SELECT body FROM entries WHERE box = 'widget' ORDER BY seq DESC LIMIT 1").first()
-  if (!row) return null
-  let s
-  try { s = JSON.parse(row.body) } catch { return null }
-  const lines = []
-  if (s.next && s.next.length) lines.push('À venir : ' + s.next.map((n) => `${n.h} ${n.t}`).join(' · '))
-  if (s.focus && s.focus.length) lines.push('Focus : ' + s.focus.map((f) => f.t).join(', '))
-  if (s.late) lines.push(`${s.late} en retard`)
-  if (s.inbox) lines.push(`${s.inbox} à trier dans l'Inbox`)
-  if (s.alerts && s.alerts.length) lines.push(...s.alerts)
-  const at = new Date(s.at)
-  const old = Date.now() - at.getTime() > 6 * 3600e3
-  return (lines.join('\n') || 'Rien de prévu, journée libre.') + (old ? '\n(Résumé un peu ancien : ouvre le Cockpit pour le rafraîchir.)' : '')
+/** Lit le formulaire, le JSON ou le texte brut envoyé par le raccourci. */
+async function readCapture(request) {
+  const type = request.headers.get('Content-Type') || ''
+  const out = { consigne: '', texts: [], images: [], audios: [], skipped: [] }
+  const addFile = async (f) => {
+    const buf = await f.arrayBuffer()
+    if (!buf.byteLength) return
+    const t = isImageType(f.type) ? f.type : sniffImage(buf)
+    if (t) {
+      if (/heic|heif/i.test(t)) out.skipped.push(`${f.name || 'image'} (HEIC : ajoute « Convertir l'image » en JPEG dans le raccourci)`)
+      else if (buf.byteLength > MAX_IMAGE) out.skipped.push(`${f.name || 'image'} (trop lourde : ajoute « Redimensionner l'image »)`)
+      else out.images.push({ type: t, buf })
+    } else if (/^audio\/|^video\/mp4|m4a|opus|ogg/i.test(f.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(f.name || '')) {
+      if (buf.byteLength > MAX_AUDIO) out.skipped.push(`${f.name || 'audio'} (trop long)`)
+      else out.audios.push({ type: f.type || 'audio/mp4', buf, name: f.name || 'audio.m4a' })
+    } else if (/^text\/|json|xml|html/i.test(f.type || '')) out.texts.push(new TextDecoder().decode(buf))
+    else out.skipped.push(`${f.name || 'fichier'} (${f.type || 'format inconnu'})`)
+  }
+  if (/multipart\/form-data|application\/x-www-form-urlencoded/i.test(type)) {
+    const form = await request.formData()
+    for (const [k, v] of form.entries()) {
+      if (typeof v === 'string') {
+        if (/^(consigne|instruction|jarvis)$/i.test(k)) out.consigne = [out.consigne, v].filter(Boolean).join(' ')
+        else if (v.trim()) out.texts.push(v)
+      } else await addFile(v)
+    }
+  } else if (/json/i.test(type)) {
+    const j = await request.json().catch(() => null)
+    if (!j || typeof j !== 'object') throw new Error('JSON invalide')
+    out.consigne = String(j.consigne ?? '')
+    for (const t of [].concat(j.texte ?? [], j.text ?? [])) if (typeof t === 'string' && t.trim()) out.texts.push(t)
+    for (const img of [].concat(j.images ?? [])) {
+      const m = String(img).match(/^(?:data:(image\/[\w.+-]+);base64,)?([A-Za-z0-9+/=\s]+)$/)
+      if (!m) continue
+      const bin = atob(m[2].replace(/\s/g, ''))
+      const buf = Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer
+      out.images.push({ type: m[1] || sniffImage(buf) || 'image/jpeg', buf })
+    }
+  } else if (isImageType(type)) {
+    out.images.push({ type, buf: await request.arrayBuffer() })
+  } else {
+    const t = await request.text()
+    if (t.trim()) out.texts.push(t)
+  }
+  return out
 }
 
-const TODAY_Q = /^(?:\/jour|\/aujourdhui|j'ai quoi(?: de pr[ée]vu)?(?: aujourd'hui| ce matin| cet apr[eè]s-midi| ce soir)?|quoi de pr[ée]vu(?: aujourd'hui)?|mon programme|ma journ[ée]e|r[ée]sum[ée](?: du jour)?|qu'est-ce que j'ai aujourd'hui)\s*\??$/i
+/** Retranscrit les images (Groq vision, 3 par appel). */
+async function readImages(env, images, fetchImpl) {
+  const parts = []
+  for (let i = 0; i < images.length; i += VISION_BATCH) {
+    const batch = images.slice(i, i + VISION_BATCH)
+    const content = [{ type: 'text', text: VISION_PROMPT }, ...batch.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.type};base64,${toBase64(im.buf)}` } }))]
+    const r = await fetchImpl(`${GROQ}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.GROQ_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: env.VISION_MODEL || VISION_MODEL, messages: [{ role: 'user', content }], temperature: 0.1, max_completion_tokens: 2500 }),
+    })
+    await countUsage(env.DB, 'vision')
+    if (!r.ok) { parts.push(`[${batch.length} image(s) non lue(s) : erreur IA ${r.status}${r.status === 429 ? ', quota du jour atteint' : ''}]`); continue }
+    const j = await r.json()
+    const text = String(j?.choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+    parts.push(text || `[${batch.length} image(s) sans contenu lisible]`)
+  }
+  return parts.join('\n\n--- image suivante ---\n\n')
+}
 
-async function transcribeTelegram(env, fileId, fetchImpl) {
-  const f = await tgCall(env, 'getFile', { file_id: fileId }, fetchImpl)
-  const path = f && f.result && f.result.file_path
-  if (!path) return null
-  const audio = await (await fetchImpl(`${TG}/file/bot${env.TG_TOKEN}/${path}`)).arrayBuffer()
-  if (!audio.byteLength || audio.byteLength > MAX_AUDIO) return null
+/** Transcrit un vocal partagé (mémo, vocal WhatsApp…) avec Whisper. */
+async function readAudio(env, a, fetchImpl) {
   const form = new FormData()
-  form.append('file', new Blob([audio], { type: 'audio/ogg' }), 'vocal.ogg')
+  const ext = (a.name.match(/\.(\w+)$/)?.[1] || 'm4a').toLowerCase()
+  form.append('file', new Blob([a.buf], { type: a.type }), `vocal.${ext === 'opus' ? 'ogg' : ext}`)
   form.append('model', 'whisper-large-v3-turbo')
   form.append('language', 'fr')
   form.append('response_format', 'json')
   const r = await fetchImpl(`${GROQ}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${env.GROQ_KEY}` }, body: form })
   await countUsage(env.DB, 'transcribe')
-  if (!r.ok) return null
+  if (!r.ok) return `[vocal non transcrit : erreur IA ${r.status}]`
   const j = await r.json()
-  return String((j && j.text) || '').trim() || null
+  return `Vocal : ${String(j?.text ?? '').trim() || '(rien entendu)'}`
 }
 
-async function handleTelegram(request, env, url, fetchImpl) {
-  if (!env.TG_TOKEN) return reply('Bot non configuré : ajoute le secret TG_TOKEN', 503)
-  const { header, code } = await tgSecrets(env)
-  await ensureSchema(env.DB)
-  if (url.pathname === '/telegram/setup') {
-    if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
-    const me = await tgCall(env, 'getMe', {}, fetchImpl)
-    if (!me || !me.ok) return reply('Telegram refuse le jeton TG_TOKEN : recopie-le depuis @BotFather', 502)
-    const hook = await tgCall(env, 'setWebhook', { url: `${url.origin}/telegram`, secret_token: header, allowed_updates: ['message'] }, fetchImpl)
-    if (!hook || !hook.ok) return reply('Telegram refuse le branchement du bot', 502)
-    return reply(`ok · bot @${me.result.username} branché.\nDans Telegram, ouvre @${me.result.username} et envoie : /start ${code}`)
+async function handleCapture(request, env, fetchImpl) {
+  if (request.method !== 'POST') return reply('Méthode refusée', 405)
+  let input
+  try { input = await readCapture(request) } catch (e) { return reply(`Capture illisible : ${e && e.message ? e.message : e}`, 400) }
+  const images = input.images.slice(0, MAX_IMAGES)
+  if (input.images.length > MAX_IMAGES) input.skipped.push(`${input.images.length - MAX_IMAGES} image(s) en trop (${MAX_IMAGES} au plus)`)
+  const parts = []
+  let read = 0
+  if (images.length) {
+    if (!env.GROQ_KEY) parts.push(`[${images.length} image(s) reçue(s) mais non lue(s) : ajoute le secret GROQ_KEY pour l'analyse des photos]`)
+    else { parts.push(await readImages(env, images, fetchImpl)); read = images.length }
   }
-  if (url.pathname !== '/telegram' || request.method !== 'POST') return reply('Introuvable', 404)
-  if (!sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '', header)) return reply('Refusé', 401)
-  let update
-  try { update = await request.json() } catch { return reply('ok') }
-  const msg = update && update.message
-  if (!msg || !msg.chat) return reply('ok')
-  const chat = String(msg.chat.id)
-  const say = (text) => tgCall(env, 'sendMessage', { chat_id: chat, text }, fetchImpl)
-  const text = String(msg.text || msg.caption || '').trim()
-  const bound = await boundChat(env.DB)
-
-  const start = text.match(/^\/start(?:@\w+)?\s*(\d{6})?$/)
-  if (start) {
-    if (start[1] && start[1] === code) {
-      await env.DB.prepare("DELETE FROM entries WHERE box = 'tg-chat'").run()
-      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('tg-chat', new Date().toISOString(), chat).run()
-      await say("C'est relié ✓ Écris-moi comme à Jarvis : « ajoute du lait aux courses », « appeler le plombier demain 18h », « note : … ». Les vocaux marchent aussi. « J'ai quoi aujourd'hui ? » te répond tout de suite.")
-    } else if (chat !== bound) await say('Envoie « /start » suivi du code à 6 chiffres affiché par le Cockpit (Réglages › Synchro › Telegram).')
-    return reply('ok')
-  }
-  if (chat !== bound) return reply('ok')
-
-  if (/^\/(?:aide|help)$/i.test(text)) {
-    await say("Tout ce que tu dis à Jarvis marche ici. Ça arrive dans le Cockpit à sa prochaine ouverture. « J'ai quoi aujourd'hui ? » : réponse immédiate. Vocal : transcrit (si l'IA est activée).")
-    return reply('ok')
-  }
-  if (text && TODAY_Q.test(text.replace(/[’]/g, "'"))) {
-    const a = await todayAnswer(env.DB)
-    await say(a || "Je n'ai pas encore le résumé du jour : ouvre le Cockpit une fois.")
-    return reply('ok')
-  }
-
-  let phrase = msg.text ? text : ''
-  if (msg.voice || msg.audio) {
-    if (!env.GROQ_KEY) { await say("Pour les vocaux, active l'IA (secret GROQ_KEY). En attendant, écris-moi."); return reply('ok') }
-    const t = await transcribeTelegram(env, (msg.voice || msg.audio).file_id, fetchImpl)
-    if (!t) { await say("Je n'ai pas réussi à transcrire ce vocal, réessaie ou écris-le."); return reply('ok') }
-    phrase = t
-  } else if (msg.photo || msg.document) {
-    if (!text) { await say('Je ne garde que le texte : ajoute une légende à la photo.'); return reply('ok') }
-    phrase = `note : ${text}`
-  }
-  if (!phrase) return reply('ok')
-  await deposit(env.DB, `Jarvis ${phrase}`)
-  await say(`${msg.voice || msg.audio ? `🎙 « ${phrase} »\n` : ''}Noté ✓ Jarvis s'en occupe à la prochaine ouverture du Cockpit.`)
-  return reply('ok')
+  for (const a of input.audios.slice(0, 3)) parts.push(env.GROQ_KEY ? await readAudio(env, a, fetchImpl) : '[vocal reçu mais non transcrit : ajoute le secret GROQ_KEY]')
+  const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
+  const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
+  parts.push(...[...new Set(texts)])
+  if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
+  const consigne = input.consigne.replace(/\s+/g, ' ').replace(/^\s*(?:ok |hey |dis )?jarvis\b[\s,:!.-]*/i, '').trim()
+  const contenu = parts.join('\n\n').trim().replace(/\n-{3,}\n/g, '\n— — —\n').slice(0, MAX_BODY - 600)
+  if (!contenu && !consigne) return reply('Rien à capturer : partage une image, un texte ou dicte une consigne', 400)
+  const body = contenu ? `Jarvis ${consigne}\n---\n${contenu}` : `Jarvis ${consigne}`
+  const db = env.DB
+  await ensureSchema(db)
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM entries WHERE box = ?').bind('to-cockpit').first()
+  if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : ouvre le Cockpit pour le relever', 429)
+  await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), body).run()
+  const what = [read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', texts.length ? 'texte reçu' : ''].filter(Boolean).join(' + ')
+  const peek = contenu.replace(/\s+/g, ' ').slice(0, 90)
+  return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${contenu.length > 90 ? '…' : ''} »` : ''}`)
 }
 
 export async function handle(request, env, fetchImpl = fetch) {
@@ -259,9 +280,9 @@ export async function handle(request, env, fetchImpl = fetch) {
     return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}`)
   }
   if (!env.TOKEN || !env.DB) return reply('Worker incomplet : ajoute la variable TOKEN et la liaison D1 « DB ».', 500)
-  if (url.pathname.startsWith('/telegram')) return handleTelegram(request, env, url, fetchImpl)
   if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
 
+  if (url.pathname.replace(/\/$/, '') === '/capture') return handleCapture(request, env, fetchImpl)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
 
   const m = url.pathname.match(/^\/box\/([a-z-]+)(\/ack)?\/?$/)

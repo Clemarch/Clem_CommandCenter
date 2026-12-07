@@ -65,7 +65,7 @@ export function SyncSection() {
               <Button variant="primary" disabled={busy} onClick={now}>{busy ? 'Synchro…' : 'Synchroniser'}</Button>
               <Button variant="ghost" onClick={async () => { await setMetaSync(null); toast.show('Synchro désactivée') }}>Désactiver</Button>
             </div>
-            <TelegramSetup />
+            <ShareSetup />
           </>
         ) : (
           <>
@@ -80,26 +80,26 @@ export function SyncSection() {
   )
 }
 
-/** Bot Telegram « Jarvis » (V0.10) : branche le bot sur le Worker et affiche le code de liaison. */
-function TelegramSetup() {
-  const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true)
-    try {
-      const cfg = await getSyncConfig()
-      if (!cfg) return
-      const res = await fetch(`${cfg.url}/telegram/setup`, { cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}` } })
-      const text = await res.text()
-      setMsg(res.status === 503 ? 'Ajoute d’abord le secret TG_TOKEN au Worker (guide, section Telegram).' : res.status === 404 ? 'Worker trop ancien : il se met à jour au prochain déploiement.' : text)
-    } catch { setMsg('Boîte aux lettres injoignable') } finally { setBusy(false) }
+const CAPTURE_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/CAPTURER_PARTOUT.md'
+
+/** Feuille de partage « Vers Cockpit » (V0.10) : de quoi remplir le raccourci sans rien retaper. */
+function ShareSetup() {
+  const toast = useToast()
+  const copy = async (what: 'url' | 'header') => {
+    const cfg = await getSyncConfig()
+    if (!cfg) return
+    const text = what === 'url' ? `${cfg.url}/capture` : `Bearer ${cfg.token}`
+    try { await navigator.clipboard.writeText(text); toast.show(what === 'url' ? 'Adresse copiée' : 'En-tête copié (garde-le secret)') } catch { toast.show(text) }
   }
   return (
     <div className="space-y-2 border-t border-line pt-3">
-      <p className="text-[14px] font-semibold">Jarvis sur Telegram</p>
-      <p className="text-[12.5px] text-ink-3">Écris ou envoie un vocal au bot depuis le téléphone, le Mac ou le web : ça arrive dans le Cockpit. « J’ai quoi aujourd’hui ? » répond tout de suite.</p>
-      <Button className="w-full" disabled={busy} onClick={run}>{busy ? 'Branchement…' : 'Brancher le bot Telegram'}</Button>
-      {msg && <p className="whitespace-pre-line text-[13.5px] text-ink-2 select-all">{msg}</p>}
+      <p className="text-[14px] font-semibold">Partager vers le Cockpit</p>
+      <p className="text-[12.5px] text-ink-3">Photos, captures d’écran, e-mails, liens : Partager › Vers Cockpit, puis dis quoi en faire (« note ça pour la Thaïlande », « crée les tâches »). Les images sont lues par l’IA.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={() => copy('url')}>Copier l’adresse</Button>
+        <Button onClick={() => copy('header')}>Copier l’en-tête</Button>
+      </div>
+      <a className="block text-[13.5px] text-urg" href={CAPTURE_GUIDE} target="_blank" rel="noreferrer">Créer le raccourci « Vers Cockpit » →</a>
     </div>
   )
 }

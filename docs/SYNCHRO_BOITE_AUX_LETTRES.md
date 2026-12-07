@@ -275,7 +275,7 @@ Il utilise l'adresse et la clé enregistrées par Cockpit Sync. iOS le rafraîch
 
 Au premier passage de Cockpit Sync entre 5 h et 11 h (par exemple l'automatisation de 7:00), une notification « Ta journée » résume le premier rendez-vous, le focus et les retards, une fois par jour. Elle utilise le résumé que le Cockpit dépose pour le widget : ouvre le Cockpit au moins une fois la veille. Pour l'éteindre : `const MORNING = false` en haut du script.
 
-Pour capturer sans passer par Rappels (raccourci direct, feuille de partage, Telegram, Apple Watch, Mac) : voir [Capturer partout](CAPTURER_PARTOUT.md).
+Pour capturer sans passer par Rappels (feuille de partage avec photos, captures, e-mails et vocaux, toucher le dos, raccourci direct) : voir [Capturer partout](CAPTURER_PARTOUT.md).
 
 ### 3.8 Mode focus : bloquer les autres apps (V0.9)
 
@@ -343,8 +343,7 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 | `POST /box/to-reminders?replace=1` | Le Cockpit remplace son paquet `COCKPIT/1 TO_REMINDERS` |
 | `GET /box/<casier>` | Relève en texte, dernière ligne `#cursor:<n>` (`?format=json` pour le Cockpit) |
 | `POST /box/<casier>/ack?upto=<n>` | Efface ce qui a été relevé |
-| `POST /box/widget?replace=1`, `POST /box/focus?replace=1` | Le Cockpit dépose le résumé du jour (widget, Telegram) et l'état du focus (script Cockpit Focus) |
-| `GET /telegram/setup` | Branche le bot Telegram (secret `TG_TOKEN`) et renvoie le code `/start` ([Capturer partout](CAPTURER_PARTOUT.md)) |
-| `POST /telegram` | Appelé par Telegram seulement (en-tête secret dérivé de la clé) |
+| `POST /box/widget?replace=1`, `POST /box/focus?replace=1` | Le Cockpit dépose le résumé du jour (widget) et l'état du focus (script Cockpit Focus) |
+| `POST /capture` | Feuille de partage « Vers Cockpit » : formulaire `consigne`, `texte`, fichiers images ou audio. Images lues (Groq vision), vocaux transcrits, le tout déposé dans `to-cockpit` ([Capturer partout](CAPTURER_PARTOUT.md)) |
 
 Clé : en-tête `Authorization: Bearer <clé>` ou paramètre `?key=<clé>`.
