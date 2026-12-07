@@ -298,10 +298,19 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'focusStart': {
       const { startFocus } = await import('../focus')
-      const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title, profile: cmd.profile })
+      const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title, profile: cmd.profile, rounds: cmd.rounds })
       const end = new Date(f.end)
       const hh = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
-      return { ok: true, message: `Focus ${f.minutes} min${f.taskId || cmd.title || cmd.profile ? ` : ${f.title}` : ''} · jusqu'à ${hh} · autorisées : ${f.allow.join(', ') || 'aucune'}`, undo: async () => { const { stopFocus } = await import('../focus'); await stopFocus() }, command: cmd }
+      const plan = f.cycle ? `${f.cycle.rounds} × ${f.minutes} min (pauses ${f.cycle.rest} min)` : `${f.minutes} min`
+      return { ok: true, message: `Focus ${plan}${f.taskId || cmd.title || cmd.profile ? ` : ${f.title}` : ''} · jusqu'à ${hh} · autorisées : ${f.allow.join(', ') || 'aucune'}`, undo: async () => { const { stopFocus } = await import('../focus'); await stopFocus() }, command: cmd }
+    }
+    case 'focusExtend': {
+      const { extendFocus } = await import('../focus')
+      const before = await getMeta('focus')
+      const f = await extendFocus(cmd.minutes)
+      if (!f) return { ok: false, message: 'Pas de focus en cours', command: cmd }
+      const end = new Date(f.end)
+      return { ok: true, message: `Focus prolongé de ${cmd.minutes} min · fin à ${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`, undo: async () => { await setMeta('focus', before); const { pushFocus } = await import('../focus'); void pushFocus() }, command: cmd }
     }
     case 'focusStop': {
       const { stopFocus } = await import('../focus')

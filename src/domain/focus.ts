@@ -27,16 +27,26 @@ export interface FocusSession {
   passes?: Array<{ app: string; until: string }>
   /** « iphone » : lancée depuis l'écran verrouillé (script), sans ouvrir le Cockpit. */
   origin?: 'cockpit' | 'iphone'
+  /** Pomodoros enchaînés : `rounds` séances de `minutes`, séparées par `rest` minutes de pause (tout est permis en pause). */
+  cycle?: FocusCycle
 }
+
+export interface FocusCycle { rest: number; rounds: number }
 
 /** Un réglage de focus prêt à l'emploi : « focus lecture ». */
 export interface FocusProfile {
   name: string
   minutes: number
   allow: string[]
+  /** Pomodoros : pause entre les séances et nombre de séances. */
+  rest?: number
+  rounds?: number
 }
 
+export const POMODORO: FocusProfile = { name: 'Pomodoro', minutes: 25, allow: ['Musique'], rest: 5, rounds: 4 }
+
 export const DEFAULT_PROFILES: FocusProfile[] = [
+  POMODORO,
   { name: 'Travail profond', minutes: 50, allow: ['Musique'] },
   { name: 'Admin', minutes: 25, allow: ['Mail', 'Messages', 'Safari', 'Calendrier', 'Fichiers'] },
   { name: 'Lecture', minutes: 30, allow: ['Livres', 'Kindle', 'Musique'] },
@@ -46,6 +56,45 @@ export interface FocusResult {
   session: FocusSession
   actualMin: number
   completed: boolean
+}
+
+const MIN = 60_000
+const clampMin = (n: number, max = 240) => Math.max(1, Math.min(max, Math.round(n)))
+
+/** Durée totale (séances et pauses) d'un focus. */
+export function totalMinutes(minutes: number, cycle?: FocusCycle): number {
+  const rounds = cycle?.rounds && cycle.rounds > 1 ? cycle.rounds : 1
+  return minutes * rounds + (rounds - 1) * (cycle?.rest ?? 0)
+}
+
+export interface FocusPhase { phase: 'work' | 'rest' | 'done'; round: number; rounds: number; phaseEnd: Date }
+
+/** Où en est le focus : séance ou pause, laquelle, et quand elle finit (calculé depuis l'heure : rien à « tenir à jour »). */
+export function focusPhase(s: Pick<FocusSession, 'start' | 'end' | 'minutes' | 'cycle'>, now: Date = new Date()): FocusPhase {
+  const start = new Date(s.start).getTime()
+  const end = new Date(s.end).getTime()
+  const rounds = s.cycle?.rounds && s.cycle.rounds > 1 ? s.cycle.rounds : 1
+  if (now.getTime() >= end) return { phase: 'done', round: rounds, rounds, phaseEnd: new Date(end) }
+  if (rounds === 1) return { phase: 'work', round: 1, rounds, phaseEnd: new Date(end) }
+  const work = s.minutes * MIN
+  const rest = (s.cycle?.rest ?? 0) * MIN
+  const t = Math.max(0, now.getTime() - start)
+  const i = Math.min(rounds - 1, Math.floor(t / (work + rest)))
+  const inRound = t - i * (work + rest)
+  if (inRound < work) return { phase: 'work', round: i + 1, rounds, phaseEnd: new Date(start + i * (work + rest) + work) }
+  return { phase: 'rest', round: i + 1, rounds, phaseEnd: new Date(start + (i + 1) * (work + rest)) }
+}
+
+/** Minutes de travail réellement faites (les pauses ne comptent pas). */
+export function workedMinutes(s: Pick<FocusSession, 'start' | 'end' | 'minutes' | 'cycle'>, until: Date): number {
+  const start = new Date(s.start).getTime()
+  const t = Math.max(0, Math.min(until.getTime(), new Date(s.end).getTime()) - start)
+  const rounds = s.cycle?.rounds && s.cycle.rounds > 1 ? s.cycle.rounds : 1
+  if (rounds === 1) return Math.round(t / MIN)
+  const work = s.minutes * MIN
+  const period = work + (s.cycle?.rest ?? 0) * MIN
+  const full = Math.floor(t / period)
+  return Math.round((full * work + Math.min(work, t - full * period)) / MIN)
 }
 
 /** Apps autorisées par défaut (le script laisse toujours passer Réglages, Raccourcis, Scriptable, Téléphone, Horloge). */
@@ -92,8 +141,10 @@ export function nextAllow(current: string[], change: { add?: string[]; remove?: 
 
 /** L'app a-t-elle le droit de s'ouvrir ? (même règle que le script Scriptable). */
 export const ALWAYS_ALLOWED = ['Réglages', 'Settings', 'Raccourcis', 'Shortcuts', 'Scriptable', 'Téléphone', 'Horloge', 'Clock', 'Cockpit']
-export function isAllowed(app: string, s: Pick<FocusSession, 'allow' | 'end'> | null, now: Date = new Date()): boolean {
+export function isAllowed(app: string, s: (Pick<FocusSession, 'allow' | 'end'> & Partial<Pick<FocusSession, 'start' | 'minutes' | 'cycle'>>) | null, now: Date = new Date()): boolean {
   if (!s || new Date(s.end) <= now) return true
+  // Pause entre deux pomodoros : tout est permis
+  if (s.cycle && s.start && s.minutes && focusPhase(s as FocusSession, now).phase === 'rest') return true
   const passes = ('passes' in s ? (s as FocusSession).passes ?? [] : []).filter((p) => new Date(p.until) > now).map((p) => p.app)
   return [...ALWAYS_ALLOWED, ...s.allow, ...passes].some((x) => sameApp(x, app))
 }
@@ -103,12 +154,20 @@ export async function getAllow(): Promise<string[]> {
 }
 
 export async function getProfiles(): Promise<FocusProfile[]> {
-  return (await getMeta<FocusProfile[]>('focusProfiles')) ?? DEFAULT_PROFILES
+  const saved = await getMeta<FocusProfile[]>('focusProfiles')
+  if (!saved) return DEFAULT_PROFILES
+  // Profils enregistrés avant la V0.13 : le Pomodoro s'ajoute en tête, tant que tu ne l'as pas supprimé (lecture seule : sûr dans une requête en direct)
+  if (!saved.some((p) => key(p.name) === key(POMODORO.name)) && !(await getMeta<boolean>('focusPomodoroRemoved'))) return [POMODORO, ...saved]
+  return saved
 }
 
 /** Crée ou remplace un profil (même nom, sans tenir compte des accents). */
 export async function saveProfile(p: FocusProfile): Promise<FocusProfile[]> {
-  const clean: FocusProfile = { name: p.name.trim().replace(/^./, (c) => c.toUpperCase()), minutes: Math.max(1, Math.min(240, Math.round(p.minutes))), allow: p.allow.map(appName) }
+  const rounds = p.rounds && p.rounds > 1 ? Math.min(8, Math.round(p.rounds)) : undefined
+  const clean: FocusProfile = {
+    name: p.name.trim().replace(/^./, (c) => c.toUpperCase()), minutes: clampMin(p.minutes), allow: p.allow.map(appName),
+    ...(rounds ? { rounds, rest: clampMin(p.rest ?? 5, 30) } : {}),
+  }
   const list = (await getProfiles()).filter((x) => key(x.name) !== key(clean.name))
   list.push(clean)
   await setMeta('focusProfiles', list)
@@ -117,6 +176,7 @@ export async function saveProfile(p: FocusProfile): Promise<FocusProfile[]> {
 }
 
 export async function deleteProfile(name: string): Promise<FocusProfile[]> {
+  if (key(name) === key(POMODORO.name)) await setMeta('focusPomodoroRemoved', true)
   const list = (await getProfiles()).filter((x) => key(x.name) !== key(name))
   await setMeta('focusProfiles', list)
   void pushFocus()
@@ -138,16 +198,18 @@ function announce(kind: 'start' | 'stop' | 'allow', s: FocusSession | null, orig
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('cockpit:focus', { detail: { kind, session: s, origin } }))
 }
 
-export async function startFocus(input: { minutes?: number; taskId?: string; title?: string; profile?: string }, now: Date = new Date()): Promise<FocusSession> {
+export async function startFocus(input: { minutes?: number; taskId?: string; title?: string; profile?: string; rounds?: number; rest?: number; allow?: string[] }, now: Date = new Date()): Promise<FocusSession> {
   const prev = await currentFocus()
   if (prev) await stopFocus(now)
   const profile = input.profile ? findProfile(input.profile, await getProfiles()) : undefined
-  const minutes = Math.max(1, Math.min(240, Math.round(input.minutes ?? profile?.minutes ?? 25)))
+  const minutes = clampMin(input.minutes ?? profile?.minutes ?? (await getMeta<number>('focusLastMinutes')) ?? 25)
+  const rounds = Math.min(8, Math.round(input.rounds ?? profile?.rounds ?? 1))
+  const cycle: FocusCycle | undefined = rounds > 1 ? { rounds, rest: clampMin(input.rest ?? profile?.rest ?? 5, 30) } : undefined
   const task = input.taskId ? await currentDb().tasks.get(input.taskId) : undefined
   const s: FocusSession = {
     id: uid(), taskId: task?.id, title: task?.title ?? input.title?.trim() ?? profile?.name ?? 'Focus', minutes,
-    start: now.toISOString(), end: new Date(now.getTime() + minutes * 60_000).toISOString(), allow: profile?.allow ?? await getAllow(),
-    ...(profile ? { profile: profile.name } : {}), origin: 'cockpit',
+    start: now.toISOString(), end: new Date(now.getTime() + totalMinutes(minutes, cycle) * MIN).toISOString(), allow: input.allow ?? profile?.allow ?? await getAllow(),
+    ...(profile ? { profile: profile.name } : {}), ...(cycle ? { cycle } : {}), origin: 'cockpit',
   }
   await setMeta('focus', s)
   await setMeta('focusLastMinutes', minutes)
@@ -162,9 +224,10 @@ export async function stopFocus(now: Date = new Date(), opts: { origin?: 'iphone
   const s = await currentFocus()
   if (!s) return null
   const endAt = Math.min(now.getTime(), new Date(s.end).getTime())
-  const actualMin = Math.max(0, Math.round((endAt - new Date(s.start).getTime()) / 60_000))
+  const actualMin = workedMinutes(s, new Date(endAt))
   const completed = now.getTime() >= new Date(s.end).getTime() - 30_000
-  await currentDb().events.add({ id: uid(), at: new Date(endAt).toISOString(), type: 'focus.session', entityType: 'task', entityId: s.taskId ?? 'none', payload: { planned: s.minutes, actual: actualMin, completed, title: s.title, ...(s.profile ? { profile: s.profile } : {}), ...(s.origin === 'iphone' ? { origin: 'iphone' } : {}) } })
+  const planned = s.minutes * (s.cycle?.rounds ?? 1)
+  await currentDb().events.add({ id: uid(), at: new Date(endAt).toISOString(), type: 'focus.session', entityType: 'task', entityId: s.taskId ?? 'none', payload: { planned, actual: actualMin, completed, title: s.title, ...(s.profile ? { profile: s.profile } : {}), ...(s.cycle ? { rounds: s.cycle.rounds } : {}), ...(s.origin === 'iphone' ? { origin: 'iphone' } : {}) } })
   if (s.taskId && actualMin >= 5) {
     const t = await currentDb().tasks.get(s.taskId)
     if (t?.kind === 'thread' && !t.deletedAt) await logThreadSession(t.id, `Focus ${actualMin} min`, new Date(endAt))
@@ -173,6 +236,46 @@ export async function stopFocus(now: Date = new Date(), opts: { origin?: 'iphone
   announce('stop', null, opts.origin ?? s.origin ?? 'cockpit')
   void pushFocus()
   return { session: s, actualMin, completed }
+}
+
+/** « +5 min » : prolonge la séance en cours (et donc la fin). */
+export async function extendFocus(minutes = 5, now: Date = new Date()): Promise<FocusSession | null> {
+  const s = await currentFocus()
+  if (!s || new Date(s.end) <= now) return null
+  const add = clampMin(minutes, 120)
+  // Pomodoros : on rallonge la dernière séance (le rythme des pauses ne bouge pas)
+  const next: FocusSession = { ...s, end: new Date(new Date(s.end).getTime() + add * MIN).toISOString(), ...(s.cycle ? {} : { minutes: s.minutes + add }) }
+  await setMeta('focus', next)
+  announce('allow', next)
+  void pushFocus()
+  return next
+}
+
+export interface FocusWeek { total: number; sessions: number; completed: number; days: number[]; top: Array<{ title: string; minutes: number }>; streak: number }
+
+/** Bilan des 7 derniers jours : minutes par jour (du plus ancien à aujourd'hui), séances, sujets. */
+export async function focusWeek(now: Date = new Date()): Promise<FocusWeek> {
+  const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+  const evs = await currentDb().events.where('type').equals('focus.session').filter((e) => e.at >= day0.toISOString()).toArray()
+  const days = [0, 0, 0, 0, 0, 0, 0]
+  const by = new Map<string, number>()
+  let total = 0
+  let completed = 0
+  for (const e of evs) {
+    const p = (e.payload ?? {}) as { actual?: number; completed?: boolean; title?: string }
+    const m = p.actual ?? 0
+    total += m
+    if (p.completed) completed++
+    const at = new Date(e.at)
+    const i = Math.floor((new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() - day0.getTime()) / 86_400_000)
+    if (i >= 0 && i < 7) days[i] += m
+    const t = p.title || 'Focus'
+    by.set(t, (by.get(t) ?? 0) + m)
+  }
+  let streak = 0
+  for (let i = 6; i >= 0 && days[i] > 0; i--) streak++
+  const top = [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, minutes]) => ({ title, minutes }))
+  return { total, sessions: evs.length, completed, days, top, streak }
 }
 
 /** Change la liste blanche (et la session en cours). */
@@ -229,13 +332,13 @@ export async function pushFocus(fetchImpl: typeof fetch = fetch): Promise<boolea
 export async function focusState(s: FocusSession | null, at: string = nowIso()) {
   return {
     at, origin: 'cockpit', id: s?.id ?? null, start: s?.start ?? null, until: s?.end ?? null, minutes: s?.minutes ?? null,
-    title: s?.title ?? '', allow: s?.allow ?? (await getAllow()), passes: s?.passes ?? [],
+    title: s?.title ?? '', allow: s?.allow ?? (await getAllow()), passes: s?.passes ?? [], cycle: s?.cycle ?? null,
     defaultAllow: await getAllow(), lastMinutes: (await getMeta<number>('focusLastMinutes')) ?? 25,
     profiles: await getProfiles(),
   }
 }
 
-interface BoxState { at: string; origin?: string; id?: string | null; start?: string | null; until?: string | null; minutes?: number | null; title?: string; allow?: string[]; passes?: Array<{ app: string; until: string }>; profile?: string }
+interface BoxState { at: string; origin?: string; id?: string | null; start?: string | null; until?: string | null; minutes?: number | null; title?: string; allow?: string[]; passes?: Array<{ app: string; until: string }>; profile?: string; cycle?: FocusCycle | null }
 
 /**
  * Le bouton de l'écran verrouillé (script Cockpit Focus) lance ou coupe le focus sans ouvrir le Cockpit :
@@ -260,6 +363,7 @@ export async function adoptFocus(box: BoxState | null, now: Date = new Date()): 
     id: box.id || uid(), title: box.title || box.profile || 'Focus', start, end: box.until!,
     minutes: box.minutes ?? Math.max(1, Math.round((new Date(box.until!).getTime() - new Date(start).getTime()) / 60_000)),
     allow: box.allow ?? await getAllow(), passes: box.passes ?? [], origin: 'iphone', ...(box.profile ? { profile: box.profile } : {}),
+    ...(box.cycle && box.cycle.rounds > 1 ? { cycle: box.cycle } : {}),
   }
   await setMeta('focus', s)
   await currentDb().events.add({ id: uid(), at: start, type: 'focus.started', entityType: 'task', entityId: 'none', payload: { minutes: s.minutes, origin: 'iphone' } })

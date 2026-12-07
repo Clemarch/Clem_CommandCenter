@@ -27,6 +27,8 @@ function fakeD1() {
 let env: { TOKEN: string; DB: ReturnType<typeof fakeD1> }
 let keychain: Record<string, string>
 let notes: string[]
+/** Notifications programmées (à une heure donnée) : identifiant → « HH:MM titre ». */
+let scheduled: Map<string, string>
 let fetches: number
 
 async function run(app: string, inApp = false) {
@@ -34,9 +36,17 @@ async function run(app: string, inApp = false) {
   const ctx = {
     args: { shortcutParameter: app, queryParameters: {} },
     config: { runsInApp: inApp },
-    Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
+    Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v }, remove: (k: string) => { delete keychain[k] } },
     Alert: class { title = ''; message = ''; addAction() {} async present() { notes.push(`alert:${this.title}`) } },
-    Notification: class { title = ''; body = ''; threadIdentifier = ''; async schedule() { notes.push(`${this.title} | ${this.body}`) } },
+    Notification: class {
+      title = ''; body = ''; threadIdentifier = ''; identifier = ''; sound = ''; when?: Date
+      setTriggerDate(d: Date) { this.when = d }
+      async schedule() {
+        if (this.when) scheduled.set(this.identifier, `${String(this.when.getHours()).padStart(2, '0')}:${String(this.when.getMinutes()).padStart(2, '0')} ${this.title}`)
+        else notes.push(`${this.title} | ${this.body}`)
+      }
+      static async removePending(ids: string[]) { for (const i of ids) scheduled.delete(i) }
+    },
     Script: { setShortcutOutput: (v: unknown) => { output = v }, complete: () => {} },
     Request: class {
       timeoutInterval = 0
@@ -60,6 +70,7 @@ beforeEach(() => {
   env = { TOKEN: 'k', DB: fakeD1() }
   keychain = { 'cockpit.mailbox.url': 'https://box.test', 'cockpit.mailbox.key': 'k' }
   notes = []
+  scheduled = new Map()
   fetches = 0
 })
 
@@ -115,5 +126,34 @@ describe('Cockpit Focus (Scriptable)', () => {
     delete keychain['cockpit.focus.state']
     expect(await run('Instagram')).toBe('ok')
     expect(await run('YouTube')).toBe('bloquer')
+  })
+  it('pomodoros : en pause tout est permis ; fins de séance, de pause et du focus programmées, retirées à l’arrêt', async () => {
+    const profiles = [{ name: 'Pomodoro', minutes: 25, allow: ['Musique'], rest: 5, rounds: 3 }]
+    await post({ at: new Date().toISOString(), origin: 'cockpit', until: null, allow: [], defaultAllow: [], lastMinutes: 25, profiles })
+    // 3 × 25 min + 2 pauses de 5 min = 85 min pour le mode de concentration iOS
+    expect(await run('focus:pomodoro')).toBe('85')
+    const st = JSON.parse((await (await box('/box/focus?format=json')).json()).entries.at(-1).text)
+    expect(st).toMatchObject({ minutes: 25, cycle: { rounds: 3, rest: 5 }, title: 'Pomodoro' })
+    expect([...scheduled.values()].map((x) => x.slice(6))).toEqual(['Pause 5 min', 'Séance 2/3', 'Pause 5 min', 'Séance 3/3', 'Focus terminé'])
+    expect(await run('Instagram')).toBe('bloquer')
+    // 27 min après le début : pause, tout passe
+    const start = new Date(st.start).getTime()
+    keychain['cockpit.focus.state'] = JSON.stringify({ fetched: Date.now(), data: { ...st, start: new Date(start - 27 * 60_000).toISOString(), until: new Date(start + 58 * 60_000).toISOString() } })
+    expect(await run('Instagram')).toBe('ok')
+    // Arrêt depuis l'écran verrouillé : plus rien de programmé
+    expect(await run('focus:stop')).toBe('0')
+    expect(scheduled.size).toBe(0)
+  })
+  it('session lancée depuis le Cockpit : la fin est programmée au premier passage du script, une seule fois', async () => {
+    const until = new Date(Date.now() + 30 * 60_000)
+    await post({ at: new Date().toISOString(), origin: 'cockpit', id: 'c1', start: new Date().toISOString(), until: until.toISOString(), minutes: 30, title: 'Rapport', allow: [] })
+    await run('Instagram')
+    await run('Safari')
+    expect([...scheduled.values()]).toEqual([`${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')} Focus terminé`])
+    // Arrêtée dans le Cockpit : la notification prévue est retirée au passage suivant
+    await post({ at: new Date().toISOString(), origin: 'cockpit', id: null, until: null, allow: [] })
+    delete keychain['cockpit.focus.state']
+    await run('Instagram')
+    expect(scheduled.size).toBe(0)
   })
 })

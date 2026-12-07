@@ -147,6 +147,10 @@ function planText(plan: DayPlan, now: Date): string {
 
 /** Réponse locale (hors ligne), ou null si la question n'est pas reconnue. */
 export async function answerLocally(text: string, now: Date = new Date()): Promise<Answer | null> {
+  // Voyage (« où on dort jeudi ? ») et focus (« combien de focus cette semaine ? ») d'abord : ils lisent le carnet et les séances
+  const { answerTrip, answerFocus } = await import('./tripAnswer')
+  const special = (await answerTrip(text, now)) ?? (await answerFocus(text, now))
+  if (special) return special
   const intent = detectIntent(text, now)
   if (!intent) return null
   const d = await load()
@@ -346,6 +350,8 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
   if (r.length) lines.push('Radar : ' + r.slice(0, 5).map((x) => `${x.label} (${x.detail})`).join(' ; '))
   const w = weekReview(d, now)
   lines.push(`Semaine : ${w.headline}`)
+  const trip = await (await import('./tripAnswer')).tripContext(now)
+  if (trip) lines.push(trip)
   lines.push(base.text)
   // Détail des objets les plus liés à la question
   const detail: string[] = []
@@ -455,6 +461,9 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
 
 /** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une question courante gagne ; sinon une commande reconnue gagne (« tu peux ajouter du lait ? »). */
 export async function isQuestionFor(text: string, now: Date = new Date()): Promise<boolean> {
+  // « où on dort jeudi », « reste à réserver », « combien de focus cette semaine » : questions même sans « ? » (dictée)
+  const { detectTripIntent } = await import('./tripAnswer')
+  if (detectTripIntent(text, now) || /\b(combien|bilan|temps)\b.*\b(focus|pomodoros?)\b/.test(s(stripWake(text)))) return true
   if (!isQuestion(text)) return false
   if (detectIntent(text, now)) return true
   const { parseCommand } = await import('./parse')

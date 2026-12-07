@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: orange; icon-glyph: hourglass-half;
-// ===== COCKPIT FOCUS — VERSION V0.11 (07/12/2026) =====
+// ===== COCKPIT FOCUS — VERSION V0.13 (07/12/2026) =====
 
 /**
  * Cockpit Focus : le gardien du mode focus (liste blanche).
@@ -18,11 +18,16 @@
  * V0.11, bouton de l'écran verrouillé : avec le paramètre « focus:bascule » (ou « focus:lecture »,
  * « focus:45 », « focus:stop »), il lance ou coupe le focus sans ouvrir le Cockpit, et renvoie
  * le nombre de minutes (0 = coupé) pour le raccourci « Focus Cockpit ». Le Cockpit l'adopte à sa synchro.
+ *
+ * V0.13 : pomodoros enchaînés (« focus:pomodoro ») : en pause, tout est permis. Le script programme
+ * les notifications de fin de séance, de pause et de fin du focus : elles arrivent à l'heure,
+ * même Cockpit fermé (dès qu'il tourne une fois après le lancement, par exemple à l'ouverture d'une app).
  */
 
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 const K_STATE = 'cockpit.focus.state'
+const K_SCHEDULED = 'cockpit.focus.scheduled'
 // Relire la boîte aux lettres au plus toutes les 60 s (le Cockpit y dépose chaque changement)
 const REFRESH_MS = 60 * 1000
 // Toujours autorisées, pour ne jamais s'enfermer dehors
@@ -87,7 +92,8 @@ async function command(cmd) {
   const n = new Notification()
   n.threadIdentifier = 'cockpit-focus'
   if (verb === 'stop' || verb === 'arrete' || verb === 'fin' || ((verb === 'bascule' || verb === 'toggle') && active)) {
-    await writeState(Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: s.id || null, start: null, until: null, minutes: null, title: '', allow: base.defaultAllow, passes: [] }))
+    await writeState(Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: s.id || null, start: null, until: null, minutes: null, title: '', allow: base.defaultAllow, passes: [], cycle: null }))
+    await schedule(null, now)
     n.title = 'Focus arrêté'
     n.body = active ? (s.title || 'Focus') + ' · ' + Math.max(0, Math.round((now - new Date(s.start || now)) / 60000)) + ' min' : 'Il n’y avait pas de focus en cours.'
     await n.schedule()
@@ -96,18 +102,82 @@ async function command(cmd) {
   const num = rest.match(/(\d{1,3})/)
   const profile = findProfile(rest.replace(/\d{1,3}\s*(?:min(?:utes?)?|m)?/i, '').trim(), base.profiles)
   const minutes = Math.max(1, Math.min(240, num ? Number(num[1]) : profile ? profile.minutes : base.lastMinutes))
-  const until = new Date(now.getTime() + minutes * 60000)
+  const cycle = profile && profile.rounds > 1 ? { rounds: profile.rounds, rest: profile.rest || 5 } : null
+  const total = cycle ? minutes * cycle.rounds + (cycle.rounds - 1) * cycle.rest : minutes
+  const until = new Date(now.getTime() + total * 60000)
   const allow = profile ? profile.allow : base.defaultAllow
-  await writeState(Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: 'ip' + now.getTime(), start: now.toISOString(), until: until.toISOString(), minutes, title: profile ? profile.name : 'Focus', profile: profile ? profile.name : undefined, allow, passes: [] }))
-  n.title = 'Focus ' + minutes + ' min' + (profile ? ' · ' + profile.name : '')
-  n.body = 'Jusqu’à ' + until.toLocaleTimeString().slice(0, 5) + '. Autorisées : ' + (allow.join(', ') || 'aucune') + '.'
+  const next = Object.assign({}, base, { at: now.toISOString(), origin: 'iphone', id: 'ip' + now.getTime(), start: now.toISOString(), until: until.toISOString(), minutes, title: profile ? profile.name : 'Focus', profile: profile ? profile.name : undefined, allow, passes: [], cycle })
+  await writeState(next)
+  await schedule(next, now)
+  n.title = 'Focus ' + (cycle ? cycle.rounds + ' × ' + minutes + ' min' : minutes + ' min') + (profile ? ' · ' + profile.name : '')
+  n.body = 'Jusqu’à ' + hm(until) + (cycle ? ' (pauses de ' + cycle.rest + ' min, tout permis)' : '') + '. Autorisées : ' + (allow.join(', ') || 'aucune') + '.'
   await n.schedule()
-  return String(minutes)
+  // Pour le raccourci « Focus Cockpit » : la durée totale du mode de concentration iOS
+  return String(total)
+}
+
+/** Séance ou pause ? (même calcul que le Cockpit : tout se déduit de l'heure de début) */
+function phase(s, now) {
+  const start = new Date(s.start || s.at).getTime()
+  const end = new Date(s.until).getTime()
+  const rounds = s.cycle && s.cycle.rounds > 1 ? s.cycle.rounds : 1
+  if (now.getTime() >= end) return { phase: 'done', round: rounds, rounds, end: new Date(end) }
+  if (rounds === 1) return { phase: 'work', round: 1, rounds, end: new Date(end) }
+  const work = (s.minutes || 25) * 60000
+  const rest = (s.cycle.rest || 5) * 60000
+  const t = Math.max(0, now.getTime() - start)
+  const i = Math.min(rounds - 1, Math.floor(t / (work + rest)))
+  const inRound = t - i * (work + rest)
+  if (inRound < work) return { phase: 'work', round: i + 1, rounds, end: new Date(start + i * (work + rest) + work) }
+  return { phase: 'rest', round: i + 1, rounds, end: new Date(start + (i + 1) * (work + rest)) }
+}
+
+const hm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+
+/** Programme les notifications de la session (fin de séance, de pause, du focus), une seule fois par session. */
+async function schedule(s, now) {
+  let done = null
+  try { done = Keychain.contains(K_SCHEDULED) ? JSON.parse(Keychain.get(K_SCHEDULED)) : null } catch (e) { done = null }
+  const active = s && s.until && new Date(s.until) > now
+  const sig = active ? (s.id || s.start) + '|' + s.until : null
+  if (done && done.sig === sig) return
+  // Session finie, coupée ou prolongée : on retire ce qui était prévu
+  if (done && done.ids && done.ids.length) await Notification.removePending(done.ids)
+  if (!active) { if (done) Keychain.remove(K_SCHEDULED); return }
+  const ids = []
+  const add = async (when, title, body) => {
+    if (when <= now) return
+    const n = new Notification()
+    n.identifier = 'cockpit-focus-' + ids.length
+    n.threadIdentifier = 'cockpit-focus'
+    n.title = title
+    n.body = body
+    n.sound = 'default'
+    n.setTriggerDate(when)
+    await n.schedule()
+    ids.push(n.identifier)
+  }
+  const rounds = s.cycle && s.cycle.rounds > 1 ? s.cycle.rounds : 1
+  if (rounds > 1) {
+    const start = new Date(s.start || s.at).getTime()
+    const work = (s.minutes || 25) * 60000
+    const rest = (s.cycle.rest || 5) * 60000
+    for (let i = 0; i < rounds - 1; i++) {
+      const pause = new Date(start + i * (work + rest) + work)
+      const back = new Date(start + (i + 1) * (work + rest))
+      await add(pause, 'Pause ' + (s.cycle.rest || 5) + ' min', 'Séance ' + (i + 1) + '/' + rounds + ' faite. Tout est permis jusqu’à ' + hm(back) + '.')
+      await add(back, 'Séance ' + (i + 2) + '/' + rounds, 'On s’y remet' + (s.title && s.title !== 'Focus' ? ' : ' + s.title : '') + '.')
+    }
+  }
+  await add(new Date(s.until), 'Focus terminé', (s.title && s.title !== 'Focus' ? s.title + ' · ' : '') + 'toutes les apps sont de nouveau ouvertes.')
+  Keychain.set(K_SCHEDULED, JSON.stringify({ sig, ids }))
 }
 
 function verdict(app, s, now) {
   if (!s || !s.until || new Date(s.until) <= now) return 'ok'
   if (!app) return 'ok'
+  // Pause entre deux pomodoros : tout est permis
+  if (phase(s, now).phase === 'rest') return 'ok'
   // Plan B (si l'action « Obtenir l'app actuelle » manque) : « * » bloque toute app cochée dans l'automatisation
   if (app === '*') return 'bloquer'
   const k = key(app)
@@ -121,9 +191,11 @@ async function main() {
   if (cmd) return command(cmd[1])
   const now = new Date()
   const s = await state(config.runsInApp)
+  // Notifications de la session (lancée depuis le Cockpit ou ici) : programmées une fois, retirées si elle s'arrête
+  try { await schedule(s, now) } catch (e) { /* jamais bloquant */ }
   const v = verdict(app, s, now)
   if (v === 'bloquer') {
-    const left = Math.max(1, Math.round((new Date(s.until) - now) / 60000))
+    const left = Math.max(1, Math.round((phase(s, now).end - now) / 60000))
     const n = new Notification()
     n.title = 'Focus : ' + (s.title || 'en cours')
     n.body = 'Encore ' + left + ' min. ' + (app === '*' ? 'Cette app' : app) + ' n’est pas autorisée. Autorisées : ' + ((s.allow || []).join(', ') || 'aucune') + '.'
@@ -133,8 +205,9 @@ async function main() {
   if (config.runsInApp) {
     const a = new Alert()
     const active = s && s.until && new Date(s.until) > now
-    a.title = active ? 'Focus en cours' : 'Pas de focus en cours'
-    a.message = (active ? (s.title || '') + ' · jusqu’à ' + new Date(s.until).toLocaleTimeString().slice(0, 5) + '\n' : '')
+    const ph = active ? phase(s, now) : null
+    a.title = active ? (ph.phase === 'rest' ? 'Pause en cours' : 'Focus en cours') : 'Pas de focus en cours'
+    a.message = (active ? (s.title || '') + (ph.rounds > 1 ? ' · séance ' + ph.round + '/' + ph.rounds : '') + ' · ' + (ph.phase === 'rest' ? 'reprise à ' : 'jusqu’à ') + hm(ph.phase === 'rest' ? ph.end : new Date(s.until)) + '\n' : '')
       + 'Apps autorisées : ' + (((s && s.allow) || []).join(', ') || 'aucune') + '\n(Réglages, Raccourcis, Téléphone, Horloge le sont toujours.)'
       + (s ? '' : '\nLance d’abord « Cockpit Sync » une fois, et règle la synchro dans le Cockpit.')
     a.addAction('OK')
