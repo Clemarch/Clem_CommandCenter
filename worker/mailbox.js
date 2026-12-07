@@ -18,10 +18,13 @@
  *   POST /ai/chat                        JSON { messages, json? } → réponse du modèle (Groq, gratuit)
  *   POST /ai/transcribe                  corps = audio → { text } (Whisper, français)
  *
+ *   GET  /telegram/setup                 (V0.10, avec la clé) branche le bot Telegram « Jarvis » sur ce Worker
+ *   POST /telegram                       appelé par Telegram (en-tête secret), sans la clé du Cockpit
+ *
  * Clé : en-tête « Authorization: Bearer <clé> » ou paramètre « ?key=<clé> ».
  * Réglages Cloudflare : variable secrète TOKEN, liaison D1 nommée DB ;
  * pour Jarvis IA (V0.4), variable secrète GROQ_KEY (clé gratuite sur console.groq.com).
- * La clé Groq reste ici, jamais dans l'app.
+ * La clé Groq reste ici, jamais dans l'app. Bot Telegram (V0.10) : variable secrète TG_TOKEN (donnée par @BotFather).
  * Fichier autonome : on peut le coller tel quel dans l'éditeur du tableau de bord.
  */
 
@@ -117,6 +120,136 @@ async function handleAi(request, env, path, fetchImpl) {
   return reply('Introuvable', 404)
 }
 
+
+// ─── Bot Telegram « Jarvis » (V0.10) ─────────────────────────────────────────
+// Écrire ou envoyer un vocal au bot dépose « Jarvis <phrase> » dans le casier to-cockpit :
+// le Cockpit l'exécute à sa prochaine ouverture (ou synchro). « J'ai quoi aujourd'hui ? » est
+// répondu tout de suite à partir du résumé du jour déposé pour le widget.
+// Seule la conversation liée (« /start <code> ») est écoutée ; le code vient de /telegram/setup.
+
+const TG = 'https://api.telegram.org'
+
+async function sha(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+/** Secret d'en-tête pour Telegram et code de liaison, dérivés de la clé du Cockpit (jamais la clé elle-même). */
+async function tgSecrets(env) {
+  const h = await sha('cockpit-telegram:' + env.TOKEN)
+  return { header: h.slice(0, 48), code: String(parseInt(h.slice(48, 56), 16) % 1000000).padStart(6, '0') }
+}
+
+async function tgCall(env, method, body, fetchImpl) {
+  const r = await fetchImpl(`${TG}/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return r.json().catch(() => ({ ok: false }))
+}
+
+async function boundChat(db) {
+  const row = await db.prepare("SELECT body FROM entries WHERE box = 'tg-chat' ORDER BY seq DESC LIMIT 1").first()
+  return row ? String(row.body) : null
+}
+
+async function deposit(db, text) {
+  await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), text.slice(0, MAX_BODY)).run()
+}
+
+/** Réponse immédiate aux questions sur la journée, à partir du résumé du widget. */
+async function todayAnswer(db) {
+  const row = await db.prepare("SELECT body FROM entries WHERE box = 'widget' ORDER BY seq DESC LIMIT 1").first()
+  if (!row) return null
+  let s
+  try { s = JSON.parse(row.body) } catch { return null }
+  const lines = []
+  if (s.next && s.next.length) lines.push('À venir : ' + s.next.map((n) => `${n.h} ${n.t}`).join(' · '))
+  if (s.focus && s.focus.length) lines.push('Focus : ' + s.focus.map((f) => f.t).join(', '))
+  if (s.late) lines.push(`${s.late} en retard`)
+  if (s.inbox) lines.push(`${s.inbox} à trier dans l'Inbox`)
+  if (s.alerts && s.alerts.length) lines.push(...s.alerts)
+  const at = new Date(s.at)
+  const old = Date.now() - at.getTime() > 6 * 3600e3
+  return (lines.join('\n') || 'Rien de prévu, journée libre.') + (old ? '\n(Résumé un peu ancien : ouvre le Cockpit pour le rafraîchir.)' : '')
+}
+
+const TODAY_Q = /^(?:\/jour|\/aujourdhui|j'ai quoi(?: de pr[ée]vu)?(?: aujourd'hui| ce matin| cet apr[eè]s-midi| ce soir)?|quoi de pr[ée]vu(?: aujourd'hui)?|mon programme|ma journ[ée]e|r[ée]sum[ée](?: du jour)?|qu'est-ce que j'ai aujourd'hui)\s*\??$/i
+
+async function transcribeTelegram(env, fileId, fetchImpl) {
+  const f = await tgCall(env, 'getFile', { file_id: fileId }, fetchImpl)
+  const path = f && f.result && f.result.file_path
+  if (!path) return null
+  const audio = await (await fetchImpl(`${TG}/file/bot${env.TG_TOKEN}/${path}`)).arrayBuffer()
+  if (!audio.byteLength || audio.byteLength > MAX_AUDIO) return null
+  const form = new FormData()
+  form.append('file', new Blob([audio], { type: 'audio/ogg' }), 'vocal.ogg')
+  form.append('model', 'whisper-large-v3-turbo')
+  form.append('language', 'fr')
+  form.append('response_format', 'json')
+  const r = await fetchImpl(`${GROQ}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${env.GROQ_KEY}` }, body: form })
+  await countUsage(env.DB, 'transcribe')
+  if (!r.ok) return null
+  const j = await r.json()
+  return String((j && j.text) || '').trim() || null
+}
+
+async function handleTelegram(request, env, url, fetchImpl) {
+  if (!env.TG_TOKEN) return reply('Bot non configuré : ajoute le secret TG_TOKEN', 503)
+  const { header, code } = await tgSecrets(env)
+  await ensureSchema(env.DB)
+  if (url.pathname === '/telegram/setup') {
+    if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
+    const me = await tgCall(env, 'getMe', {}, fetchImpl)
+    if (!me || !me.ok) return reply('Telegram refuse le jeton TG_TOKEN : recopie-le depuis @BotFather', 502)
+    const hook = await tgCall(env, 'setWebhook', { url: `${url.origin}/telegram`, secret_token: header, allowed_updates: ['message'] }, fetchImpl)
+    if (!hook || !hook.ok) return reply('Telegram refuse le branchement du bot', 502)
+    return reply(`ok · bot @${me.result.username} branché.\nDans Telegram, ouvre @${me.result.username} et envoie : /start ${code}`)
+  }
+  if (url.pathname !== '/telegram' || request.method !== 'POST') return reply('Introuvable', 404)
+  if (!sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '', header)) return reply('Refusé', 401)
+  let update
+  try { update = await request.json() } catch { return reply('ok') }
+  const msg = update && update.message
+  if (!msg || !msg.chat) return reply('ok')
+  const chat = String(msg.chat.id)
+  const say = (text) => tgCall(env, 'sendMessage', { chat_id: chat, text }, fetchImpl)
+  const text = String(msg.text || msg.caption || '').trim()
+  const bound = await boundChat(env.DB)
+
+  const start = text.match(/^\/start(?:@\w+)?\s*(\d{6})?$/)
+  if (start) {
+    if (start[1] && start[1] === code) {
+      await env.DB.prepare("DELETE FROM entries WHERE box = 'tg-chat'").run()
+      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('tg-chat', new Date().toISOString(), chat).run()
+      await say("C'est relié ✓ Écris-moi comme à Jarvis : « ajoute du lait aux courses », « appeler le plombier demain 18h », « note : … ». Les vocaux marchent aussi. « J'ai quoi aujourd'hui ? » te répond tout de suite.")
+    } else if (chat !== bound) await say('Envoie « /start » suivi du code à 6 chiffres affiché par le Cockpit (Réglages › Synchro › Telegram).')
+    return reply('ok')
+  }
+  if (chat !== bound) return reply('ok')
+
+  if (/^\/(?:aide|help)$/i.test(text)) {
+    await say("Tout ce que tu dis à Jarvis marche ici. Ça arrive dans le Cockpit à sa prochaine ouverture. « J'ai quoi aujourd'hui ? » : réponse immédiate. Vocal : transcrit (si l'IA est activée).")
+    return reply('ok')
+  }
+  if (text && TODAY_Q.test(text.replace(/[’]/g, "'"))) {
+    const a = await todayAnswer(env.DB)
+    await say(a || "Je n'ai pas encore le résumé du jour : ouvre le Cockpit une fois.")
+    return reply('ok')
+  }
+
+  let phrase = msg.text ? text : ''
+  if (msg.voice || msg.audio) {
+    if (!env.GROQ_KEY) { await say("Pour les vocaux, active l'IA (secret GROQ_KEY). En attendant, écris-moi."); return reply('ok') }
+    const t = await transcribeTelegram(env, (msg.voice || msg.audio).file_id, fetchImpl)
+    if (!t) { await say("Je n'ai pas réussi à transcrire ce vocal, réessaie ou écris-le."); return reply('ok') }
+    phrase = t
+  } else if (msg.photo || msg.document) {
+    if (!text) { await say('Je ne garde que le texte : ajoute une légende à la photo.'); return reply('ok') }
+    phrase = `note : ${text}`
+  }
+  if (!phrase) return reply('ok')
+  await deposit(env.DB, `Jarvis ${phrase}`)
+  await say(`${msg.voice || msg.audio ? `🎙 « ${phrase} »\n` : ''}Noté ✓ Jarvis s'en occupe à la prochaine ouverture du Cockpit.`)
+  return reply('ok')
+}
+
 export async function handle(request, env, fetchImpl = fetch) {
   const url = new URL(request.url)
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
@@ -126,6 +259,7 @@ export async function handle(request, env, fetchImpl = fetch) {
     return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}`)
   }
   if (!env.TOKEN || !env.DB) return reply('Worker incomplet : ajoute la variable TOKEN et la liaison D1 « DB ».', 500)
+  if (url.pathname.startsWith('/telegram')) return handleTelegram(request, env, url, fetchImpl)
   if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
 
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)

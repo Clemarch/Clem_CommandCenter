@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v15 — V0.9 construite (mode focus avec liste blanche d'apps). Les sections [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v16 — V0.10 construite (capturer partout : raccourci direct, feuille de partage, bot Telegram). Les sections [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,12 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v16] V0.10 : Capturer partout
+
+- **Raccourci direct** : « Jarvis <phrase> » posté dans `to-cockpit` (texte libre = capture, exécutée par Jarvis à l'ouverture). Marche sur iPhone verrouillé, Apple Watch, Mac, CarPlay. Guide `docs/CAPTURER_PARTOUT.md`.
+- **Feuille de partage** « Vers Cockpit » : lien, texte, ou texte extrait d'une image sur l'iPhone (OCR gratuit) → Inbox, rangement automatique.
+- **Bot Telegram** (Worker `/telegram`, secret `TG_TOKEN`) : liaison par code `/start` dérivé de la clé (SHA-256), une seule conversation écoutée, en-tête secret vérifié. Texte → `Jarvis <texte>` ; vocal → Whisper (Groq) puis idem ; photo → légende en note. « J'ai quoi aujourd'hui ? » répond depuis le résumé du widget. Réglages › Synchro › « Brancher le bot Telegram ».
 
 ## [v15] V0.9 : Mode focus
 

@@ -6,7 +6,7 @@ import { db } from '../../db/schema'
 import { Button, SectionTitle } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
-import { describe as describeSync, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
+import { describe as describeSync, getSyncConfig, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
 
 const GUIDE_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/SYNCHRO_BOITE_AUX_LETTRES.md'
 
@@ -65,6 +65,7 @@ export function SyncSection() {
               <Button variant="primary" disabled={busy} onClick={now}>{busy ? 'Synchro…' : 'Synchroniser'}</Button>
               <Button variant="ghost" onClick={async () => { await setMetaSync(null); toast.show('Synchro désactivée') }}>Désactiver</Button>
             </div>
+            <TelegramSetup />
           </>
         ) : (
           <>
@@ -76,5 +77,29 @@ export function SyncSection() {
         <a className="block text-[13.5px] text-urg" href={GUIDE_URL} target="_blank" rel="noreferrer">Installer la boîte aux lettres →</a>
       </div>
     </>
+  )
+}
+
+/** Bot Telegram « Jarvis » (V0.10) : branche le bot sur le Worker et affiche le code de liaison. */
+function TelegramSetup() {
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      const cfg = await getSyncConfig()
+      if (!cfg) return
+      const res = await fetch(`${cfg.url}/telegram/setup`, { cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}` } })
+      const text = await res.text()
+      setMsg(res.status === 503 ? 'Ajoute d’abord le secret TG_TOKEN au Worker (guide, section Telegram).' : res.status === 404 ? 'Worker trop ancien : il se met à jour au prochain déploiement.' : text)
+    } catch { setMsg('Boîte aux lettres injoignable') } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <p className="text-[14px] font-semibold">Jarvis sur Telegram</p>
+      <p className="text-[12.5px] text-ink-3">Écris ou envoie un vocal au bot depuis le téléphone, le Mac ou le web : ça arrive dans le Cockpit. « J’ai quoi aujourd’hui ? » répond tout de suite.</p>
+      <Button className="w-full" disabled={busy} onClick={run}>{busy ? 'Branchement…' : 'Brancher le bot Telegram'}</Button>
+      {msg && <p className="whitespace-pre-line text-[13.5px] text-ink-2 select-all">{msg}</p>}
+    </div>
   )
 }
