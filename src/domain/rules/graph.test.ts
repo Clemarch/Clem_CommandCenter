@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Note, Project, Resolution, ResolutionEntry, Task } from '../../db/types'
-import { buildGraph, keyOf, neighbors, orphans, related, retrieve, themes } from './graph'
+import { buildGraph, keyOf, neighbors, notesFor, orphans, rankNotes, related, retrieve, themes } from './graph'
 
 const NOW = new Date(2026, 11, 7, 10, 0)
 const at = (d: number, h = 9) => new Date(2026, 11, d, h).toISOString()
@@ -74,5 +74,28 @@ describe('réseau pondéré', () => {
     const g = buildGraph(d, NOW)
     expect(g.nodes.has(keyOf('task', 'old'))).toBe(false)
     expect(g.nodes.has(keyOf('note', 'del'))).toBe(false)
+  })
+
+  it('notes utiles sur une tâche : seulement au-dessus du seuil, avec la raison', () => {
+    const d = sample()
+    // Le projet a aussi une note sans rapport : « même projet » seul ne suffit pas
+    d.notes.push(note({ id: 'nx', title: 'Budget général', body: 'loyer, assurance, électricité', projectId: 'p1' }))
+    const g = buildGraph(d, NOW)
+    const visa = notesFor(g, keyOf('task', 'visa'))
+    expect(visa[0].node.id).toBe('nv')
+    expect(visa[0].score).toBeGreaterThanOrEqual(0.35)
+    expect(visa[0].why).toMatch(/visa|vietnam|#voyage/)
+    expect(visa.map((x) => x.node.id)).not.toContain('nx')
+    expect(notesFor(g, keyOf('task', 'hotel'))[0].node.id).toBe('nb')
+    // Rien de pertinent : rien n'est proposé
+    expect(notesFor(g, keyOf('task', 'plombier'))).toEqual([])
+  })
+  it('tri intelligent des notes : la note qui sert une tâche pressante passe devant', () => {
+    const d = sample()
+    d.notes.push(note({ id: 'old', title: 'Recettes', body: 'gratin, soupe', updatedAt: at(2) }))
+    const r = rankNotes(buildGraph(d, NOW))
+    expect(r.get('nv')!.score).toBeGreaterThan(r.get('old')!.score)
+    expect(r.get('nv')!.forTask).toBe('Demander le visa Vietnam')
+    expect(r.get('old')!.forTask).toBeUndefined()
   })
 })

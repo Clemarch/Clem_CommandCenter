@@ -4,7 +4,7 @@ import { db } from '../../db/schema'
 import { Sheet } from '../../ui/Sheet'
 import { Button } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
-import { changeAllow, DEFAULT_ALLOW, deleteProfile, extendFocus, focusPhase, focusWeek, getProfiles, saveProfile, splitApps, startFocus, stopFocus, totalMinutes, type FocusProfile, type FocusSession } from '../../domain/focus'
+import { allowFor, allowInSession, changeAllow, DEFAULT_ALLOW, revokeInSession, deleteProfile, extendFocus, focusPhase, focusWeek, getProfiles, saveProfile, splitApps, startFocus, stopFocus, totalMinutes, type FocusProfile, type FocusSession } from '../../domain/focus'
 
 const DURATIONS = [15, 25, 30, 45, 60, 90]
 const SHORTCUT = 'Focus Cockpit'
@@ -106,6 +106,7 @@ export function FocusSheet({ open, onClose, taskId, title }: { open: boolean; on
   const [rest, setRest] = useState(5)
   const [allow, setAllow] = useState<string[] | null>(null)
   const [add, setAdd] = useState('')
+  const [pass, setPass] = useState('')
   const [profileName, setProfileName] = useState('')
   const [editing, setEditing] = useState(false)
   const meta = useLiveQuery(async () => ({
@@ -146,6 +147,27 @@ export function FocusSheet({ open, onClose, taskId, title }: { open: boolean; on
             <div className="mt-2 grid grid-cols-2 gap-2">
               <Button onClick={() => void extendFocus(5).then((x) => x && toast.show(`+5 min · fin à ${hm(new Date(x.end))}`))}>+5 min</Button>
               <Button variant="primary" onClick={() => void stopFocus().then((r) => { stopToast(r, toast.show); onClose() })}>Arrêter</Button>
+            </div>
+            <div className="mt-3 border-t border-accent/20 pt-2.5">
+              <p className="text-[13px] font-semibold">Permises pendant ce focus</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {running.allow.map((x) => <button key={x} className="tap rounded-full bg-bg-0 px-2.5 py-1 text-[13px]" aria-label={`Bloquer ${x}`} onClick={() => void revokeInSession(x)}>{x} ✕</button>)}
+                {(running.passes ?? []).filter((p) => new Date(p.until) > new Date()).map((p) => (
+                  <button key={`p-${p.app}`} className="tap rounded-full border border-accent/40 bg-bg-0 px-2.5 py-1 text-[13px]" aria-label={`Bloquer ${p.app}`} onClick={() => void revokeInSession(p.app)}>{p.app} · jusqu’à {hm(new Date(p.until))} ✕</button>
+                ))}
+                {!running.allow.length && !(running.passes ?? []).some((p) => new Date(p.until) > new Date()) && <span className="text-[12.5px] text-ink-3">Aucune (Téléphone, Horloge et Réglages restent ouverts).</span>}
+              </div>
+              <input className="field mt-2" placeholder="Débloquer une app (ex. Instagram)" value={pass} onChange={(e) => setPass(e.target.value)} enterKeyHint="done" aria-label="App à débloquer" />
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                {([[2, '2 min'], [10, '10 min'], [0, 'Jusqu’à la fin']] as const).map(([m, l]) => (
+                  <button key={l} disabled={!pass.trim()} className="tap rounded-lg bg-bg-0 py-2 text-[13.5px] font-semibold text-accent disabled:opacity-40" onClick={() => {
+                    const apps = splitApps(pass)
+                    if (!apps.length) return
+                    setPass('')
+                    void (m ? allowFor(apps, m) : allowInSession(apps)).then((x) => x && toast.show(`${apps.join(', ')} : ${m ? `ouvert ${m} min` : 'ouvert jusqu’à la fin du focus'}. Ça compte tout de suite (script Cockpit Focus V0.14).`))
+                  }}>{l}</button>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -194,8 +216,8 @@ export function FocusSheet({ open, onClose, taskId, title }: { open: boolean; on
           )}
         </div>
         <div>
-          <p className="text-[14px] font-semibold">Apps autorisées</p>
-          <p className="text-[12.5px] text-ink-3">Les autres te renvoient à l’écran d’accueil (montage Raccourcis à faire une fois, voir le guide). En pause, tout est permis.</p>
+          <p className="text-[14px] font-semibold">{running ? 'Apps autorisées au prochain focus' : 'Apps autorisées'}</p>
+          <p className="text-[12.5px] text-ink-3">{running ? 'Pour le focus en cours, utilise « Permises pendant ce focus » plus haut. ' : ''}Les autres te renvoient à l’écran d’accueil (montage Raccourcis à faire une fois, voir le guide). En pause, tout est permis.</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {apps.map((a) => (
               <button key={a} className="tap rounded-full bg-bg-3 px-3 py-1.5 text-[14px]" onClick={() => setAllow(apps.filter((x) => x !== a))} aria-label={`Retirer ${a}`}>{a} ✕</button>

@@ -326,6 +326,8 @@ Le premier appui lance un focus de la durée de ton dernier focus, avec ta liste
 **Profils et exceptions**
 - Profils : la feuille Focus du Cockpit propose **Pomodoro** (4 × 25 min, pauses de 5 min, Musique), **Travail profond** (50 min, Musique), **Admin** (25 min, Mail, Messages, Safari, Calendrier, Fichiers) et **Lecture** (30 min, Livres, Kindle, Musique). Règle une durée, un enchaînement et des apps, puis **Garder** pour en faire un profil. **Modifier** : touche un profil pour le reprendre et le changer (garde-le sous le même nom), ✕ pour le supprimer. À la voix : « focus lecture », « pomodoro », « 3 pomodoros sur le rapport », « crée un profil sport de 45 min avec Musique et Strava », « enregistre ce focus comme profil écriture », « supprime le profil sport ».
 - Exception courte : « autorise Instagram 2 min ». L'app passe 2 minutes, puis elle est de nouveau bloquée. La liste ne change pas.
+- **Pendant un focus** (V0.15), la feuille Focus a un bloc **Permises pendant ce focus** : tape l'app, puis **2 min**, **10 min** ou **Jusqu'à la fin**. Ça ne vaut que pour la session en cours. Touche une pastille pour rebloquer l'app. Le champ « Apps autorisées » plus bas règle le **prochain** focus.
+- Avec le script Cockpit Focus **V0.14**, une exception compte tout de suite : avant de bloquer, le script relit toujours la boîte aux lettres. Avec V0.13, il fallait attendre jusqu'à une minute.
 
 **E. Pomodoros, prolonger, arrêt à l'heure (V0.13)**
 - **Enchaîner** (feuille Focus) : 2, 3 ou 4 séances avec une pause de 5, 10 ou 15 min. Pendant la pause, toutes les apps sont permises ; la séance suivante rebloque toute seule. Le bandeau montre « Séance 2/4 » ou « Pause · reprise à 10:55 ».

@@ -282,6 +282,76 @@ export function related(g: Graph, key: NodeKey, k = 8): Array<{ node: GraphNode;
     .map(([nk, score]) => ({ node: g.nodes.get(nk)!, score, via: direct.get(nk)?.reasons[0] }))
 }
 
+export interface NoteSuggestion { node: GraphNode; score: number; why: string }
+
+/** Seuil sous lequel une note n'est pas proposée sur une tâche : mieux vaut rien qu'une note sans rapport. */
+export const NOTE_SUGGEST_MIN = 0.35
+
+/**
+ * Notes utiles pour une tâche (V0.15) : liens directs (née de la note, mention, tags, texte, IA) et liens
+ * à deux pas (la note d'un projet qui parle des mêmes mots, la note liée à une note liée).
+ * Score = force du chemin (produit des poids, × 0,8 par pas en plus) × (0,75 + 0,25 × poids propre de la note).
+ * Le simple « même projet » ne suffit pas : un projet de voyage peut avoir 15 notes, on ne garde que celles qui
+ * ont aussi un lien de sens ou de mots avec la tâche.
+ */
+export function notesFor(g: Graph, key: NodeKey, k = 3, min = NOTE_SUGGEST_MIN): NoteSuggestion[] {
+  const best = new Map<NodeKey, { s: number; why: string }>()
+  const offer = (nk: NodeKey, s: number, why: string) => {
+    const n = g.nodes.get(nk)
+    if (!n || n.type !== 'note' || nk === key) return
+    const cur = best.get(nk)
+    if (!cur || s > cur.s) best.set(nk, { s, why })
+  }
+  const onlyProject = (e: Edge) => e.reasons.every((r) => r === 'même projet')
+  for (const [a, e1] of g.adj.get(key) ?? []) {
+    const na = g.nodes.get(a)
+    if (!na) continue
+    // Lien direct, sauf « même projet » seul (trop large)
+    if (!onlyProject(e1)) offer(a, e1.w, e1.reasons[0])
+    else offer(a, e1.w * 0.5, 'même projet')
+    if (na.dormant && na.type !== 'note') continue
+    for (const [b, e2] of g.adj.get(a) ?? []) {
+      if (b === key) continue
+      // Deux pas : il faut au moins un lien qui ne soit pas « même projet »
+      if (onlyProject(e1) && onlyProject(e2)) continue
+      offer(b, e1.w * e2.w * 0.8, `via ${na.label}`)
+    }
+  }
+  return [...best].map(([nk, { s, why }]) => {
+    const node = g.nodes.get(nk)!
+    return { node, score: s * (0.75 + 0.25 * node.weight), why }
+  }).filter((x) => x.score >= min).sort((a, b) => b.score - a.score).slice(0, k)
+}
+
+/**
+ * Tri intelligent des notes (V0.15) : ce qui sert maintenant d'abord.
+ * Diffusion depuis les tâches vivantes (pondérées par leur pression) et les projets actifs, mêlée au poids
+ * propre de la note (fraîcheur, ouvertures, liens, date à venir). Renvoie aussi la tâche qui la rend utile.
+ */
+export function rankNotes(g: Graph): Map<string, { score: number; forTask?: string }> {
+  const seeds = new Map<NodeKey, number>()
+  for (const n of g.nodes.values()) {
+    if (n.dormant) continue
+    if (n.type === 'task') seeds.set(n.key, n.weight * n.weight)
+    else if (n.type === 'project') seeds.set(n.key, 0.3 * n.weight)
+  }
+  const s = seeds.size ? spread(g, seeds, { steps: 2, keep: 0.5 }) : new Map<NodeKey, number>()
+  const notes = [...g.nodes.values()].filter((n) => n.type === 'note')
+  const max = Math.max(1e-9, ...notes.map((n) => s.get(n.key) ?? 0))
+  const out = new Map<string, { score: number; forTask?: string }>()
+  for (const n of notes) {
+    const act = (s.get(n.key) ?? 0) / max
+    let forTask: string | undefined
+    let bw = 0
+    for (const [nk, e] of g.adj.get(n.key) ?? []) {
+      const t = g.nodes.get(nk)
+      if (t?.type === 'task' && !t.dormant && e.w * t.weight > bw && !e.reasons.every((r) => r === 'même projet')) { bw = e.w * t.weight; forTask = t.label }
+    }
+    out.set(n.id, { score: 0.55 * act + 0.45 * n.weight, forTask: bw >= 0.15 ? forTask : undefined })
+  }
+  return out
+}
+
 /** Retrouve les objets qui répondent le mieux à une question (texte + réseau). */
 export function retrieve(g: Graph, query: string, k = 12): Array<{ node: GraphNode; score: number }> {
   const q = new Set(tokenize(query))

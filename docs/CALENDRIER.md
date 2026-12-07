@@ -36,6 +36,16 @@ Sur l'accueil, la carte **Vers le calendrier** montre chaque événement captur�
 
 Le bouton **＋ Événement** de l'accueil crée un événement à la main.
 
+## Tes tâches à heure fixe dans le Calendrier (V0.15)
+
+Chaque tâche qui a une heure (« appeler le notaire demain 9h ») devient un **vrai événement** d'1 h dans ton calendrier **ESSEC** (repéré par son nom), qui s'ouvre comme les autres. Réglages › Calendrier › **Mettre mes tâches à heure fixe dans le Calendrier** : choisis un autre calendrier, 30 min, 1 h ou 1 h 30, ou coupe-le.
+
+- L'événement suit la tâche : reportée, il bouge ; renommée, il change ; supprimée ou cochée avant l'heure, il part. Cochée pendant ou après, il reste (trace de ta journée).
+- L'heure retenue : « Me la remontrer le », sinon la deadline si elle tombe en journée. Une tâche datée sans heure (minuit) ou une deadline de fin de journée n'en crée pas.
+- Il est créé au prochain passage de Cockpit Sync, comme les autres événements.
+
+**Les pastilles grises** dans Calendrier sont tes **Rappels** (le petit rond), pas des événements : c'est pour ça qu'elles ne s'ouvrent pas pareil. Ils restent utiles pour les notifications. Pour ne voir que les événements : app **Calendrier** › **Calendriers** (en bas) › décoche **Rappels planifiés**.
+
 ## Faut-il donner au Cockpit l'accès à tes mails ?
 
 Non, pas maintenant. Ce que ça apporterait est faible, et ce que ça coûterait est réel :

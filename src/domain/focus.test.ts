@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CockpitDB } from '../db/schema'
 import { seed } from '../db/seed'
 import * as A from './actions'
-import { adoptFocus, allowFor, appName, changeAllow, currentFocus, deleteProfile, extendFocus, findProfile, focusMinutes, focusPhase, focusState, focusWeek, getProfiles, isAllowed, nextAllow, sameApp, saveProfile, startFocus, stopFocus } from './focus'
+import { adoptFocus, allowFor, allowInSession, appName, changeAllow, currentFocus, deleteProfile, extendFocus, findProfile, focusMinutes, focusPhase, focusState, focusWeek, getProfiles, isAllowed, nextAllow, revokeInSession, sameApp, saveProfile, startFocus, stopFocus } from './focus'
 import { runJarvis } from './jarvis/run'
 
 let db: CockpitDB
@@ -105,6 +105,19 @@ describe('focus plus simple (V0.11)', () => {
     expect(isAllowed('Instagram', s, new Date(2026, 11, 7, 10, 3))).toBe(false)
     await allowFor(['YouTube'], 5)
     expect((await focusState(await currentFocus())).passes.map((p) => p.app)).toEqual(['Instagram', 'YouTube'])
+  })
+  it('pendant le focus : autoriser jusqu’à la fin ne touche que la session en cours', async () => {
+    expect(await allowInSession(['Instagram'])).toBeNull()
+    await changeAllow({ add: ['Musique'], only: true })
+    await startFocus({ minutes: 30 })
+    await allowFor(['instagram'], 2)
+    const s = (await allowInSession(['instagram']))!
+    expect(s.allow).toEqual(['Musique', 'Instagram'])
+    expect(s.passes).toEqual([])
+    expect(isAllowed('Instagram', s, new Date(Date.now() + 20 * 60_000))).toBe(true)
+    // La liste par défaut (prochain focus) n'a pas bougé
+    expect((await focusState(null)).defaultAllow).toEqual(['Musique'])
+    expect((await revokeInSession('Instagram'))!.allow).toEqual(['Musique'])
   })
   it('lancé puis coupé depuis l’écran verrouillé : le Cockpit l’adopte à la synchro', async () => {
     const at = new Date(2026, 11, 7, 9, 30).toISOString()

@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v20 — V0.13 construite (focus : pomodoros, +5, notifications à l'heure app fermée, bilan ; Jarvis répond sur le voyage). v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v20], [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v21 — V0.15 construite (tâches à heure fixe en créneaux d'1 h dans le calendrier ESSEC, exceptions de focus immédiates, tâches en haut de l'accueil, Jarvis et Retour flottants, pages de tâche compactes, notes utiles et tri intelligent des notes). v20 — V0.13 construite (focus : pomodoros, +5, notifications à l'heure app fermée, bilan ; Jarvis répond sur le voyage). v19 — V0.12.2 construite (carnets : tâches avec contexte et niveaux, une note par partie, PDF lisible dans le Cockpit). v18 — V0.12 construite (carnets de voyage : un PDF d'itinéraire devient projet, notes par jour, tâches datées, carte « En voyage ») ; V0.11 : focus plus simple (profils, bouton de l'écran verrouillé, exceptions courtes). Les sections [v21], [v20], [v19], [v18], [v17], [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,15 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v21] V0.15 : retours du 7 décembre
+
+- **Focus** : bloc « Permises pendant ce focus » dans la feuille (2 min, 10 min, jusqu'à la fin, pastilles pour rebloquer) ; `allowInSession` / `revokeInSession` ne touchent que la session. Script Cockpit Focus V0.14 : relit la boîte avant de bloquer (plus d'attente du cache de 60 s), et la notification de blocage rappelle la commande d'exception.
+- **Accueil** : les tâches (Maintenant, Focus du jour) passent avant le voyage, l'agenda et les événements ; puces d'actions plus petites.
+- **Partout** : bouton Jarvis flottant au-dessus de la barre d'onglets (feuille avec la barre Jarvis, micro, retour à la page après la commande) et pastille **Retour** dès qu'on a défilé dans une page empilée. Rangés pendant la saisie.
+- **Page de tâche** : actions (Fait, Reporter, Focus) sous le titre, notes utiles, réglages resserrés ; fenêtre et récurrence repliées ; relance et sonnerie sur une ligne.
+- **Notes et réseau pondéré** : `notesFor` (liens directs et à deux pas, « même projet » seul ne suffit pas, seuil 0,35, raison affichée) alimente « Notes utiles » ; `rankNotes` (diffusion depuis les tâches vivantes pondérées par leur pression, mêlée au poids propre) trie la liste des notes « Utiles maintenant » avec « Pour : <tâche> ». Tris Récentes et A–Z.
+- **Calendrier** : `syncTaskEvents` crée un brouillon `cctask:<id>` par tâche active à heure fixe (« me la remontrer », sinon deadline en journée ; ni minuit ni 23 h), de la veille à 30 jours, 60 au plus, dans le calendrier ESSEC (repéré par son nom, réglable), 1 h par défaut (30 min, 1 h 30). Il suit la tâche ; il part si elle est supprimée, perd son heure ou est faite avant le créneau. Ces créneaux ne s'affichent ni dans la carte des événements ni deux fois dans l'agenda (filtrés à l'arrivée du Calendrier).
 
 ## [v20] V0.13 : Focus impeccable, Jarvis répond sur le voyage
 
