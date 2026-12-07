@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useNav, type Screen } from '../../app/nav'
 import { Sheet } from '../../ui/Sheet'
-import { answerQuestion, type Answer, type AnswerItem, type Turn } from '../../domain/jarvis/answer'
+import { answerQuestion, type Answer, type AnswerItem, type Mention, type Turn } from '../../domain/jarvis/answer'
 import { TYPE_LABEL } from '../../domain/rules/graph'
 import { useJarvisToast } from './JarvisBar'
 
@@ -19,14 +19,14 @@ function history(): Turn[] {
 }
 
 /** Pose une question à Jarvis et ouvre la discussion. */
-export async function askJarvis(q: string, opts: { preferAi?: boolean } = {}): Promise<void> {
+export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: Mention[] } = {}): Promise<void> {
   const h = history()
   const e: Entry = { id: Date.now(), q }
   entries = [...entries.slice(-19), e]
   open = true
   emit()
   let a: Answer
-  try { a = await answerQuestion(q, { history: h, preferAi: opts.preferAi }) } catch (err) {
+  try { a = await answerQuestion(q, { history: h, preferAi: opts.preferAi, focus: opts.focus }) } catch (err) {
     a = { intent: 'none', text: `Oups : ${err instanceof Error ? err.message : 'erreur'}`, items: [], actions: [] }
   }
   entries = entries.map((x) => (x.id === e.id ? { ...x, a } : x))

@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Button } from '../../ui/primitives'
 import { getSyncConfig } from '../../bridge/mailbox'
-import { aiStatus } from '../../domain/jarvis/ai'
+import { aiStatus, type AiUsageDay } from '../../domain/jarvis/ai'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 
 export const AI_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md#5-jarvis-ia-gratuit'
@@ -22,6 +22,14 @@ export function AiSection() {
     }
   }, [], { enabled: true, configured: false, readNotes: true } as { enabled: boolean; configured: boolean; readNotes: boolean; usage?: { day: string; n: number }; lastError?: string; pausedUntil?: string })
   const [status, setStatus] = useState<string>('')
+  const [usage, setUsage] = useState<{ today: Record<string, number>; days: AiUsageDay[] } | null>(null)
+  // Compteur d'usage Groq (V0.17) : relu à chaque ouverture des Réglages
+  useEffect(() => {
+    if (!meta.configured) return
+    let live = true
+    void getSyncConfig().then((cfg) => cfg && aiStatus(cfg)).then((s) => { if (live && s?.ok) setUsage({ today: s.today ?? {}, days: s.days ?? [] }) })
+    return () => { live = false }
+  }, [meta.configured])
   const [busy, setBusy] = useState(false)
   const today = new Date().toISOString().slice(0, 10)
   const paused = meta.pausedUntil && meta.pausedUntil > new Date().toISOString()
@@ -58,6 +66,7 @@ export function AiSection() {
         {!meta.configured && <p className="text-[12.5px] text-ink-3">Nécessite la synchro automatique (boîte aux lettres) : rien ne part tant qu’elle n’est pas configurée.</p>}
         <Button className="w-full" disabled={busy} onClick={test}>{busy ? 'Test…' : 'Tester l’IA'}</Button>
         {status && <p className="text-[13.5px] text-ink-2">{status}</p>}
+        {usage && <UsageCard usage={usage} />}
         <p className="text-[12.5px] text-ink-3">
           Utilisée aujourd’hui depuis cet iPhone : <span className="num">{meta.usage?.day === today ? meta.usage.n : 0}</span> fois (limite gratuite : 1 000 par jour).
           {paused && ' En pause après un refus du serveur : « Tester l’IA » la relance.'}
@@ -67,3 +76,29 @@ export function AiSection() {
     </>
   )
 }
+
+const KINDS: Array<[string, string]> = [['chat', 'phrases'], ['search', 'recherches web'], ['transcribe', 'mémos'], ['vision', 'images']]
+
+/** Usage de l'IA Groq compté par la boîte aux lettres : aujourd'hui par type, et les 14 derniers jours. */
+function UsageCard({ usage }: { usage: { today: Record<string, number>; days: AiUsageDay[] } }) {
+  const byDay = new Map<string, number>()
+  for (const d of usage.days) byDay.set(d.day, (byDay.get(d.day) ?? 0) + d.n)
+  const days = Array.from({ length: 14 }, (_, i) => new Date(Date.now() - (13 - i) * 864e5).toISOString().slice(0, 10))
+  const max = Math.max(10, ...days.map((d) => byDay.get(d) ?? 0))
+  const month = usage.days.reduce((a, d) => a + d.n, 0)
+  const today = KINDS.map(([k, l]) => [usage.today[k] ?? 0, l] as const)
+  return (
+    <div className="rounded-xl bg-bg-3 p-3">
+      <div className="flex items-baseline justify-between">
+        <span className="text-[14px] font-semibold">Usage de l’IA</span>
+        <span className="num text-[12.5px] text-ink-3">{month} sur 30 jours</span>
+      </div>
+      <p className="num mt-0.5 text-[13px] text-ink-2">Aujourd’hui : {today.map(([n, l]) => `${n} ${l}`).join(' · ')}</p>
+      <div className="mt-2 flex h-10 items-end gap-[3px]" aria-label="Appels à l’IA, 14 derniers jours">
+        {days.map((d, i) => { const n = byDay.get(d) ?? 0; return <div key={d} title={`${d} : ${n}`} className={`flex-1 rounded-sm ${i === 13 ? 'bg-accent' : 'bg-accent/45'}`} style={{ height: `${n ? Math.max(8, (n / max) * 100) : 4}%`, opacity: n ? 1 : 0.35 }} /> })}
+      </div>
+      <p className="mt-1.5 text-[12px] text-ink-3">Gratuit : Groq limite chaque modèle à environ 1 000 phrases par jour ; au-delà, Jarvis se met en pause une heure.</p>
+    </div>
+  )
+}
+

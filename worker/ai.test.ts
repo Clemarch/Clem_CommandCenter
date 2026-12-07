@@ -48,6 +48,7 @@ describe('Jarvis IA (relais Groq)', () => {
     expect((calls.at(-1)!.init.headers as Record<string, string>).Authorization).toBe('Bearer gsk_test')
     const st = await (await handle(req('/ai/status'), env, fakeFetch)).json()
     expect(st.today.chat).toBe(1)
+    expect(st.days).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'chat', n: 1 })]))
   })
   it('transcrit un mémo', async () => {
     const r = await handle(req('/ai/transcribe', { method: 'POST', body: new Uint8Array([1, 2, 3]), headers: { 'Content-Type': 'audio/mp4' } }), env, fakeFetch)

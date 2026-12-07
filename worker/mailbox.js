@@ -85,8 +85,12 @@ async function countUsage(db, kind) {
 async function handleAi(request, env, path, fetchImpl) {
   if (path === '/ai/status') {
     if (!env.GROQ_KEY) return reply('IA non configurée : ajoute le secret GROQ_KEY', 503)
-    const { results = [] } = await env.DB.prepare("SELECT kind, n FROM ai_usage WHERE day = ?").bind(new Date().toISOString().slice(0, 10)).all().catch(() => ({ results: [] }))
-    return reply(JSON.stringify({ ok: true, today: Object.fromEntries(results.map((r) => [r.kind, r.n])) }), 200, 'application/json; charset=utf-8')
+    // Compteur d'usage (V0.17) : aujourd'hui, et les 30 derniers jours pour les Réglages
+    const today = new Date().toISOString().slice(0, 10)
+    const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)
+    const { results = [] } = await env.DB.prepare('SELECT day, kind, n FROM ai_usage WHERE day >= ? ORDER BY day').bind(since).all().catch(() => ({ results: [] }))
+    const todayRows = results.filter((r) => r.day === today)
+    return reply(JSON.stringify({ ok: true, today: Object.fromEntries(todayRows.map((r) => [r.kind, r.n])), days: results.map((r) => ({ day: r.day, kind: r.kind, n: r.n })) }), 200, 'application/json; charset=utf-8')
   }
   if (request.method !== 'POST') return reply('Méthode refusée', 405)
   if (!env.GROQ_KEY) return reply('IA non configurée : ajoute le secret GROQ_KEY', 503)

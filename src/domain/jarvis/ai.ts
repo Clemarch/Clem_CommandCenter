@@ -61,7 +61,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe + objet, sans la date","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
+- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
 - {"type":"listAdd","list":"L1","items":["lait","œufs"]}
 - {"type":"listCheck","item":"I1"}
 - {"type":"complete","task":"T1"}
@@ -385,15 +385,17 @@ export function looksMulti(text: string): boolean {
 }
 
 /** État côté serveur : clé Groq présente ? combien d'appels aujourd'hui ? */
-export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number> }> {
+export interface AiUsageDay { day: string; kind: string; n: number }
+
+export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[] }> {
   try {
     const res = await fetchImpl(`${ep.url}/ai/status`, { cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}` } })
     if (res.status === 503) return { ok: false, message: 'Clé Groq absente du Worker (secret GROQ_KEY)' }
     if (res.status === 401) return { ok: false, message: 'Clé de la boîte aux lettres refusée' }
     if (res.status === 404) return { ok: false, message: 'Worker trop ancien : redéploie la boîte aux lettres' }
     if (!res.ok) return { ok: false, message: `Erreur ${res.status}` }
-    const j = (await res.json()) as { today?: Record<string, number> }
-    return { ok: true, message: 'IA prête', today: j.today ?? {} }
+    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[] }
+    return { ok: true, message: 'IA prête', today: j.today ?? {}, days: j.days ?? [] }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
 

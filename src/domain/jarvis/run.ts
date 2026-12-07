@@ -503,6 +503,12 @@ export async function runPendingAndAnnounce(): Promise<void> {
   announced.push(...results)
   window.dispatchEvent(new Event('jarvis:results'))
 }
+/** Annonce des résultats faits hors d'une action de l'utilisateur (rangement au démarrage…). */
+export function announce(results: JarvisResult[]): void {
+  if (!results.length) return
+  announced.push(...results)
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('jarvis:results'))
+}
 /** L'interface récupère les résultats à annoncer (même ceux arrivés avant son montage). */
 export function takeAnnounced(): JarvisResult[] {
   const r = announced
