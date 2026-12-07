@@ -16,6 +16,7 @@ import { exportForReminders, importFromReminders } from '../../bridge/bridgeServ
 import { badgeSupported, enableBadge } from '../../lib/badge'
 import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 import { SyncSection } from './SyncSection'
+import { CalendarSection } from './CalendarSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { AiSection } from './AiSection'
 import { JarvisRules } from './JarvisRules'
@@ -200,6 +201,8 @@ export function SettingsView() {
         </Block>
 
         <SyncSection />
+
+        <CalendarSection />
 
         <SectionTitle>Pont app Rappels</SectionTitle>
         <Why>Le Cockpit ne peut pas faire sonner l’iPhone tout seul : l’app Rappels s’en charge. « Vers Rappels » copie tes tâches importantes ou datées ; le Raccourci « Cockpit → Rappels » les crée avec leurs alarmes. Dans l’autre sens, ce que tu as capturé ou coché dans Rappels revient ici avec « Depuis Rappels ».</Why>

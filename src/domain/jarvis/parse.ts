@@ -24,13 +24,15 @@ export interface Ctx {
   rules?: LangRule[]
   /** Profils de focus (« focus lecture »). */
   focusProfiles?: Array<{ name: string; minutes: number }>
+  /** Calendriers où créer un événement (V0.13) ; shared = celui partagé avec Inoushka. */
+  calendars?: Array<{ title: string; shared?: boolean; isDefault?: boolean }>
 }
 
 /** Dernière chose créée ou modifiée par Jarvis. */
 export interface LastAction {
   at: string
   text: string
-  type: 'task' | 'note' | 'listItem' | 'project'
+  type: 'task' | 'note' | 'listItem' | 'project' | 'event'
   id: string
   /** Vrai si Jarvis l'a créée (une correction peut alors la transformer ou la supprimer). */
   created: boolean
@@ -71,6 +73,7 @@ export type Command =
   | { kind: 'focusStart'; minutes?: number; taskId?: string; title?: string; profile?: string }
   | { kind: 'focusProfile'; name: string; minutes?: number; allow?: string[]; fromCurrent?: boolean; remove?: boolean }
   | { kind: 'focusStop' }
+  | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean }
   | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean; forMin?: number }
   /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
   | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }
@@ -305,6 +308,10 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     if (ctx.last) { const c = parseCorrection(corr.rest, ctx, now, corr.strong); if (c) return c }
     return corr.strong ? null : parseCommand(corr.rest, { ...ctx, last: undefined }, now)
   }
+
+  // « Ajoute au calendrier dîner chez Paul samedi 20h », « mets dans l'agenda partagé le dentiste jeudi 14h »
+  const ev = parseEvent(text, now)
+  if (ev) return ev
 
   // « Mets en forme la note Japon », « structure les notes du projet Vietnam », « mets à jour mes notes avec des titres et du gras »
   const fmt = parseFormatNotes(text, ctx)
@@ -815,4 +822,51 @@ function findFocusProfile(q: string, ctx: Ctx): { name: string; minutes: number 
 
 function splitApps(s: string): string[] {
   return s.split(/\s*,\s*|\s+et\s+|\s+ou\s+|\s*\+\s*/i).map((x) => clean(x).replace(/^(?:l'app(?:li(?:cation)?)?\s+|les? |la )/i, '')).filter(Boolean)
+}
+
+
+// ─── V0.13 : événements du Calendrier ───────────────────────────────────────
+
+/** La phrase parle de l'agenda / du calendrier (« ajoute à l'agenda », « mets dans le calendrier partagé »). */
+export const CALENDAR_WORDS = /\b(?:agenda|calendrier|calendar)\b/i
+
+/**
+ * « Ajoute à l'agenda dîner chez Paul samedi 20h » → un événement.
+ * Seulement si la phrase nomme l'agenda ou le calendrier et donne une date : sinon c'est une tâche.
+ */
+export function parseEvent(text: string, now: Date = new Date()): Command | null {
+  if (!CALENDAR_WORDS.test(text)) return null
+  // Une question (« qu'est-ce que j'ai dans l'agenda ») n'est pas un ajout
+  if (/\?\s*$/.test(text) || /^(?:qu'est-ce|quoi|qu'ai|j'ai quoi|montre|affiche|lis|dis-moi)/i.test(text.replace(/[’]/g, "'"))) return null
+  let rest = text.replace(/[’]/g, "'")
+  // « dans l'agenda partagé », « au calendrier Famille », « dans notre agenda » : retiré du titre.
+  // Le choix du calendrier se fait sur la phrase entière (noms de calendriers, Inoushka, « nous »).
+  rest = rest.replace(/(?:^|\s)(?:(?:dans|à|a|au|sur|en)\s+)?(?:l'|le |la |mon |ma |notre |nos )?(?:agenda|calendrier|calendar)(?:\s+(?:partag[ée]e?|commun|perso(?:nnel)?|pro(?:fessionnel)?|du travail))?(?=[\s,.:;!]|$)/i, ' ')
+  rest = rest.replace(/^\s*(?:ajoute[rz]?|mets?|mettre|note[rz]?|cr[ée]e[rz]?|inscri[st]|bloque[rz]?|pose[rz]?|programme[rz]?)\b\s*/i, '')
+  rest = rest.replace(/^\s*(?:un |une )?(?:nouvel? )?(?:[ée]v[ée]nement|rdv|rendez-vous)\s*(?::|pour |de |d')?\s*/i, (m0) => (/rdv|rendez-vous/i.test(m0) ? 'Rendez-vous ' : ''))
+  rest = rest.replace(/^\s*:\s*/, '')
+  // « de 14h à 16h », « 14h-15h30 » : début et fin
+  let endHm: [number, number] | undefined
+  rest = rest.replace(/\b(?:de\s+)?(\d{1,2})\s*h\s*(\d{2})?\s*(?:à|a|-|–|jusqu'à)\s*(\d{1,2})\s*h\s*(\d{2})?\b/i, (_m, h1, m1, h2, m2) => { endHm = [+h2, +(m2 ?? 0)]; return `à ${h1}h${m1 ?? ''}` })
+  // « pendant 2 h », « durée 1h30 »
+  let minutes: number | undefined
+  rest = rest.replace(/\s*\b(?:pendant|dur[ée]e(?: de)?)\s+(\d+\s*h(?:eures?)?(?:\s*\d+)?|\d+\s*min\w*|une heure(?: et demie)?|une demi-heure|deux heures|trois heures)/i, (_m, x: string) => { minutes = durationIn(x).minutes; return ' ' })
+  const d = findDate(rest, now)
+  if (!d) return null
+  let title = clean(d.rest.replace(/\s+(?:pour|avec)\s*$/i, ''))
+  const where = title.match(/\s+(?:à|au|chez)\s+([A-ZÉ][\p{L}' -]+)$/u)
+  const location = where && !/^chez/i.test(where[0].trim()) ? clean(where[1]) : undefined
+  if (location) title = clean(title.slice(0, where!.index))
+  if (!title) return null
+  const start = d.date.toISOString()
+  let end: string | undefined
+  if (d.hasTime && endHm) { const e = new Date(d.date); e.setHours(endHm[0], endHm[1], 0, 0); if (e > d.date) end = e.toISOString() }
+  else if (d.hasTime && minutes) end = new Date(d.date.getTime() + minutes * 60_000).toISOString()
+  return {
+    kind: 'event', title: cap(title).slice(0, 140), start,
+    ...(d.hasTime ? {} : { allDay: true }),
+    ...(end ? { end } : {}),
+    ...(location ? { location } : {}),
+    calendar: text,
+  }
 }

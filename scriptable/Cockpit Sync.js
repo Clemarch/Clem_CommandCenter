@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.12 (07/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.13 (07/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -15,11 +15,15 @@
  *     les rappels (alarme à l'échéance), puis le casier est acquitté.
  *  3. Agenda : les événements des 14 prochains jours partent au Cockpit (s'ils ont changé),
  *     pour que le plan du jour évite tes rendez-vous. La première fois, iOS demande l'accès au calendrier.
+ *  4. Événements (V0.13) : ceux que le Cockpit a capturés (billet, invitation, phrase à Jarvis) sont créés,
+ *     modifiés ou retirés dans le calendrier choisi. La liste de tes calendriers repart au Cockpit (pour le choix).
  *
  * Premier lancement : depuis l'app Scriptable, il demande l'adresse et la clé
  * (gardées dans le trousseau de l'iPhone). Ensuite : Raccourcis › action Scriptable
  * « Run Script » / « Exécuter le script », sans rien d'autre.
- * Paramètre facultatif (Raccourcis) : "push", "pull", "reglages" ou "alarmes"
+ * Paramètre facultatif (Raccourcis) : "push", "pull", "reglages", "alarmes" ou "agenda"
+ * ("agenda" = seulement créer les événements du Cockpit et renvoyer l'agenda : c'est le bouton
+ *  « Ajouter maintenant » du Cockpit, qui ouvre scriptable:///run/Cockpit%20Sync?mode=agenda).
  * ("alarmes" = synchro complète, puis renvoie au Raccourci la liste des alarmes Horloge
  *  à créer dans les 24 h : [{ heure: "08:30", libelle: "…" }]).
  */
@@ -48,12 +52,16 @@ const CALENDAR = true
 const CAL_SKIP = ['Anniversaires', 'Birthdays', 'Jours fériés', 'Holidays', 'Siri Suggestions', 'Suggestions de Siri']
 const CAL_HEADER = 'COCKPIT-CAL/1'
 const K_CAL = 'cockpit.calendar.hash'
+// Événements créés par le Cockpit (V0.13) : identifiant Cockpit → identifiant iOS, dans un fichier local.
+const CALS_HEADER = 'COCKPIT-CALS/1'
+const K_CALS = 'cockpit.calendars.hash'
+const EV_FILE = 'cockpit-events.json'
 // Briefing du matin : au premier passage entre 5 h et 11 h, une notification résume ta journée
 // (focus, premier rendez-vous, retards), à partir du résumé déposé par le Cockpit. Mets false pour l'éteindre.
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.12'
+const VERSION = 'V0.13'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -444,6 +452,106 @@ async function pushCalendar(cfg) {
   return { n: rows.length, status: 'Agenda : envoyé (' + rows.length + ' événements sur 14 jours, ' + cals.length + ' calendrier(s)).' }
 }
 
+/** Calendriers où l'on peut écrire (ni abonnements, ni anniversaires, ni jours fériés). */
+async function writableCals() {
+  let all = []
+  try { all = await Calendar.forEvents() } catch (e) { return [] }
+  return all.filter((c) => c.allowsContentModifications !== false && !c.isSubscribed && !CAL_SKIP.includes(c.title))
+}
+
+function loadEvIds() {
+  const path = fm.joinPath(fm.documentsDirectory(), EV_FILE)
+  try { return fm.fileExists(path) ? JSON.parse(fm.readString(path)) : {} } catch (e) { return {} }
+}
+function saveEvIds(map) { fm.writeString(fm.joinPath(fm.documentsDirectory(), EV_FILE), JSON.stringify(map)) }
+
+/** Retrouve un événement déjà créé (iOS ne sait pas le chercher par identifiant : on cherche autour de sa date). */
+async function findEvent(iosId, dates, cals) {
+  if (!iosId) return null
+  const times = dates.filter(Boolean).map((d) => new Date(d).getTime()).filter((t) => !isNaN(t))
+  if (!times.length) return null
+  const from = new Date(Math.min(...times) - 3 * 864e5)
+  const to = new Date(Math.max(...times) + 3 * 864e5)
+  let found = []
+  try { found = await CalendarEvent.between(from, to, cals) } catch (e) { return null }
+  return found.find((e) => e.identifier === iosId) || null
+}
+
+/**
+ * Cockpit → Calendrier : crée, modifie ou retire les événements capturés par le Cockpit,
+ * puis renvoie au Cockpit la liste des calendriers et le résultat de chaque opération.
+ */
+async function calendarOut(cfg) {
+  const res = { saved: 0, removed: 0, errors: [], status: '' }
+  if (typeof CalendarEvent === 'undefined') { res.status = ''; return res }
+  const cals = await writableCals()
+  const data = JSON.parse(await call(cfg, '/box/to-calendar?format=json'))
+  const entries = data.entries || []
+  let ops = []
+  if (entries.length) { try { ops = JSON.parse(entries[entries.length - 1].text) } catch (e) { ops = [] } }
+  const map = loadEvIds()
+  const done = []
+  let fallback = null
+  for (const op of Array.isArray(ops) ? ops : []) {
+    if (!op || !op.id) continue
+    const known = map[op.id] || (op.ios ? { ios: op.ios, s: op.s } : null)
+    try {
+      if (op.op === 'remove') {
+        const ev = known ? await findEvent(known.ios, [known.s, op.s], await allEventCals()) : null
+        if (ev) ev.remove()
+        delete map[op.id]
+        res.removed++
+        done.push({ id: op.id, op: 'remove', ok: 1 })
+        continue
+      }
+      let cal = cals.find((c) => c.identifier === op.calId) || cals.find((c) => c.title === op.cal)
+      if (!cal) { if (!fallback) fallback = await Calendar.defaultForEvents(); cal = fallback }
+      if (!cal) throw new Error('aucun calendrier modifiable')
+      let ev = known ? await findEvent(known.ios, [known.s, op.s], await allEventCals()) : null
+      if (known && !ev) throw new Error('introuvable dans Calendrier (supprimé à la main ?)')
+      if (!ev) ev = new CalendarEvent()
+      ev.title = String(op.t || 'Événement')
+      ev.startDate = new Date(op.s)
+      ev.endDate = new Date(op.e || op.s)
+      ev.isAllDay = op.a === 1
+      ev.location = op.l || ''
+      ev.notes = op.n || ''
+      ev.calendar = cal
+      ev.save()
+      map[op.id] = { ios: ev.identifier, s: op.s }
+      res.saved++
+      done.push({ id: op.id, op: 'save', ok: 1, ios: ev.identifier })
+    } catch (e) {
+      const err = String((e && e.message) || e)
+      res.errors.push(String(op.t || op.id) + ' : ' + err)
+      done.push({ id: op.id, op: op.op, ok: 0, err })
+    }
+  }
+  saveEvIds(map)
+  if (entries.length) await call(cfg, '/box/to-calendar/ack?upto=' + data.cursor, 'POST')
+  // Le Cockpit apprend tes calendriers (pour choisir où créer) et ce qui a été fait
+  let def = null
+  try { def = await Calendar.defaultForEvents() } catch (e) { def = null }
+  const list = cals.map((c) => ({ id: c.identifier, t: c.title, c: c.color && c.color.hex ? c.color.hex : undefined, d: def && def.identifier === c.identifier ? 1 : undefined }))
+  const calsHash = hashOf(JSON.stringify(list))
+  const calsChanged = list.length && !(Keychain.contains(K_CALS) && Keychain.get(K_CALS) === calsHash)
+  if (done.length || calsChanged) {
+    await call(cfg, '/box/to-cockpit', 'POST', CALS_HEADER + ' ' + new Date().toISOString() + '\n' + JSON.stringify({ cals: list, done }))
+    if (list.length) Keychain.set(K_CALS, calsHash)
+  }
+  const parts = []
+  if (res.saved) parts.push(res.saved + ' ajouté(s) ou modifié(s)')
+  if (res.removed) parts.push(res.removed + ' retiré(s)')
+  if (res.errors.length) parts.push(res.errors.length + ' en erreur (' + res.errors.join(' ; ') + ')')
+  res.status = parts.length ? 'Événements du Cockpit : ' + parts.join(', ') + '.' : ''
+  return res
+}
+
+/** Tous les calendriers d'événements (pour retrouver un événement, même déplacé). */
+async function allEventCals() {
+  try { return await Calendar.forEvents() } catch (e) { return [] }
+}
+
 async function morningBrief(cfg) {
   const now = new Date()
   const day = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate()
@@ -471,12 +579,15 @@ async function morningBrief(cfg) {
 async function main() {
   const mode = String(args.shortcutParameter || (args.queryParameters || {}).mode || 'tout').toLowerCase()
   const cfg = await settings(mode === 'reglages')
+  if (mode === 'agenda') return agendaOnly(cfg)
   const lists = await cockpitLists()
   migrateIds(await Reminder.all(lists.mine))
   saveIds()
   let sent = 0
   let applied = 0
   if (mode !== 'pull') sent = await push(cfg, lists)
+  let events = { status: '' }
+  if (mode !== 'push') { try { events = await calendarOut(cfg) } catch (e) { events = { status: 'Événements du Cockpit : erreur (' + String((e && e.message) || e) + ').' } } }
   let agenda = { n: 0, status: '' }
   if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = { n: 0, status: 'Agenda : erreur (' + String((e && e.message) || e) + ').' } } }
   if (mode !== 'push') applied = await pull(cfg, lists)
@@ -487,7 +598,7 @@ async function main() {
   const count = {}
   for (const r of open) { const n = lists.canonOf(r.calendar); count[n] = (count[n] || 0) + 1 }
   const seen = Object.keys(lists.byTitle).map((n) => n + ' (' + (count[n] || 0) + ')').join(', ')
-  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.' + (agenda.status ? '\n' + agenda.status : '') + '\nListes suivies (rappels non cochés) : ' + (seen || 'aucune') + '\nScript ' + VERSION
+  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.' + (events.status ? '\n' + events.status : '') + (agenda.status ? '\n' + agenda.status : '') + '\nListes suivies (rappels non cochés) : ' + (seen || 'aucune') + '\nScript ' + VERSION
   if (lists.created.length) summary += '\nListe(s) créée(s) car introuvable(s) : ' + lists.created.join(', ') + '. Si tu en avais une au nom proche, renomme-la exactement ainsi.'
   if (config.runsInApp) {
     const a = new Alert()
@@ -497,6 +608,24 @@ async function main() {
     await a.present()
   }
   return summary
+}
+
+/** Bouton « Ajouter maintenant » du Cockpit : seulement les événements, puis l'agenda à jour. */
+async function agendaOnly(cfg) {
+  const ev = await calendarOut(cfg)
+  // L'agenda repart tout de suite : le Cockpit voit l'événement dans ton calendrier
+  try { Keychain.set(K_CAL, '') } catch (e) { /* rien */ }
+  const agenda = await pushCalendar(cfg)
+  const ok = ev.saved + ev.removed
+  const msg = (ev.status || 'Aucun événement en attente.') + (agenda.status ? '\n' + agenda.status : '') + '\nScript ' + VERSION
+  if (config.runsInApp) {
+    const a = new Alert()
+    a.title = ev.errors.length ? 'Calendrier : à vérifier' : ok ? 'Ajouté au Calendrier ✓' : 'Calendrier à jour'
+    a.message = msg + '\n\nReviens au Cockpit avec « ◀ » en haut à gauche.'
+    a.addAction('OK')
+    await a.present()
+  }
+  return msg
 }
 
 try {

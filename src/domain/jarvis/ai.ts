@@ -46,6 +46,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (ctx.projects.length) lines.push('Projets : ' + ctx.projects.map((p) => `${add('P', p.id)}=${p.name}`).join(' ; '))
   const tasks = ctx.tasks.slice(0, MAX_TASKS)
   if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
+  if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
   const last = ctx.last
   if (last) {
@@ -80,6 +81,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?,"forMin":2?}  (apps autorisées pendant le focus ; forMin = exception de quelques minutes)
 - {"type":"focusProfile","name":"Sport","minutes":45?,"allow":["Musique"]?,"remove":true?}  (créer, modifier ou supprimer un profil de focus)
 - {"type":"formatNotes","project":"P1"?,"all":true?}  (mettre en forme / structurer des notes existantes : titres, gras, listes ; jamais créer une note pour ça)
+- {"type":"event","title":"titre court","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"lieu"?,"notes":"infos utiles"?,"calendar":"nom d'un calendrier listé ou partagé"?}  (événement dans le Calendrier de l'iPhone)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
@@ -95,6 +97,12 @@ Règles :
   « note ça (pour X) », « garde », « range » = UNE note avec "body":"@contenu" (le contenu complet est recopié tel quel), un titre court et parlant tiré du contenu, et le projet X s'il existe.
   « crée les tâches », « qu'est-ce que je dois faire » = une tâche par action concrète demandée dans le contenu (dates et échéances comprises), avec "details" = la phrase utile du contenu.
   Sans consigne : choisis le plus utile (tâches si le contenu demande des actions datées, sinon une note "@contenu") avec confidence 0.6 au plus.
+- event (Calendrier) : quand la phrase dit agenda/calendrier/événement, ou quand le contenu partagé est un billet (avion, train, bus), une réservation (hôtel, restaurant, location), une invitation, une convocation ou un rendez-vous confirmé, ou si la consigne dit « ajoute », « mets au calendrier », « réserve la date ».
+  Un événement par trajet ou rendez-vous (aller et retour = 2 événements). Vol : "title" = « Vol Paris → Bangkok (AF166) », "start"/"end" = départ/arrivée en heure locale du départ, "location" = aéroport et terminal, "notes" = référence de réservation, siège, bagages. Train : pareil avec la gare et la voiture/place. Hôtel : "allDay":true du jour d'arrivée au jour de départ, "location" = adresse. Invitation : le lieu, et dans "notes" qui invite et ce qu'il faut apporter.
+  Sans heure de fin : n'en mets pas. Une date sans heure : "allDay":true.
+  "calendar" : le calendrier nommé par l'utilisateur ; « partagé » si l'événement concerne aussi Inoushka (« avec Inoushka », « pour nous », « on »). Sinon rien (calendrier par défaut).
+  Ajoute des tâches seulement si le contenu demande une action datée : répondre à une invitation avant une date, payer un solde, envoyer un document. Pour un vol, l'app ajoute seule l'enregistrement la veille et le départ pour l'aéroport : ne les crée pas.
+  Ne crée jamais d'événement pour une publicité, une newsletter ou une promotion.
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
 /** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
@@ -241,6 +249,18 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       return { kind: 'focusProfile', name: pname, ...(minutes ? { minutes } : {}), ...(allow ? { allow } : {}) }
     }
     case 'tidy': return { kind: 'tidy' }
+    case 'event': {
+      const title = str(a.title, 140)
+      const start = dateOf(a.start, now)
+      if (!title || !start) return null
+      const end = dateOf(a.end, now)
+      return {
+        kind: 'event', title: title[0].toUpperCase() + title.slice(1), start,
+        ...(end && end > start ? { end } : {}), ...(a.allDay === true ? { allDay: true } : {}),
+        ...(str(a.location, 200) ? { location: str(a.location, 200) } : {}), ...(str(a.notes, 1500) ? { notes: str(a.notes, 1500) } : {}),
+        ...(str(a.calendar, 60) ? { calendar: str(a.calendar, 60) } : {}),
+      }
+    }
     case 'formatNotes': {
       const projectId = ref(refs, 'P', a.project)
       return projectId ? { kind: 'formatNotes', projectId } : { kind: 'formatNotes', all: true }
@@ -269,6 +289,10 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
     const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now) : null
     if (c) commands.push(c)
     else dropped++
+  }
+  // L'IA a déjà proposé l'enregistrement ou le départ : pas de doublon avec les tâches automatiques d'un vol
+  if (commands.some((c) => c.kind === 'task' && /enregistr|check-?in|a[ée]roport|\bgare\b/i.test(c.title))) {
+    for (let i = 0; i < commands.length; i++) { const c = commands[i]; if (c.kind === 'event') commands[i] = { ...c, noAutoTasks: true } }
   }
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
@@ -310,6 +334,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'focusProfile': return c.remove ? `Supprimer le profil de focus ${c.name}` : `Profil de focus : ${c.name}${c.minutes ? ` (${c.minutes} min)` : ''}`
       case 'focusStart': return `Focus${c.profile ? ` ${c.profile}` : ''}${c.minutes ? ` ${c.minutes} min` : ''}${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
       case 'focusStop': return 'Arrêter le focus'
+      case 'event': return `Agenda : ${c.title}${fmt(c.start)}`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')

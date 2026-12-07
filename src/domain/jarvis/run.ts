@@ -69,7 +69,7 @@ async function rememberLast(text: string, r: JarvisResult, now: Date = new Date(
 
 export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const db = currentDb()
-  const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles] = await Promise.all([
+  const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles, calendars] = await Promise.all([
     db.lists.filter((l) => !l.deletedAt).toArray(),
     db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(),
     db.resolutions.filter((r) => !r.deletedAt).toArray(),
@@ -79,6 +79,10 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     lastAction(now),
     getRules(),
     import('../focus').then((f) => f.getProfiles()).catch(() => []),
+    import('../calendar').then(async (c) => {
+      const [cals, set] = await Promise.all([c.getCalendars(), c.getCalSettings()])
+      return cals.map((x) => ({ title: x.title, ...(x.id === set.sharedId ? { shared: true } : {}), ...(x.id === (set.defaultId ?? cals.find((y) => y.isDefault)?.id) ? { isDefault: true } : {}) }))
+    }).catch(() => []),
   ])
   return {
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
@@ -90,6 +94,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     last,
     rules,
     focusProfiles: focusProfiles.map((p) => ({ name: p.name, minutes: p.minutes })),
+    ...(calendars.length ? { calendars } : {}),
   }
 }
 
@@ -257,8 +262,13 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         await setMeta('jarvisLast', null)
         return { ok: true, message: `Annulé : ${last.title ?? 'la dernière action'}`, command: cmd }
       }
+      if (last?.created && last.type === 'event') {
+        await (await import('../calendar')).removeEvent(last.id)
+        await setMeta('jarvisLast', null)
+        return { ok: true, message: `Annulé : ${last.title ?? 'l’événement'}`, command: cmd }
+      }
       if (last?.created) {
-        const r = await execute({ kind: 'delete', target: { type: last.type === 'project' ? 'task' : last.type, id: last.id } })
+        const r = await execute({ kind: 'delete', target: { type: (last.type === 'project' ? 'task' : last.type) as 'task' | 'note' | 'listItem', id: last.id } })
         if (last.type === 'project') await db.projects.update(last.id, { deletedAt: nowIso(), updatedAt: nowIso() })
         await setMeta('jarvisLast', null)
         return { ...r, message: `Annulé : ${last.title ?? ''}`, command: cmd, touched: undefined }
@@ -334,6 +344,15 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const before = await getAllow()
       const list = await changeAllow({ add: cmd.add, remove: cmd.remove, only: cmd.only })
       return { ok: true, message: `Pendant le focus, apps autorisées : ${list.join(', ') || 'aucune (sauf Téléphone et Réglages)'}`, undo: async () => { await changeAllow({ add: before, only: true }) }, command: cmd }
+    }
+    case 'event': {
+      const C = await import('../calendar')
+      const r = await C.addEvent({ title: cmd.title, start: cmd.start, end: cmd.end, allDay: cmd.allDay, location: cmd.location, notes: cmd.notes, calendarHint: cmd.calendar, noAutoTasks: cmd.noAutoTasks })
+      const d = r.draft
+      const where = d.calendarTitle ? ` (${d.calendarTitle})` : ''
+      const extra = r.tasks.length ? ` · + ${r.tasks.length === 1 ? '1 tâche' : `${r.tasks.length} tâches`} (${(await Promise.all(r.tasks.map((id) => db.tasks.get(id)))).map((t) => t?.title.split(' — ')[0].toLowerCase()).join(', ')})` : ''
+      const head = d.status === 'draft' ? `Événement à confirmer${where}` : `Agenda${where}`
+      return { ok: true, message: `${head} : ${d.title} · ${C.whenLabel(d)}${extra}`, undo: r.undo, command: cmd, touched: { type: 'event', id: d.id, created: true, title: d.title } }
     }
     case 'batch': {
       const done: string[] = []

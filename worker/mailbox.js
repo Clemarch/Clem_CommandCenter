@@ -30,7 +30,7 @@
  * Fichier autonome : on peut le coller tel quel dans l'éditeur du tableau de bord.
  */
 
-const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus'])
+const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
 // Casier to-cockpit et /capture : un carnet de voyage ou un long PDF partagé peut dépasser 64 Ko
 const MAX_BIG = 1024 * 1024

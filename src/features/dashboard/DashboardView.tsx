@@ -26,6 +26,9 @@ import { isStandalone, versionLabel } from '../../lib/version'
 import { levelColor } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { PdfViewer } from '../../ui/PdfViewer'
+import { CalendarOutCard } from '../calendar/CalendarOutCard'
+import { EventSheet } from '../calendar/EventSheet'
+import { draftsAsEvents, type CalDraft } from '../../domain/calendar'
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -56,9 +59,11 @@ export function DashboardView() {
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
       db.resolutionEntries.toArray(),
       db.inbox.where('status').equals('new').toArray(),
-      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar']),
+      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut']),
     ])
-    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events: ((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []) }
+    // Les événements capturés pas encore dans le Calendrier comptent déjà dans l'agenda du jour
+    const events = [...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []), ...draftsAsEvents((backup[3]?.value as CalDraft[] | undefined) ?? [])]
+    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events }
   }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
 
   const part = dayPart(now)
@@ -83,6 +88,7 @@ export function DashboardView() {
   }, [data, minute, part])
 
   const [aiText, setAiText] = useState<string | null>(null)
+  const [newEvent, setNewEvent] = useState(false)
   const day = format(now, 'yyyy-MM-dd')
   const hasData = data.tasks.length + data.resolutions.length > 0
   useEffect(() => {
@@ -118,15 +124,16 @@ export function DashboardView() {
     trip: <TripCard key="trip" now={now} onNote={(id) => push({ kind: 'note', id })} onProject={(id) => push({ kind: 'project', id })} />,
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
     now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
+    calout: <CalendarOutCard key="calout" now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} />,
     focus: <FocusBlock key="focus" tasks={part === 'day' ? view.focus.slice(1) : view.focus} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'FOCUS DU JOUR'} projects={data.projects} now={now} onAll={() => push({ kind: 'tasks' })} onDone={a.complete} onOpen={a.open} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
-  const order = part === 'morning' ? ['trip', 'agenda', 'focus', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['trip', 'now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
-    : ['review', 'trip', 'streaks', 'radar', 'focus', 'projects']
+  const order = part === 'morning' ? ['trip', 'calout', 'agenda', 'focus', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['trip', 'calout', 'now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
+    : ['review', 'calout', 'trip', 'streaks', 'radar', 'focus', 'projects']
 
   return (
     <>
@@ -160,9 +167,11 @@ export function DashboardView() {
             : <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
           <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => openFocus()}>Focus</button>
           <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
+          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
           {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
         </div>
         {order.map((k) => blocks[k])}
+        <EventSheet open={newEvent} onClose={() => setNewEvent(false)} />
         {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (
           <button onClick={() => push({ kind: 'settings' })} className="card mt-6 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
             Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
