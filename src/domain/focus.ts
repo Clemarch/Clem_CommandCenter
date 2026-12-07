@@ -302,6 +302,30 @@ export async function allowFor(apps: string[], minutes = 2, now: Date = new Date
   return next
 }
 
+/** Autorise des apps jusqu'à la fin du focus en cours seulement (la liste par défaut ne change pas). */
+export async function allowInSession(apps: string[]): Promise<FocusSession | null> {
+  const s = await currentFocus()
+  if (!s) return null
+  const names = apps.map(appName).filter(Boolean)
+  const allow = [...s.allow, ...names.filter((a) => !s.allow.some((x) => sameApp(x, a)))]
+  const next = { ...s, allow, passes: (s.passes ?? []).filter((p) => !names.some((a) => sameApp(a, p.app))) }
+  await setMeta('focus', next)
+  announce('allow', next)
+  void pushFocus()
+  return next
+}
+
+/** Retire une app du focus en cours (et son exception éventuelle). */
+export async function revokeInSession(app: string): Promise<FocusSession | null> {
+  const s = await currentFocus()
+  if (!s) return null
+  const next = { ...s, allow: s.allow.filter((x) => !sameApp(x, app)), passes: (s.passes ?? []).filter((p) => !sameApp(p.app, app)) }
+  await setMeta('focus', next)
+  announce('allow', next)
+  void pushFocus()
+  return next
+}
+
 /** Minutes de focus par tâche (et au total) sur une période : pour les durées réelles. */
 export async function focusMinutes(since: Date): Promise<{ total: number; byTask: Map<string, number> }> {
   const evs = await currentDb().events.where('type').equals('focus.session').filter((e) => e.at >= since.toISOString()).toArray()

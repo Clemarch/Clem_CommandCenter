@@ -1,0 +1,68 @@
+import { useEffect, useState } from 'react'
+import { useNav } from './nav'
+import { Sheet } from '../ui/Sheet'
+import { IconBack, IconMic } from '../ui/icons'
+import { JarvisBar } from '../features/jarvis/JarvisBar'
+
+/** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
+function useScrolled(px = 90) {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const f = () => setOn(window.scrollY > px)
+    f()
+    window.addEventListener('scroll', f, { passive: true })
+    return () => window.removeEventListener('scroll', f)
+  }, [px])
+  return on
+}
+
+/** Vrai pendant la saisie (clavier ouvert) : on range les boutons flottants pour ne pas gêner. */
+function useTyping() {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+    const inn = (e: FocusEvent) => { if (isField(e.target)) setOn(true) }
+    const out = () => setTimeout(() => setOn(isField(document.activeElement)), 0)
+    document.addEventListener('focusin', inn)
+    document.addEventListener('focusout', out)
+    return () => { document.removeEventListener('focusin', inn); document.removeEventListener('focusout', out) }
+  }, [])
+  return on
+}
+
+const ABOVE_NAV = 'calc(var(--nav-h) + var(--sab) + 18px)'
+
+/**
+ * Boutons flottants (V0.15), sur toutes les pages, à portée de pouce au-dessus de la barre d'onglets :
+ * - à droite, Jarvis : une tâche, une commande ou une question, tapée ou dictée, d'où qu'on soit ;
+ * - à gauche, Retour, dès qu'on a défilé dans une page ouverte par-dessus (tâche, note, projet…).
+ */
+export function FloatingButtons() {
+  const { stack, pop, tab } = useNav()
+  const scrolled = useScrolled()
+  const typing = useTyping()
+  const [open, setOpen] = useState(false)
+  // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé
+  const showJarvis = !typing && (stack.length > 0 || tab !== 'cockpit' || scrolled)
+  const showBack = !typing && stack.length > 0 && scrolled
+  return (
+    <>
+      {showBack && (
+        <button onClick={pop} aria-label="Retour" className="glass anim-fade fixed left-3 z-30 flex h-11 items-center gap-0.5 rounded-full pr-4 pl-2 text-[15px] font-semibold text-accent shadow-lg" style={{ bottom: ABOVE_NAV, background: 'var(--c-bg-2)' }}>
+          <IconBack width={22} height={22} />Retour
+        </button>
+      )}
+      {showJarvis && (
+        <button onClick={() => setOpen(true)} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
+          <IconMic width={22} height={22} />
+        </button>
+      )}
+      <Sheet open={open} onClose={() => setOpen(false)} title="Jarvis">
+        <div className="pb-2">
+          {open && <JarvisBar autoFocus onDone={() => setOpen(false)} />}
+          <p className="mt-2 px-1 text-[12.5px] text-ink-3">Une tâche (« appeler le garage demain 9h »), une commande (« reporte les impôts à lundi », « autorise Instagram 5 min ») ou une question (« j’ai quoi demain ? »).</p>
+        </div>
+      </Sheet>
+    </>
+  )
+}

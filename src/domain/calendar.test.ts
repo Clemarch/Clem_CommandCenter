@@ -165,3 +165,58 @@ describe('événements : brouillon, envoi, retour du script', () => {
     expect(new Date(t[0].dueAt)).toEqual(new Date(2026, 11, 7, 10, 5))
   })
 })
+
+describe('tâches à heure fixe → créneaux dans le Calendrier (V0.15)', () => {
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
+  const essec = async () => A.setMeta('calendarList', { at: NOW.toISOString(), cals: [...CALS, { id: 'C9', title: 'ESSEC' }] })
+  const mine = async () => (await C.getDrafts()).filter((d) => d.taskId)
+
+  it('une tâche avec une heure devient un événement d’1 h dans le calendrier ESSEC ; il suit la tâche', async () => {
+    await essec()
+    const id = await A.createTask({ title: 'Appeler le notaire', dueAt: at(8, 9) })
+    await A.createTask({ title: 'Sans heure', dueAt: at(8, 0) })
+    await A.createTask({ title: 'Pas de date' })
+    expect(await C.syncTaskEvents(NOW)).toBe(1)
+    const [d] = await mine()
+    expect(d).toMatchObject({ id: `cctask:${id}`, taskId: id, title: 'Appeler le notaire', start: at(8, 9), end: at(8, 10), calendarTitle: 'ESSEC', status: 'pending' })
+    expect(C.opsOf(await C.getDrafts())).toEqual([expect.objectContaining({ id: `cctask:${id}`, op: 'save', cal: 'ESSEC', calId: 'C9' })])
+    // Pas dans l'agenda une 2e fois, ni dans la carte « événements »
+    expect(C.draftsAsEvents(await C.getDrafts())).toEqual([])
+    expect(C.visibleDrafts(await C.getDrafts(), NOW)).toEqual([])
+    // Rien n'a changé : rien à faire
+    expect(await C.syncTaskEvents(NOW)).toBe(0)
+    // Le script l'a créé, puis la tâche est reportée : l'événement bouge
+    await C.applyCalendarBack(`${C.CALS_HEADER}\n${JSON.stringify({ done: [{ id: `cctask:${id}`, op: 'save', ok: 1, ios: 'EV1' }] })}`, NOW)
+    expect(C.taskEventIds(await C.getDrafts())).toEqual(new Set(['EV1']))
+    await A.updateTask(id, { dueAt: at(9, 14, 30) })
+    expect(await C.syncTaskEvents(NOW)).toBe(1)
+    expect((await mine())[0]).toMatchObject({ start: at(9, 14, 30), end: at(9, 15, 30), status: 'pending', iosId: 'EV1' })
+    // Faite avant l'heure : l'événement part
+    await A.setTaskStatus(id, 'done')
+    await C.syncTaskEvents(NOW)
+    expect((await mine())[0].status).toBe('remove')
+    expect(C.opsOf(await C.getDrafts())).toEqual([expect.objectContaining({ op: 'remove', ios: 'EV1' })])
+  })
+
+  it('réglages : durée, calendrier choisi, désactivé = tout retiré', async () => {
+    await essec()
+    await A.setMeta('calTasks', { minutes: 30, calendarId: 'C1' })
+    await A.createTask({ title: 'Lentilles', dueAt: at(8, 8, 30) })
+    await C.syncTaskEvents(NOW)
+    expect((await mine())[0]).toMatchObject({ end: at(8, 9), calendarTitle: 'Perso' })
+    await A.setMeta('calTasks', { on: false })
+    await C.syncTaskEvents(NOW)
+    expect((await mine())[0].status).toBe('remove')
+  })
+})
+
+describe('heure d’une tâche', () => {
+  it('« me la remontrer » d’abord ; une deadline en journée ; ni minuit ni 23 h', () => {
+    const d = (h: number, m = 0) => new Date(2026, 11, 8, h, m).toISOString()
+    expect(C.taskSlot({ dueAt: d(9) })?.getHours()).toBe(9)
+    expect(C.taskSlot({ dueAt: d(0) })).toBeNull()
+    expect(C.taskSlot({ hardDeadline: d(14) })?.getHours()).toBe(14)
+    expect(C.taskSlot({ hardDeadline: d(23, 59) })).toBeNull()
+    expect(C.taskSlot({})).toBeNull()
+  })
+})

@@ -90,11 +90,21 @@ describe('Cockpit Focus (Scriptable)', () => {
     expect(await run('Phone')).toBe('ok')
     expect(await run('Réglages')).toBe('ok')
     expect(await run('Raccourcis')).toBe('ok')
-    expect(fetches).toBe(1)
+    // Les apps permises passent par le cache ; un blocage relit la boîte (2 lectures pour le premier Instagram)
+    expect(fetches).toBe(2)
     expect(await run('*')).toBe('bloquer')
     // Session finie : l'heure suffit, même avec l'état en cache
     keychain['cockpit.focus.state'] = JSON.stringify({ fetched: Date.now(), data: { until: new Date(Date.now() - 1000).toISOString(), allow: [] } })
     expect(await run('Instagram')).toBe('ok')
+  })
+  it('exception ajoutée pendant le focus : elle compte tout de suite, malgré le cache', async () => {
+    const until = new Date(Date.now() + 20 * 60_000).toISOString()
+    await post({ until, title: 'Impôts', allow: ['WhatsApp'] })
+    expect(await run('Instagram')).toBe('bloquer')
+    expect(notes[0]).toMatch(/« autorise Instagram 5 min » dans le Cockpit/)
+    await post({ until, title: 'Impôts', allow: ['WhatsApp'], passes: [{ app: 'Instagram', until: new Date(Date.now() + 2 * 60_000).toISOString() }] })
+    expect(await run('Instagram')).toBe('ok')
+    expect(await run('YouTube')).toBe('bloquer')
   })
   it('sans réseau ni réglages : ne bloque jamais', async () => {
     keychain = {}

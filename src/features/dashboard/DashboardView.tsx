@@ -28,7 +28,7 @@ import { Sheet } from '../../ui/Sheet'
 import { PdfViewer } from '../../ui/PdfViewer'
 import { CalendarOutCard } from '../calendar/CalendarOutCard'
 import { EventSheet } from '../calendar/EventSheet'
-import { draftsAsEvents, type CalDraft } from '../../domain/calendar'
+import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -62,7 +62,10 @@ export function DashboardView() {
       db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut']),
     ])
     // Les événements capturés pas encore dans le Calendrier comptent déjà dans l'agenda du jour
-    const events = [...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []), ...draftsAsEvents((backup[3]?.value as CalDraft[] | undefined) ?? [])]
+    const drafts = (backup[3]?.value as CalDraft[] | undefined) ?? []
+    // Les créneaux des tâches (V0.15) reviennent du Calendrier : la tâche est déjà dans l'agenda
+    const mine = taskEventIds(drafts)
+    const events = [...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
     return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events }
   }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
 
@@ -131,9 +134,10 @@ export function DashboardView() {
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
-  const order = part === 'morning' ? ['trip', 'calout', 'agenda', 'focus', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['trip', 'calout', 'now', 'focus', 'agenda', 'radar', 'projects', 'streaks']
-    : ['review', 'calout', 'trip', 'streaks', 'radar', 'focus', 'projects']
+  // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
+  const order = part === 'morning' ? ['focus', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['now', 'focus', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['review', 'focus', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>
@@ -157,18 +161,18 @@ export function DashboardView() {
           </button>
         )}
         <JarvisBar />
-        <p className="mt-4 px-1 text-[17px] leading-snug" aria-live="polite">
+        <p className="mt-3 px-1 text-[16px] leading-snug" aria-live="polite">
           {aiText ?? view.briefing}
           {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
         </p>
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
           {part !== 'evening'
-            ? <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
-            : <button className="shrink-0 rounded-full bg-accent/15 px-3.5 py-2 text-[14px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
-          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => openFocus()}>Focus</button>
-          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
-          <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
-          {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3.5 py-2 text-[14px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
+            ? <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
+            : <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
+          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => openFocus()}>Focus</button>
+          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
+          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
+          {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
         </div>
         {order.map((k) => blocks[k])}
         <EventSheet open={newEvent} onClose={() => setNewEvent(false)} />

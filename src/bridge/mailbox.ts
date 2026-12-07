@@ -104,8 +104,14 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
     for (const t of calBack) await applyCalendarBack(t)
   }
   if (calendar) {
-    const events = parseCalendar(calendar)
-    if (events) await setMeta('calendar', { at: nowIso(), events })
+    let events = parseCalendar(calendar)
+    // Les créneaux des tâches (V0.15) ne comptent pas comme des événements : la tâche est déjà là
+    if (events) {
+      const { getDrafts, taskEventIds } = await import('../domain/calendar')
+      const mine = taskEventIds(await getDrafts())
+      events = events.filter((e) => !mine.has(e.id))
+      await setMeta('calendar', { at: nowIso(), events })
+    }
   }
   if (packet) {
     const r = await importFromReminders(packet)

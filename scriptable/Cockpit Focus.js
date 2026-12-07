@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: orange; icon-glyph: hourglass-half;
-// ===== COCKPIT FOCUS — VERSION V0.13 (07/12/2026) =====
+// ===== COCKPIT FOCUS — VERSION V0.14 (08/12/2026) =====
 
 /**
  * Cockpit Focus : le gardien du mode focus (liste blanche).
@@ -22,6 +22,9 @@
  * V0.13 : pomodoros enchaînés (« focus:pomodoro ») : en pause, tout est permis. Le script programme
  * les notifications de fin de séance, de pause et de fin du focus : elles arrivent à l'heure,
  * même Cockpit fermé (dès qu'il tourne une fois après le lancement, par exemple à l'ouverture d'une app).
+ *
+ * V0.14 : avant de bloquer une app, il relit toujours la boîte aux lettres. Une exception ajoutée
+ * dans le Cockpit (« autorise Instagram 2 min ») compte donc tout de suite, sans attendre une minute.
  */
 
 const K_URL = 'cockpit.mailbox.url'
@@ -190,15 +193,20 @@ async function main() {
   const cmd = app.match(/^focus\s*:\s*(.*)$/i)
   if (cmd) return command(cmd[1])
   const now = new Date()
-  const s = await state(config.runsInApp)
+  let s = await state(config.runsInApp)
+  let v = verdict(app, s, now)
+  // Avant de bloquer, on relit la boîte : une exception ajoutée à l'instant dans le Cockpit compte tout de suite
+  if (v === 'bloquer' && !config.runsInApp) {
+    const fresh = await state(true)
+    if (fresh) { s = fresh; v = verdict(app, s, now) }
+  }
   // Notifications de la session (lancée depuis le Cockpit ou ici) : programmées une fois, retirées si elle s'arrête
   try { await schedule(s, now) } catch (e) { /* jamais bloquant */ }
-  const v = verdict(app, s, now)
   if (v === 'bloquer') {
     const left = Math.max(1, Math.round((phase(s, now).end - now) / 60000))
     const n = new Notification()
     n.title = 'Focus : ' + (s.title || 'en cours')
-    n.body = 'Encore ' + left + ' min. ' + (app === '*' ? 'Cette app' : app) + ' n’est pas autorisée. Autorisées : ' + ((s.allow || []).join(', ') || 'aucune') + '.'
+    n.body = 'Encore ' + left + ' min. ' + (app === '*' ? 'Cette app' : app) + ' n’est pas autorisée. Autorisées : ' + ((s.allow || []).join(', ') || 'aucune') + '. Pour une exception : « autorise ' + (app === '*' ? 'l’app' : app) + ' 5 min » dans le Cockpit.'
     n.threadIdentifier = 'cockpit-focus'
     await n.schedule()
   }

@@ -15,6 +15,7 @@ import { nowIso, uid } from '../lib/ids'
 import { stripAccents } from '../lib/text'
 import { createTask, currentDb, deleteTask, getMeta, setMeta, updateTask } from './actions'
 import type { CalEvent } from './rules/dashboard'
+import type { Task } from '../db/types'
 import type { Undo } from './actions/undo'
 
 export interface CalInfo { id: string; title: string; color?: string; isDefault?: boolean }
@@ -37,6 +38,8 @@ export interface CalDraft {
   error?: string
   /** Tâches créées avec l'événement (enregistrement, départ) : suivent ses changements d'heure. */
   taskIds?: string[]
+  /** Créneau d'une tâche à heure fixe (V0.15) : l'événement suit la tâche (heure, titre, fait, supprimée). */
+  taskId?: string
   createdAt: string
   updatedAt: string
 }
@@ -242,6 +245,7 @@ export async function retryEvent(id: string): Promise<void> {
 /** Ce que l'accueil montre : à confirmer, en route, en erreur, et ce qui vient d'être ajouté (24 h). */
 export function visibleDrafts(list: CalDraft[], now: Date = new Date()): CalDraft[] {
   return list
+    .filter((d) => !d.taskId)
     .filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error'
       || (d.status === 'added' && now.getTime() - new Date(d.updatedAt).getTime() < 24 * 3600_000 && new Date(d.end) > now))
     .sort((a, b) => a.start.localeCompare(b.start))
@@ -249,7 +253,8 @@ export function visibleDrafts(list: CalDraft[], now: Date = new Date()): CalDraf
 
 /** Événements pas encore dans le Calendrier, montrés dans l'agenda du jour (le plan en tient compte). */
 export function draftsAsEvents(list: CalDraft[]): CalEvent[] {
-  return list.filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error').map((d) => ({
+  // Les créneaux de tâches ne comptent pas : la tâche est déjà dans l'agenda
+  return list.filter((d) => !d.taskId).filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error').map((d) => ({
     id: d.id, title: d.title, start: d.start, end: d.end, ...(d.allDay ? { allDay: true } : {}),
     ...(d.calendarTitle ? { calendar: d.calendarTitle } : {}), ...(d.location ? { location: d.location } : {}),
   }))
@@ -280,6 +285,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 export async function pushCalendarOut(cfg?: { url: string; token: string } | null, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   const conf = cfg === undefined ? await (await import('../bridge/mailbox')).getSyncConfig() : cfg
   if (!conf) return false
+  await syncTaskEvents().catch(() => 0)
   const ops = opsOf(await getDrafts())
   const body = JSON.stringify(ops)
   const fp = ops.length ? hash(body) : ''
@@ -343,6 +349,110 @@ export async function applyCalendarBack(text: string, now: Date = new Date()): P
     await saveDrafts(keep)
   }
   return { done, errors }
+}
+
+// ─── Tâches à heure fixe → créneaux d'1 h dans le Calendrier (V0.15) ───────
+
+export interface TaskCalSettings { on: boolean; calendarId?: string; minutes: number }
+
+/** Réglage : actif par défaut, dans le calendrier choisi, sinon celui qui s'appelle « ESSEC », sinon le défaut. */
+export async function getTaskCal(): Promise<TaskCalSettings & { calendar?: CalInfo }> {
+  const [v, cals, s] = await Promise.all([getMeta<Partial<TaskCalSettings>>('calTasks'), getCalendars(), getCalSettings()])
+  const on = v?.on ?? true
+  const minutes = v?.minutes && v.minutes >= 15 ? v.minutes : 60
+  const calendar = (v?.calendarId ? cals.find((c) => c.id === v.calendarId) : undefined)
+    ?? cals.find((c) => /\bessec\b/i.test(c.title))
+    ?? (s.defaultId ? cals.find((c) => c.id === s.defaultId) : undefined)
+    ?? cals.find((c) => c.isDefault)
+  return { on, minutes, ...(v?.calendarId ? { calendarId: v.calendarId } : {}), ...(calendar ? { calendar } : {}) }
+}
+
+export async function setTaskCal(patch: Partial<TaskCalSettings>): Promise<void> {
+  const cur = (await getMeta<Partial<TaskCalSettings>>('calTasks')) ?? {}
+  await setMeta('calTasks', { ...cur, ...patch })
+  void pushCalendarSoon()
+}
+
+const DAY = 864e5
+
+/**
+ * Heure de la tâche, si elle en a une : « me la remontrer le », sinon la deadline quand elle tombe en journée.
+ * Minuit (juste une date) ou une deadline de fin de journée (23 h) ne donnent pas de créneau.
+ */
+export function taskSlot(t: Pick<Task, 'dueAt' | 'hardDeadline'>): Date | null {
+  const pick = (iso: string | undefined, lateOk: boolean) => {
+    if (!iso) return null
+    const d = new Date(iso)
+    if (d.getHours() === 0 && d.getMinutes() === 0) return null
+    return !lateOk && d.getHours() >= 23 ? null : d
+  }
+  return t.dueAt ? pick(t.dueAt, true) : pick(t.hardDeadline, false)
+}
+
+/**
+ * Met les tâches à heure fixe dans le Calendrier : un créneau (1 h par défaut) par tâche active datée,
+ * de la veille à 30 jours. L'événement suit la tâche : reporté avec elle, renommé avec elle, retiré si
+ * la tâche est supprimée, perd son heure, ou est faite avant le créneau. Fait pendant ou après : il reste.
+ * Renvoie le nombre de changements.
+ */
+export async function syncTaskEvents(now: Date = new Date()): Promise<number> {
+  const conf = await getTaskCal()
+  const tasks = await currentDb().tasks.toArray()
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const want = new Map<string, { title: string; start: string; end: string }>()
+  if (conf.on) {
+    for (const t of tasks) {
+      if (t.deletedAt || t.status !== 'active' || t.kind !== 'task') continue
+      const at = taskSlot(t)
+      if (!at || at.getTime() < now.getTime() - DAY || at.getTime() > now.getTime() + 30 * DAY) continue
+      if (want.size >= 60) break
+      want.set(t.id, { title: t.title.slice(0, 140), start: at.toISOString(), end: new Date(at.getTime() + conf.minutes * 60_000).toISOString() })
+    }
+  }
+  const list = await getDrafts()
+  let changes = 0
+  const out: CalDraft[] = []
+  for (const d of list) {
+    if (!d.taskId) { out.push(d); continue }
+    const w = want.get(d.taskId)
+    want.delete(d.taskId)
+    if (d.status === 'remove' || d.status === 'removed') {
+      // Retrait en cours, mais la tâche revient avec une heure : on le reprend
+      if (w) { out.push({ ...d, ...w, status: 'pending', updatedAt: nowIso(now) }); changes++ } else out.push(d)
+      continue
+    }
+    if (w) {
+      const calId = conf.calendar?.id
+      const moved = w.title !== d.title || w.start !== d.start || w.end !== d.end || (calId && calId !== d.calendarId)
+      if (moved) {
+        changes++
+        out.push({ ...d, ...w, ...(conf.calendar ? { calendarId: conf.calendar.id, calendarTitle: conf.calendar.title } : {}), status: 'pending', error: undefined, updatedAt: nowIso(now) })
+      } else out.push(d)
+      continue
+    }
+    const t = byId.get(d.taskId)
+    const doneDuring = t?.status === 'done' && t.completedAt && t.completedAt >= d.start
+    const overdue = t && !t.deletedAt && t.status === 'active' && taskSlot(t) && new Date(d.start).getTime() < now.getTime() - DAY
+    if (conf.on && (doneDuring || overdue)) { out.push(d); continue }
+    changes++
+    // Le script l'efface du Calendrier (ou l'oublie s'il ne l'a jamais créé)
+    out.push({ ...d, status: 'remove', updatedAt: nowIso(now) })
+  }
+  for (const [taskId, w] of want) {
+    changes++
+    out.push({
+      id: `cctask:${taskId}`, taskId, ...w, notes: 'Tâche du Cockpit : coche-la dans le Cockpit ou dans Rappels.',
+      ...(conf.calendar ? { calendarId: conf.calendar.id, calendarTitle: conf.calendar.title } : {}),
+      status: 'pending', createdAt: nowIso(now), updatedAt: nowIso(now),
+    })
+  }
+  if (changes) await saveDrafts(out)
+  return changes
+}
+
+/** Identifiants iOS des créneaux de tâches : à ne pas compter deux fois dans l'agenda. */
+export function taskEventIds(list: CalDraft[]): Set<string> {
+  return new Set(list.filter((d) => d.taskId && d.iosId).map((d) => d.iosId!))
 }
 
 /** Date courte lisible : « ven. 12 déc. 10:35 », « sam. 13 déc. (journée) ». */

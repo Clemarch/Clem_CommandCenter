@@ -3,7 +3,7 @@
  * tant que rien n'a changé (empreinte : nombre d'objets + dernière modification).
  */
 import { currentDb } from './actions'
-import { buildGraph, keyOf, related, type AiLink, type Graph, type GraphNode, type NodeKey, type NodeType } from './rules/graph'
+import { buildGraph, keyOf, notesFor, rankNotes, related, type AiLink, type Graph, type GraphNode, type NodeKey, type NodeType } from './rules/graph'
 
 let cache: { sig: string; day: string; graph: Graph } | null = null
 
@@ -53,6 +53,19 @@ export interface RelatedItem { type: NodeType; id: string; label: string; score:
 export async function relatedTo(type: NodeType, id: string, k = 8): Promise<RelatedItem[]> {
   const g = await loadGraph()
   return related(g, keyOf(type, id), k).map(({ node, score, via }) => ({ type: node.type, id: node.id, label: node.label, score, via }))
+}
+
+export interface NoteHint { id: string; label: string; score: number; why: string }
+
+/** Notes utiles pour une tâche, au-dessus du seuil de pertinence (rien sinon). */
+export async function usefulNotes(taskId: string, k = 3): Promise<NoteHint[]> {
+  const g = await loadGraph()
+  return notesFor(g, keyOf('task', taskId), k).map(({ node, score, why }) => ({ id: node.id, label: node.label, score, why }))
+}
+
+/** Score « utile maintenant » de chaque note, et la tâche qui la rend utile. */
+export async function noteRanking(): Promise<Map<string, { score: number; forTask?: string }>> {
+  return rankNotes(await loadGraph())
 }
 
 export type { Graph, GraphNode, NodeKey, NodeType }

@@ -60,7 +60,7 @@ export const JARVIS_EXAMPLES = [
 ]
 
 /** Barre du Cockpit : tape ou dicte. Une commande est exécutée ; sinon la phrase devient une tâche. */
-export function JarvisBar() {
+export function JarvisBar({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void } = {}) {
   const show = useJarvisToast()
   const toast = useToast()
   const [text, setText] = useState('')
@@ -74,9 +74,10 @@ export function JarvisBar() {
     if (!t || busy) return
     setBusy(true)
     try {
-      if (await isQuestionFor(t)) { setText(''); void askJarvis(t); return }
+      if (await isQuestionFor(t)) { setText(''); onDone?.(); void askJarvis(t); return }
       const r = await runJarvis(t, { fallback: 'task' })
       setText('')
+      onDone?.()
       show(r)
     } finally { setBusy(false) }
   }
@@ -95,6 +96,7 @@ export function JarvisBar() {
   }
 
   useEffect(() => () => listening?.abort(), [listening])
+  useEffect(() => { if (autoFocus) setTimeout(() => input.current?.focus(), 250) }, [autoFocus])
 
   return (
     <>
