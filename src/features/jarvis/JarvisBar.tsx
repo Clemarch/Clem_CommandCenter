@@ -7,6 +7,10 @@ import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis
 import { listen, speechSupported, type Listening } from '../../lib/speech'
 import { isQuestionFor } from '../../domain/jarvis/answer'
 import { askJarvis } from './JarvisChat'
+import { insertMention, mentionKind, mentionQuery, resolveMentions, searchMentions, type Mention } from '../../domain/jarvis/mentions'
+import { db } from '../../db/schema'
+import { updateTask } from '../../domain/actions'
+import { essentialTitle } from '../../domain/rules/title'
 import { asksForSite, findSiteForTask } from '../../domain/jarvis/site'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
@@ -70,23 +74,46 @@ export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; 
   const [help, setHelp] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
+  const [picked, setPicked] = useState<Mention[]>([])
+  const [choices, setChoices] = useState<Mention[]>([])
+  const query = mentionQuery(text)
+  useEffect(() => {
+    if (query === null) { setChoices([]); return }
+    let live = true
+    void searchMentions(query).then((x) => { if (live) setChoices(x) })
+    return () => { live = false }
+  }, [query])
+  const pick = (m: Mention) => {
+    setText(insertMention(text, m))
+    setPicked((p) => [...p.filter((x) => x.id !== m.id), m])
+    input.current?.focus()
+  }
+
   const submit = async (value = text) => {
-    const t = value.trim()
-    if (!t || busy) return
+    const raw = value.trim()
+    if (!raw || busy) return
     setBusy(true)
+    const { plain: t, focus } = resolveMentions(raw, picked)
+    const done = () => { setText(''); setPicked([]); onDone?.() }
     try {
-      // Sur une page de tâche : « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
-      if (taskId && asksForSite(t)) {
-        setText('')
-        onDone?.()
+      // Une tâche visée : la page ouverte, ou la tâche mentionnée avec @
+      const target = focus.find((m) => m.type === 'task')?.id ?? taskId
+      // « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
+      if (target && asksForSite(t)) {
+        done()
         toast.show('Je cherche le site sur le web…')
-        show(await findSiteForTask(taskId))
+        show(await findSiteForTask(target))
         return
       }
-      if (await isQuestionFor(t)) { setText(''); onDone?.(); void askJarvis(t); return }
+      if (await isQuestionFor(t)) { done(); void askJarvis(t, { focus }); return }
       const r = await runJarvis(t, { fallback: 'task' })
-      setText('')
-      onDone?.()
+      // « @Roadtrip acheter un adaptateur » : la tâche créée va dans le projet mentionné, sans son nom dans le titre
+      const project = focus.find((m) => m.type === 'project')
+      if (project && r.ok && r.touched?.type === 'task' && r.touched.created) {
+        const tk = await db.tasks.get(r.touched.id)
+        if (tk && !tk.projectId) await updateTask(tk.id, { projectId: project.id, title: essentialTitle(tk.title.split(project.label).join(' ').replace(/\s+/g, ' ').trim()) || tk.title })
+      }
+      done()
       show(r)
     } finally { setBusy(false) }
   }
@@ -113,7 +140,7 @@ export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; 
         <input
           ref={input}
           className="field !pr-11"
-          placeholder={listening ? 'Je t’écoute…' : taskId ? 'Sur cette tâche : « trouve-moi le site »…' : 'Tâche, commande ou question…'}
+          placeholder={listening ? 'Je t’écoute…' : taskId ? 'Sur cette tâche : « trouve-moi le site »…' : 'Tâche, commande, question… (@ pour citer)'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           enterKeyHint="send"
@@ -122,6 +149,16 @@ export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; 
         <button type="button" onClick={() => setHelp(true)} className="absolute right-[64px] text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
         <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-11 w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}><IconMic /></button>
       </form>
+      {choices.length > 0 && (
+        <div className="card mt-1.5 divide-y divide-line overflow-hidden" role="listbox" aria-label="Mentionner">
+          {choices.map((m) => (
+            <button key={m.type + m.id} type="button" role="option" className="flex w-full items-baseline gap-2 px-3 py-2 text-left active:bg-bg-3" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)}>
+              <span className="w-12 shrink-0 text-[11.5px] font-semibold uppercase text-ink-3">{mentionKind(m.type)}</span>
+              <span className="min-w-0 flex-1 truncate text-[14.5px]">{m.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <Sheet open={help} onClose={() => setHelp(false)} title="Ce que Jarvis comprend">
         <p className="px-1 text-[13.5px] text-ink-3">Tape ou dicte une phrase. Une commande est exécutée tout de suite, avec Annuler. Une question ouvre la discussion : Jarvis répond, cite tes tâches et notes, et propose des actions que tu valides. Sans commande ni question, la phrase devient une tâche. Les questions courantes marchent hors ligne ; les autres passent par l’IA. Touche un exemple pour l’essayer.</p>
         <div className="mt-3 space-y-3 pb-2">

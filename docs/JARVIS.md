@@ -4,6 +4,8 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 
 ## 1. Dans l'app
 
+- **Citer avec @** (V0.17) : tape « @ » puis quelques lettres dans la barre Jarvis, et choisis une tâche, un projet ou une note. La demande porte alors sur cet objet : « @Réserver le bateau trouve-moi le site », « @Roadtrip qu'est-ce qui reste à faire ? », « @Roadtrip acheter un adaptateur » (la tâche va dans le projet).
+- **Titres courts** (V0.17) : « fais-moi penser qu'il faut absolument réserver le bateau » devient la tâche « Réserver le bateau ».
 - **Bouton Jarvis flottant** (rond bleu en bas à droite, sur toutes les pages, V0.15) : la même barre, d'où que tu sois. Sur une page de tâche, il sait laquelle est ouverte : « trouve-moi le site pour faire ça » (ou le bouton « 🔎 Trouver le site ») cherche sur le web le site pour réserver, acheter ou faire la démarche, et ajoute les adresses aux détails de la tâche, avec Annuler (V0.16). Sans recherche web disponible, l'IA propose les sites qu'elle connaît, marqués « à vérifier ».
 - **Barre du Cockpit** (« Tâche ou commande pour Jarvis… ») : tape une phrase, ou touche le **micro**. Le micro utilise la reconnaissance vocale de Safari. Si iOS la refuse dans l'app installée, le champ s'ouvre : touche alors 🎙 sur le clavier pour dicter.
 - **Capture (＋)** : une phrase qui commence par « Jarvis » est exécutée tout de suite au lieu d'aller dans l'Inbox.

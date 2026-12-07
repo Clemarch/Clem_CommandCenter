@@ -311,14 +311,22 @@ N'invente jamais d'identifiant. Sans action utile : "actions":[].`
 export interface AnswerContext { text: string; refs: ReturnType<typeof buildContext>['refs'] & { N: string[] }; nodes: Map<string, AnswerItem> }
 
 /** Contexte d'une question : agenda, priorités, puis les objets les plus liés (réseau pondéré). */
-export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date()): Promise<AnswerContext> {
+export interface Mention { type: NodeType; id: string; label: string }
+
+export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date(), focus: Mention[] = []): Promise<AnswerContext> {
   const d = await load()
   const g = await loadGraph(now)
   const readNotes = await aiReadsNotes()
   const ctx = await buildCtx()
   // Les objets liés à la question (et à l'échange en cours) passent en tête du contexte
   const q = [question, ...history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content)].join(' ')
-  const found = retrieve(g, q, 14).filter((f) => readNotes || f.node.type !== 'note')
+  // Objets mentionnés avec @ (V0.17) : en tête, puis leurs voisins, puis ce que la question évoque
+  const pinned = focus.map((m) => g.nodes.get(keyOf(m.type, m.id))).filter((n): n is NonNullable<typeof n> => Boolean(n))
+  const around = pinned.flatMap((n) => neighbors(g, n.key, 4).map((nb) => nb.node))
+  const seen = new Set<string>()
+  const found = [...pinned.map((node) => ({ node, score: 1 })), ...around.map((node) => ({ node, score: 0.5 })), ...retrieve(g, q, 14)]
+    .filter((f) => (readNotes || f.node.type !== 'note' || pinned.includes(f.node)) && !seen.has(f.node.key) && seen.add(f.node.key))
+    .slice(0, 16)
   const foundTasks = new Set(found.filter((f) => f.node.type === 'task').map((f) => f.node.id))
   ctx.tasks.sort((a, b) => Number(foundTasks.has(b.id)) - Number(foundTasks.has(a.id)))
   const base = buildContext(ctx)
@@ -376,6 +384,7 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
     const near = neighbors(g, node.key, 3).map((nb) => { const rr = refOf(nb.node.type, nb.node.id); return rr ? `${rr} (${nb.reasons[0]})` : '' }).filter(Boolean)
     if (near.length) detail[detail.length - 1] += ` · lié à ${near.join(', ')}`
   }
+  if (pinned.length) lines.push(`L'utilisateur a mentionné : ${pinned.map((n) => `${refOf(n.type, n.id) ?? ''} « ${n.label} »`).join(', ')}. Sa demande porte d'abord sur ${pinned.length > 1 ? 'eux' : 'cet objet'}.`)
   if (detail.length) lines.push('Objets liés à la question :\n' + detail.join('\n'))
   if (!readNotes) lines.push('(Les notes ne sont pas partagées avec toi.)')
   return { text: lines.join('\n').slice(0, 9000), refs, nodes }
@@ -431,18 +440,19 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
  * sinon avec l'IA, sinon avec ce que le réseau trouve.
  * `history` : l'échange en cours (pour les questions de suite, « et demain ? »).
  */
-export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean } = {}): Promise<Answer> {
+export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean; focus?: Mention[] } = {}): Promise<Answer> {
   const now = opts.now ?? new Date()
   const history = opts.history ?? []
   const q = stripWake(question)
-  if (!opts.preferAi) {
+  const focus = opts.focus ?? []
+  if (!opts.preferAi && !focus.length) {
     const local = await answerLocally(q, now)
     if (local) return local
   }
   const ep = await aiEndpoint()
   if (ep) {
     try {
-      const actx = await buildAnswerContext(q, history, now)
+      const actx = await buildAnswerContext(q, history, now, focus)
       const content = await askAnswer(ep, q, history, actx, opts.fetchImpl)
       await bumpAiCount()
       const r = parseAnswerReply(content, actx, now)
@@ -452,6 +462,11 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
         return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions }
       }
     } catch (e) { await noteAiError(e) }
+  }
+  if (focus.length) {
+    const local = await answerLocally(q, now)
+    if (local) return local
+    return { intent: 'none', text: ep ? 'L’IA n’a pas répondu. Voici ce que tu as mentionné :' : 'Sans IA, je ne peux pas raisonner sur un objet précis. Le voici :', items: focus.map((m) => ({ type: m.type, id: m.id, label: m.label })), actions: [] }
   }
   const words = normalizePhrase(q).split(' ').filter((w) => w.length > 3).join(' ')
   const about = words ? await answerAbout(words, now) : null

@@ -4,6 +4,7 @@
  * C'est aussi l'API que Jarvis utilisera plus tard.
  */
 import { format } from 'date-fns'
+import { essentialTitle } from '../rules/title'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
   AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, Note, Project, ProjectStage, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
@@ -160,7 +161,7 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
   let task: Task = {
     id,
     kind,
-    title: input.title.trim() || 'Sans titre',
+    title: essentialTitle(input.title.trim()) || 'Sans titre',
     details: input.details,
     status: 'active',
     importance: input.importance ?? 0,
@@ -298,6 +299,23 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
 }
 
+/** Raccourcit les titres des tâches actives (formules d'amorce retirées). Un seul Annuler. */
+export async function shortenTitles(): Promise<{ count: number; examples: string[]; undo: Undo }> {
+  const log = new UndoLog()
+  const examples: string[] = []
+  let count = 0
+  for (const t of await DB.tasks.filter((x) => !x.deletedAt && (x.status === 'active' || x.status === 'drift')).toArray()) {
+    const short = essentialTitle(t.title)
+    if (short === t.title) continue
+    await log.track(DB.tasks, t.id)
+    await DB.tasks.update(t.id, { title: short, updatedAt: nowIso() })
+    count++
+    if (examples.length < 3) examples.push(short)
+  }
+  if (count) await logEvent('tasks.titles', 'task', 'many', { count })
+  return { count, examples, undo: () => log.undo() }
+}
+
 /**
  * « Range le Cockpit » : corrige les titres qui contiennent encore un réglage
  * (« …, rappel 5 min après » devient une vraie relance), puis fusionne les doublons
@@ -308,6 +326,13 @@ export async function tidyTasks(): Promise<{ repaired: number; removed: number; 
   let repaired = 0
   const tasks = await DB.tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.kind === 'task').toArray()
   for (const t of tasks) {
+    const short = essentialTitle(t.title)
+    if (short !== t.title) {
+      await log.track(DB.tasks, t.id)
+      await DB.tasks.update(t.id, { title: short, updatedAt: nowIso() })
+      t.title = short
+      repaired++
+    }
     const o = extractReminderOptions(t.title)
     if (!o.followUpMin && !o.alarm && !o.earlyMin) continue
     if (!o.text || o.text === t.title) continue

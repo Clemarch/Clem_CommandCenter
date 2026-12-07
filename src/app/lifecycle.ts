@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import { seed } from '../db/seed'
-import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks } from '../domain/actions'
+import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
-import { runPendingAndAnnounce } from '../domain/jarvis/run'
+import { announce, runPendingAndAnnounce } from '../domain/jarvis/run'
 import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -26,6 +26,12 @@ export function useBoot(): { ready: boolean; error?: string } {
       if ((await getMeta('lastPurgeDay')) !== today) {
         await purgeTrash()
         await setMeta('lastPurgeDay', today)
+      }
+      // V0.17 : une fois, les titres existants vont à l'essentiel (« Réserver le bateau »), avec Annuler
+      if (!(await getMeta('titlesEssential'))) {
+        await setMeta('titlesEssential', nowIso())
+        const r = await shortenTitles()
+        if (r.count) announce([{ ok: true, message: `${r.count} titre${r.count > 1 ? 's' : ''} de tâche raccourci${r.count > 1 ? 's' : ''} (ex. « ${r.examples[0]} »)`, undo: r.undo }])
       }
       const linksAt = await getMeta<string>('linksComputedAt')
       if (!linksAt || Date.now() - new Date(linksAt).getTime() > 10 * 60_000) {
