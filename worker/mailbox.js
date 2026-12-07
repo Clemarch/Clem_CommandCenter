@@ -97,7 +97,7 @@ async function handleAi(request, env, path, fetchImpl) {
     const messages = Array.isArray(input?.messages) ? input.messages.slice(0, 12) : null
     if (!messages || JSON.stringify(messages).length > 24000) return reply('Messages invalides', 400)
     const model = CHAT_MODELS.has(input.model) ? input.model : (env.AI_MODEL || 'openai/gpt-oss-20b')
-    const body = { model, messages, temperature: 0.1, max_completion_tokens: 1200, ...(input.json ? { response_format: { type: 'json_object' } } : {}) }
+    const body = { model, messages, temperature: 0.1, max_completion_tokens: Number.isInteger(input.maxTokens) ? Math.min(8000, Math.max(200, input.maxTokens)) : 1200, ...(input.json ? { response_format: { type: 'json_object' } } : {}) }
     const r = await fetchImpl(`${GROQ}/chat/completions`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     await countUsage(env.DB, 'chat')
     if (!r.ok) return reply(`IA : erreur ${r.status}${r.status === 429 ? ' (quota du jour atteint)' : ''}`, r.status === 429 ? 429 : 502)
