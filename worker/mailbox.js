@@ -25,7 +25,7 @@
  * Fichier autonome : on peut le coller tel quel dans l'éditeur du tableau de bord.
  */
 
-const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget'])
+const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus'])
 const MAX_BODY = 64 * 1024
 const MAX_PENDING = 500
 const KEEP_DAYS = 30

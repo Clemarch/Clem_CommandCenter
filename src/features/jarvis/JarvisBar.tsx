@@ -49,6 +49,7 @@ export const JARVIS_EXAMPLES = [
   ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
   ['Cocher, reporter', 'plombier c’est fait', 'reporte les impôts à lundi', 'repousse le dentiste à plus tard'],
   ['Relances et réglages', 'mettre mes lentilles demain 8h30, rappel 5 min après', 'ajoute une relance de 10 min à lentilles', 'mets une sonnerie sur lentilles', 'mets impôts en critique'],
+  ['Focus', 'focus 30 min sur les impôts', 'pomodoro', 'pendant le focus, autorise WhatsApp et Spotify', 'interdis YouTube', 'arrête le focus'],
   ['Corriger Jarvis', 'non, je voulais un fil continu tous les 2 jours', 'non, plutôt jeudi 18h', 'non, mets-le dans les courses', 'non, c’est une note', 'annule'],
   ['Réorganiser', 'supprime le plombier et les impôts', 'efface le lait des courses', 'mets réserver l’hôtel dans le projet Vietnam', 'transforme trier les photos en fil tous les 3 jours', 'passe appeler la banque en note', 'déplace le pain dans cadeaux inoushka'],
   ['Apprendre ton langage', 'retiens que quand je dis bouffe, c’est la liste Courses', 'retiens que quand je dis apprendre, c’est un fil tous les 2 jours'],

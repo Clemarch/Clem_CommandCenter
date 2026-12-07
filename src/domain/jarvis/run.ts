@@ -260,6 +260,25 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       }
       return { ok: false, message: 'Rien à annuler : je ne retrouve pas ma dernière action', command: cmd }
     }
+    case 'focusStart': {
+      const { startFocus } = await import('../focus')
+      const f = await startFocus({ minutes: cmd.minutes, taskId: cmd.taskId, title: cmd.title })
+      const end = new Date(f.end)
+      const hh = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
+      return { ok: true, message: `Focus ${f.minutes} min${f.taskId || cmd.title ? ` : ${f.title}` : ''} · jusqu'à ${hh} · autorisées : ${f.allow.join(', ') || 'aucune'}`, undo: async () => { const { stopFocus } = await import('../focus'); await stopFocus() }, command: cmd }
+    }
+    case 'focusStop': {
+      const { stopFocus } = await import('../focus')
+      const r = await stopFocus()
+      if (!r) return { ok: false, message: 'Pas de focus en cours', command: cmd }
+      return { ok: true, message: `Focus terminé : ${r.actualMin} min sur ${r.session.title}`, command: cmd }
+    }
+    case 'focusAllow': {
+      const { changeAllow, getAllow } = await import('../focus')
+      const before = await getAllow()
+      const list = await changeAllow({ add: cmd.add, remove: cmd.remove, only: cmd.only })
+      return { ok: true, message: `Pendant le focus, apps autorisées : ${list.join(', ') || 'aucune (sauf Téléphone et Réglages)'}`, undo: async () => { await changeAllow({ add: before, only: true }) }, command: cmd }
+    }
     case 'batch': {
       const done: string[] = []
       const undos: Undo[] = []

@@ -275,6 +275,39 @@ Il utilise l'adresse et la clé enregistrées par Cockpit Sync. iOS le rafraîch
 
 Au premier passage de Cockpit Sync entre 5 h et 11 h (par exemple l'automatisation de 7:00), une notification « Ta journée » résume le premier rendez-vous, le focus et les retards, une fois par jour. Elle utilise le résumé que le Cockpit dépose pour le widget : ouvre le Cockpit au moins une fois la veille. Pour l'éteindre : `const MORNING = false` en haut du script.
 
+### 3.8 Mode focus : bloquer les autres apps (V0.9)
+
+Une app web ne peut pas bloquer d'autres apps. Le vrai verrou (Temps d'écran) est réservé aux apps natives. Le montage ci-dessous s'en approche : pendant une session de focus lancée depuis le Cockpit, toute app hors de ta **liste autorisée** te renvoie à l'écran d'accueil, avec une notification « Encore 12 min sur Impôts ». Réglages, Raccourcis, Scriptable, Téléphone et Horloge restent toujours ouverts. Tu peux couper le mode toi-même : c'est une barrière, pas une prison.
+
+La liste autorisée se règle dans le Cockpit (bouton **Focus** de l'accueil ou d'une tâche) ou à la voix : « pendant le focus, autorise WhatsApp et Spotify », « interdis YouTube », « pendant le focus, n'autorise que Messages et Plans ».
+
+**A. Le script (2 minutes)**
+1. Ouvre [Cockpit Focus.js](https://raw.githubusercontent.com/Clemarch/Clem_CommandCenter/main/scriptable/Cockpit%20Focus.js), sélectionne tout, copie.
+2. Scriptable › **+** › colle › nomme-le exactement `Cockpit Focus`.
+3. Touche sa carte : la fenêtre dit « Pas de focus en cours » et la liste autorisée. Il utilise l'adresse et la clé de Cockpit Sync.
+
+**B. Le mode de concentration « Cockpit » (2 minutes)**
+1. **Réglages** › **Concentration** › **+** › **Personnalisé** › nom `Cockpit` (icône au choix). Choisis qui peut te notifier pendant le focus.
+2. App **Raccourcis** › **+** › nomme le raccourci exactement `Focus Cockpit`.
+3. Action **Si** : *Entrée du raccourci* **est** `0`.
+   - Dans le **Si** : action **Définir la concentration** › **Désactiver** › *Cockpit*.
+   - Dans le **Sinon** : action **Ajuster la date** › **Ajouter** *Entrée du raccourci* **minutes** à *Date actuelle*, puis **Définir la concentration** › **Activer** › *Cockpit* › **Jusqu'à** › **Heure** › *Date ajustée*.
+4. Dans le Cockpit, bouton **Focus** › active « Activer aussi le mode de concentration iOS ». Au lancement d'une session, le Cockpit ouvre ce raccourci ; reviens ensuite dans le Cockpit (flèche en haut à gauche).
+
+**C. L'automatisation qui renvoie à l'écran d'accueil (3 minutes)**
+1. **Raccourcis** › onglet **Automatisation** › **+** › **App**.
+2. **Choisir** : coche toutes les apps qui peuvent te distraire, y compris celles que tu autoriseras parfois (la liste autorisée fait le tri). Laisse **Est ouverte** coché. **Exécuter immédiatement**, et désactive **M'avertir lors de l'exécution**. **Suivant** › **Nouvelle automatisation vide**.
+3. Action **Obtenir la concentration actuelle**, puis **Si** *Concentration actuelle* **est** `Cockpit`.
+4. Dans le **Si** : action **Obtenir l'app actuelle**, puis action Scriptable **Run Script** : Script = **Cockpit Focus**, Parameter = *App actuelle* (touche la variable › **Nom**), **Show When Run** désactivé.
+5. Toujours dans le **Si** : un second **Si** *Résultat* (la sortie de Run Script) **est** `bloquer` › action **Aller à l'écran d'accueil**.
+6. **OK**.
+
+Sans le mode « Cockpit » (partie B), saute l'étape 3 : le script vérifie alors à chaque ouverture d'app s'il y a une session (une demi-seconde, sans effet hors focus).
+
+**Plan B** : si l'action « Obtenir l'app actuelle » n'existe pas sur ton iPhone, mets `*` comme Parameter. Pendant le focus, toutes les apps cochées en C2 sont alors bloquées. Ta liste autorisée, ce sont simplement les apps non cochées, et les réglages à la voix n'ont plus d'effet.
+
+Chaque session est mesurée (minutes prévues et réelles). Une session de 5 minutes ou plus sur un fil continu compte comme une séance.
+
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
 Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis du [pont Rappels](IOS_REMINDERS_BRIDGE.md) gardent leur logique ; remplace « Obtenir le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-reminders?key=<clé>`, méthode GET) et « Copier dans le presse-papiers » par **Obtenir le contenu de l'URL** (`<adresse>/box/to-cockpit?key=<clé>`, touche **Afficher plus**, **Méthode** POST, **Corps de la requête** Fichier, Fichier = le texte). Après le GET, acquitte avec **Correspondre au texte** `#cursor:(\d+)`, **Obtenir le groupe à l'index** 1, puis un POST sur `<adresse>/box/to-reminders/ack?upto=<groupe>&key=<clé>`. Les noms de listes sont ceux du tableau 2.0 ; ignore les lignes qui commencent par `#`.
@@ -296,6 +329,7 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 | Une nouvelle liste du Cockpit n'arrive pas | Elle doit être marquée « miroir Rappels » dans le Cockpit. Elle apparaît au passage suivant de Cockpit Sync. |
 | Pas de ligne « Agenda » ni « Script V0.7 » dans la fenêtre | L'ancien script tourne encore : recolle-le (2.2), à la place de l'ancien, sous le même nom `Cockpit Sync`. |
 | « Agenda : pas d'accès au Calendrier » | Réglages de l'iPhone › Apps › Scriptable › Calendriers › **Accès complet**. |
+| Le focus ne bloque rien | Lance **Cockpit Focus** dans Scriptable : il doit dire « Focus en cours ». Sinon, ouvre le Cockpit (il dépose la session dans la boîte aux lettres) et vérifie la synchro. Puis vérifie l'automatisation (3.8 C) : « Exécuter immédiatement », et le nom exact `Cockpit` du mode de concentration. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |
 
 ## 5. Ce que fait le Worker (référence)

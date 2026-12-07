@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v14 — V0.8 construite (Jarvis se corrige, réorganise en langage libre et apprend ton langage). Les sections [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v15 — V0.9 construite (mode focus avec liste blanche d'apps). Les sections [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,13 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v15] V0.9 : Mode focus
+
+- **Sessions** (`src/domain/focus.ts`) : meta `focus` { tâche, titre, début, fin prévue, apps autorisées }. À l'arrêt (bouton, Jarvis ou fin du minuteur, même après fermeture), un événement `focus.session` garde minutes prévues et réelles ; 5 min ou plus sur un fil = une séance. `focusMinutes()` prépare les durées réelles (V0.11).
+- **Liste blanche** : meta `focusAllow` (par défaut Messages, Plans, Musique), réglable dans la feuille Focus ou par Jarvis (`focusAllow` : autorise, interdis, n'autorise que). L'état part dans le casier `focus` de la boîte aux lettres.
+- **Blocage** : script Scriptable `Cockpit Focus` appelé par une automatisation Raccourcis « app ouverte » (avec « Obtenir l'app actuelle ») ; il répond `bloquer` hors liste pendant la session, et le Raccourci renvoie à l'écran d'accueil. Réglages, Raccourcis, Scriptable, Téléphone et Horloge passent toujours. Plan B `*` : bloque toutes les apps cochées. Le mode de concentration iOS « Cockpit » est lancé par le raccourci `Focus Cockpit` (option).
+- **Interface** : bandeau minuteur en haut (Arrêter), bouton Focus sur l'accueil et dans chaque tâche, feuille de lancement (15 à 90 min, apps autorisées).
 
 ## [v14] V0.8 : Jarvis comprend tout
 

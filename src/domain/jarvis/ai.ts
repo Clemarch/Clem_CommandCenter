@@ -74,6 +74,9 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"toList","task":"T1","list":"L1"}  (la tâche devient un élément de liste)
 - {"type":"moveItem","item":"I1","list":"L2"}  (déplacer un élément vers une autre liste)
 - {"type":"cancel"}  (annuler la dernière action de Jarvis)
+- {"type":"focus","minutes":25,"task":"T1"?,"title":"sujet"?}  (session de concentration chronométrée)
+- {"type":"focusStop"}
+- {"type":"focusAllow","add":["WhatsApp"]?,"remove":["YouTube"]?,"only":true?}  (apps autorisées pendant le focus)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
@@ -204,6 +207,18 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       return itemId && listId ? { kind: 'moveItem', itemId, listId } : null
     }
     case 'cancel': return { kind: 'cancelLast' }
+    case 'focus': {
+      const minutes = typeof a.minutes === 'number' && a.minutes >= 1 && a.minutes <= 240 ? Math.round(a.minutes) : 25
+      const taskId = ref(refs, 'T', a.task)
+      return { kind: 'focusStart', minutes, ...(taskId ? { taskId } : str(a.title, 80) ? { title: str(a.title, 80) } : {}) }
+    }
+    case 'focusStop': return { kind: 'focusStop' }
+    case 'focusAllow': {
+      const apps = (v: unknown) => (Array.isArray(v) ? v.map((x) => str(x, 40)).filter((x): x is string => !!x).slice(0, 20) : [])
+      const add = apps(a.add)
+      const remove = apps(a.remove)
+      return add.length || remove.length ? { kind: 'focusAllow', add, remove, ...(a.only === true ? { only: true } : {}) } : null
+    }
     case 'tidy': return { kind: 'tidy' }
     case 'project': {
       const name = str(a.name, 80)
@@ -266,6 +281,9 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'cancelLast': return 'Annuler la dernière action'
       case 'learn': return `Retenir : ${c.label}`
       case 'batch': return summarize(c.commands, ctx)
+      case 'focusStart': return `Focus ${c.minutes} min${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
+      case 'focusStop': return 'Arrêter le focus'
+      case 'focusAllow': return `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')
 }
