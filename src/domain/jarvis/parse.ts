@@ -51,7 +51,7 @@ export interface LangRule {
 export type Command =
   | { kind: 'listAdd'; listId: string; items: string[] }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean }
+  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -197,7 +197,7 @@ function levels(text: string): { text: string; importance?: Level; urgency?: Lev
   return { text: clean(t), importance, urgency }
 }
 
-function findProject(query: string, ctx: Ctx, min = 0.4) {
+export function findProject(query: string, ctx: Ctx, min = 0.4) {
   const id = ruled(query, ctx, 'projectId')
   if (id) { const p = ctx.projects.find((x) => x.id === id); if (p) return p }
   return bestMatch(query, ctx.projects, (x) => [x.name], min)

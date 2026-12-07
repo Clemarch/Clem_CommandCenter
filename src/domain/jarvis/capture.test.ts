@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest'
+import { fallbackNote, fillContent, localCapture, splitCapture, titleFrom } from './capture'
+import type { Ctx } from './parse'
+
+const now = new Date('2026-12-07T10:00:00')
+const ctx: Ctx = {
+  lists: [{ id: 'L1', name: 'Courses', slug: 'courses' }], listItems: [], resolutions: [],
+  projects: [{ id: 'P1', name: 'Thaïlande' }, { id: 'P2', name: 'Appartement Lyon' }],
+  tasks: [], notes: [],
+}
+const grille = '| Trajet | Prix |\n| --- | --- |\n| Bangkok → Chiang Mai | 1 200 THB |'
+
+describe('captures partagées', () => {
+  it('découpe consigne et contenu', () => {
+    expect(splitCapture(`Jarvis note ça pour la Thaïlande\n---\n${grille}`)).toEqual({ consigne: 'note ça pour la Thaïlande', contenu: grille })
+    expect(splitCapture(`Jarvis\n---\nBonjour`)).toEqual({ consigne: '', contenu: 'Bonjour' })
+    expect(splitCapture('Jarvis note : le code est 1234')).toBeNull()
+    expect(splitCapture('note ça\n---\nx')).toBeNull()
+  })
+  it('« note ça pour la Thaïlande » : note dans le projet, contenu complet', () => {
+    const c = localCapture({ consigne: 'note ça pour la Thaïlande', contenu: grille }, ctx, now)
+    expect(c).toEqual({ kind: 'note', title: 'Trajet Prix', body: grille, projectId: 'P1', tags: [] })
+  })
+  it('titre donné dans la consigne, projet seul', () => {
+    expect(localCapture({ consigne: 'garde les tarifs du train pour le projet Thaïlande', contenu: grille }, ctx, now))
+      .toMatchObject({ kind: 'note', title: 'Les tarifs du train', projectId: 'P1' })
+    expect(localCapture({ consigne: 'appartement Lyon', contenu: 'Bail signé' }, ctx, now))
+      .toMatchObject({ kind: 'note', projectId: 'P2', body: 'Bail signé' })
+  })
+  it('les tâches et l’absence de consigne passent par l’IA', () => {
+    expect(localCapture({ consigne: 'crée les tâches de ce mail', contenu: 'Merci de renvoyer le contrat avant vendredi' }, ctx, now)).toBeNull()
+    expect(localCapture({ consigne: '', contenu: 'x' }, ctx, now)).toBeNull()
+  })
+  it('consigne-tâche : le contenu va dans les détails', () => {
+    expect(localCapture({ consigne: 'rappelle-moi de payer cette facture vendredi', contenu: 'Facture EDF 82 €' }, ctx, now))
+      .toMatchObject({ kind: 'task', details: 'Facture EDF 82 €' })
+  })
+  it('note de secours et marqueur @contenu', () => {
+    expect(fallbackNote({ consigne: 'crée les tâches pour la Thaïlande', contenu: 'Visa à faire' }, ctx, now))
+      .toEqual({ kind: 'note', title: 'Visa à faire', body: 'Consigne : crée les tâches pour la Thaïlande\n\nVisa à faire', projectId: 'P1', tags: [] })
+    expect(fillContent([{ kind: 'note', title: 'Ferry', body: '@contenu', tags: [] }, { kind: 'task', title: 'Payer', tags: [], details: 'voir @contenu' }], 'TEXTE'))
+      .toEqual([{ kind: 'note', title: 'Ferry', body: 'TEXTE', tags: [] }, { kind: 'task', title: 'Payer', tags: [], details: 'voir TEXTE' }])
+    expect(titleFrom('[2 images ignorées]\n\n# Horaires du ferry Koh Tao', now)).toBe('Horaires du ferry Koh Tao')
+    expect(titleFrom('', now)).toBe('Capture du 07/12')
+  })
+})

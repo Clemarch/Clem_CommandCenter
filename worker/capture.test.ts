@@ -1,0 +1,89 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+// @ts-expect-error module JS autonome, sans types
+import { handle } from './mailbox.js'
+
+function fakeD1() {
+  const sql = new DatabaseSync(':memory:')
+  return {
+    prepare(q: string) {
+      let a: unknown[] = []
+      const s = {
+        bind(...x: unknown[]) { a = x; return s },
+        async run() { const r = sql.prepare(q).run(...(a as never[])); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } } },
+        async all() { return { results: sql.prepare(q).all(...(a as never[])) } },
+        async first() { return sql.prepare(q).get(...(a as never[])) ?? null },
+      }
+      return s
+    },
+  }
+}
+
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
+let env: Record<string, unknown>
+let calls: Array<{ url: string; body: { model: string; messages: Array<{ content: Array<{ type: string; image_url?: { url: string } }> }> } }>
+const groq = async (url: string, init: RequestInit) => {
+  if (url.endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'Rappelle Paul pour le devis' }))
+  const body = JSON.parse(String(init.body))
+  calls.push({ url, body })
+  const n = body.messages[0].content.filter((c: { type: string }) => c.type === 'image_url').length
+  return new Response(JSON.stringify({ choices: [{ message: { content: `# Tarifs ferry\n${n} image(s) lue(s)` } }] }))
+}
+const post = (body: BodyInit, headers: Record<string, string> = {}) =>
+  handle(new Request('https://w.dev/capture', { method: 'POST', body, headers: { Authorization: 'Bearer k', ...headers } }), env, groq)
+const box = async () => (await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: { Authorization: 'Bearer k' } }), env)).json()).entries.map((e: { text: string }) => e.text)
+
+beforeEach(() => { env = { TOKEN: 'k', DB: fakeD1(), GROQ_KEY: 'g' }; calls = [] })
+
+describe('POST /capture (feuille de partage)', () => {
+  it('lit les photos (3 par appel) et dépose « Jarvis consigne --- contenu »', async () => {
+    const form = new FormData()
+    form.append('consigne', 'Jarvis, note ça pour la Thaïlande')
+    for (let i = 0; i < 4; i++) form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), `p${i}.jpg`)
+    const res = await post(form)
+    expect(res.status).toBe(200)
+    expect(await res.text()).toMatch(/^Envoyé au Cockpit ✓ \(4 images lues\)\nConsigne : note ça pour la Thaïlande/)
+    expect(calls.length).toBe(2)
+    expect(calls[0].body.model).toBe('qwen/qwen3.8-27b')
+    expect(calls[0].body.messages[0].content[1].image_url?.url.startsWith('data:image/jpeg;base64,/9j/')).toBe(true)
+    const [entry] = await box()
+    expect(entry.split('\n---\n')[0]).toBe('Jarvis note ça pour la Thaïlande')
+    expect(entry).toContain('3 image(s) lue(s)')
+    expect(entry).toContain('1 image(s) lue(s)')
+  })
+  it('texte d’un e-mail sans consigne, fichier reconnu même sans type', async () => {
+    const form = new FormData()
+    form.append('texte', 'Merci de renvoyer le contrat signé avant vendredi.\n---\nSignature')
+    form.append('image', new Blob([JPEG]), 'x')
+    await post(form)
+    const [entry] = await box()
+    expect(entry.startsWith('Jarvis \n---\n')).toBe(true)
+    expect(entry).toContain('Merci de renvoyer le contrat')
+    expect(entry.match(/\n---\n/g)?.length).toBe(1)
+  })
+  it('sans clé Groq : rien n’est perdu ; HEIC signalé ; JSON et texte brut acceptés', async () => {
+    env.GROQ_KEY = undefined
+    const form = new FormData()
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'a.jpg')
+    form.append('image', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'image/heic' }), 'b.heic')
+    await post(form)
+    await post(JSON.stringify({ consigne: 'crée les tâches', texte: 'RDV dentiste mardi 9h' }), { 'Content-Type': 'application/json' })
+    await post('https://example.com/article', { 'Content-Type': 'text/plain' })
+    const [a, b, c] = await box()
+    expect(a).toContain('non lue(s) : ajoute le secret GROQ_KEY')
+    expect(a).toContain('HEIC')
+    expect(b).toBe('Jarvis crée les tâches\n---\nRDV dentiste mardi 9h')
+    expect(c).toBe('Jarvis \n---\nhttps://example.com/article')
+  })
+  it('vocal partagé (WhatsApp, Dictaphone) : transcrit', async () => {
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/ogg' }), 'PTT-2026.opus')
+    const res = await post(form)
+    expect(await res.text()).toMatch(/1 vocal transcrit/)
+    expect((await box())[0]).toBe('Jarvis \n---\nVocal : Rappelle Paul pour le devis')
+  })
+  it('clé exigée, capture vide refusée', async () => {
+    expect((await handle(new Request('https://w.dev/capture', { method: 'POST', body: 'x' }), env)).status).toBe(401)
+    expect((await post(new FormData())).status).toBe(400)
+  })
+})

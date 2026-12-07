@@ -69,6 +69,8 @@ Ce que les règles locales ne comprennent pas part à l'IA (si elle est activée
 
 ## 3. « Dis Siri, Jarvis » (hors de l'app)
 
+Depuis la V0.10, le plus simple est le raccourci direct (sans l'app Rappels), la feuille de partage (photos, e-mails, captures, avec une consigne) : voir [Capturer partout](CAPTURER_PARTOUT.md). La méthode ci-dessous reste valable, et marche hors ligne.
+
 Une PWA ne peut pas être ouverte ni écrite par Siri. Jarvis passe donc par l'app Rappels : Siri dépose ta phrase dans la liste `Inbox`, et le Cockpit l'exécute **à sa prochaine ouverture** (un bandeau « Siri · … » le confirme, avec Annuler).
 
 ### Créer le Raccourci « Jarvis » (2 minutes)

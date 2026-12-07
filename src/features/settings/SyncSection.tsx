@@ -6,7 +6,7 @@ import { db } from '../../db/schema'
 import { Button, SectionTitle } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
-import { describe as describeSync, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
+import { describe as describeSync, getSyncConfig, normalizeUrl, setMetaSync, syncNow, testSync } from '../../bridge/mailbox'
 
 const GUIDE_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/SYNCHRO_BOITE_AUX_LETTRES.md'
 
@@ -65,6 +65,7 @@ export function SyncSection() {
               <Button variant="primary" disabled={busy} onClick={now}>{busy ? 'Synchro…' : 'Synchroniser'}</Button>
               <Button variant="ghost" onClick={async () => { await setMetaSync(null); toast.show('Synchro désactivée') }}>Désactiver</Button>
             </div>
+            <ShareSetup />
           </>
         ) : (
           <>
@@ -76,5 +77,29 @@ export function SyncSection() {
         <a className="block text-[13.5px] text-urg" href={GUIDE_URL} target="_blank" rel="noreferrer">Installer la boîte aux lettres →</a>
       </div>
     </>
+  )
+}
+
+const CAPTURE_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/CAPTURER_PARTOUT.md'
+
+/** Feuille de partage « Vers Cockpit » (V0.10) : de quoi remplir le raccourci sans rien retaper. */
+function ShareSetup() {
+  const toast = useToast()
+  const copy = async (what: 'url' | 'header') => {
+    const cfg = await getSyncConfig()
+    if (!cfg) return
+    const text = what === 'url' ? `${cfg.url}/capture` : `Bearer ${cfg.token}`
+    try { await navigator.clipboard.writeText(text); toast.show(what === 'url' ? 'Adresse copiée' : 'En-tête copié (garde-le secret)') } catch { toast.show(text) }
+  }
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <p className="text-[14px] font-semibold">Partager vers le Cockpit</p>
+      <p className="text-[12.5px] text-ink-3">Photos, captures d’écran, e-mails, liens : Partager › Vers Cockpit, puis dis quoi en faire (« note ça pour la Thaïlande », « crée les tâches »). Les images sont lues par l’IA.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={() => copy('url')}>Copier l’adresse</Button>
+        <Button onClick={() => copy('header')}>Copier l’en-tête</Button>
+      </div>
+      <a className="block text-[13.5px] text-urg" href={CAPTURE_GUIDE} target="_blank" rel="noreferrer">Créer le raccourci « Vers Cockpit » →</a>
+    </div>
   )
 }

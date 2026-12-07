@@ -60,7 +60,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe + objet, sans la date","due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
+- {"type":"task","title":"Verbe + objet, sans la date","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
 - {"type":"listAdd","list":"L1","items":["lait","œufs"]}
 - {"type":"listCheck","item":"I1"}
 - {"type":"complete","task":"T1"}
@@ -90,11 +90,19 @@ Règles :
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
 - importance/urgency : 3 seulement si "critique"/"immédiat", 2 pour "important"/"urgent".
+- S'il y a un « Contenu partagé » (photo lue, capture d'écran, e-mail, page web) : la phrase est la consigne de l'utilisateur sur ce contenu.
+  « note ça (pour X) », « garde », « range » = UNE note avec "body":"@contenu" (le contenu complet est recopié tel quel), un titre court et parlant tiré du contenu, et le projet X s'il existe.
+  « crée les tâches », « qu'est-ce que je dois faire » = une tâche par action concrète demandée dans le contenu (dates et échéances comprises), avec "details" = la phrase utile du contenu.
+  Sans consigne : choisis le plus utile (tâches si le contenu demande des actions datées, sinon une note "@contenu") avec confidence 0.6 au plus.
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
-export function buildMessages(text: string, ctx: Ctx, now: Date): { messages: Array<{ role: string; content: string }>; refs: Refs } {
+/** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
+export const ATTACHED_MAX = 7000
+
+export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
-  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${text.slice(0, 600)} »`
+  const shared = attached ? `\n\nContenu partagé :\n"""\n${attached.slice(0, ATTACHED_MAX)}${attached.length > ATTACHED_MAX ? '\n[…coupé]' : ''}\n"""` : ''
+  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${text.slice(0, 600) || '(aucune consigne)'} »${shared}`
   return { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], refs }
 }
 
@@ -128,7 +136,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       if (!title) return null
       const followUp = typeof a.followUpMin === 'number' && a.followUpMin > 0 && a.followUpMin <= 240 ? Math.round(a.followUpMin) : undefined
       return {
-        kind: 'task', title: title[0].toUpperCase() + title.slice(1), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
+        kind: 'task', title: title[0].toUpperCase() + title.slice(1), ...(str(a.details, 2000) ? { details: str(a.details, 2000) } : {}), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
         importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
         ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
       }
@@ -249,7 +257,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
     data = JSON.parse(s)
   } catch { return { commands: [], confidence: 0, summary: '', dropped: 1 } }
   const obj = (data ?? {}) as { actions?: unknown; confidence?: unknown }
-  const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, 8) : []
+  const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, 12) : []
   const commands: Command[] = []
   let dropped = 0
   for (const a of raw) {
@@ -321,8 +329,8 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
 }
 
 /** Demande au modèle de comprendre une phrase. */
-export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<AiPlan> {
-  const { messages, refs } = buildMessages(text, ctx, now)
+export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string): Promise<AiPlan> {
+  const { messages, refs } = buildMessages(text, ctx, now, attached)
   const res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
   const { content } = (await res.json()) as { content: string }
   return parseAiReply(content ?? '', refs, now, ctx)
