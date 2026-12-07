@@ -1,4 +1,4 @@
-# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond)
+# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond, V0.8 se corrige)
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
@@ -38,10 +38,33 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 | Ranger | « supprime les doublons », « corrige les rappels », « range le Cockpit » : fusionne les tâches en double (la première est gardée et reprend les réglages des autres) et transforme « …, rappel 5 min après » resté dans un titre en vraie relance. Un seul Annuler. |
 | Suivis | « +1 sport », « +1 escalade en salle », « +2 lecture », « j'ai fait de l'escalade », « un point en culture » |
 | Fils continus | « nouveau fil : apprendre le thaï », « séance photos : album 2019 », « j'ai avancé sur le tri des photos » |
-| Notes | « note : le code du portail est 1234 » |
+| Notes | « note : le code du portail est 1234 », « mémo : … », « idée : … », « retiens que la clé est chez la voisine » |
+| Courses en vrac | « il manque du café », « on n'a plus de beurre », « acheter des piles » (sans date : liste Courses) |
+| Supprimer | « supprime la tâche plombier », « efface le lait et le beurre des courses », « vire la note code du portail » |
+| Transformer | « transforme trier les photos en fil tous les 3 jours », « passe appeler la banque en note », « passe trier les photos en tâche » |
+| Déplacer | « mets réserver l'hôtel dans le projet Vietnam », « sors le plombier du projet », « déplace le pain dans cadeaux inoushka », « range appeler maman dans les courses » |
 | Projets | « nouveau projet déménagement » |
 
 Dates comprises : aujourd'hui, demain (avant 4 h du matin, « demain » veut dire le matin qui vient), ce soir, demain (matin, soir), après-demain, lundi… dimanche, ce week-end, la semaine prochaine, dans 3 jours / 2 heures, le 15, le 20 décembre, 12/01, à 18h, 14h30, midi. « Avant le… » ou « d'ici… » posent une **deadline** (l'importance monte à « Importante »). « Important », « critique », « urgent » règlent les niveaux ; `#tag` ajoute un tag ; « pour le projet X » range la tâche dans le projet.
+
+## 2 bis. Corriger Jarvis et lui apprendre ton langage (V0.8)
+
+**Corriger** : juste après une action, commence par « non », « tu t'es trompé », « corrige », « plutôt » ou « je voulais ». La correction s'applique à ce que Jarvis vient de faire (pendant 30 minutes) :
+
+| Tu dis | Effet |
+| --- | --- |
+| « non, je voulais un fil continu avec rappel tous les 2 jours » | La tâche devient un fil, relancé si 2 jours passent sans séance. Jarvis retient la règle pour le premier mot du titre. |
+| « non, plutôt jeudi 18h » | Nouvelle date. |
+| « non, mets-le dans les courses » | La tâche devient un élément de la liste Courses. |
+| « non, dans le projet Vietnam » | Rangée dans le projet. |
+| « non, c'est une note » / « non, c'est une tâche pour demain » | Change de nature. |
+| « non, je voulais dire Appeler la plombière » | Nouveau titre. |
+| « non, chaque semaine » | La tâche se répète. |
+| « annule », « non, laisse tomber » | Défait la dernière action. |
+
+**Apprendre** : « retiens que quand je dis bouffe, c'est la liste Courses », « retiens que quand je dis apprendre, c'est un fil tous les 2 jours », « retiens que quand je dis vietnam, c'est le projet Roadtrip ». Après une correction en fil continu, la règle est retenue toute seule. Réglages › Jarvis › **Ce que Jarvis a appris** liste les règles, avec **Oublier**.
+
+Ce que les règles locales ne comprennent pas part à l'IA (si elle est activée), qui reçoit aussi la dernière action pour pouvoir la corriger.
 
 ## 3. « Dis Siri, Jarvis » (hors de l'app)
 
@@ -58,6 +81,8 @@ Une PWA ne peut pas être ouverte ni écrite par Siri. Jarvis passe donc par l'a
 Utilisation : « Dis Siri, Jarvis », puis ta phrase (« ajoute du pain aux courses »). Ça marche aussi écran verrouillé, avec AirPods ou CarPlay.
 
 Accès rapides sur iPhone 14 : **Réglages › Accessibilité › Toucher › Toucher le dos › Toucher deux fois › Jarvis**, ou un widget Raccourcis sur l'écran d'accueil.
+
+**Notes vocales depuis l'écran verrouillé** : avec ton bouton Jarvis sur l'écran verrouillé, dis « note : … », « mémo : … », « idée : … » ou « retiens que … ». La phrase devient une note à la prochaine ouverture du Cockpit, rangée dans un projet si tu dis « pour le projet X », et reliée aux tâches proches par le réseau. Les corrections marchent aussi par Siri : « non, c'est une tâche pour demain ».
 
 ### Sans la synchro automatique
 

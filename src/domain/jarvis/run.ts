@@ -8,10 +8,10 @@ import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { UndoLog, type Undo } from '../actions/undo'
 import {
-  addListItem, captureInbox, completeTask, createProject, createTask, currentDb, incrementResolution,
-  logThreadSession, saveNote, setNoteMeta, snoozeTask, tidyTasks, updateTask,
+  addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
+  logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, parseTask, stripWake, isJarvisText, type Command, type Ctx } from './parse'
+import { parseCommand, parseTask, stripWake, isJarvisText, type Command, type Ctx, type LangRule, type LastAction } from './parse'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 
@@ -28,16 +28,53 @@ export interface JarvisResult {
   ai?: boolean
   /** Question (Siri, Rappels) : l'interface ouvre la discussion avec Jarvis pour y répondre. */
   question?: string
+  /** Ce que la commande a créé ou modifié : cible d'une correction « non, je voulais… ». */
+  touched?: Omit<LastAction, 'at' | 'text'>
 }
 
-export async function buildCtx(): Promise<Ctx> {
+/** Une correction vaut pendant 30 minutes après l'action. */
+export const LAST_TTL_MIN = 30
+let lastUndo: { id: string; undo: Undo } | null = null
+
+export async function getRules(): Promise<LangRule[]> {
+  return (await getMeta<LangRule[]>('jarvisRules')) ?? []
+}
+
+/** Ajoute ou remplace une règle de langage (même mot = même règle). */
+export async function saveRule(rule: LangRule): Promise<void> {
+  const rules = (await getRules()).filter((r) => !(r.word === rule.word && Boolean(r.listId) === Boolean(rule.listId) && Boolean(r.projectId) === Boolean(rule.projectId) && Boolean(r.resolutionId) === Boolean(rule.resolutionId)))
+  await setMeta('jarvisRules', [rule, ...rules].slice(0, 100))
+}
+
+export async function deleteRule(word: string, at: string): Promise<void> {
+  await setMeta('jarvisRules', (await getRules()).filter((r) => !(r.word === word && r.at === at)))
+}
+
+async function lastAction(now: Date = new Date()): Promise<LastAction | undefined> {
+  const l = await getMeta<LastAction>('jarvisLast')
+  if (!l || now.getTime() - new Date(l.at).getTime() > LAST_TTL_MIN * 60_000) return undefined
+  return l
+}
+
+async function rememberLast(text: string, r: JarvisResult, now: Date = new Date()) {
+  if (!r.ok || !r.touched) return
+  const prev = await lastAction(now)
+  const created = r.touched.created || (prev?.id === r.touched.id && prev.created)
+  await setMeta('jarvisLast', { ...r.touched, created, at: now.toISOString(), text: prev?.id === r.touched.id ? prev.text : text } satisfies LastAction)
+  if (r.undo) lastUndo = { id: r.touched.id, undo: r.undo }
+}
+
+export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const db = currentDb()
-  const [lists, listItems, resolutions, projects, tasks] = await Promise.all([
+  const [lists, listItems, resolutions, projects, tasks, notes, last, rules] = await Promise.all([
     db.lists.filter((l) => !l.deletedAt).toArray(),
     db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(),
     db.resolutions.filter((r) => !r.deletedAt).toArray(),
     db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(),
     db.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).toArray(),
+    db.notes.filter((n) => !n.deletedAt).toArray(),
+    lastAction(now),
+    getRules(),
   ])
   return {
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
@@ -45,6 +82,9 @@ export async function buildCtx(): Promise<Ctx> {
     resolutions: resolutions.map((r) => ({ id: r.id, name: r.name, slug: r.slug, description: r.description, autoTrack: r.autoTrack })),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
     tasks: tasks.map((t) => ({ id: t.id, title: t.title, kind: t.kind })),
+    notes: notes.map((n) => ({ id: n.id, title: n.title })),
+    last,
+    rules,
   }
 }
 
@@ -57,8 +97,9 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
   switch (cmd.kind) {
     case 'listAdd': {
       const list = await db.lists.get(cmd.listId)
-      for (const it of cmd.items) await addListItem(cmd.listId, it, {}, log)
-      return { ok: true, message: `Ajouté à ${list?.name ?? 'la liste'} : ${cmd.items.join(', ').toLowerCase()}`, undo, screen: { kind: 'list', id: cmd.listId }, command: cmd }
+      const ids: string[] = []
+      for (const it of cmd.items) ids.push(await addListItem(cmd.listId, it, {}, log))
+      return { ok: true, message: `Ajouté à ${list?.name ?? 'la liste'} : ${cmd.items.join(', ').toLowerCase()}`, undo, screen: { kind: 'list', id: cmd.listId }, command: cmd, touched: { type: 'listItem', id: ids[ids.length - 1], created: true, title: cmd.items[cmd.items.length - 1] } }
     }
     case 'listCheck': {
       const it = await db.listItems.get(cmd.itemId)
@@ -71,12 +112,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const id = await createTask({
         title: cmd.title, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
-        followUpMin: cmd.followUpMin, alarm: cmd.alarm,
+        followUpMin: cmd.followUpMin, alarm: cmd.alarm, nudgeEveryDays: cmd.nudgeEveryDays,
       }, log)
       const what = cmd.thread ? 'Fil continu créé' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
-      const extra = [cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
-      return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd }
+      const extra = [cmd.thread && cmd.nudgeEveryDays ? `relance tous les ${cmd.nudgeEveryDays} jours` : '', cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
+      return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd, touched: { type: 'task', id, created: true, title: cmd.title } }
     }
     case 'complete': {
       const t = await db.tasks.get(cmd.taskId)
@@ -90,7 +131,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         return { ok: true, message: `Reporté ${SNOOZE_LABEL[cmd.to as SnoozeKind].toLowerCase()} : ${t?.title ?? ''}${r.drifted ? ' · passée « à la dérive »' : ''}`, undo: r.undo, command: cmd }
       }
       const u = await updateTask(cmd.taskId, { dueAt: cmd.to, snoozeCount: (t?.snoozeCount ?? 0) + 1, lastSnoozedAt: nowIso() })
-      return { ok: true, message: `Reporté à ${relDay(cmd.to)} : ${t?.title ?? ''}`, undo: u, command: cmd }
+      return { ok: true, message: `Reporté à ${relDay(cmd.to)} : ${t?.title ?? ''}`, undo: u, command: cmd, touched: { type: 'task', id: cmd.taskId, created: false, title: t?.title } }
     }
     case 'increment': {
       const r = await db.resolutions.get(cmd.resolutionId)
@@ -105,12 +146,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     case 'note': {
       const n = await saveNote({ id: uid(), title: cmd.title, body: cmd.body, projectId: cmd.projectId }, log)
       if (cmd.tags.length) await setNoteMeta(n.id, { tags: [...n.tags, ...cmd.tags] })
-      return { ok: true, message: `Note créée : ${cmd.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd }
+      return { ok: true, message: `Note créée : ${cmd.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: true, title: cmd.title } }
     }
     case 'project': {
       const id = await createProject({ name: cmd.name, startDate: cmd.startDate })
       log.created(db.projects, id)
-      return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd }
+      return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
     }
     case 'edit': {
       const t = await db.tasks.get(cmd.taskId)
@@ -123,15 +164,115 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (p.importance !== undefined) { patch.importance = p.importance; patch.importanceSource = 'user'; said.push(['importance mineure', 'utile', 'importante', 'critique'][p.importance]) }
       if (p.urgency !== undefined) { patch.urgency = p.urgency; patch.urgencySource = 'user'; said.push(['pas pressé', 'bientôt', 'urgent', 'immédiat'][p.urgency]) }
       if (p.title) { patch.title = p.title; said.push(`renommée « ${p.title} »`) }
+      const asThread = p.thread ?? t.kind === 'thread'
+      if (p.thread === true && t.kind !== 'thread') {
+        Object.assign(patch, { kind: 'thread', recurrence: undefined, seriesId: undefined, dueAt: undefined, scheduledAt: undefined, nudgeEveryDays: p.nudgeEveryDays ?? t.nudgeEveryDays ?? 7, lastSessionAt: t.lastSessionAt ?? nowIso(), urgency: 0, urgencySource: 'rule' })
+        said.push('devient un fil continu')
+      } else if (p.thread === false && t.kind === 'thread') {
+        Object.assign(patch, { kind: 'task', nudgeEveryDays: undefined })
+        said.push('redevient une tâche')
+      }
+      if (p.nudgeEveryDays && asThread) { patch.nudgeEveryDays = p.nudgeEveryDays; said.push(p.nudgeEveryDays === 1 ? 'relance chaque jour' : `relance tous les ${p.nudgeEveryDays} jours`) }
+      if (p.recurrence !== undefined && !asThread) {
+        if (p.recurrence) {
+          const unit = { day: 'jour', week: 'semaine', month: 'mois' }[p.recurrence.unit]
+          Object.assign(patch, { recurrence: { mode: 'fixed', every: p.recurrence.every, unit: p.recurrence.unit }, seriesId: t.seriesId ?? t.id, dueAt: t.dueAt ?? patch.dueAt ?? nowIso(), scheduledAt: t.dueAt ?? nowIso() })
+          said.push(p.recurrence.every === 1 ? `chaque ${unit}` : `tous les ${p.recurrence.every} ${unit}${unit === 'mois' ? '' : 's'}`)
+        } else { patch.recurrence = undefined; said.push('ne se répète plus') }
+      }
+      if (p.dueAt !== undefined && !asThread) { patch.dueAt = p.dueAt ?? undefined; said.push(p.dueAt ? relDay(p.dueAt) : 'sans date') }
+      if (p.projectId !== undefined) {
+        patch.projectId = p.projectId ?? undefined
+        patch.stageId = undefined
+        const pr = p.projectId ? await db.projects.get(p.projectId) : undefined
+        said.push(pr ? `projet ${pr.name}` : 'hors projet')
+      }
       const u = await updateTask(cmd.taskId, patch)
-      const warn = p.followUpMin && !t.dueAt ? ' (ajoute une heure pour que la relance sonne)' : ''
-      return { ok: true, message: `Modifié : ${t.title} · ${said.join(', ')}${warn}`, undo: u, screen: { kind: 'task', id: t.id }, command: cmd }
+      if (p.learn) { await saveRule(p.learn); said.push(`retenu : « ${p.learn.word}… » sera un fil${p.learn.nudgeEveryDays ? ` tous les ${p.learn.nudgeEveryDays} jours` : ''}`) }
+      const warn = p.followUpMin && !t.dueAt && !patch.dueAt ? ' (ajoute une heure pour que la relance sonne)' : ''
+      return { ok: true, message: `Modifié : ${p.title ?? t.title} · ${said.join(', ')}${warn}`, undo: u, screen: { kind: 'task', id: t.id }, command: cmd, touched: { type: 'task', id: t.id, created: false, title: p.title ?? t.title } }
     }
     case 'tidy': {
       const r = await tidyTasks()
       if (!r.repaired && !r.removed) return { ok: true, message: 'Rien à ranger : pas de doublon ni de titre à corriger', command: cmd }
       const parts = [r.removed ? `${r.removed} doublon${r.removed > 1 ? 's' : ''} retiré${r.removed > 1 ? 's' : ''}` : '', r.repaired ? `${r.repaired} titre${r.repaired > 1 ? 's' : ''} corrigé${r.repaired > 1 ? 's' : ''} (relance ou sonnerie réglée)` : ''].filter(Boolean)
       return { ok: true, message: `Rangé : ${parts.join(', ')}${r.titles.length ? ` · gardé : ${r.titles.slice(0, 2).join(', ')}` : ''}`, undo: r.undo, command: cmd }
+    }
+    case 'delete': {
+      const { type, id } = cmd.target
+      const table = type === 'task' ? db.tasks : type === 'note' ? db.notes : db.listItems
+      const before = await (table as typeof db.tasks).get(id) as { title?: string; text?: string; deletedAt?: string } | undefined
+      if (!before || before.deletedAt) break
+      await log.track(table as typeof db.tasks, id)
+      await (table as typeof db.tasks).update(id, { deletedAt: nowIso(), updatedAt: nowIso() })
+      const label = type === 'task' ? 'Supprimée' : type === 'note' ? 'Note supprimée' : 'Retiré de la liste'
+      return { ok: true, message: `${label} : ${before.title ?? before.text ?? ''}`, undo, command: cmd }
+    }
+    case 'toNote': {
+      const t = await db.tasks.get(cmd.taskId)
+      if (!t) break
+      const n = await saveNote({ id: uid(), title: t.title, body: t.details ? `${t.title}\n\n${t.details}` : t.title, projectId: t.projectId }, log)
+      if (t.tags.length) await setNoteMeta(n.id, { tags: t.tags })
+      await log.track(db.tasks, t.id)
+      await db.tasks.update(t.id, { deletedAt: nowIso(), updatedAt: nowIso() })
+      return { ok: true, message: `Devenu une note : ${t.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: true, title: t.title } }
+    }
+    case 'toList': {
+      const [t, list] = await Promise.all([db.tasks.get(cmd.taskId), db.lists.get(cmd.listId)])
+      if (!t || !list) break
+      const itemId = await addListItem(list.id, t.title, {}, log)
+      await log.track(db.tasks, t.id)
+      await db.tasks.update(t.id, { deletedAt: nowIso(), updatedAt: nowIso() })
+      return { ok: true, message: `Rangé dans ${list.name} : ${t.title}`, undo, screen: { kind: 'list', id: list.id }, command: cmd, touched: { type: 'listItem', id: itemId, created: true, title: t.title } }
+    }
+    case 'moveItem': {
+      const [it, list] = await Promise.all([db.listItems.get(cmd.itemId), db.lists.get(cmd.listId)])
+      if (!it || !list) break
+      await log.track(db.listItems, it.id)
+      await db.listItems.update(it.id, { listId: list.id, updatedAt: nowIso() })
+      return { ok: true, message: `Déplacé dans ${list.name} : ${it.text}`, undo, screen: { kind: 'list', id: list.id }, command: cmd, touched: { type: 'listItem', id: it.id, created: false, title: it.text } }
+    }
+    case 'moveNote': {
+      const n = await db.notes.get(cmd.noteId)
+      if (!n) break
+      await log.track(db.notes, n.id)
+      await setNoteMeta(n.id, { projectId: cmd.projectId })
+      const pr = cmd.projectId ? await db.projects.get(cmd.projectId) : undefined
+      return { ok: true, message: `Note ${pr ? `rangée dans ${pr.name}` : 'sortie du projet'} : ${n.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: false, title: n.title } }
+    }
+    case 'learn': {
+      await saveRule(cmd.rule)
+      return { ok: true, message: `Retenu : ${cmd.label}`, undo: async () => { await deleteRule(cmd.rule.word, cmd.rule.at) }, command: cmd }
+    }
+    case 'cancelLast': {
+      const last = await lastAction()
+      if (lastUndo && last && lastUndo.id === last.id) {
+        await lastUndo.undo()
+        lastUndo = null
+        await setMeta('jarvisLast', null)
+        return { ok: true, message: `Annulé : ${last.title ?? 'la dernière action'}`, command: cmd }
+      }
+      if (last?.created) {
+        const r = await execute({ kind: 'delete', target: { type: last.type === 'project' ? 'task' : last.type, id: last.id } })
+        if (last.type === 'project') await db.projects.update(last.id, { deletedAt: nowIso(), updatedAt: nowIso() })
+        await setMeta('jarvisLast', null)
+        return { ...r, message: `Annulé : ${last.title ?? ''}`, command: cmd, touched: undefined }
+      }
+      return { ok: false, message: 'Rien à annuler : je ne retrouve pas ma dernière action', command: cmd }
+    }
+    case 'batch': {
+      const done: string[] = []
+      const undos: Undo[] = []
+      let touched: JarvisResult['touched']
+      for (const c of cmd.commands) {
+        const r = await execute(c)
+        if (!r.ok) continue
+        done.push(r.message)
+        if (r.undo) undos.push(r.undo)
+        touched = r.touched ?? touched
+      }
+      if (!done.length) break
+      return { ok: true, message: done.join(' · '), undo: async () => { for (const u of undos.reverse()) await u() }, command: cmd, touched }
     }
   }
   return { ok: false, message: 'Élément introuvable' }
@@ -174,7 +315,8 @@ export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<Jarvi
   if (!ok.length) return { ok: false, message: 'Rien à faire', ai: true }
   const undo = async () => { for (const r of [...ok].reverse()) await r.undo?.() }
   const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
-  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true }
+  const touched = [...ok].reverse().find((r) => r.touched)?.touched
+  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched }
 }
 
 /** Applique la proposition IA gardée sur une capture de l'Inbox. */
@@ -221,7 +363,7 @@ export async function bumpAiCount() {
  */
 export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date } = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
-  const ctx = await buildCtx()
+  const ctx = await buildCtx(opts.now)
   const cmd = clean ? parseCommand(clean, ctx, opts.now) : null
   let result: JarvisResult | null = null
   if (clean && (!cmd || looksMulti(clean))) {
@@ -245,6 +387,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     const id = await captureInbox({ kind: 'text', text: clean })
     result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
   } else result = { ok: false, message: 'Pas compris' }
+  await rememberLast(clean, result, opts.now)
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
 }
@@ -343,6 +486,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     const undoCmd = r.undo
     r.undo = async () => { await undoCmd?.(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
     if (!jarvis) r.message = r.ai ? r.message.replace('Jarvis IA · ', 'Rangé par l’IA · ') : `Rangé · ${r.message}`
+    else await rememberLast(clean, r)
     await logJarvis(clean, item.source === 'app' ? 'capture' : 'siri', r)
     out.push(r)
   }
