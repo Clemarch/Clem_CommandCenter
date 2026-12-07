@@ -221,12 +221,18 @@ describe('Scriptable « Cockpit Sync »', () => {
       { identifier: 'E2', title: 'Anniv Paul', startDate: t0, endDate: t0, isAllDay: true, calendar: bday },
     ]
     const out = await run('push')
-    expect(out).toContain('agenda envoyé (1 événements)')
+    expect(out).toContain('Agenda : envoyé (1 événements')
+    expect(out).toContain('Script V0.7')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
     expect(rows).toEqual([{ id: 'E1', t: 'Réunion équipe', s: t0.toISOString(), e: new Date(t0.getTime() + 3600_000).toISOString(), a: 0, c: 'Travail', l: 'Salle 3' }])
-    expect(await run('push')).not.toContain('agenda envoyé')
+    expect(await run('push')).toContain('Agenda : inchangé')
+    // Accès refusé : aucun calendrier visible, la fenêtre explique quoi faire
+    const keep = events
+    events = []
+    expect(await run('push')).toContain("pas d'accès au Calendrier")
+    events = keep
     // Sans accès au calendrier (API absente) : rien ne casse
     events = null
     expect(await run('push')).toContain('Cockpit Sync')
