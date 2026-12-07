@@ -14,6 +14,7 @@ import {
 import { parseCommand, parseTask, stripWake, isJarvisText, type Command, type Ctx, type LangRule, type LastAction } from './parse'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
+import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
 
 export interface JarvisResult {
   ok: boolean
@@ -110,7 +111,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'task': {
       const id = await createTask({
-        title: cmd.title, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
+        title: cmd.title, details: cmd.details, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
         followUpMin: cmd.followUpMin, alarm: cmd.alarm, nudgeEveryDays: cmd.nudgeEveryDays,
       }, log)
@@ -455,6 +456,13 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   const out: JarvisResult[] = []
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const jarvis = isJarvisText(item.text)
+    // Feuille de partage : « Jarvis <consigne> --- <contenu> »
+    const shared = jarvis ? splitCapture(item.text) : null
+    if (shared) {
+      const r = await runCapture(item.id, shared)
+      if (r) out.push(r)
+      continue
+    }
     const clean = stripWake(item.text!)
     const fileable = item.kind === 'text' || item.kind === 'audio'
     if (!jarvis && (!auto || !fileable || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
@@ -510,6 +518,54 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     out.push(r)
   }
   return out
+}
+
+/**
+ * Capture partagée (photos lues, e-mail, lien…) avec sa consigne.
+ * Consigne claire (« note ça pour la Thaïlande ») : faite sur place. Sinon l'IA lit le contenu
+ * (tâches à extraire, rangement). Sans IA : le contenu devient une note, rien n'est perdu.
+ * null : hors ligne, on réessaiera.
+ */
+async function runCapture(itemId: string, c: Capture): Promise<JarvisResult | null> {
+  const db = currentDb()
+  const ctx = await buildCtx()
+  const label = c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
+  let r: JarvisResult | null = null
+  const local = localCapture(c, ctx)
+  if (local) r = await execute(local)
+  else {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+    const ep = await aiEndpoint()
+    if (ep) {
+      let plan: AiPlan | null = null
+      try { plan = await askAi(ep, c.consigne, ctx, new Date(), fetch, c.contenu); await bumpAiCount() } catch (e) {
+        await noteAiError(e)
+        if (!(e instanceof AiError && e.status)) return null
+      }
+      if (plan?.commands.length) {
+        const commands = fillContent(plan.commands, c.contenu)
+        if (plan.confidence >= SURE) r = await executePlan({ commands })
+        else {
+          await db.inbox.update(itemId, { autoTried: true, aiPlan: { commands, summary: plan.summary, confidence: plan.confidence }, updatedAt: nowIso() })
+          const p: JarvisResult = { ok: false, ai: true, message: `${label} · à valider dans l’Inbox : ${plan.summary}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(itemId) }
+          await logJarvis(c.consigne, 'share', p)
+          return p
+        }
+      }
+    }
+    if (!r?.ok) r = await execute(fallbackNote(c, ctx))
+  }
+  if (!r.ok) {
+    await db.inbox.update(itemId, { autoTried: true, updatedAt: nowIso() })
+    return { ...r, message: `${label} : ${r.message} (gardé dans l’Inbox)`, screen: { kind: 'inbox' } }
+  }
+  await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+  const undoCmd = r.undo
+  r.undo = async () => { await undoCmd?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
+  r.message = `${label} · ${r.message.replace('Jarvis IA · ', '')}`
+  await rememberLast(c.consigne || 'partage', r)
+  await logJarvis(c.consigne, 'share', r)
+  return r
 }
 
 /** Transcrit les mémos vocaux de l'Inbox qui n'ont pas encore de texte. */

@@ -119,4 +119,37 @@ describe('Jarvis V0.8 : se corrige et apprend', () => {
     await r.undo!()
     expect(await db.listItems.filter((i) => !i.deletedAt).count()).toBe(3)
   })
+  it('feuille de partage : « note ça pour X » range la grille dans le projet ; « crée les tâches » passe par l’IA', async () => {
+    const pid = await A.createProject({ name: 'Thaïlande' })
+    const grille = '# Tarifs ferry Koh Tao\n| Trajet | Prix |\n| --- | --- |\n| Chumphon → Koh Tao | 600 THB |'
+    await A.captureInbox({ kind: 'text', text: `Jarvis note ça pour la Thaïlande\n---\n${grille}`, source: 'reminders' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.message).toBe('Partage « note ça pour la Thaïlande » · Note créée : Tarifs ferry Koh Tao')
+    const n = (await db.notes.toArray())[0]
+    expect(n).toMatchObject({ title: 'Tarifs ferry Koh Tao', body: grille, projectId: pid })
+    expect((await db.inbox.toArray())[0].status).toBe('triaged')
+
+    await A.setMeta('syncUrl', 'https://w.dev')
+    await A.setMeta('syncToken', 'k')
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body))
+      return new Response(JSON.stringify({ content: JSON.stringify({ confidence: 0.9, actions: [
+        { type: 'task', title: 'Renvoyer le contrat signé', deadline: '2026-12-11T18:00', details: 'Merci de renvoyer le contrat' },
+        { type: 'note', title: 'Mail agence', body: '@contenu' },
+      ] }) }))
+    }))
+    const mail = 'Bonjour, merci de renvoyer le contrat signé avant vendredi. Cordialement'
+    await A.captureInbox({ kind: 'text', text: `Jarvis crée les tâches\n---\n${mail}`, source: 'reminders' })
+    const [r2] = await runPendingJarvisInbox()
+    vi.unstubAllGlobals()
+    expect(sent[0]).toContain('Contenu partagé')
+    expect(sent[0]).toContain('renvoyer le contrat')
+    expect(r2.ok).toBe(true)
+    expect(r2.message).toMatch(/^Partage « crée les tâches » · 2 actions/)
+    expect((await db.tasks.toArray()).find((t) => t.title === 'Renvoyer le contrat signé')?.details).toBe('Merci de renvoyer le contrat')
+    expect((await db.notes.toArray()).find((x) => x.title === 'Mail agence')?.body).toBe(mail)
+    await r2.undo!()
+    expect(await db.tasks.count()).toBe(0)
+  })
 })

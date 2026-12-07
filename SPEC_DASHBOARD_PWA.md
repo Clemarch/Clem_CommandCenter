@@ -1,6 +1,6 @@
 # Spécification & Carnet de Vibe Coding — Dashboard PWA « Cockpit » + Rappels + Jarvis (v7)
 
-> **Statut :** v15 — V0.9 construite (mode focus avec liste blanche d'apps). Les sections [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
+> **Statut :** v16 — V0.10 construite (capturer partout : feuille de partage avec consigne, photos lues par l'IA, e-mails, vocaux). Les sections [v16], [v15], [v14], [v13], [v12], [v11], [v10], [v9], [v8.1] et [v8] résument les changements depuis la V0.1. L'ordre des versions suivantes est celui du plan stratégique (V0.4 IA, V0.5 tableau de bord).
 > **Historique :** v6 = brouillon fourni par Clemoush (voir l'historique git). v7 = analyse des manques, décisions d'architecture, règles métier précisées, plan d'exécution.
 > **Cible V0.1 :** iPhone 14 en PWA installée sur l'écran d'accueil, **offline-first**, **0 €**, + pont vers l'app Rappels / Raccourcis iOS.
 > **Phase 2 :** desktop, métriques d'objectifs sur les résolutions, calendrier, notifications push, sync, enrichissements IA, Jarvis vocal.
@@ -9,6 +9,14 @@
 Les ajouts de la v7 sont signalés par **[v7]**.
 
 ---
+
+## [v16] V0.10 : Capturer partout
+
+- **Feuille de partage « Vers Cockpit »** (guide `docs/CAPTURER_PARTOUT.md`) : formulaire posté sur `POST /capture` du Worker, avec `consigne` (tapée ou dictée), `texte` (e-mail, PDF, page, lien lus sur l'iPhone) et fichiers. Images (9 au plus, JPEG/PNG, 3 par appel) lues par Groq vision (`qwen/qwen3.8-27b`, variable `VISION_MODEL` pour changer), tableaux gardés en Markdown, une ligne « # Titre » en tête ; vocaux transcrits (Whisper). Déposé dans `to-cockpit` : `Jarvis <consigne>\n---\n<contenu>`.
+- **Côté Cockpit** (`src/domain/jarvis/capture.ts`) : « note ça pour X », « garde … pour le projet X » ou le seul nom du projet → note dans le projet, contenu complet, sans IA. Consigne-tâche (« rappelle-moi de payer ça vendredi ») → tâche avec le contenu en détails (`details`, nouveau champ des commandes `task`). « Crée les tâches » ou pas de consigne → l'IA reçoit le contenu (7 000 caractères) et répond avec des actions ; `"body":"@contenu"` recopie le contenu complet côté app. Peu sûre : proposition dans l'Inbox. Sans IA ou en échec : note de secours (rien n'est perdu). Hors ligne : réessai au passage suivant.
+- **Raccourcis dérivés** : « Écran → Cockpit » (toucher le dos, capture de l'écran), « Photo → Cockpit » (appareil photo), « Jarvis » dicté direct vers `to-cockpit`.
+- **Réglages › Synchro** : « Partager vers le Cockpit » copie l'adresse `/capture` et l'en-tête d'autorisation.
+- Le bot Telegram du premier jet a été retiré (pas utilisé).
 
 ## [v15] V0.9 : Mode focus
 
