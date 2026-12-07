@@ -8,6 +8,7 @@ import type { Project, Resolution, ResolutionEntry, Task, ThreadSession } from '
 import { pressure, sectionOf, threadIsDue } from './matrix'
 import { computeStreak, type StreakState } from './streak'
 import { findDuplicates } from './duplicates'
+import { goalProgress } from './goals'
 
 export type DayPart = 'morning' | 'day' | 'evening'
 
@@ -188,6 +189,12 @@ export function radar(input: RadarInput): RadarItem[] {
     if (s.current >= 2 && !s.doneThisPeriod && s.dueBy && s.dueBy.getTime() - now.getTime() <= 36 * 3600_000) {
       out.push({ key: `stk:${r.id}`, label: r.name, detail: `série de ${s.current} à garder`, tone: 'warn', target: { kind: 'resolution', id: r.id } })
     }
+  }
+  // Objectif chiffré en retard, à 2 jours ou moins de la fin de la période
+  for (const r of resolutions) {
+    if (r.deletedAt || !r.goal) continue
+    const g = goalProgress(entries.filter((e) => e.resolutionId === r.id), r.goal, now)
+    if (g.status === 'behind' && g.daysLeft <= 2) out.push({ key: `goal:${r.id}`, label: r.name, detail: `objectif ${g.done}/${g.target}, ${g.daysLeft + 1} j pour le tenir`, tone: 'warn', target: { kind: 'resolution', id: r.id } })
   }
   const dupes = findDuplicates(tasks).reduce((n, g) => n + g.drop.length, 0)
   if (dupes) out.push({ key: 'dupes', label: 'Doublons', detail: `${dupes} tâche${dupes > 1 ? 's' : ''} en double · toucher pour ranger`, tone: 'warn', target: { kind: 'tidy' } })

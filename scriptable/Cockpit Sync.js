@@ -47,6 +47,12 @@ const CALENDAR = true
 const CAL_SKIP = ['Anniversaires', 'Birthdays', 'Jours fériés', 'Holidays', 'Siri Suggestions', 'Suggestions de Siri']
 const CAL_HEADER = 'COCKPIT-CAL/1'
 const K_CAL = 'cockpit.calendar.hash'
+// Briefing du matin : au premier passage entre 5 h et 11 h, une notification résume ta journée
+// (focus, premier rendez-vous, retards), à partir du résumé déposé par le Cockpit. Mets false pour l'éteindre.
+const MORNING = true
+const K_MORNING = 'cockpit.morning.day'
+// Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
+const VERSION = 'V0.7'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -402,25 +408,55 @@ function hashOf(str) {
   return String(h >>> 0)
 }
 
+// Renvoie { n, status } : status dit toujours où en est l'agenda, pour la fenêtre de fin de synchro.
 async function pushCalendar(cfg) {
-  if (!CALENDAR || typeof CalendarEvent === 'undefined') return 0
+  if (!CALENDAR) return { n: 0, status: 'Agenda : désactivé (CALENDAR = false en haut du script).' }
+  if (typeof CalendarEvent === 'undefined') return { n: 0, status: 'Agenda : indisponible dans cette version de Scriptable.' }
+  const denied = { n: 0, status: "Agenda : pas d'accès au Calendrier. Réglages de l'iPhone › Apps › Scriptable › Calendriers › Accès complet, puis relance le script." }
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   const end = new Date(start.getTime() + 14 * 864e5)
-  let cals = []
-  try { cals = (await Calendar.forEvents()).filter((c) => !CAL_SKIP.includes(c.title)) } catch (e) { return 0 }
-  if (!cals.length) return 0
-  const events = await CalendarEvent.between(start, end, cals)
+  let all = []
+  try { all = await Calendar.forEvents() } catch (e) { return denied }
+  if (!all.length) return denied
+  const cals = all.filter((c) => !CAL_SKIP.includes(c.title))
+  if (!cals.length) return { n: 0, status: 'Agenda : tous tes calendriers sont dans CAL_SKIP, rien à envoyer.' }
+  let events = []
+  try { events = await CalendarEvent.between(start, end, cals) } catch (e) { return denied }
   const rows = events.slice(0, 250).map((e) => ({
     id: e.identifier, t: String(e.title || '').slice(0, 80), s: e.startDate.toISOString(), e: e.endDate.toISOString(),
     a: e.isAllDay ? 1 : 0, c: e.calendar ? e.calendar.title : '', l: String(e.location || '').split('\n')[0].slice(0, 60),
   }))
   const json = JSON.stringify(rows)
   const hash = hashOf(start.toISOString() + json)
-  if (Keychain.contains(K_CAL) && Keychain.get(K_CAL) === hash) return 0
+  if (Keychain.contains(K_CAL) && Keychain.get(K_CAL) === hash) return { n: 0, status: 'Agenda : inchangé depuis le dernier envoi (' + rows.length + ' événements sur 14 jours).' }
   await call(cfg, '/box/to-cockpit', 'POST', CAL_HEADER + ' ' + new Date().toISOString() + '\n' + json)
   Keychain.set(K_CAL, hash)
-  return rows.length
+  return { n: rows.length, status: 'Agenda : envoyé (' + rows.length + ' événements sur 14 jours, ' + cals.length + ' calendrier(s)).' }
+}
+
+async function morningBrief(cfg) {
+  const now = new Date()
+  const day = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate()
+  if (!MORNING || now.getHours() < 5 || now.getHours() >= 11) return false
+  if (Keychain.contains(K_MORNING) && Keychain.get(K_MORNING) === day) return false
+  const data = JSON.parse(await call(cfg, '/box/widget?format=json'))
+  const last = data.entries && data.entries[data.entries.length - 1]
+  if (!last) return false
+  const s = JSON.parse(last.text)
+  if (new Date(s.at).toDateString() !== now.toDateString() && Date.now() - new Date(s.at).getTime() > 36 * 3600e3) return false
+  const parts = []
+  if (s.next && s.next[0]) parts.push(s.next[0].h + ' ' + s.next[0].t)
+  if (s.focus && s.focus.length) parts.push('Focus : ' + s.focus.map((f) => f.t).join(', '))
+  if (s.late) parts.push(s.late + ' en retard')
+  const n = new Notification()
+  n.title = 'Ta journée'
+  n.body = parts.join('\n') || 'Rien d’urgent aujourd’hui.'
+  n.openURL = 'https://clemarch.github.io/Clem_CommandCenter/'
+  n.threadIdentifier = 'cockpit-morning'
+  await n.schedule()
+  Keychain.set(K_MORNING, day)
+  return true
 }
 
 async function main() {
@@ -432,16 +468,17 @@ async function main() {
   let sent = 0
   let applied = 0
   if (mode !== 'pull') sent = await push(cfg, lists)
-  let agenda = 0
-  if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = 0 } }
+  let agenda = { n: 0, status: '' }
+  if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = { n: 0, status: 'Agenda : erreur (' + String((e && e.message) || e) + ').' } } }
   if (mode !== 'push') applied = await pull(cfg, lists)
   saveIds()
+  if (mode !== 'push') { try { await morningBrief(cfg) } catch (e) { /* pas de résumé : rien à dire */ } }
   if (mode === 'alarmes') return alarmsToCreate()
   const open = await Reminder.allIncomplete(lists.mine)
   const count = {}
   for (const r of open) { const n = lists.canonOf(r.calendar); count[n] = (count[n] || 0) + 1 }
   const seen = Object.keys(lists.byTitle).map((n) => n + ' (' + (count[n] || 0) + ')').join(', ')
-  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour' + (agenda ? ', agenda envoyé (' + agenda + ' événements)' : '') + '.\nListes suivies (rappels non cochés) : ' + (seen || 'aucune')
+  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.' + (agenda.status ? '\n' + agenda.status : '') + '\nListes suivies (rappels non cochés) : ' + (seen || 'aucune') + '\nScript ' + VERSION
   if (lists.created.length) summary += '\nListe(s) créée(s) car introuvable(s) : ' + lists.created.join(', ') + '. Si tu en avais une au nom proche, renomme-la exactement ainsi.'
   if (config.runsInApp) {
     const a = new Alert()

@@ -647,6 +647,11 @@ export async function setResolutionStreak(id: string, streak?: StreakRule): Prom
   await logEvent('resolution.streak', 'resolution', id, streak)
 }
 
+export async function setResolutionGoal(id: string, goal?: { n: number; per: 'week' | 'month' | 'year' }): Promise<void> {
+  await DB.resolutions.update(id, { goal, updatedAt: nowIso() })
+  await logEvent('resolution.goal', 'resolution', id, goal)
+}
+
 export async function undoEntry(entryId: string): Promise<void> {
   await DB.resolutionEntries.delete(entryId)
 }

@@ -16,6 +16,7 @@ import { UndoLog } from '../actions/undo'
 import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
 import { computeStreak, describeStreak } from '../rules/streak'
+import { bestDays, goalProgress } from '../rules/goals'
 import { keyOf, neighbors, retrieve, TYPE_LABEL, type GraphNode, type NodeType } from '../rules/graph'
 import { loadGraph } from '../network'
 import { findDate, LATE_NIGHT_HOUR } from './dates'
@@ -243,7 +244,9 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       const st = res.streak ? computeStreak(es, res.streak, now) : undefined
       const last = es.filter((e) => e.delta > 0).sort((a, b) => b.at.localeCompare(a.at))[0]
       const streakTxt = st ? ` Série : ${st.current} (record ${st.best}, objectif ${describeStreak(res.streak!)})${st.doneThisPeriod ? ', déjà validée pour cette période' : st.dueBy ? `, à tenir avant ${format(st.dueBy, 'EEEE', { locale: fr })}` : ''}.` : ''
-      return { intent: 'resolution', text: `${res.name} : ${week} cette semaine, ${month} ce mois-ci, ${year} cette année.${last ? ` Dernière fois : ${format(new Date(last.at), 'EEEE d MMMM', { locale: fr })}${last.comment ? ` (${last.comment})` : ''}.` : ''}${streakTxt}`, items: [{ type: 'resolution', id: res.id, label: res.name }], actions: [] }
+      const goalTxt = res.goal ? ` Objectif : ${goalProgress(es, res.goal, now).label}.` : ''
+      const days = bestDays(es, now)
+      return { intent: 'resolution', text: `${res.name} : ${week} cette semaine, ${month} ce mois-ci, ${year} cette année.${last ? ` Dernière fois : ${format(new Date(last.at), 'EEEE d MMMM', { locale: fr })}${last.comment ? ` (${last.comment})` : ''}.` : ''}${streakTxt}${goalTxt}${days ? ` ${days}` : ''}`, items: [{ type: 'resolution', id: res.id, label: res.name }], actions: [] }
     }
     case 'project': {
       const p = bestMatch(intent.q, d.projects, (x) => [x.name], 0.4)

@@ -12,6 +12,8 @@ import { computeStreak, describeStreak, dueLabel, STREAK_UNITS, type StreakState
 import type { StreakRule } from '../../db/types'
 import { useNow } from '../../app/lifecycle'
 import { Related } from '../../ui/Related'
+import { GoalCard, Heatmap } from './GoalHeat'
+import { goalProgress } from '../../domain/rules/goals'
 
 interface Row extends Resolution { total: number; week: number; month: number; entries: ResolutionEntry[]; fire?: StreakState }
 
@@ -76,6 +78,7 @@ export function ResolutionsView() {
               <div className="text-[16.5px] font-semibold tracking-tight">{r.name}</div>
               <div className="num mt-0.5 text-[12.5px] text-ink-3">semaine {r.week} · mois {r.month}</div>
               {r.fire && <Fire fire={r.fire} now={now} />}
+              {r.goal && <div className="mt-0.5 text-[12.5px] text-ink-3">🎯 {goalProgress(r.entries, r.goal, now).label}</div>}
             </button>
             <span className="num w-14 text-right text-[30px] leading-none font-semibold tracking-tight">{r.total}</span>
             {r.autoTrack ? (
@@ -85,7 +88,7 @@ export function ResolutionsView() {
             )}
           </div>
         ))}
-        <p className="px-1 pt-2 text-[12.5px] text-ink-3">Compteurs simples. Objectifs et graphiques arrivent en Phase 2.</p>
+        <p className="px-1 pt-2 text-[12.5px] text-ink-3">Touche un suivi pour sa série, son objectif chiffré et la heatmap des 6 derniers mois.</p>
       </div>
       <Sheet open={!!current} onClose={() => setDetail(null)} title={current?.name}>
         {current && (
@@ -101,6 +104,8 @@ export function ResolutionsView() {
                 ? `La flamme compte les périodes tenues d’affilée : au moins un +1 ${describeStreak(current.streak)}${current.streak.unit === 'week' ? ' (semaines du lundi au dimanche)' : current.streak.unit === 'month' ? ' (mois du calendrier)' : current.streak.unit === 'year' ? ' (années du calendrier)' : ''}. Un trou plus long et elle repart de zéro ; le record reste.`
                 : 'Active la série et choisis ton rythme : un nombre et une unité (ex. tous les 2 jours, toutes les 3 semaines, tous les 3 mois).'}</p>
             </div>
+            <GoalCard r={current} entries={current.entries} now={now} />
+            <Heatmap entries={current.entries} now={now} />
             {!current.autoTrack && (
               <form className="mt-3 flex gap-2" onSubmit={async (e) => { e.preventDefault(); await plus(current, comment); setComment('') }}>
                 <input className="field" placeholder="Commentaire (facultatif)" value={comment} onChange={(e) => setComment(e.target.value)} />

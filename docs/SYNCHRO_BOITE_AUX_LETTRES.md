@@ -255,6 +255,8 @@ La nouvelle version de « Cockpit Sync » envoie aussi les événements de ton c
 
 1. Recolle le script (section 2.2).
 2. Lance-le une fois depuis Scriptable : iOS demande l'accès au **Calendrier**, touche **Autoriser l'accès complet**.
+   La fenêtre **Synchro faite ✓** a maintenant une ligne **Agenda : …** et finit par **Script V0.7**. Sans ces deux lignes, c'est encore l'ancien script : recolle-le.
+   Si elle dit « pas d'accès au Calendrier » sans que iOS ait rien demandé (accès refusé un jour, ou « Ajout seulement ») : **Réglages** de l'iPhone › **Apps** › **Scriptable** › **Calendriers** › **Accès complet**, puis relance.
 3. Pour ne rien envoyer : en haut du script, remplace `const CALENDAR = true` par `false`. Pour ignorer un calendrier : ajoute son nom dans `CAL_SKIP`.
 
 ### 3.6 Widget d'écran d'accueil (V0.6)
@@ -268,6 +270,10 @@ Le Cockpit dépose un petit résumé du jour (focus, prochains rendez-vous, reta
 5. Appui long sur le widget › **Modifier le widget** › **Script** : **Cockpit Widget**. « When Interacting » : **Open URL** (le lien est déjà réglé).
 
 Il utilise l'adresse et la clé enregistrées par Cockpit Sync. iOS le rafraîchit de lui-même (environ toutes les 15 à 30 minutes). Il existe aussi en petite taille et sur l'écran verrouillé (rectangulaire).
+
+### 3.7 Briefing du matin (notification)
+
+Au premier passage de Cockpit Sync entre 5 h et 11 h (par exemple l'automatisation de 7:00), une notification « Ta journée » résume le premier rendez-vous, le focus et les retards, une fois par jour. Elle utilise le résumé que le Cockpit dépose pour le widget : ouvre le Cockpit au moins une fois la veille. Pour l'éteindre : `const MORNING = false` en haut du script.
 
 ## 3 bis. Sans Scriptable : les anciens Raccourcis
 
@@ -288,6 +294,8 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 | « 0 envoyé(s) au Cockpit » alors qu'un rappel attend dans `Inbox` | Lis la ligne « Listes suivies » du résultat : `Inbox (0)` veut dire que le script ne voit pas ta liste (nom trop différent, ou rappel dans une autre liste, souvent la liste par défaut de Siri). Un rappel déjà envoyé est coché dans Rappels et apparaît dans le Cockpit, sur l'accueil, carte « N à trier dans l'Inbox ». |
 | Une liste `Inbox` ou `Tâches` en double apparaît | Le nom de ta liste diffère d'un caractère (accent, majuscule, espace). Renomme la tienne exactement comme dans le tableau 2.0, déplace les rappels et supprime le doublon. |
 | Une nouvelle liste du Cockpit n'arrive pas | Elle doit être marquée « miroir Rappels » dans le Cockpit. Elle apparaît au passage suivant de Cockpit Sync. |
+| Pas de ligne « Agenda » ni « Script V0.7 » dans la fenêtre | L'ancien script tourne encore : recolle-le (2.2), à la place de l'ancien, sous le même nom `Cockpit Sync`. |
+| « Agenda : pas d'accès au Calendrier » | Réglages de l'iPhone › Apps › Scriptable › Calendriers › **Accès complet**. |
 | « Casier plein » | Plus de 500 dépôts en attente : ouvre le Cockpit, il relève tout. |
 
 ## 5. Ce que fait le Worker (référence)
