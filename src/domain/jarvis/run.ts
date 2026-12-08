@@ -1005,12 +1005,15 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const target = guessTarget(clean, ctx) ?? back
       if (target) { ctx.focus = [target]; cmd = parseFocused(clean, [target], ctx, opts.now) }
     }
-    if (!result && clean && (!cmd || looksMulti(clean))) {
+    // V0.23.1 : une création de tâche part d'abord à Claude (Haiku), qui comprend mieux les nuances
+    // (« assez important », « pour fin de journée ») ; le découpage local reste en secours, hors ligne ou IA coupée.
+    const preferAi = cmd?.kind === 'task'
+    if (!result && clean && (!cmd || preferAi || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
       const risky = plan && autonomy !== 'auto' ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
       if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: proposalText(plan, 'À confirmer, avant de supprimer') }
-      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi)) result = await executePlan(plan)
       else if (plan && autonomy === 'suggest' && !cmd) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd) {
