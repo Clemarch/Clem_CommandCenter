@@ -7,13 +7,15 @@ import { nowIso, uid } from '../../lib/ids'
 import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { fmtDuration } from '../rules/plan'
+import { parseBlockRequest, type BlockRequest } from './block'
+import { essentialTitle } from '../rules/title'
 import { UndoLog, type Undo } from '../actions/undo'
 import { addJournal, captureAfter, getJournal, journalForAi, patchJournal } from './journal'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
-  logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
+  deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, parseTask, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
+import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
@@ -132,6 +134,19 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       return { ok: true, message: `Coché : ${it.text}`, undo, screen: { kind: 'list', id: it.listId }, command: cmd }
     }
     case 'task': {
+      // Filet : une consigne (« crée une tâche pour… ») ne reste jamais dans le titre, d'où qu'il vienne
+      const bare = stripTaskOrder(cmd.title)
+      if (bare && bare !== cmd.title) cmd.title = bare[0].toUpperCase() + bare.slice(1)
+      // La même tâche existe déjà (même titre, encore à faire) : on lui donne la date au lieu de faire un doublon
+      if (!cmd.thread && (cmd.dueAt || cmd.hardDeadline)) {
+        const key = norm(cmd.title)
+        const twin = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && t.kind === 'task' && !t.recurrence && norm(t.title) === key).first()
+        if (twin) {
+          const u = await updateTask(twin.id, { ...(cmd.dueAt ? { dueAt: cmd.dueAt } : {}), ...(cmd.hardDeadline ? { hardDeadline: cmd.hardDeadline } : {}), ...(twin.status === 'drift' ? { status: 'active' as const } : {}) })
+          const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
+          return { ok: true, message: `« ${twin.title} » existait déjà : je l’ai calée ${date.replace(/^ · /, '')}`, undo: u, screen: { kind: 'task', id: twin.id }, command: cmd, touched: { type: 'task', id: twin.id, created: false, title: twin.title } }
+        }
+      }
       const id = await createTask({
         title: cmd.title, details: cmd.details, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
@@ -531,7 +546,10 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   const soft = objects.length > 0 && objects.every((o) => o.auto)
   const softCmd = soft && clean ? parseFocused(clean, objects, ctx, opts.now) : null
 
-  if (softCmd) result = await execute(softCmd)
+  // « Une seule tâche pour cet après-midi, afin de… » : un bloc de temps, sur la tâche citée ou une nouvelle
+  const block = clean ? parseBlockRequest(clean, opts.now ?? new Date()) : null
+  if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
+  else if (softCmd) result = await execute(softCmd)
   else if (objects.length && !soft && clean) {
     // 1. Une tâche ou une note citée : la phrase parle d'elle, l'intention peut être n'importe où
     const cmd = parseFocused(clean, objects, ctx, opts.now)
@@ -607,6 +625,49 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   await rememberLast(clean, result, opts.now)
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
+}
+
+const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+const words = (x: string) => new Set(x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4))
+
+/** Pose un bloc de temps : la tâche citée (si la phrase parle d'elle, ou « une seule tâche ») ou une nouvelle. */
+async function planBlock(b: BlockRequest, cited: Target[]): Promise<JarvisResult> {
+  const db = currentDb()
+  const minutes = Math.round((b.end.getTime() - b.start.getTime()) / 60_000)
+  const when = `${b.label} (${hm(b.start)}–${hm(b.end)})`
+  const content = b.title ? essentialTitle(b.title) || b.title : ''
+  const live = (await Promise.all(cited.map((c) => db.tasks.get(c.id)))).filter((t): t is NonNullable<typeof t> => Boolean(t && !t.deletedAt && t.status !== 'done'))
+  const bw = words(content)
+  let target = live.find((t) => !content || b.single || [...words(t.title)].some((w) => bw.has(w)))
+  // Rien de cité, mais la tâche existe déjà (« réserver le bateau ») : on la cale au lieu d'en faire un doublon
+  if (!target && !cited.length && content) {
+    const open = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && t.kind === 'task').toArray()
+    target = open.find((t) => { const tw = words(t.title); return tw.size >= 2 && [...tw].every((w) => bw.has(w)) })
+  }
+  const undos: Undo[] = []
+  if (target) {
+    // Le titre garde ce que la phrase ajoute (« et l'hébergement pour la prochaine île »)
+    const title = content && ![...bw].every((w) => words(target.title).has(w)) ? content : target.title
+    undos.push(await updateTask(target.id, { title, dueAt: b.start.toISOString(), timed: true, durationMin: minutes, ...(target.status === 'drift' ? { status: 'active' as const } : {}) }))
+    // « Une seule tâche » : les autres tâches citées sont regroupées dans celle-ci
+    const merged = b.single ? live.filter((t) => t.id !== target.id) : []
+    for (const t of merged) undos.push(await deleteTask(t.id))
+    const also = merged.length ? ` J’ai regroupé ${merged.map((t) => `« ${short(t.title, 30)} »`).join(', ')} dedans.` : ''
+    return {
+      ok: true, message: `Compris : ${b.single ? `une seule tâche ${when}, « ${title} »` : `« ${title} » ${when}`}. C’est calé.${also}`,
+      undo: async () => { for (const u of [...undos].reverse()) await u() }, screen: { kind: 'task', id: target.id },
+      touched: { type: 'task', id: target.id, title, created: false },
+    }
+  }
+  const title = content || 'Bloc de travail'
+  const log = new UndoLog()
+  const id = await createTask({ title, dueAt: b.start.toISOString(), tags: [] }, log)
+  await currentDb().tasks.update(id, { timed: true, durationMin: minutes })
+  return {
+    ok: true, message: `Compris : une tâche ${when}, « ${title} ». C’est calé.`,
+    undo: () => log.undo(), screen: { kind: 'task', id }, touched: { type: 'task', id, title, created: true },
+  }
 }
 
 /** Une proposition, ou deux lectures au choix quand l'IA en donne une seconde. */

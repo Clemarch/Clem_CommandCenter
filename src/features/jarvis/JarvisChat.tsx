@@ -16,7 +16,7 @@ import { addJournal, canUndoLater, clearJournal, getJournal, undoJournal, type J
  * Discussion avec Jarvis (V0.18) : l'historique complet (commandes et questions) est gardé dans la base,
  * même app fermée. Les réponses riches (éléments, boutons) restent en mémoire pendant la session.
  */
-interface Pending { id: string; q: string; at: string; focus?: Mention[] }
+interface Pending { id: string; q: string; at: string; focus?: Mention[]; work?: boolean }
 let pending: Pending[] = []
 const rich = new Map<string, { a: Answer; done?: Record<number, boolean> }>()
 let open = false
@@ -28,15 +28,39 @@ const emit = () => { snapshot = { pending, open, page, prefill, v: snapshot.v + 
 const store = { subscribe: (f: () => void) => { subs.add(f); return () => subs.delete(f) }, get: () => snapshot }
 
 /** Ouvre la discussion (avec l'objet de la page ouverte cité d'office). */
-export function openJarvis(opts: { page?: typeof page } = {}): void {
+/** La discussion est ouverte : la réponse s'y lit, pas besoin de bandeau. */
+export const isJarvisOpen = () => open
+
+let wantMic = false
+/** Ouvre la discussion ; `listen` : le micro démarre tout de suite (bouton micro flottant). */
+export function openJarvis(opts: { page?: typeof page; listen?: boolean } = {}): void {
   open = true
   page = opts.page
+  wantMic = Boolean(opts.listen)
   emit()
+}
+/** Le micro doit-il démarrer à l'ouverture ? (une seule fois) */
+export function consumeMic(): boolean {
+  const w = wantMic
+  wantMic = false
+  return w
 }
 
 async function history(): Promise<Turn[]> {
   const j = (await getJournal()).slice(-3)
   return j.flatMap((e) => [{ role: 'user' as const, content: e.said }, { role: 'assistant' as const, content: e.reply }])
+}
+
+/** Une commande part : la discussion montre tout de suite « je m'en occupe » (V0.20). */
+export function beginWork(q: string, focus?: Mention[]): string {
+  const e: Pending = { id: uid(), q, at: new Date().toISOString(), work: true, ...(focus?.length ? { focus } : {}) }
+  pending = [...pending, e]
+  emit()
+  return e.id
+}
+export function endWork(id: string): void {
+  pending = pending.filter((x) => x.id !== id)
+  emit()
 }
 
 /** Pose une question à Jarvis et ouvre la discussion. */
@@ -186,8 +210,8 @@ export function JarvisChat() {
         })}
         {snap.pending.map((p) => (
           <div key={p.id} className="space-y-1.5">
-            <div className="ml-10 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[15px] text-accent-ink">{p.q}</div>
-            <div className="mr-10 animate-pulse rounded-2xl rounded-bl-md bg-bg-2 px-3.5 py-2 text-[15px] text-ink-3">Je regarde…</div>
+            <div className="ml-10 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[15px] text-accent-ink">{p.focus?.length ? <span className="mr-1 font-semibold opacity-90">{p.focus.map((f) => `@${f.label.length > 18 ? `${f.label.slice(0, 17)}…` : f.label}`).join(' ')}</span> : null}{p.q}</div>
+            <div className="mr-10 animate-pulse rounded-2xl rounded-bl-md bg-bg-2 px-3.5 py-2 text-[15px] text-ink-3">{p.work ? 'Compris, je m’en occupe…' : 'Je regarde…'}</div>
           </div>
         ))}
         <div ref={end} />
