@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.13 (07/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.18 (08/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -61,7 +61,7 @@ const EV_FILE = 'cockpit-events.json'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.13'
+const VERSION = 'V0.18'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -432,7 +432,7 @@ async function pushCalendar(cfg) {
   const denied = { n: 0, status: "Agenda : pas d'accès au Calendrier. Réglages de l'iPhone › Apps › Scriptable › Calendriers › Accès complet, puis relance le script." }
   const start = new Date()
   start.setHours(0, 0, 0, 0)
-  const end = new Date(start.getTime() + 14 * 864e5)
+  const end = new Date(start.getTime() + 35 * 864e5)
   let all = []
   try { all = await Calendar.forEvents() } catch (e) { return denied }
   if (!all.length) return denied
@@ -446,10 +446,10 @@ async function pushCalendar(cfg) {
   }))
   const json = JSON.stringify(rows)
   const hash = hashOf(start.toISOString() + json)
-  if (Keychain.contains(K_CAL) && Keychain.get(K_CAL) === hash) return { n: 0, status: 'Agenda : inchangé depuis le dernier envoi (' + rows.length + ' événements sur 14 jours).' }
+  if (Keychain.contains(K_CAL) && Keychain.get(K_CAL) === hash) return { n: 0, status: 'Agenda : inchangé depuis le dernier envoi (' + rows.length + ' événements sur 5 semaines).' }
   await call(cfg, '/box/to-cockpit', 'POST', CAL_HEADER + ' ' + new Date().toISOString() + '\n' + json)
   Keychain.set(K_CAL, hash)
-  return { n: rows.length, status: 'Agenda : envoyé (' + rows.length + ' événements sur 14 jours, ' + cals.length + ' calendrier(s)).' }
+  return { n: rows.length, status: 'Agenda : envoyé (' + rows.length + ' événements sur 5 semaines, ' + cals.length + ' calendrier(s)).' }
 }
 
 /** Calendriers où l'on peut écrire (ni abonnements, ni anniversaires, ni jours fériés). */

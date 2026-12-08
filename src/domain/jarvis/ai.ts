@@ -23,7 +23,7 @@ export const SURE = 0.75
 const MAX_TASKS = 60
 const MAX_ITEMS = 80
 
-export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[] }
+export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[]; N: string[] }
 
 export function localIso(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -33,7 +33,7 @@ export function localIso(d: Date): string {
 
 /** Contexte compact avec des identifiants courts (L1, R2, T3…) que le modèle recopie. */
 export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
-  const refs: Refs = { L: [], I: [], R: [], P: [], T: [] }
+  const refs: Refs = { L: [], I: [], R: [], P: [], T: [], N: [] }
   const lines: string[] = []
   const add = (k: keyof Refs, id: string) => { refs[k].push(id); return `${k}${refs[k].length}` }
   if (ctx.lists.length) lines.push('Listes : ' + ctx.lists.map((l) => `${add('L', l.id)}=${l.name}`).join(' ; '))
@@ -44,10 +44,27 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   }
   if (ctx.resolutions.length) lines.push('Suivis : ' + ctx.resolutions.map((r) => `${add('R', r.id)}=${r.name}${r.description ? ` (${r.description.slice(0, 40)})` : ''}`).join(' ; '))
   if (ctx.projects.length) lines.push('Projets : ' + ctx.projects.map((p) => `${add('P', p.id)}=${p.name}`).join(' ; '))
-  const tasks = ctx.tasks.slice(0, MAX_TASKS)
+  // Les tâches citées passent toujours, même au-delà des 60 premières
+  const cited = new Set((ctx.focus ?? []).filter((f) => f.type === 'task').map((f) => f.id))
+  const tasks = [...ctx.tasks.filter((t) => cited.has(t.id)), ...ctx.tasks.filter((t) => !cited.has(t.id)).slice(0, MAX_TASKS)]
   if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
   if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
+  const focus = ctx.focus ?? []
+  if (focus.length) {
+    const named = focus.map((f) => {
+      if (f.type === 'task') { const i = refs.T.indexOf(f.id); return i >= 0 ? `T${i + 1} (tâche « ${f.label} »)` : null }
+      if (f.type === 'project') { const i = refs.P.indexOf(f.id); return i >= 0 ? `P${i + 1} (projet « ${f.label} »)` : null }
+      if (f.type === 'note') return `${add('N', f.id)} (note « ${f.label} »)`
+      return null
+    }).filter(Boolean)
+    const soft = focus.every((f) => (f as { auto?: boolean }).auto)
+    if (named.length) lines.push(soft ? `OBJET OUVERT À L'ÉCRAN (la phrase en parle si elle dit « ça », « la », « supprime », « c'est fait »… ; sinon c'est une nouvelle demande) : ${named.join(' ; ')}` : `OBJETS CITÉS PAR L'UTILISATEUR (la phrase parle d'eux) : ${named.join(' ; ')}`)
+  }
+  if (ctx.lessons?.length) {
+    lines.push('Corrections passées (ne refais pas ces erreurs) :\n' + ctx.lessons.slice(0, 8).map((l) => `- « ${l.said.slice(0, 100)} » : pas « ${l.wrong.slice(0, 80)} », mais « ${l.right.slice(0, 80)} »`).join('\n'))
+  }
+  if (ctx.history) lines.push(`Derniers échanges avec Jarvis (du plus ancien au plus récent) :\n${ctx.history}`)
   const last = ctx.last
   if (last) {
     const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
@@ -70,8 +87,8 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"session","task":"T1","note":"texte"?}
 - {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
 - {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
-- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
-- {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"}  (supprimer)
+- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?,"deadline":"AAAA-MM-JJTHH:MM"|null?,"addDetails":"texte à ajouter aux détails"?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
+- {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"} ou {"type":"delete","note":"N1"}  (supprimer)
 - {"type":"toNote","task":"T1"}  (la tâche devient une note)
 - {"type":"toList","task":"T1","list":"L1"}  (la tâche devient un élément de liste)
 - {"type":"moveItem","item":"I1","list":"L2"}  (déplacer un élément vers une autre liste)
@@ -85,11 +102,17 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"event","title":"titre court","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"lieu"?,"notes":"infos utiles"?,"calendar":"nom d'un calendrier listé ou partagé"?}  (événement dans le Calendrier de l'iPhone)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
 Règles :
+- OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
+- « supprime », « efface », « tu peux supprimer », « pas nécessaire », « plus besoin », « laisse tomber », « on oublie » = delete. Mais « pas nécessaire pour l'instant », « pas maintenant », « plus tard » sans verbe de suppression = snooze "later".
+- « c'est fait », « j'ai réservé », « c'est bon » sur une tâche existante = complete.
+- Une phrase qui explique le contexte (« on ne sait pas encore ce qu'on fera là-bas ») n'est pas une tâche : cherche la consigne qui suit.
+- Ne crée une tâche que pour une NOUVELLE chose à faire. Titre = l'action seule, jamais la phrase entière.
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
 - Une phrase peut contenir plusieurs actions : une action par chose demandée.
 - "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
 - "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
 - "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
+- Si la phrase revient sur un échange précédent (« tu t'es trompé », « pas celle-là, l'autre », « remets-la »), lis les « Derniers échanges » pour savoir de quoi elle parle.
 - Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
@@ -104,6 +127,12 @@ Règles :
   "calendar" : le calendrier nommé par l'utilisateur ; « partagé » si l'événement concerne aussi Inoushka (« avec Inoushka », « pour nous », « on »). Sinon rien (calendrier par défaut).
   Ajoute des tâches seulement si le contenu demande une action datée : répondre à une invitation avant une date, payer un solde, envoyer un document. Pour un vol, l'app ajoute seule l'enregistrement la veille et le départ pour l'aéroport : ne les crée pas.
   Ne crée jamais d'événement pour une publicité, une newsletter ou une promotion.
+Exemples :
+« @T2 on ne sait pas encore ce qu'on fera là-bas, tu peux supprimer » → {"actions":[{"type":"delete","task":"T2"}],"confidence":0.95}
+« @T1 pas nécessaire pour l'instant » → {"actions":[{"type":"snooze","task":"T1","to":"later"}],"confidence":0.85}
+« @T3 c'est bon j'ai réservé » → {"actions":[{"type":"complete","task":"T3"}],"confidence":0.95}
+« @T1 décale à lundi et mets-la en urgent » → {"actions":[{"type":"snooze","task":"T1","to":"<lundi>T09:00"},{"type":"edit","task":"T1","urgency":2}],"confidence":0.9}
+« @T4 ajoute le lien booking.com/xyz » → {"actions":[{"type":"edit","task":"T4","addDetails":"booking.com/xyz"}],"confidence":0.9}
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
 /** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
@@ -112,7 +141,13 @@ export const ATTACHED_MAX = 7000
 export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
   const shared = attached ? `\n\nContenu partagé :\n"""\n${attached.slice(0, ATTACHED_MAX)}${attached.length > ATTACHED_MAX ? '\n[…coupé]' : ''}\n"""` : ''
-  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${text.slice(0, 600) || '(aucune consigne)'} »${shared}`
+  // « @T2 tu peux supprimer » : les objets cités sont rappelés en tête de phrase, comme dans les exemples
+  const cite = (ctx.focus ?? []).map((f) => {
+    const k = f.type === 'task' ? 'T' : f.type === 'project' ? 'P' : f.type === 'note' ? 'N' : null
+    const i = k ? refs[k].indexOf(f.id) : -1
+    return k && i >= 0 ? `@${k}${i + 1}` : ''
+  }).filter(Boolean).join(' ')
+  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${cite ? `${cite} ` : ''}${text.slice(0, 600) || '(aucune consigne)'} »${shared}`
   return { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], refs }
 }
 
@@ -134,7 +169,7 @@ export function dateOf(v: unknown, now: Date): string | undefined {
 
 function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
-  const m = v.trim().toUpperCase().match(/^([LIRPT])(\d+)$/)
+  const m = v.trim().toUpperCase().replace(/^@/, '').match(/^([LIRPTN])(\d+)$/)
   if (!m || m[1] !== kind) return undefined
   return refs[kind][+m[2] - 1]
 }
@@ -198,6 +233,9 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       else if (dateOf(a.due, now)) patch.dueAt = dateOf(a.due, now)
       if (a.project === null) patch.projectId = null
       else if (ref(refs, 'P', a.project)) patch.projectId = ref(refs, 'P', a.project)
+      if (a.deadline === null) patch.hardDeadline = null
+      else if (dateOf(a.deadline, now)) patch.hardDeadline = dateOf(a.deadline, now)
+      if (str(a.addDetails, 2000)) patch.addDetails = str(a.addDetails, 2000)
       if (a.every === null) patch.recurrence = null
       else if (a.every && typeof a.every === 'object') {
         const e = a.every as { n?: unknown; unit?: unknown }
@@ -210,7 +248,9 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       const taskId = ref(refs, 'T', a.task)
       if (taskId) return { kind: 'delete', target: { type: 'task', id: taskId } }
       const itemId = ref(refs, 'I', a.item)
-      return itemId ? { kind: 'delete', target: { type: 'listItem', id: itemId } } : null
+      if (itemId) return { kind: 'delete', target: { type: 'listItem', id: itemId } }
+      const noteId = ref(refs, 'N', a.note)
+      return noteId ? { kind: 'delete', target: { type: 'note', id: noteId } } : null
     }
     case 'toNote': {
       const taskId = ref(refs, 'T', a.task)
@@ -363,11 +403,47 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
 }
 
 /** Demande au modèle de comprendre une phrase. */
+/** Modèle des commandes (V0.18) : le plus grand modèle gratuit de Groq, bien meilleur pour suivre les consignes. */
+export const COMMAND_MODEL = 'openai/gpt-oss-120b'
+
 export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
-  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
-  const { content } = (await res.json()) as { content: string }
-  return parseAiReply(content ?? '', refs, now, ctx)
+  let res: Response
+  try {
+    res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true, model: COMMAND_MODEL, maxTokens: 3000 }), 'application/json', fetchImpl)
+  } catch (e) {
+    // Grand modèle saturé ou refusé : le modèle par défaut du Worker prend le relais
+    if (!(e instanceof AiError) || !e.status || e.status === 401 || e.status === 503) throw e
+    res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
+  }
+  let { content } = (await res.json()) as { content: string }
+  // Réponse vide ou illisible (le grand modèle a pu manquer de place) : un second essai avec le modèle par défaut
+  if (!content || !content.includes('{')) {
+    const again = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
+    content = ((await again.json()) as { content: string }).content
+  }
+  return sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
+}
+
+const s0 = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+/** Consigne adressée à Jarvis, qui n'a rien à faire dans un titre de tâche. */
+const ORDER_IN_TITLE = /\b(?:tu peux|peux-tu|pourrais-tu|supprime[- ](?:la|le)|pas necessaire|plus besoin|laisse tomber|jarvis)\b/
+
+/**
+ * Garde-fou : l'IA ne doit jamais transformer une consigne en tâche.
+ * - une tâche dont le titre contient « tu peux supprimer », « pas nécessaire »… est écartée ;
+ * - quand la phrase cite une tâche, une nouvelle tâche qui reprend les mots de la phrase est écartée.
+ */
+export function sanitizePlan(plan: AiPlan, text: string, ctx: Ctx): AiPlan {
+  const cited = (ctx.focus ?? []).some((f) => (f.type === 'task' || f.type === 'note') && !(f as { auto?: boolean }).auto)
+  const words = new Set(s0(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 4))
+  const echo = (title: string) => {
+    const tw = s0(title).split(/[^a-z0-9]+/).filter((w) => w.length >= 4)
+    return tw.length > 0 && tw.filter((w) => words.has(w)).length / tw.length >= 0.6
+  }
+  const kept = plan.commands.filter((c) => c.kind !== 'task' || !(ORDER_IN_TITLE.test(s0(c.title)) || (cited && echo(c.title))))
+  if (kept.length === plan.commands.length) return plan
+  return { ...plan, commands: kept, dropped: plan.dropped + plan.commands.length - kept.length, confidence: Math.min(plan.confidence, kept.length ? 0.6 : 0), summary: summarize(kept, ctx) }
 }
 
 /** Transcrit un mémo vocal (Whisper, français). */

@@ -1,35 +1,58 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../../db/schema'
+import { aiEnabled } from '../../domain/jarvis/run'
+import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
 import { Sheet } from '../../ui/Sheet'
 import { answerQuestion, type Answer, type AnswerItem, type Mention, type Turn } from '../../domain/jarvis/answer'
 import { TYPE_LABEL } from '../../domain/rules/graph'
-import { useJarvisToast } from './JarvisBar'
+import { JarvisBar, useJarvisToast } from './JarvisBar'
+import { useToast } from '../../ui/Toast'
+import { uid } from '../../lib/ids'
+import { addJournal, canUndoLater, clearJournal, getJournal, undoJournal, type JournalEntry } from '../../domain/jarvis/journal'
 
-/** Fil de discussion avec Jarvis : gardé tant que l'app est ouverte (questions de suite : « et demain ? »). */
-interface Entry { id: number; q: string; a?: Answer; done?: Record<number, boolean> }
-let entries: Entry[] = []
+/**
+ * Discussion avec Jarvis (V0.18) : l'historique complet (commandes et questions) est gardé dans la base,
+ * même app fermée. Les réponses riches (éléments, boutons) restent en mémoire pendant la session.
+ */
+interface Pending { id: string; q: string; at: string; focus?: Mention[] }
+let pending: Pending[] = []
+const rich = new Map<string, { a: Answer; done?: Record<number, boolean> }>()
 let open = false
+let page: { type: 'task' | 'note' | 'project'; id: string } | undefined
+let prefill: { text: string; focus?: Mention[]; n: number } | undefined
 const subs = new Set<() => void>()
-const emit = () => { snapshot = { entries, open }; subs.forEach((f) => f()) }
-let snapshot = { entries, open }
+let snapshot = { pending, open, page, prefill, v: 0 }
+const emit = () => { snapshot = { pending, open, page, prefill, v: snapshot.v + 1 }; subs.forEach((f) => f()) }
 const store = { subscribe: (f: () => void) => { subs.add(f); return () => subs.delete(f) }, get: () => snapshot }
 
-function history(): Turn[] {
-  return entries.filter((e) => e.a).slice(-3).flatMap((e) => [{ role: 'user' as const, content: e.q }, { role: 'assistant' as const, content: e.a!.text }])
+/** Ouvre la discussion (avec l'objet de la page ouverte cité d'office). */
+export function openJarvis(opts: { page?: typeof page } = {}): void {
+  open = true
+  page = opts.page
+  emit()
+}
+
+async function history(): Promise<Turn[]> {
+  const j = (await getJournal()).slice(-3)
+  return j.flatMap((e) => [{ role: 'user' as const, content: e.said }, { role: 'assistant' as const, content: e.reply }])
 }
 
 /** Pose une question à Jarvis et ouvre la discussion. */
 export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: Mention[] } = {}): Promise<void> {
-  const h = history()
-  const e: Entry = { id: Date.now(), q }
-  entries = [...entries.slice(-19), e]
+  const h = await history()
+  const e: Pending = { id: uid(), q, at: new Date().toISOString(), ...(opts.focus?.length ? { focus: opts.focus } : {}) }
+  pending = [...pending, e]
   open = true
   emit()
   let a: Answer
   try { a = await answerQuestion(q, { history: h, preferAi: opts.preferAi, focus: opts.focus }) } catch (err) {
     a = { intent: 'none', text: `Oups : ${err instanceof Error ? err.message : 'erreur'}`, items: [], actions: [] }
   }
-  entries = entries.map((x) => (x.id === e.id ? { ...x, a } : x))
+  rich.set(e.id, { a })
+  await addJournal({ id: e.id, at: e.at, said: q, kind: 'question', reply: a.text, ok: true, ...(a.ai ? { ai: true } : {}), ...(e.focus ? { focus: e.focus } : {}) })
+  pending = pending.filter((x) => x.id !== e.id)
   emit()
 }
 
@@ -56,55 +79,116 @@ export function ItemChip({ it, onGo }: { it: AnswerItem; onGo: () => void }) {
   )
 }
 
-export function JarvisChat() {
-  const { entries: list, open: isOpen } = useSyncExternalStore(store.subscribe, store.get)
-  const show = useJarvisToast()
-  const [text, setText] = useState('')
-  const end = useRef<HTMLDivElement>(null)
-  const close = () => { open = false; emit() }
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [list, isOpen])
+const when = (iso: string) => {
+  const d = new Date(iso)
+  const now = new Date()
+  const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (d.toDateString() === now.toDateString()) return t
+  const y = new Date(now); y.setDate(y.getDate() - 1)
+  return d.toDateString() === y.toDateString() ? `hier ${t}` : `${d.getDate()}/${d.getMonth() + 1} ${t}`
+}
 
-  const run = async (e: Entry, i: number) => {
-    const act = e.a!.actions[i]
-    const r = await act.run()
-    entries = entries.map((x) => (x.id === e.id ? { ...x, done: { ...x.done, [i]: r.ok } } : x))
+export function JarvisChat() {
+  const snap = useSyncExternalStore(store.subscribe, store.get)
+  const journal = useLiveQuery(getJournal, [], [] as JournalEntry[])
+  // État de l'IA, visible : sans elle, Jarvis ne comprend que les phrases « carrées »
+  const ai = useLiveQuery(async () => {
+    const [on, paused, box] = await Promise.all([aiEnabled(), db.meta.get('aiPausedUntil'), getSyncConfig()])
+    const until = paused?.value as string | undefined
+    if (!on) return 'IA coupée (Réglages › Jarvis)'
+    if (!box) return 'IA indisponible : boîte aux lettres non réglée'
+    if (until && until > new Date().toISOString()) return `IA en pause jusqu’à ${new Date(until).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+    return typeof navigator !== 'undefined' && navigator.onLine === false ? 'Hors ligne : Jarvis local seulement' : ''
+  }, [snap.open], '')
+  const show = useJarvisToast()
+  const toast = useToast()
+  const { push } = useNav()
+  const end = useRef<HTMLDivElement>(null)
+  const close = () => { open = false; prefill = undefined; emit() }
+  useEffect(() => { if (snap.open) setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 60) }, [journal.length, snap.pending.length, snap.open])
+
+  const run = async (id: string, i: number) => {
+    const r = rich.get(id)
+    if (!r) return
+    const res = await r.a.actions[i].run()
+    r.done = { ...r.done, [i]: res.ok }
     emit()
-    show(r)
+    show(res)
+  }
+  const undo = async (e: JournalEntry) => {
+    const r = await undoJournal(e.id)
+    toast.show(r.message)
+  }
+  /** « Pas ça » : on défait (si possible) et la phrase revient dans le champ pour la reformuler. */
+  const notThat = async (e: JournalEntry) => {
+    if (canUndoLater(e)) await undoJournal(e.id)
+    prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }
+    emit()
+    toast.show(canUndoLater(e) ? 'Défait. Reformule, ou précise ce que tu voulais : Jarvis retiendra la leçon' : 'Reformule, ou précise ce que tu voulais')
+  }
+  const openTouched = (e: JournalEntry) => {
+    const t = e.touched
+    if (!t) return
+    close()
+    if (t.type === 'task' || t.type === 'note' || t.type === 'project') push({ kind: t.type, id: t.id } as Screen)
+    else if (t.type === 'listItem') push({ kind: 'inbox' })
   }
 
   return (
-    <Sheet open={isOpen} onClose={close} title="Jarvis">
-      <div className="space-y-4 pb-2">
-        {list.map((e) => (
-          <div key={e.id} className="space-y-2">
-            <div className="ml-10 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[15px] text-accent-ink">{e.q}</div>
-            {!e.a ? (
-              <div className="mr-10 animate-pulse rounded-2xl rounded-bl-md bg-bg-2 px-3.5 py-2 text-[15px] text-ink-3">Je regarde…</div>
-            ) : (
-              <div className="mr-4 space-y-2">
-                <div className="whitespace-pre-line rounded-2xl rounded-bl-md bg-bg-2 px-3.5 py-2.5 text-[15px] leading-snug">
-                  {e.a.text}
-                  {e.a.ai && <span className="ml-1.5 align-middle text-[11px] text-ink-3">· IA</span>}
+    <Sheet open={snap.open} onClose={close} title="Jarvis">
+      <div className="space-y-3 pb-2">
+        {journal.length === 0 && snap.pending.length === 0 && (
+          <p className="px-1 text-[14px] text-ink-3">Tape ou dicte : une tâche, une commande, une question. Tout reste ici : tu peux revenir sur une action (« Annuler », « Pas ça ») ou lui dire qu’il s’est trompé, il voit les derniers échanges.</p>
+        )}
+        {journal.map((e) => {
+          const r = rich.get(e.id)
+          const undone = Boolean(e.undoneAt)
+          return (
+            <div key={e.id} className="space-y-1.5">
+              <div className="ml-10 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[15px] text-accent-ink">
+                {e.focus?.length ? <span className="mr-1 font-semibold opacity-90">{e.focus.map((f) => `@${f.label.length > 18 ? `${f.label.slice(0, 17)}…` : f.label}`).join(' ')}</span> : null}{e.said}
+              </div>
+              <div className="mr-4 space-y-1.5">
+                <div className={`whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[15px] leading-snug ${e.ok ? 'bg-bg-2' : 'bg-[color-mix(in_srgb,var(--c-lv2)_14%,var(--c-bg-2))]'}`}>
+                  <span className={undone ? 'line-through opacity-60' : ''}>{e.reply.replace(/^Jarvis IA · /, '')}</span>
+                  <span className="ml-1.5 align-middle text-[11px] text-ink-3">· {when(e.at)}{e.ai ? ' · IA' : ''}{undone ? ' · annulé' : ''}</span>
                 </div>
-                {e.a.items.length > 0 && <div className="space-y-1.5">{e.a.items.map((it) => <ItemChip key={it.type + it.id} it={it} onGo={close} />)}</div>}
-                {e.a.actions.map((act, i) => (
-                  <button key={act.label} disabled={e.done?.[i]} onClick={() => void run(e, i)} className="w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent disabled:opacity-50">
-                    {e.done?.[i] ? '✓ ' : ''}{act.label}
+                {r && r.a.items.length > 0 && <div className="space-y-1.5">{r.a.items.map((it) => <ItemChip key={it.type + it.id} it={it} onGo={close} />)}</div>}
+                {r && r.a.actions.map((act, i) => (
+                  <button key={act.label} disabled={r.done?.[i]} onClick={() => void run(e.id, i)} className="w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent disabled:opacity-50">
+                    {r.done?.[i] ? '✓ ' : ''}{act.label}
                   </button>
                 ))}
-                {!e.a.ai && e.a.intent !== 'none' && e === list[list.length - 1] && (
-                  <button onClick={() => void askJarvis(e.q, { preferAi: true })} className="px-1 text-[12.5px] text-ink-3">Demander à l’IA plutôt ›</button>
+                {e.kind === 'command' && !undone && (
+                  <div className="flex flex-wrap gap-3 px-1 text-[13px] font-semibold">
+                    {canUndoLater(e) && <button className="text-accent" onClick={() => void undo(e)}>Annuler</button>}
+                    {e.ok && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
+                    {e.touched && e.ok && <button className="text-ink-3" onClick={() => openTouched(e)}>Ouvrir</button>}
+                    {!e.ok && <button className="text-accent" onClick={() => { prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }; emit() }}>Reformuler</button>}
+                  </div>
+                )}
+                {e.kind === 'question' && r && !r.a.ai && r.a.intent !== 'none' && e === journal[journal.length - 1] && (
+                  <button onClick={() => void askJarvis(e.said, { preferAi: true })} className="px-1 text-[12.5px] text-ink-3">Demander à l’IA plutôt ›</button>
                 )}
               </div>
-            )}
+            </div>
+          )
+        })}
+        {snap.pending.map((p) => (
+          <div key={p.id} className="space-y-1.5">
+            <div className="ml-10 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-[15px] text-accent-ink">{p.q}</div>
+            <div className="mr-10 animate-pulse rounded-2xl rounded-bl-md bg-bg-2 px-3.5 py-2 text-[15px] text-ink-3">Je regarde…</div>
           </div>
         ))}
         <div ref={end} />
       </div>
-      <form className="sticky bottom-0 flex gap-2 bg-bg-0 py-2" onSubmit={(ev) => { ev.preventDefault(); const t = text.trim(); if (t) { setText(''); void askJarvis(t) } }}>
-        <input className="field" placeholder="Une autre question…" value={text} onChange={(ev) => setText(ev.target.value)} enterKeyHint="send" aria-label="Question à Jarvis" />
-        {list.length > 0 && <button type="button" className="shrink-0 px-2 text-[13px] text-ink-3" onClick={() => { entries = []; emit() }}>Effacer</button>}
-      </form>
+      <div className="sticky bottom-0 -mx-4 bg-bg-0 px-4 pt-2 pb-1">
+        {snap.open && <JarvisBar key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill)} />}
+        <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
+          <span>{ai ? <span className="font-semibold text-[color:var(--c-lv2)]">{ai}</span> : journal.length ? `${journal.length} échange${journal.length > 1 ? 's' : ''} gardé${journal.length > 1 ? 's' : ''}` : ''}</span>
+          {journal.length > 0 && <button className="tap -my-3 px-1" onClick={() => void clearJournal()}>Effacer l’historique</button>}
+        </div>
+      </div>
     </Sheet>
   )
 }

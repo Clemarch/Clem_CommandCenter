@@ -39,6 +39,7 @@ export function applySnooze(t: Task, kind: SnoozeKind, now: Date, laterDays = LA
     snoozeCount,
     lastSnoozedAt: now.toISOString(),
     dueAt: snoozeTarget(kind, now, laterDays).toISOString(),
+    timed: kind === '+1h' ? t.timed : undefined,
     status: drifted ? 'drift' : t.status,
   }
   return { task, drifted, askSplit: q === 'I' && snoozeCount === ASK_SPLIT_AFTER }

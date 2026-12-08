@@ -311,7 +311,7 @@ N'invente jamais d'identifiant. Sans action utile : "actions":[].`
 export interface AnswerContext { text: string; refs: ReturnType<typeof buildContext>['refs'] & { N: string[] }; nodes: Map<string, AnswerItem> }
 
 /** Contexte d'une question : agenda, priorités, puis les objets les plus liés (réseau pondéré). */
-export interface Mention { type: NodeType; id: string; label: string }
+export interface Mention { type: NodeType; id: string; label: string; /** Cité d'office (page ouverte), pas par « @ » : une demande sans rapport reste possible. */ auto?: boolean }
 
 export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date(), focus: Mention[] = []): Promise<AnswerContext> {
   const d = await load()

@@ -8,6 +8,7 @@ import { addDays, differenceInCalendarDays, endOfDay, isSameDay, startOfDay, sta
 import type { Note, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
 import { agendaOfDay, focusOfDay, focusScore, type CalEvent, type FreeSlot } from './dashboard'
 import { pressure } from './matrix'
+import { taskHasClock } from './clock'
 
 export interface PlanBlock { taskId: string; title: string; start: Date; end: Date; minutes: number; why: string }
 export interface DayPlan { day: Date; blocks: PlanBlock[]; left: Array<{ taskId: string; title: string }>; freeMinutes: number }
@@ -28,9 +29,7 @@ export function estimateMinutes(t: Pick<Task, 'kind' | 'importance' | 'tags' | '
 
 /** Il y a une heure précise ce jour-là (pas 9 h pile, qui veut dire « dans la journée »). */
 function hasClockOn(t: Task, day: Date): boolean {
-  if (!t.dueAt) return false
-  const x = new Date(t.dueAt)
-  return isSameDay(x, day) && !(x.getHours() === 9 && x.getMinutes() === 0)
+  return Boolean(t.dueAt && isSameDay(new Date(t.dueAt), day) && taskHasClock(t))
 }
 
 /**

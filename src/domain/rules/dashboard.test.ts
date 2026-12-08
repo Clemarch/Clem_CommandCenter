@@ -132,3 +132,14 @@ describe('projets, suivis, bilan', () => {
     expect(leftForToday(tasks, night).map((t) => t.title)).toEqual(['Hier soir'])
   })
 })
+
+describe('tâche critique (V0.18)', () => {
+  it('importance et urgence au max : affichée même reportée à plus tard ou à la dérive', () => {
+    const later = task({ title: 'Critique reportée', importance: 3, urgency: 3, urgencySource: 'user', importanceSource: 'user', dueAt: at(20, 9) })
+    const drift = task({ title: 'Critique à la dérive', importance: 3, urgency: 3, status: 'drift' })
+    const immediate = task({ title: 'Immédiat choisi', importance: 1, urgency: 3, urgencySource: 'user', dueAt: at(9, 9) })
+    const f = focusOfDay([task({ title: 'Banal', importance: 2, dueAt: at(7, 9) }), later, drift, immediate], NOW, 10)
+    expect(f.map((t) => t.title)).toEqual(expect.arrayContaining(['Critique reportée', 'Critique à la dérive', 'Immédiat choisi']))
+    expect(f[f.length - 1].title).toBe('Banal')
+  })
+})

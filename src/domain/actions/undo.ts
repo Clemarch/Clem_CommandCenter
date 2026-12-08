@@ -4,14 +4,23 @@ import type { Table } from 'dexie'
 export class UndoLog {
   private entries: Array<{ table: Table<any, string>; id: string; before: unknown }> = []
 
+  /**
+   * Enregistreur global (V0.18) : pendant une commande Jarvis, chaque état « avant » est aussi copié ici,
+   * pour pouvoir annuler plus tard depuis l'historique, même après avoir fermé l'app.
+   */
+  static recorder: Snapshot[] | null = null
+
   async track(table: Table<any, string>, id: string): Promise<void> {
     if (this.entries.some((e) => e.table === table && e.id === id)) return
-    this.entries.push({ table, id, before: await table.get(id) })
+    const before = await table.get(id)
+    this.entries.push({ table, id, before })
+    record(table.name, id, before)
   }
 
   /** Pour un objet créé : undo le supprimera. */
   created(table: Table<any, string>, id: string): void {
     this.entries.push({ table, id, before: undefined })
+    record(table.name, id, undefined)
   }
 
   async undo(): Promise<void> {
@@ -23,3 +32,13 @@ export class UndoLog {
 }
 
 export type Undo = () => Promise<void>
+
+/** État d'un objet avant une commande : `before` absent = il n'existait pas (l'annuler le supprime). */
+export interface Snapshot { table: string; id: string; before?: unknown; /** Pièce jointe (blob) : non copiable, l'annulation différée est refusée. */ unsafe?: boolean }
+
+function record(table: string, id: string, before: unknown) {
+  const r = UndoLog.recorder
+  if (!r || r.some((x) => x.table === table && x.id === id)) return
+  if (table === 'attachments') { r.push({ table, id, unsafe: true }); return }
+  r.push(before === undefined ? { table, id } : { table, id, before: JSON.parse(JSON.stringify(before)) })
+}

@@ -7,11 +7,13 @@ import { nowIso, uid } from '../../lib/ids'
 import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { UndoLog, type Undo } from '../actions/undo'
+import { addJournal, getJournal, journalForAi, patchJournal } from './journal'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, parseTask, stripWake, isJarvisText, type Command, type Ctx, type LangRule, type LastAction } from './parse'
+import { parseCommand, parseTask, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
+import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
@@ -29,6 +31,10 @@ export interface JarvisResult {
   ai?: boolean
   /** Question (Siri, Rappels) : l'interface ouvre la discussion avec Jarvis pour y répondre. */
   question?: string
+  /** Échange gardé dans l'historique de Jarvis. */
+  journalId?: string
+  /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
+  keepText?: boolean
   /** Ce que la commande a créé ou modifié : cible d'une correction « non, je voulais… ». */
   touched?: Omit<LastAction, 'at' | 'text'>
 }
@@ -69,7 +75,7 @@ async function rememberLast(text: string, r: JarvisResult, now: Date = new Date(
 
 export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const db = currentDb()
-  const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles, calendars] = await Promise.all([
+  const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles, calendars, lessons] = await Promise.all([
     db.lists.filter((l) => !l.deletedAt).toArray(),
     db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(),
     db.resolutions.filter((r) => !r.deletedAt).toArray(),
@@ -83,6 +89,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
       const [cals, set] = await Promise.all([c.getCalendars(), c.getCalSettings()])
       return cals.map((x) => ({ title: x.title, ...(x.id === set.sharedId ? { shared: true } : {}), ...(x.id === (set.defaultId ?? cals.find((y) => y.isDefault)?.id) ? { isDefault: true } : {}) }))
     }).catch(() => []),
+    getLessons(),
   ])
   return {
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
@@ -95,6 +102,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     rules,
     focusProfiles: focusProfiles.map((p) => ({ name: p.name, minutes: p.minutes })),
     ...(calendars.length ? { calendars } : {}),
+    ...(lessons.length ? { lessons } : {}),
   }
 }
 
@@ -191,6 +199,8 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         } else { patch.recurrence = undefined; said.push('ne se répète plus') }
       }
       if (p.dueAt !== undefined && !asThread) { patch.dueAt = p.dueAt ?? undefined; said.push(p.dueAt ? relDay(p.dueAt) : 'sans date') }
+      if (p.hardDeadline !== undefined) { patch.hardDeadline = p.hardDeadline ?? undefined; said.push(p.hardDeadline ? `deadline ${relDay(p.hardDeadline)}` : 'sans deadline') }
+      if (p.addDetails) { patch.details = [t.details?.trim(), p.addDetails.trim()].filter(Boolean).join('\n'); said.push('détails complétés') }
       if (p.projectId !== undefined) {
         patch.projectId = p.projectId ?? undefined
         patch.stageId = undefined
@@ -464,35 +474,139 @@ export async function bumpAiCount() {
  *    Sûre d'elle, l'IA agit (avec Annuler) ; sinon elle propose et la phrase attend dans l'Inbox.
  * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
  */
-export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date } = {}): Promise<JarvisResult> {
+export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date; focus?: Target[] } = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
   const ctx = await buildCtx(opts.now)
-  const cmd = clean ? parseCommand(clean, ctx, opts.now) : null
+  const journal = await getJournal()
+  if (journal.length) ctx.history = journalForAi(journal)
+  // Chaque état « avant » est copié : l'action pourra être annulée depuis l'historique, même plus tard
+  UndoLog.recorder = []
+  const focus = (opts.focus ?? []).filter((f) => f.type === 'task' || f.type === 'note' || f.type === 'project' || f.type === 'listItem')
+  if (focus.length) ctx.focus = focus
+  const objects = focus.filter((f) => f.type !== 'project')
   let result: JarvisResult | null = null
-  if (clean && (!cmd || looksMulti(clean))) {
-    const plan = await tryAi(clean, ctx, opts.now)
-    if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
-    else if (plan && !cmd) {
-      const id = await captureInbox({ kind: 'text', text: clean })
-      await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
-      result = {
-        ok: false, ai: true, message: `Pas sûr : « ${plan.summary} » ? (gardé dans l’Inbox)`, screen: { kind: 'inbox' },
-        apply: () => applyInboxPlan(id),
+  // Objet ouvert à l'écran (cité d'office) : une action claire s'applique à lui, sinon la phrase suit le chemin normal
+  const soft = objects.length > 0 && objects.every((o) => o.auto)
+  const softCmd = soft && clean ? parseFocused(clean, objects, ctx, opts.now) : null
+
+  if (softCmd) result = await execute(softCmd)
+  else if (objects.length && !soft && clean) {
+    // 1. Une tâche ou une note citée : la phrase parle d'elle, l'intention peut être n'importe où
+    const cmd = parseFocused(clean, objects, ctx, opts.now)
+    if (cmd) result = await execute(cmd)
+    else {
+      // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
+      const plan = await tryAi(clean, ctx, opts.now)
+      if (plan && plan.confidence >= SURE) result = await executePlan(plan)
+      else if (plan) result = { ok: false, ai: true, keepText: true, message: `Tu veux : ${plan.summary} ?`, apply: () => executePlan(plan) }
+      else {
+        // 3. Rien de sûr : on demande, la phrase reste dans la barre pour la reformuler
+        const name = objects.map((o) => `« ${short(o.label)} »`).join(', ')
+        result = { ok: false, keepText: true, message: `Je n’ai pas compris quoi faire avec ${name}. Essaie « supprime », « c’est fait », « reporte à lundi », « urgent », « renomme en … »` }
       }
     }
+  } else {
+    let cmd = clean ? parseCommand(clean, ctx, opts.now) : null
+    // « …, tu peux la supprimer » sans @ : la tâche est retrouvée par ses mots, ou c'est celle que Jarvis vient de toucher
+    if (!cmd && clean && soundsLikeCommand(text)) {
+      const back = refersBack(clean) && ctx.last && (ctx.last.type === 'task' || ctx.last.type === 'note' || ctx.last.type === 'listItem')
+        ? { type: ctx.last.type as Target['type'], id: ctx.last.id, label: ctx.last.title ?? '' } : undefined
+      const target = guessTarget(clean, ctx) ?? back
+      if (target) { ctx.focus = [target]; cmd = parseFocused(clean, [target], ctx, opts.now) }
+    }
+    if (clean && (!cmd || looksMulti(clean))) {
+      const plan = await tryAi(clean, ctx, opts.now)
+      // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
+      const risky = plan ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
+      if (plan && risky) result = { ok: false, ai: true, keepText: true, message: `À confirmer : ${plan.summary}`, apply: () => executePlan(plan) }
+      else if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      else if (plan && !cmd) {
+        const id = await captureInbox({ kind: 'text', text: clean })
+        await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
+        result = {
+          ok: false, ai: true, message: `Pas sûr : « ${plan.summary} » ? (gardé dans l’Inbox)`, screen: { kind: 'inbox' },
+          apply: () => applyInboxPlan(id),
+        }
+      }
+    }
+    if (result) { /* déjà traité par l'IA */ }
+    else if (cmd) result = await execute(cmd)
+    else if (clean && soundsLikeCommand(text)) {
+      // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
+      result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
+    } else if (clean && opts.fallback === 'task') {
+      // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
+      result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
+    } else if (opts.keepIfMissed !== false && clean) {
+      const id = await captureInbox({ kind: 'text', text: clean })
+      result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
+    } else result = { ok: false, message: 'Pas compris' }
   }
-  if (result) { /* déjà traité par l'IA */ }
-  else if (cmd) result = await execute(cmd)
-  else if (clean && opts.fallback === 'task') {
-    // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
-    result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
-  } else if (opts.keepIfMissed !== false && clean) {
-    const id = await captureInbox({ kind: 'text', text: clean })
-    result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
-  } else result = { ok: false, message: 'Pas compris' }
+  const snapshots = UndoLog.recorder ?? []
+  UndoLog.recorder = null
+  await learnFrom(clean, ctx, result, opts.now)
+  watchUndo(clean, result)
+  if (clean) {
+    const id = uid()
+    result.journalId = id
+    await addJournal({
+      id, at: (opts.now ?? new Date()).toISOString(), said: text.trim(), kind: 'command', reply: result.message, ok: result.ok,
+      ...(result.ai ? { ai: true } : {}), ...(focus.length ? { focus } : {}), ...(result.touched ? { touched: result.touched } : {}),
+      ...(result.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app',
+    })
+    // Annuler depuis le bandeau : l'historique le note aussi
+    const u = result.undo
+    if (u) result.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
+  }
   await rememberLast(clean, result, opts.now)
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
+}
+
+const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1).trim()}…` : s)
+
+// ─── V0.18 : Jarvis apprend de tes corrections ───────────────────────────────
+
+const LESSONS_MAX = 30
+/** Annuler juste après une action, puis redemander autrement (5 min) : c'est une leçon. */
+const UNDO_WINDOW_MIN = 5
+
+export async function getLessons(): Promise<Lesson[]> {
+  return (await getMeta<Lesson[]>('jarvisLessons')) ?? []
+}
+export async function saveLesson(l: Lesson): Promise<void> {
+  const all = (await getLessons()).filter((x) => x.said !== l.said)
+  await setMeta('jarvisLessons', [l, ...all].slice(0, LESSONS_MAX))
+}
+export async function forgetLesson(at: string): Promise<void> {
+  await setMeta('jarvisLessons', (await getLessons()).filter((x) => x.at !== at))
+}
+
+/** Le bouton Annuler d'une action de Jarvis note ce qui a été défait, pour apprendre de la phrase suivante. */
+function watchUndo(text: string, r: JarvisResult) {
+  if (!r.ok || !r.undo || !text) return
+  const undo = r.undo
+  const wrong = r.message.replace(/^Jarvis IA · /, '')
+  r.undo = async () => {
+    await undo()
+    await setMeta('jarvisUndone', { text, wrong, at: nowIso() })
+  }
+}
+
+async function learnFrom(text: string, ctx: Ctx, r: JarvisResult, now: Date = new Date()) {
+  if (!r.ok || !text) return
+  const right = r.message.replace(/^Jarvis IA · /, '')
+  // « non, je voulais… » juste après une action : la phrase d'origine, l'erreur, la bonne action
+  const corr = stripCorrection(text)
+  if (corr.found && corr.rest && ctx.last) {
+    await saveLesson({ said: ctx.last.text, wrong: ctx.last.title ? `${ctx.last.created ? 'créer' : 'modifier'} « ${ctx.last.title} »` : 'autre chose', right, at: now.toISOString() })
+    return
+  }
+  const undone = await getMeta<{ text: string; wrong: string; at: string } | null>('jarvisUndone')
+  if (undone && now.getTime() - new Date(undone.at).getTime() < UNDO_WINDOW_MIN * 60_000 && undone.text !== text) {
+    await saveLesson({ said: undone.text, wrong: undone.wrong, right, at: now.toISOString() })
+    await setMeta('jarvisUndone', null)
+  }
 }
 
 /** Exécute les commandes Siri en attente et les annonce à l'interface (toast). */

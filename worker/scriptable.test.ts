@@ -236,7 +236,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(r.title).toBe('Mettre les lentilles')
   })
 
-  it('envoie l’agenda des 14 jours (sans les anniversaires), une seule fois tant qu’il ne change pas', async () => {
+  it('envoie l’agenda des 5 semaines (sans les anniversaires), une seule fois tant qu’il ne change pas', async () => {
     const work = { title: 'Travail' }
     const bday = { title: 'Anniversaires' }
     const t0 = new Date(); t0.setHours(14, 0, 0, 0)
@@ -246,7 +246,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.13')
+    expect(out).toContain('Script V0.18')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))

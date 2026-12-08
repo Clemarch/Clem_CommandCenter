@@ -5,7 +5,8 @@
 import { addDays, differenceInCalendarDays, differenceInMinutes, endOfDay, format, isSameDay, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
-import { pressure, sectionOf, threadIsDue } from './matrix'
+import { isCritical, pressure, sectionOf, threadIsDue } from './matrix'
+import { taskHasClock } from './clock'
 import { computeStreak, type StreakState } from './streak'
 import { findDuplicates } from './duplicates'
 import { goalProgress } from './goals'
@@ -25,7 +26,7 @@ const open = (t: Task) => !t.deletedAt && t.status === 'active'
 
 /** Score de priorité pour le focus : pression de la matrice + échéance proche + retard. */
 export function focusScore(t: Task, now: Date): number {
-  let s = pressure(t)
+  let s = pressure(t) + (isCritical(t) ? 6 : 0)
   const due = d(t.hardDeadline) ?? d(t.dueAt)
   if (due) {
     const days = differenceInCalendarDays(due, now)
@@ -42,6 +43,8 @@ export function focusScore(t: Task, now: Date): number {
 export function focusOfDay(tasks: Task[], now: Date, n = 3): Task[] {
   const eod = endOfDay(now)
   const candidates = tasks.filter((t) => {
+    // Critique (importance et urgence au max, ou « Immédiat » choisi) : toujours là, même reportée ou à la dérive
+    if (!t.deletedAt && (t.status === 'active' || t.status === 'drift') && isCritical(t)) return true
     if (!open(t)) return false
     const due = d(t.dueAt)
     if (t.kind === 'thread') return threadIsDue(t, now) && (!due || due <= eod)
@@ -67,11 +70,6 @@ export interface Agenda { items: AgendaItem[]; free: FreeSlot[]; dayStart: Date;
 /** Événement du calendrier de l'iPhone (envoyé par le script Cockpit Sync), en lecture seule. */
 export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string }
 
-/** Une tâche datée à 9 h pile sans heure choisie compte « dans la journée » : on n'affiche que les heures précises. */
-function hasClock(iso: string): boolean {
-  const x = new Date(iso)
-  return !(x.getHours() === 9 && x.getMinutes() === 0)
-}
 
 /**
  * Agenda du jour : tâches à heure précise (30 min par défaut) et deadlines du jour,
@@ -85,7 +83,7 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
   const items: AgendaItem[] = []
   for (const t of tasks) {
     if (!open(t)) continue
-    if (t.dueAt && isSameDay(new Date(t.dueAt), now) && hasClock(t.dueAt)) {
+    if (t.dueAt && isSameDay(new Date(t.dueAt), now) && taskHasClock(t)) {
       const start = new Date(t.dueAt)
       items.push({ id: t.id, title: t.title, start, end: new Date(start.getTime() + durationMin * 60_000), kind: 'task' })
     } else if (t.hardDeadline && isSameDay(new Date(t.hardDeadline), now)) {

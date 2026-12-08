@@ -29,6 +29,14 @@ import { PdfViewer } from '../../ui/PdfViewer'
 import { CalendarOutCard } from '../calendar/CalendarOutCard'
 import { EventSheet } from '../calendar/EventSheet'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
+import { CalendarView } from '../calendar/CalendarView'
+import { useAgendaData } from '../calendar/useAgendaData'
+import { TaskSections } from '../cockpit/CockpitView'
+import { isCritical } from '../../domain/rules/matrix'
+import { IconClock } from '../../ui/icons'
+
+type Seg = 'today' | 'calendar' | 'tasks'
+const SEGS: Array<[Seg, string]> = [['today', 'Aujourd’hui'], ['calendar', 'Calendrier'], ['tasks', 'Tâches']]
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -69,19 +77,21 @@ export function DashboardView() {
     return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events }
   }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
 
+  const cal = useAgendaData()
   const part = dayPart(now)
   const minute = Math.floor(now.getTime() / 60_000)
   const view = useMemo(() => {
     const { tasks, projects, resolutions, entries, inbox } = data
     const live = tasks.filter((t) => t.status === 'active' || t.status === 'drift')
-    const focus = focusOfDay(live, now)
+    const today = focusOfDay(live, now, 60)
+    const focus = today.slice(0, 3)
     const agenda = agendaOfDay(live, now, { events: data.events })
     const oldest = inbox.map((i) => i.createdAt).sort()[0]
     const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
     const review = dayReview(tasks, resolutions, entries, now)
     const tomorrow = live.filter((t) => t.kind === 'task' && t.dueAt && isSameDay(new Date(t.dueAt), addDays(now, 1))).length
     return {
-      focus, agenda, radar: r, review, tomorrow,
+      focus, today, agenda, radar: r, review, tomorrow,
       projects: activeProjects(projects, tasks, now),
       streaks: streakCards(resolutions, entries, now),
       briefing: localBriefing({ part, focus, radar: r, agenda, review, now }),
@@ -90,6 +100,8 @@ export function DashboardView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, minute, part])
 
+  const [seg, setSegState] = useState<Seg>(() => (localStorage.getItem('cockpit.view') as Seg | null) ?? 'today')
+  const setSeg = (v: Seg) => { setSegState(v); localStorage.setItem('cockpit.view', v) }
   const [aiText, setAiText] = useState<string | null>(null)
   const [newEvent, setNewEvent] = useState(false)
   const day = format(now, 'yyyy-MM-dd')
@@ -128,8 +140,8 @@ export function DashboardView() {
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
     now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
     calout: <CalendarOutCard key="calout" now={now} />,
-    agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} />,
-    focus: <FocusBlock key="focus" tasks={part === 'day' ? view.focus.slice(1) : view.focus} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'FOCUS DU JOUR'} projects={data.projects} now={now} onAll={() => push({ kind: 'tasks' })} onDone={a.complete} onOpen={a.open} />,
+    agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
+    focus: <TodayBlock key="focus" tasks={part === 'day' ? view.today.slice(1) : view.today} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
@@ -160,12 +172,17 @@ export function DashboardView() {
             <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
           </button>
         )}
-        <JarvisBar />
+        <JarvisBar history />
         <p className="mt-3 px-1 text-[16px] leading-snug" aria-live="polite">
           {aiText ?? view.briefing}
           {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
         </p>
-        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
+        <div className="segmented mt-3" role="tablist" aria-label="Vue du Cockpit">
+          {SEGS.map(([k, label]) => <button key={k} role="tab" aria-pressed={seg === k} onClick={() => setSeg(k)}>{label}{k === 'today' && view.today.length ? <span className="num ml-1 text-ink-3">{view.today.length}</span> : null}</button>)}
+        </div>
+        {seg === 'today' && (
+          <>
+        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
           {part !== 'evening'
             ? <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
             : <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
@@ -174,7 +191,11 @@ export function DashboardView() {
           <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
           {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
         </div>
-        {order.map((k) => blocks[k])}
+            {order.map((k) => blocks[k])}
+          </>
+        )}
+        {seg === 'calendar' && <CalendarView tasks={cal.tasks} events={cal.events} now={now} />}
+        {seg === 'tasks' && <TaskSections now={now} />}
         <EventSheet open={newEvent} onClose={() => setNewEvent(false)} />
         {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (
           <button onClick={() => push({ kind: 'settings' })} className="card mt-6 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
@@ -182,7 +203,7 @@ export function DashboardView() {
           </button>
         )}
         <div className="card mt-6 divide-y divide-line">
-          <button onClick={() => push({ kind: 'tasks' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+          <button onClick={() => { setSeg('tasks'); window.scrollTo(0, 0) }} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
             <span className="flex-1 text-[15px]">Toutes les tâches</span>
             <span className="num text-[14px] text-ink-3">{data.tasks.filter((t) => t.status === 'active').length}</span>
             <IconChevron className="text-ink-3" />
@@ -310,14 +331,14 @@ function Stat({ n, label }: { n: number; label: string }) {
   return <div><div className="num text-[26px] font-bold">{n}</div><div className="text-[12px] text-ink-3">{label}</div></div>
 }
 
-function AgendaBlock({ agenda, now, onOpen }: { agenda: Agenda; now: Date; onOpen: (id: string) => void }) {
+function AgendaBlock({ agenda, now, onOpen, onCalendar }: { agenda: Agenda; now: Date; onOpen: (id: string) => void; onCalendar: () => void }) {
   const span = agenda.dayEnd.getTime() - agenda.dayStart.getTime()
   const pos = (d: Date) => `${Math.max(0, Math.min(100, ((d.getTime() - agenda.dayStart.getTime()) / span) * 100))}%`
   const width = (a: Date, b: Date) => `${Math.max(2.5, ((Math.min(b.getTime(), agenda.dayEnd.getTime()) - Math.max(a.getTime(), agenda.dayStart.getTime())) / span) * 100)}%`
   const inDay = now >= agenda.dayStart && now <= agenda.dayEnd
   if (!agenda.items.length && !agenda.free.length && !agenda.allDay.length) return null
   return (
-    <Block title="AGENDA">
+    <Block title="AGENDA" onTitle={onCalendar} right={<button className="text-[13px] font-semibold text-accent" onClick={onCalendar}>Calendrier ›</button>}>
       <div className="card p-3">
         <div className="relative h-9 rounded-lg bg-bg-3/60">
           {agenda.free.map((f) => (
@@ -341,27 +362,49 @@ function AgendaBlock({ agenda, now, onOpen }: { agenda: Agenda; now: Date; onOpe
   )
 }
 
-function FocusBlock({ tasks, title, projects, now, onAll, onDone, onOpen }: { tasks: Task[]; title: string; projects: Project[]; now: Date; onAll: () => void; onDone: (t: Task) => void; onOpen: (t: Task) => void }) {
-  if (!tasks.length) return null
-  const pname = (id?: string) => projects.find((p) => p.id === id)?.name
-  return (
+/**
+ * Ce qui compte aujourd'hui (V0.18) : toute la liste, pas seulement 3. Les critiques en tête, signalées ;
+ * les 3 premières en grand, les suivantes en lignes compactes, le reste derrière « Voir plus ».
+ */
+function TodayBlock({ tasks, title, projects, now, onAll, onDone, onOpen, onSnooze }: { tasks: Task[]; title: string; projects: Project[]; now: Date; onAll: () => void; onDone: (t: Task) => void; onOpen: (t: Task) => void; onSnooze: (t: Task) => void }) {
+  const [more, setMore] = useState(false)
+  if (!tasks.length) return (
     <Block title={title} onTitle={onAll}>
+      <div className="card px-4 py-3.5 text-[14.5px] text-ink-2">Rien d’urgent aujourd’hui. <button className="font-semibold text-accent" onClick={onAll}>Voir toutes les tâches ›</button></div>
+    </Block>
+  )
+  const pname = (id?: string) => projects.find((p) => p.id === id)?.name
+  const LIMIT = 7
+  const shown = more ? tasks : tasks.slice(0, LIMIT)
+  return (
+    <Block title={title} onTitle={onAll} right={<span className="num text-[12.5px] text-ink-3">{tasks.length}</span>}>
       <div className="card divide-y divide-line">
-        {tasks.map((t) => {
+        {shown.map((t, i) => {
           const due = t.hardDeadline ?? t.dueAt
-          const meta = [t.kind === 'thread' ? 'fil continu' : '', pname(t.projectId), due ? (new Date(due) < now ? 'en retard' : isSameDay(new Date(due), now) ? `aujourd’hui ${format(new Date(due), 'HH:mm')}` : format(new Date(due), 'EEE d', { locale: fr })) : ''].filter(Boolean).join(' · ')
+          const crit = isCritical(t)
+          const late = due && new Date(due) < now
+          const when = due ? (late ? (t.hardDeadline ? 'deadline passée' : 'en retard') : isSameDay(new Date(due), now) ? (format(new Date(due), 'HH:mm') === '09:00' && !t.timed ? 'aujourd’hui' : `à ${format(new Date(due), 'HH:mm')}`) : t.hardDeadline ? `avant ${format(new Date(due), 'EEE d', { locale: fr })}` : `revient ${format(new Date(due), 'EEE d', { locale: fr })}`) : ''
+          const meta = [t.kind === 'thread' ? 'fil continu' : '', pname(t.projectId), when, t.snoozeCount >= 3 ? `reportée ${t.snoozeCount}×` : '', t.status === 'drift' ? 'à la dérive' : ''].filter(Boolean).join(' · ')
+          const big = i < 3
           return (
-            <div key={t.id} className="flex items-center gap-3 px-3 py-2.5">
+            <div key={t.id} className={`flex items-center gap-3 px-3 ${big ? 'py-3' : 'py-2'}`}>
               <button aria-label={`Fait : ${t.title}`} onClick={() => onDone(t)} className="tap -m-2 flex shrink-0 items-center justify-center p-2">
-                <span className="h-[22px] w-[22px] rounded-full border-2" style={{ borderColor: t.importance ? levelColor(t.importance) : 'var(--c-ink-3)' }} />
+                <span className={`${big ? 'h-[24px] w-[24px]' : 'h-[20px] w-[20px]'} rounded-full border-2`} style={{ borderColor: crit ? 'var(--c-lv3)' : t.importance ? levelColor(t.importance) : 'var(--c-ink-3)' }} />
               </button>
               <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(t)}>
-                <div className="truncate text-[15.5px]">{t.title}</div>
-                {meta && <div className="truncate text-[12.5px] text-ink-3">{meta}</div>}
+                <div className={`${big ? 'text-[16px] font-semibold' : 'text-[15px]'} leading-snug`}>
+                  {crit && <span className="mr-1.5 rounded px-1 py-px align-[2px] text-[10.5px] font-bold text-white" style={{ background: 'var(--c-lv3)' }}>CRITIQUE</span>}
+                  {t.title}
+                </div>
+                {meta && <div className={`truncate text-[12.5px] ${late ? 'text-[color:var(--c-lv3)]' : 'text-ink-3'}`}>{meta}</div>}
               </button>
+              <button aria-label={`Reporter : ${t.title}`} onClick={() => onSnooze(t)} className="tap -m-2 flex shrink-0 items-center justify-center p-2 text-ink-3"><IconClock width={18} height={18} /></button>
             </div>
           )
         })}
+        {tasks.length > LIMIT && (
+          <button className="w-full px-4 py-2.5 text-left text-[14px] font-semibold text-accent" onClick={() => setMore((m) => !m)}>{more ? 'Réduire' : `Voir les ${tasks.length - LIMIT} autres`}</button>
+        )}
       </div>
     </Block>
   )

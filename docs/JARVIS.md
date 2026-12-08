@@ -2,6 +2,16 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## 0. V0.18 : Jarvis comprend ce que tu demandes sur une tâche
+
+- **Citer = pastille** : « @ » puis quelques lettres, choisis une tâche, une note ou un projet. Elle devient une pastille colorée et courte (bleu tâche, ambre note, violet projet) à côté de ton texte ; tu peux en citer plusieurs. ✕ ou la touche Effacer retire la dernière.
+- **L'intention est lue dans toute la phrase** : « @Réserver le longtail On ne sait pas encore ce qu'on fera là-bas, tu peux supprimer » supprime la tâche. Aussi : « pas nécessaire » (supprime), « pas nécessaire pour l'instant » / « pas maintenant » (plus tard, sans culpabilité), « c'est bon j'ai réservé » (fait), « décale à lundi et mets-la en urgent », « priorité absolue », « pas pressé », « renomme en … », « ajoute aux détails : … », « mets-la dans le projet … », « avant vendredi » (deadline), « passe-la en note », « focus 25 min ». Sur plusieurs pastilles, l'action vaut pour chacune.
+- **La page ouverte est citée d'office** (bouton Jarvis flottant sur une tâche, une note ou un projet) : « supprime », « reporte à lundi » s'appliquent à elle ; une autre phrase (« appeler le garage demain ») reste une nouvelle tâche.
+- **Une consigne ne devient plus jamais une tâche** : si Jarvis ne comprend pas quoi faire, la phrase reste dans la barre et il te le dit. Sans @, « le longtail, tu peux le supprimer » retrouve la tâche par ses mots.
+- **IA plus fine** : le grand modèle gratuit de Groq (GPT-OSS 120B) reçoit les objets cités, des exemples, et un garde-fou écarte toute tâche qui recopierait ta consigne.
+- **Il apprend de toi** : touche Annuler puis redemande autrement, ou corrige (« non, je voulais… ») : la leçon est retenue et envoyée à l'IA les fois suivantes. Réglages › Jarvis › **Corrections retenues** (avec Oublier).
+- Dans la discussion, la suite parle des mêmes objets : « supprime-la » s'exécute, une question continue la discussion.
+
 ## 1. Dans l'app
 
 - **Citer avec @** (V0.17) : tape « @ » puis quelques lettres dans la barre Jarvis, et choisis une tâche, un projet ou une note. La demande porte alors sur cet objet : « @Réserver le bateau trouve-moi le site », « @Roadtrip qu'est-ce qui reste à faire ? », « @Roadtrip acheter un adaptateur » (la tâche va dans le projet).
