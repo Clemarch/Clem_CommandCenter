@@ -74,6 +74,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     const soft = focus.every((f) => (f as { auto?: boolean }).auto)
     if (named.length) lines.push(soft ? `OBJET OUVERT À L'ÉCRAN (la phrase en parle si elle dit « ça », « la », « supprime », « c'est fait »… ; sinon c'est une nouvelle demande) : ${named.join(' ; ')}` : `OBJETS CITÉS PAR L'UTILISATEUR (la phrase parle d'eux) : ${named.join(' ; ')}`)
   }
+  if (ctx.memory?.length) lines.push('Ce que tu sais de l\'utilisateur (préférences, vocabulaire, habitudes ; à respecter) :\n' + ctx.memory.slice(0, 40).map((m) => `- ${m.slice(0, 220)}`).join('\n'))
   if (ctx.lessons?.length) {
     lines.push('Corrections passées (ne refais pas ces erreurs) :\n' + ctx.lessons.slice(0, 8).map((l) => `- « ${l.said.slice(0, 100)} » : pas « ${l.wrong.slice(0, 80)} », mais « ${l.right.slice(0, 80)} »`).join('\n'))
   }
@@ -127,6 +128,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"noteSynth","note":"N1","mode":"summary"|"plan"}  (résumer une note, ou en tirer un plan d'action : Jarvis lit la note lui-même)
 - {"type":"extractTasks","note":"N1"}  (créer les tâches contenues dans une note : Jarvis lit la note lui-même)
 - {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
+- {"type":"remember","fact":"phrase courte"}  (une préférence ou un fait durable que l'utilisateur te demande de retenir : « retiens que… », « à partir de maintenant… », « je préfère… » ; jamais pour une tâche)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
@@ -413,6 +415,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       const days = Array.isArray(a.days) ? a.days.filter((d): d is number => typeof d === 'number' && d >= 1 && d <= 7) : undefined
       return { kind: 'deepWork', patch: { ...(typeof a.on === 'boolean' ? { on: a.on } : { on: true }), ...(days?.length ? { days } : {}), ...(t(a.start) ? { start: t(a.start) } : {}), ...(t(a.end) ? { end: t(a.end) } : {}), ...(a.toCalendar === true ? { toCalendar: true } : {}) } }
     }
+    case 'remember': { const fact = str(a.fact, 220); return fact ? { kind: 'remember', fact } : null }
     case 'ask': {
       const question = str(a.question, 200)
       const options = Array.isArray(a.options) ? a.options.map((o) => str(o, 80)).filter((o): o is string => Boolean(o)).slice(0, 4) : []
@@ -506,6 +509,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'moveNote': return `Ranger la note : ${name(ctx?.notes, c.noteId, 'title')}`
       case 'cancelLast': return 'Annuler la dernière action'
       case 'learn': return `Retenir : ${c.label}`
+      case 'remember': return `Retenir : ${c.fact}`
       case 'batch': return summarize(c.commands, ctx)
       case 'focusProfile': return c.remove ? `Supprimer le profil de focus ${c.name}` : `Profil de focus : ${c.name}${c.minutes ? ` (${c.minutes} min)` : ''}`
       case 'focusStart': return `Focus${c.profile ? ` ${c.profile}` : ''}${c.minutes ? ` ${c.minutes} min` : ''}${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
@@ -531,18 +535,26 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
   }).join(' + ')
 }
 
-export interface AiEndpoint { url: string; token: string }
+/** Moteur de Jarvis (V0.23) : Auto (Haiku 5.5 par défaut, Sonnet 5.5 pour les demandes difficiles) ou Sonnet 5.5 toujours. */
+export type AiEngine = 'auto' | 'sonnet'
+export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
+/** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc'
+/** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
+export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
+/** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
+export const aiTimeout = (_ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast') => (tier === 'heavy' ? 90000 : 60000)
 
 export class AiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
-async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, fetchImpl: typeof fetch): Promise<Response> {
+async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, fetchImpl: typeof fetch, timeout = 20000): Promise<Response> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 20000)
+  const timer = setTimeout(() => ctrl.abort(), timeout)
   try {
     const res = await fetchImpl(ep.url + path, { method: 'POST', body, cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': type } })
-    if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Groq manquante)' : res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
+    if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Claude ANTHROPIC_KEY manquante dans le Worker)' : res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return res
   } catch (e) {
     if (e instanceof AiError) throw e
@@ -550,27 +562,28 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
   } finally { clearTimeout(timer) }
 }
 
-/** Demande au modèle de comprendre une phrase. */
-/** Modèle des commandes (V0.18) : le plus grand modèle gratuit de Groq, bien meilleur pour suivre les consignes. */
-export const COMMAND_MODEL = 'openai/gpt-oss-120b'
+/**
+ * Demande difficile (V0.23) → Sonnet 5.5 ; le reste → Haiku 5.5. Décidé sur l'iPhone, sans appel à l'IA :
+ * contenu joint, texte long, plusieurs demandes enchaînées, actions en chaîne (« toutes », « range »),
+ * planning et replanification, découpage de projet, scénarios « et si », synthèse et arbitrage.
+ */
+export const HEAVY_WORDS = /\b(?:toutes?|tous|chaque|range|r[ée]organise|nettoie|trie|fais le m[ée]nage|organise|planifie|replanifie|re-?planifie|d[ée]cale tout|cale|time[- ]?block|d[ée]coupe|d[ée]compose|[ée]tapes|semaine|et si|what[- ]if|impact|arbitre|priorise|compare|synth[èe]se|contradictions?|bilan)\b/i
+export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
+  return attached || text.length > 160 || looksMulti(text) || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
+}
 
-export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string): Promise<AiPlan> {
+export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy'): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
-  let res: Response
-  try {
-    res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true, model: COMMAND_MODEL, maxTokens: 3000 }), 'application/json', fetchImpl)
-  } catch (e) {
-    // Grand modèle saturé ou refusé : le modèle par défaut du Worker prend le relais
-    if (!(e instanceof AiError) || !e.status || e.status === 401 || e.status === 503) throw e
-    res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
+  const tier = forceTier ?? tierOf(text, attached)
+  const body = () => JSON.stringify({ messages, json: true, maxTokens: 3000, ...engineOf(ep, tier, attached ? 'taches-note' : 'commande') })
+  const res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
+  const { content } = (await res.json()) as { content: string }
+  const plan = sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
+  // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
+  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && (!plan.commands.length || plan.confidence < SURE)) {
+    return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy')
   }
-  let { content } = (await res.json()) as { content: string }
-  // Réponse vide ou illisible (le grand modèle a pu manquer de place) : un second essai avec le modèle par défaut
-  if (!content || !content.includes('{')) {
-    const again = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true }), 'application/json', fetchImpl)
-    content = ((await again.json()) as { content: string }).content
-  }
-  return sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
+  return plan
 }
 
 const s0 = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -612,18 +625,43 @@ export function looksMulti(text: string): boolean {
   return new RegExp(`(?:\\b(?:et|puis|ensuite|aussi)\\b|[.;])\\s*(?:aussi\\s+)?(?:${verbs})`).test(t)
 }
 
+/** Prix Claude en dollars par million de jetons (entrée, sortie, lecture du cache), V0.23. */
+const PRICES: Record<string, [number, number, number]> = { 'claude-sonnet-5-5': [2, 10, 0.1], 'claude-haiku-5-5': [0.1, 0.5, 0.01] }
+/** Coût estimé de Claude, d'après les jetons comptés par la boîte aux lettres. */
+export function claudeCost(days: AiUsageDay[], since?: string): number {
+  let usd = 0
+  for (const d of days) {
+    if (since && d.day < since) continue
+    const m = d.kind.match(/^(in|out|cache):(.+)$/)
+    const p = m && PRICES[m[2]]
+    if (!m || !p) continue
+    usd += (d.n / 1e6) * (m[1] === 'in' ? p[0] : m[1] === 'out' ? p[1] : p[2])
+  }
+  // Recherche web de Claude : 10 $ les 1 000 recherches
+  for (const d of days) if (d.kind === 'web_search' && (!since || d.day >= since)) usd += d.n * 0.01
+  return usd
+}
+
 /** État côté serveur : clé Groq présente ? combien d'appels aujourd'hui ? */
 export interface AiUsageDay { day: string; kind: string; n: number }
+/** Journal du Worker (V0.23), par fonction et par modèle, sur 30 jours. */
+export interface AiCallStat { feature: string; model: string; n: number; tin: number; tout: number; tcache: number; ms: number; esc: number; err: number; searches: number }
+/** Coût d'une ligne du journal, en dollars. */
+export function statCost(c: AiCallStat): number {
+  const p = PRICES[c.model]
+  return p ? (c.tin * p[0] + c.tout * p[1] + c.tcache * p[2]) / 1e6 + c.searches * 0.01 : 0
+}
 
-export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[] }> {
+export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }> {
   try {
     const res = await fetchImpl(`${ep.url}/ai/status`, { cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}` } })
-    if (res.status === 503) return { ok: false, message: 'Clé Groq absente du Worker (secret GROQ_KEY)' }
+    if (res.status === 503) return { ok: false, message: 'Clé Claude absente du Worker (secret ANTHROPIC_KEY, voir le guide)' }
     if (res.status === 401) return { ok: false, message: 'Clé de la boîte aux lettres refusée' }
     if (res.status === 404) return { ok: false, message: 'Worker trop ancien : redéploie la boîte aux lettres' }
     if (!res.ok) return { ok: false, message: `Erreur ${res.status}` }
-    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[] }
-    return { ok: true, message: 'IA prête', today: j.today ?? {}, days: j.days ?? [] }
+    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }
+    const dict = j.groq === false ? ' · dictée des mémos absente (secret GROQ_KEY)' : ''
+    return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [] }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
 
@@ -637,7 +675,7 @@ export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' 
     { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Réponds avec le texte seul.` },
     { role: 'user', content: facts.slice(0, 3000) },
   ]
-  const res = await post(ep, '/ai/chat', JSON.stringify({ messages }), 'application/json', fetchImpl)
+  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast', 'briefing') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
   const { content } = (await res.json()) as { content: string }
   return (content ?? '').replace(/^["«\s]+|["»\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
 }

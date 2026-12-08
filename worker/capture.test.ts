@@ -21,19 +21,20 @@ function fakeD1() {
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
 let env: Record<string, unknown>
-let calls: Array<{ url: string; body: { model: string; messages: Array<{ content: Array<{ type: string; image_url?: { url: string } }> }> } }>
-const groq = async (url: string, init: RequestInit) => {
+let calls: Array<{ url: string; body: { model: string; messages: Array<{ content: Array<{ type: string; source?: { data: string; media_type: string } }> }> } }>
+const groq = async (input: string | URL | Request, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   if (url.endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'Rappelle Paul pour le devis' }))
-  const body = JSON.parse(String(init.body))
+  const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
   calls.push({ url, body })
-  const n = body.messages[0].content.filter((c: { type: string }) => c.type === 'image_url').length
-  return new Response(JSON.stringify({ choices: [{ message: { content: `# Tarifs ferry\n${n} image(s) lue(s)` } }] }))
+  const n = body.messages[0].content.filter((c: { type: string }) => c.type === 'image').length
+  return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: `# Tarifs ferry\n${n} image(s) lue(s)` }], usage: { input_tokens: 10, output_tokens: 5 } }), { headers: { 'content-type': 'application/json' } })
 }
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
   handle(new Request('https://w.dev/capture', { method: 'POST', body, headers: { Authorization: 'Bearer k', ...headers } }), env, groq)
 const box = async () => (await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: { Authorization: 'Bearer k' } }), env)).json()).entries.map((e: { text: string }) => e.text)
 
-beforeEach(() => { env = { TOKEN: 'k', DB: fakeD1(), GROQ_KEY: 'g' }; calls = [] })
+beforeEach(() => { env = { TOKEN: 'k', DB: fakeD1(), GROQ_KEY: 'g', ANTHROPIC_KEY: 'sk-ant' }; calls = [] })
 
 describe('POST /capture (feuille de partage)', () => {
   it('lit les photos (3 par appel) et dépose « Jarvis consigne --- contenu »', async () => {
@@ -44,8 +45,9 @@ describe('POST /capture (feuille de partage)', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toMatch(/^Envoyé au Cockpit ✓ \(4 images lues\)\nConsigne : note ça pour la Thaïlande/)
     expect(calls.length).toBe(2)
-    expect(calls[0].body.model).toBe('qwen/qwen3.8-27b')
-    expect(calls[0].body.messages[0].content[1].image_url?.url.startsWith('data:image/jpeg;base64,/9j/')).toBe(true)
+    expect(calls[0].body.model).toBe('claude-haiku-5-5')
+    expect(calls[0].body.messages[0].content[0].source).toMatchObject({ media_type: 'image/jpeg' })
+    expect(calls[0].body.messages[0].content[0].source?.data.startsWith('/9j/')).toBe(true)
     const [entry] = await box()
     expect(entry.split('\n---\n')[0]).toBe('Jarvis note ça pour la Thaïlande')
     expect(entry).toContain('3 image(s) lue(s)')
@@ -61,8 +63,8 @@ describe('POST /capture (feuille de partage)', () => {
     expect(entry).toContain('Merci de renvoyer le contrat')
     expect(entry.match(/\n---\n/g)?.length).toBe(1)
   })
-  it('sans clé Groq : rien n’est perdu ; HEIC signalé ; JSON et texte brut acceptés', async () => {
-    env.GROQ_KEY = undefined
+  it('sans clé Claude : rien n’est perdu ; HEIC signalé ; JSON et texte brut acceptés', async () => {
+    env.ANTHROPIC_KEY = undefined
     const form = new FormData()
     form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'a.jpg')
     form.append('image', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'image/heic' }), 'b.heic')
@@ -70,7 +72,7 @@ describe('POST /capture (feuille de partage)', () => {
     await post(JSON.stringify({ consigne: 'crée les tâches', texte: 'RDV dentiste mardi 9h' }), { 'Content-Type': 'application/json' })
     await post('https://example.com/article', { 'Content-Type': 'text/plain' })
     const [a, b, c] = await box()
-    expect(a).toContain('non lue(s) : ajoute le secret GROQ_KEY')
+    expect(a).toContain('non lue(s) : ajoute le secret ANTHROPIC_KEY')
     expect(a).toContain('HEIC')
     expect(b).toBe('Jarvis crée les tâches\n---\nRDV dentiste mardi 9h')
     expect(c).toBe('Jarvis \n---\nhttps://example.com/article')

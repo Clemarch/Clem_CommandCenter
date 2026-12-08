@@ -86,16 +86,28 @@ export function CaptureSheet() {
     }
   }
 
-  // Carnet de voyage en PDF (Fichiers → PDF) : gardé pour le lire dans le Cockpit, et rangé en projet, notes, tâches
+  // PDF (Fichiers → PDF) : un carnet de voyage devient projet, notes, tâches (lu sur l'iPhone) ;
+  // tout autre PDF (V0.23) devient une note avec le PDF joint, lisible dans l'app, jamais envoyé à l'IA
   const onPdf = async (f?: File) => {
     if (!f) return
     setBusy(true)
     try {
-      const { importTripPdf } = await import('../../domain/tripPdf')
-      const r = await importTripPdf(f)
-      if (r.ok) setText('')
+      const { pdfToText } = await import('../../lib/pdf')
+      const text = await pdfToText(f).catch(() => '')
+      const { parseTrip } = await import('../../domain/trip')
+      if (text && parseTrip(text)) {
+        const { importTripPdf } = await import('../../domain/tripPdf')
+        const r = await importTripPdf(f, async () => text)
+        if (r.ok) setText('')
+        close()
+        showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+        return
+      }
+      const { importDocPdf } = await import('../../domain/docPdf')
+      const r = await importDocPdf(f, f.name)
       close()
-      showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+      setText('')
+      showJarvis({ ok: true, message: r.message, undo: r.undo, screen: r.noteId ? { kind: 'note', id: r.noteId } : undefined })
     } catch (e) {
       toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
     } finally {
@@ -157,7 +169,7 @@ export function CaptureSheet() {
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
       <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => onPdf(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches, et reste lisible dans l’app.</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches ; tout autre PDF (facture, courrier, devis…) devient une note avec le PDF joint, lisible dans l’app.</p>
     </Sheet>
   )
 }

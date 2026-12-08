@@ -23,3 +23,22 @@ export function AttachmentView({ id, compact }: { id: string; compact?: boolean 
   if (mime?.startsWith('audio/')) return <audio src={url} controls className="w-full" preload="metadata" />
   return null
 }
+
+/** PDF joint (V0.23) : une carte avec son nom et sa taille ; « Ouvrir » le lit dans l'app. */
+export function PdfCard({ id, onOpen, onRemove }: { id: string; onOpen: () => void; onRemove?: () => void }) {
+  const att = useLiveQuery(() => db.attachments.get(id), [id])
+  if (!att) return null
+  const kb = att.bytes / 1024
+  return (
+    <div className="card flex items-center gap-3 p-3">
+      <button className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left" onClick={onOpen}>
+        <span className="grid h-11 w-9 shrink-0 place-items-center rounded-md bg-[color-mix(in_srgb,var(--c-lv3)_18%,transparent)] text-[11px] font-bold text-[var(--c-lv3)]">PDF</span>
+        <span className="min-w-0">
+          <span className="block truncate text-[15px] font-medium">{att.name ?? 'Document PDF'}</span>
+          <span className="num block text-[12.5px] text-ink-3">{kb > 1024 ? `${(kb / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(kb))} Ko`} · toucher pour lire</span>
+        </span>
+      </button>
+      {onRemove && <button className="tap px-2 text-[13.5px] text-ink-3" onClick={onRemove} aria-label={`Retirer ${att.name ?? 'le PDF'}`}>Retirer</button>}
+    </div>
+  )
+}

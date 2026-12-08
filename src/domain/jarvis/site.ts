@@ -3,7 +3,7 @@
  * Jarvis cherche sur le web le site qui permet de la réaliser (réservation, démarche, achat) et ajoute
  * les adresses aux détails de la tâche, avec Annuler.
  *
- * Recherche web de Groq (browser_search) par la boîte aux lettres ; si elle est refusée, l'IA propose
+ * Recherche web de Claude (V0.23) par la boîte aux lettres ; si elle est refusée, l'IA propose
  * les sites qu'elle connaît (marqués « à vérifier »). Rien n'est inventé côté app : seules les adresses
  * http(s) présentes dans la réponse sont gardées.
  */
@@ -62,7 +62,7 @@ async function ask(t: Task, search: boolean, fetchImpl: typeof fetch): Promise<s
   const project = t.projectId ? (await currentDb().projects.get(t.projectId))?.name : undefined
   const res = await fetchImpl(`${ep.url}/ai/chat`, {
     method: 'POST', cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ search, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: brief(t, project) }] }),
+    body: JSON.stringify({ search, feature: 'site', engine: 'auto', tier: 'fast', messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: brief(t, project) }] }),
   })
   if (!res.ok) throw new AiError(`IA : erreur ${res.status}`, res.status)
   await bumpAiCount()

@@ -18,7 +18,7 @@ import {
 } from '../actions'
 import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
-import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
+import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
 import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
@@ -45,13 +45,17 @@ export interface JarvisResult {
   /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
   keepText?: boolean
   /** Jarvis pose une question pour comprendre (V0.21) : la réponse choisie repart avec la phrase. */
-  clarify?: { question: string; options: string[] }
+  clarify?: { question: string; options: string[]; review?: string[] }
   /** Jarvis hésite : deux lectures possibles, à choisir d'un tap (V0.19). */
   choices?: Array<{ label: string; apply: () => Promise<JarvisResult> }>
   /** Hors ligne : la demande attend le réseau (V0.19). */
   queued?: boolean
   /** Ce que la commande a créé ou modifié : cible d'une correction « non, je voulais… ». */
   touched?: Omit<LastAction, 'at' | 'text'>
+  /** Types d'actions faites (V0.23), gardés pour le banc d'essai. */
+  kinds?: string[]
+  /** V0.23 : texte de chaque action d'un lot, pour n'en annuler qu'une. */
+  parts?: string[]
 }
 
 /** Une correction vaut pendant 30 minutes après l'action. */
@@ -107,6 +111,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     getLessons(),
   ])
   const events = await import('../calendar').then((c) => c.knownEvents()).catch(() => [])
+  const memory = await import('./memory').then((m) => m.getMemory()).catch(() => [])
   const horizon = now.getTime() + 14 * 864e5
   const soon = events.filter((e) => new Date(e.end).getTime() >= now.getTime() - 3600_000 && new Date(e.start).getTime() <= horizon)
     .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30)
@@ -123,6 +128,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     focusProfiles: focusProfiles.map((p) => ({ name: p.name, minutes: p.minutes })),
     ...(calendars.length ? { calendars } : {}),
     ...(lessons.length ? { lessons } : {}),
+    ...(memory.length ? { memory: memory.map((f) => f.text) } : {}),
   }
 }
 
@@ -364,6 +370,11 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     case 'ask': {
       // Jarvis hésite vraiment : il pose la question, la réponse repart avec la phrase d'origine
       return { ok: false, keepText: false, message: cmd.question, clarify: { question: cmd.question, options: cmd.options }, command: cmd }
+    }
+    case 'remember': {
+      const { addFact } = await import('./memory')
+      const r = await addFact(cmd.fact)
+      return { ok: true, message: `Retenu : ${r.fact.text}. Tu peux le revoir dans Réglages › Jarvis › Ce que Jarvis sait de toi`, undo: r.undo, command: cmd }
     }
     case 'learn': {
       await saveRule(cmd.rule)
@@ -650,8 +661,16 @@ export async function aiEndpoint(): Promise<AiEndpoint | null> {
   if (!(await aiEnabled())) return null
   const until = (await currentDb().meta.get('aiPausedUntil'))?.value as string | undefined
   if (until && until > nowIso()) return null
-  return getSyncConfig()
+  const cfg = await getSyncConfig()
+  return cfg ? { ...cfg, engine: await getAiEngine() } : null
 }
+
+/** Moteur de Jarvis (V0.23) : Auto (Haiku 5.5, Sonnet 5.5 pour les demandes difficiles) ou Sonnet 5.5 toujours. */
+export async function getAiEngine(): Promise<AiEngine> {
+  // V0.23 : Haiku 5.5 par défaut ; Sonnet 5.5 partout seulement si tu le choisis
+  return (await getMeta<string>('aiEngine')) === 'sonnet' ? 'sonnet' : 'auto'
+}
+export async function setAiEngine(v: AiEngine): Promise<void> { await setMeta('aiEngine', v) }
 
 /** Après un refus du serveur, on laisse l'IA tranquille un moment (clé absente : 6 h, quota : 1 h). */
 export async function noteAiError(e: unknown) {
@@ -667,21 +686,29 @@ export async function noteAiError(e: unknown) {
 /** Exécute toutes les actions d'un plan IA, avec un seul Annuler pour l'ensemble. */
 export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
   const results: JarvisResult[] = []
-  for (const c of plan.commands) results.push(await execute(c))
+  const rec = UndoLog.recorder
+  for (const c of plan.commands) {
+    const from = rec?.length ?? 0
+    const r = await execute(c)
+    // Chaque état d'avant garde le numéro de son action : on pourra n'annuler qu'elle (V0.23)
+    if (rec && r.ok) { const part = results.filter((x) => x.ok).length; for (const s of rec.slice(from)) s.part = part }
+    results.push(r)
+  }
   const ok = results.filter((r) => r.ok)
   if (!ok.length) return { ok: false, message: 'Rien à faire', ai: true }
   const undo = async () => { for (const r of [...ok].reverse()) await r.undo?.() }
   const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
   const touched = [...ok].reverse().find((r) => r.touched)?.touched
-  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched }
+  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched, kinds: ok.map((r) => r.command?.kind).filter((k): k is NonNullable<typeof k> => Boolean(k)), ...(ok.length > 1 ? { parts: ok.map((r) => r.message) } : {}) }
 }
 
 /** Applique la proposition IA gardée sur une capture de l'Inbox. */
-export async function applyInboxPlan(itemId: string): Promise<JarvisResult> {
+export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<JarvisResult> {
   const db = currentDb()
   const item = await db.inbox.get(itemId)
   if (!item?.aiPlan) return { ok: false, message: 'Plus de proposition' }
-  const r = await executePlan({ commands: item.aiPlan.commands as Command[] })
+  const all = item.aiPlan.commands as Command[]
+  const r = await executePlan({ commands: pick ? all.filter((_, i) => pick.includes(i)) : all })
   if (!r.ok) return r
   await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
   const u = r.undo
@@ -755,7 +782,7 @@ export async function bumpAiCount() {
  * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
  */
 export type JarvisSource = 'app' | 'siri' | 'shortcut' | 'share' | 'capture' | 'trip' | 'auto'
-type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date; focus?: Target[]; inboxId?: string; answer?: string }
+type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task' | 'ask'; now?: Date; focus?: Target[]; inboxId?: string; answer?: string; /** V0.23 : actions cochées dans l'écran de revue (indices). */ pick?: number[] }
 export function runJarvis(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   // « Jarvis, contrôle des données » : le bilan de santé, à la demande
   if (DATA_CHECK_ASK.test(stripWake(text))) return working('Jarvis contrôle tes données…', () => runDataCheck(text))
@@ -769,6 +796,8 @@ export interface PendingPlan { summary: string; commands: Command[]; inboxId?: s
 const PENDING_MIN = 30
 export const OPT_YES = 'Oui, applique'
 export const OPT_NO = 'Non'
+export const OPT_MAKE_TASK = 'Crée la tâche'
+export const OPT_ANSWER = 'Réponds-moi'
 
 const fold = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'").replace(/[!.?…,;:\s]+$/g, '').replace(/\s+/g, ' ').trim()
 const YES_RE = /^(?:(?:ok|okay|oki|okk|oui|ouais|yes|yep|ouep|vas[- ]y|go|d'?accord|dac|ca marche|c'?est bon|c'?est ok|valide|je valide|confirme|je confirme|applique|applique[- ]le|fais[- ]le|fais le|allez|banco|parfait|exactement|carrement|bien sur|tout a fait|absolument|👍|✅|👌)(?:,? ?(?:merci|vas[- ]y|go|parfait|c'?est bon|applique|fais[- ]le|super|top|jarvis))*)$/
@@ -810,7 +839,7 @@ async function journaled(said: string, opts: RunOpts, fn: () => Promise<JarvisRe
   if (r.journalId) return r
   const id = uid()
   r.journalId = id
-  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app' })
+  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app', ...(r.ok && r.parts ? { parts: r.parts } : {}), ...(r.ok && (r.kinds?.length || r.command) ? { kinds: r.kinds?.length ? r.kinds : [r.command!.kind] } : {}) })
   const u = r.undo
   if (u) r.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
   return r
@@ -839,16 +868,30 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
   if (!option) return journaled(text, opts, async () => ({ ok: false, message: `Choisis entre : ${opt.map((o, i) => `${i + 1}. ${o}`).join(' · ')}` }))
   await patchJournal(e.id, { clarify: { ...e.clarify, answered: option } })
   const said = opts.answer ? option : text
-  if (e.source === 'plan' || (await getMeta<{ journalId: string }>('jarvisPending'))?.journalId === e.id) {
-    const p = await getMeta<{ journalId: string; plans: PendingPlan[]; at: string }>('jarvisPending')
-    await setMeta('jarvisPending', null)
+  const meta = await getMeta<{ journalId: string; plans: PendingPlan[]; at: string }>('jarvisPending')
+  // V0.23 : chaque proposition garde ses plans dans son message, une ancienne reste applicable
+  const plans = (e.pending as PendingPlan[] | undefined) ?? (meta?.journalId === e.id ? meta.plans : undefined)
+  if (e.source === 'plan' || plans) {
+    if (meta?.journalId === e.id) await setMeta('jarvisPending', null)
     const idx = opt.indexOf(option)
-    const plan = p && p.journalId === e.id ? (option === OPT_YES ? p.plans[0] : p.plans[idx]) : undefined
-    if (!plan || /^(?:non|aucune?)/i.test(option)) return journaled(said, opts, async () => ({ ok: true, message: 'D’accord, je ne change rien' }))
-    return journaled(said, opts, async () => {
-      if (plan.inboxId) return applyInboxPlan(plan.inboxId)
-      return executePlan(plan)
+    const plan = plans ? (option === OPT_YES ? plans[0] : plans[idx]) : undefined
+    const pick = option === OPT_YES && opts.pick && plan && opts.pick.length < plan.commands.length ? opts.pick : undefined
+    if (!plan || /^(?:non|aucune?)/i.test(option) || pick?.length === 0) return journaled(said, opts, async () => ({ ok: true, message: 'D’accord, je ne change rien' }))
+    const shown = pick ? `${pick.length} sur ${plan.commands.length}` : said
+    return journaled(shown === said ? said : `Seulement ${shown}`, opts, async () => {
+      if (plan.inboxId) return applyInboxPlan(plan.inboxId, pick)
+      return executePlan(pick ? { commands: plan.commands.filter((_, i) => pick.includes(i)) } : plan)
     })
+  }
+  if (option === OPT_MAKE_TASK) {
+    const ctx = await buildCtx(now)
+    const t = stripWake(e.said)
+    return journaled(said, opts, () => execute(parseTask(t, ctx, now) ?? { kind: 'task', title: t[0].toUpperCase() + t.slice(1), tags: [] }))
+  }
+  if (option === OPT_ANSWER) {
+    const { answerQuestion } = await import('./answer')
+    const a = await answerQuestion(e.said, { now, preferAi: true })
+    return journaled(said, opts, async () => ({ ok: true, ...(a.ai ? { ai: true } : {}), message: a.text }))
   }
   if (e.source === 'digest') return journaled(said, opts, () => answerDigest(option))
   if (e.source === 'replan') return journaled(said, opts, async () => (option === 'Laisser' || option === OPT_NO ? { ok: true, message: 'D’accord, je laisse comme c’est' } : replanNow(now)))
@@ -861,6 +904,13 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
   if (/^(?:non|laisser|aucune?)$/i.test(option)) return journaled(said, opts, async () => ({ ok: true, message: 'D’accord' }))
   // Question ordinaire : la phrase d'origine repart, avec la précision
   return runJarvisNow(`${e.said} (précision : ${option})`, { ...opts, answer: undefined, fallback: 'inbox', keepIfMissed: false, focus: (e.focus as Target[] | undefined) ?? opts.focus })
+}
+
+/** Réponses rapides sous un message (V0.23) : la tâche touchée est faite, pour demain, ou plus tard. Journalisé et annulable. */
+export const QUICK = { done: 'Fait', tomorrow: 'Demain', later: 'Plus tard' } as const
+export function quickTaskReply(taskId: string, title: string, k: keyof typeof QUICK): Promise<JarvisResult> {
+  const cmd: Command = k === 'done' ? { kind: 'complete', taskId } : { kind: 'snooze', taskId, to: k }
+  return journaled(`${QUICK[k]} : ${title}`, { source: 'app' }, () => execute(cmd))
 }
 
 /** Contrôle des données (V0.21) : à la demande, ou une fois par jour au démarrage. */
@@ -924,7 +974,10 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       }
     }
   } else {
-    let cmd = clean ? parseCommand(clean, ctx, opts.now) : null
+    // V0.23 : « retiens que… » va dans la mémoire de Jarvis (avant la lecture locale, qui en ferait une note)
+    const { parseRemember } = await import('./memory')
+    const fact = clean ? parseRemember(clean) : null
+    let cmd: Command | null = fact ? { kind: 'remember', fact } : clean ? parseCommand(clean, ctx, opts.now) : null
     // V0.22 : « protège mes matinées de 9h à 11h30 » (deep work), « replanifie », « organise ma journée »
     if (!cmd && clean) {
       const { parseDeepWork } = await import('./deepwork')
@@ -965,7 +1018,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
         await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
         result = {
           ok: false, ai: true, message: `${proposalText(plan, 'Pas sûr, je propose')}\n(gardé dans l’Inbox en attendant)`, screen: { kind: 'inbox' },
-          apply: () => applyInboxPlan(id), clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO] }, pending: [{ summary: plan.summary, commands: plan.commands, inboxId: id }],
+          apply: () => applyInboxPlan(id), clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO], ...reviewOf(plan) }, pending: [{ summary: plan.summary, commands: plan.commands, inboxId: id }],
         }
       }
     }
@@ -975,6 +1028,9 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
       result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
+    } else if (clean && opts.fallback === 'ask') {
+      // V0.23 : dans la conversation, une phrase floue n'est jamais une tâche d'office, on demande
+      result = { ok: false, keepText: false, message: `Je ne suis pas sûr de ce que tu veux avec « ${short(clean)} ».`, clarify: { question: 'C’est une tâche à créer ?', options: [OPT_MAKE_TASK, OPT_ANSWER, OPT_NO] } }
     } else if (clean && opts.fallback === 'task') {
       // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
       result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
@@ -996,6 +1052,9 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       ...(result.ai ? { ai: true } : {}), ...(focus.length ? { focus } : {}), ...(result.touched ? { touched: result.touched } : {}),
       ...(result.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app',
       ...(result.clarify ? { clarify: result.clarify } : {}),
+      ...(result.ok && (result.kinds?.length || result.command) ? { kinds: result.kinds?.length ? result.kinds : [result.command!.kind] } : {}),
+      ...(result.ok && result.parts ? { parts: result.parts } : {}),
+      ...(result.pending?.length ? { pending: result.pending } : {}),
     })
     // Proposition en attente : « ok » ou un bouton l'appliquera (une seule à la fois, la plus récente)
     if (result.pending?.length) {
@@ -1065,7 +1124,7 @@ function pickOne(plan: AiPlan, inboxId?: string): Pick<JarvisResult, 'message' |
   if (!alt?.commands.length || alt.summary === plan.summary) {
     return {
       message: proposalText(plan, 'Je propose'), apply: () => executePlan(plan),
-      clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO] }, pending: [pend(plan)],
+      clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO], ...reviewOf(plan) }, pending: [pend(plan)],
     }
   }
   return {
@@ -1074,6 +1133,11 @@ function pickOne(plan: AiPlan, inboxId?: string): Pick<JarvisResult, 'message' |
     choices: [{ label: plan.summary, apply: () => executePlan(plan) }, { label: alt.summary, apply: () => executePlan(alt) }],
     clarify: { question: 'Laquelle ?', options: [short(plan.summary, 60), short(alt.summary, 60), 'Aucune'] }, pending: [pend(plan), pend(alt)],
   }
+}
+
+/** Écran de revue (V0.23) : à partir de 2 actions, chacune se coche ou se décoche avant d'appliquer. */
+function reviewOf(plan: Pick<AiPlan, 'lines' | 'commands'>): { review?: string[] } {
+  return plan.commands.length >= 2 && plan.lines?.length === plan.commands.length ? { review: plan.lines } : {}
 }
 
 /** « Je propose 3 changements :\n• …\n• … » : lisible d'un coup d'œil, même quand il y en a beaucoup. */

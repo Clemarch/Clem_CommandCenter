@@ -12,7 +12,8 @@ import { ResolutionsView } from '../features/resolutions/ResolutionsView'
 import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
-import { JarvisChat } from '../features/jarvis/JarvisChat'
+import { JarvisChat, openJarvis } from '../features/jarvis/JarvisChat'
+import { useEffect } from 'react'
 import { CommandPalette } from '../features/jarvis/CommandPalette'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
@@ -53,6 +54,29 @@ function Screens() {
 
 function Shell() {
   const boot = useBoot()
+  // V0.23 : ouvrir Jarvis depuis l'extérieur (notification, widget, raccourci iOS, bouton Action) :
+  // ?jarvis=1 ou ?jarvis=clavier → la conversation, prête à écrire ; ?jarvis=micro → dictée tout de suite ;
+  // ?capture=1 → la feuille de capture
+  const { setCaptureOpen } = useNav()
+  useEffect(() => {
+    if (!boot.ready) return
+    const go = () => {
+      const u = new URL(location.href)
+      const j = u.searchParams.get('jarvis')
+      const c = u.searchParams.get('capture')
+      if (!j && !c) return
+      u.searchParams.delete('jarvis')
+      u.searchParams.delete('capture')
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+      if (c) setCaptureOpen(true)
+      else openJarvis(/^(?:micro?|mic|voix|parler)$/i.test(j ?? '') ? { listen: true } : { keyboard: true })
+    }
+    go()
+    // App déjà ouverte en arrière-plan : iOS la ramène au premier plan avec la nouvelle adresse
+    window.addEventListener('popstate', go)
+    window.addEventListener('focus', go)
+    return () => { window.removeEventListener('popstate', go); window.removeEventListener('focus', go) }
+  }, [boot.ready])
   if (boot.error) {
     return (
       <div className="safe-top p-6">

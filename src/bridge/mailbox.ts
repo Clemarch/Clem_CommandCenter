@@ -158,6 +158,8 @@ export function syncNow(): Promise<SyncSummary | null> {
       const pushed = await pushOutbox(cfg)
       await import('../domain/calendar').then((c) => c.pushCalendarOut(cfg)).catch(() => false)
       await import('./widget').then((w) => w.pushWidget(cfg)).catch(() => false)
+      // V0.23 : notifications iPhone des 36 prochaines heures (si activées)
+      await import('../domain/push').then((p) => p.schedulePushes(cfg)).catch(() => null)
       const summary = { ...pulled, pushed }
       await setMeta('lastSyncAt', nowIso())
       await setMeta('lastSyncError', '')

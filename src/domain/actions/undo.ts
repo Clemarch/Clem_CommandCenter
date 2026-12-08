@@ -42,6 +42,8 @@ export interface Snapshot {
   after?: unknown
   /** Pièce jointe (blob) : non copiable, l'annulation différée est refusée. */
   unsafe?: boolean
+  /** V0.23 : action du lot qui l'a créé (pour n'annuler qu'elle). */
+  part?: number
 }
 
 function record(table: string, id: string, before: unknown) {

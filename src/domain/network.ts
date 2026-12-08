@@ -119,7 +119,7 @@ export async function refreshAiLinks(opts: { force?: boolean; fetchImpl?: typeof
   try {
     const res = await (opts.fetchImpl ?? fetch)(`${ep.url}/ai/chat`, {
       method: 'POST', cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ json: true, messages: [{ role: 'system', content: LINK_SYSTEM }, { role: 'user', content: lines.join('\n').slice(0, 12000) }] }),
+      body: JSON.stringify({ json: true, engine: (ep as { engine?: string }).engine ?? 'auto', tier: 'fast', feature: 'liens', messages: [{ role: 'system', content: LINK_SYSTEM }, { role: 'user', content: lines.join('\n').slice(0, 12000) }] }),
     })
     if (!res.ok) { const { AiError } = await import('./jarvis/ai'); throw new AiError(`IA : erreur ${res.status}`, res.status) }
     await bumpAiCount()
