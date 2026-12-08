@@ -172,7 +172,7 @@ export function DashboardView() {
             <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
           </button>
         )}
-        <JarvisBar />
+        <JarvisBar history />
         <p className="mt-3 px-1 text-[16px] leading-snug" aria-live="polite">
           {aiText ?? view.briefing}
           {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}

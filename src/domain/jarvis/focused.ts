@@ -178,7 +178,9 @@ export function soundsLikeCommand(text: string): boolean {
   const asked = /\b(?:tu peux|tu pourrais|peux-tu|pourrais-tu|tu veux bien|merci de|stp|s'il te plait|jarvis|on peut|il faut la|il faut le)\b/.test(s)
   const imperative = /\b(?:supprime|efface|vire|degage|jette|elimine|annule|reporte|decale|repousse|coche|renomme)(?:[- ](?:la|le|les|moi|ca))?\b(?!r)/.test(s)
   const verb = DELETE.test(s) || SNOOZE_VERB.test(s) || RENAME.test(s) || /\b(?:coche\w*|modifie\w*|termine\w*)\b/.test(s)
-  return imperative || (asked && verb) || NOT_NEEDED.test(s) || /\b(?:laisse tomber|a la poubelle|on oublie|oublie[- ](?:la|le|ca))\b/.test(s)
+  // Un verbe seul (« supprimer », « reporter ») : c'est une consigne, pas une tâche à faire
+  const bare = /^(?:supprimer|effacer|reporter|decaler|cocher|terminer|annuler|virer)[\s.!]*$/.test(s)
+  return imperative || bare || (asked && verb) || NOT_NEEDED.test(s) || /\b(?:laisse tomber|a la poubelle|on oublie|oublie[- ](?:la|le|ca))\b/.test(s)
 }
 
 /** Pronom qui renvoie à ce qu'on vient de voir (« supprime-la », « décale-le », « elle peut attendre »). */

@@ -64,6 +64,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (ctx.lessons?.length) {
     lines.push('Corrections passées (ne refais pas ces erreurs) :\n' + ctx.lessons.slice(0, 8).map((l) => `- « ${l.said.slice(0, 100)} » : pas « ${l.wrong.slice(0, 80)} », mais « ${l.right.slice(0, 80)} »`).join('\n'))
   }
+  if (ctx.history) lines.push(`Derniers échanges avec Jarvis (du plus ancien au plus récent) :\n${ctx.history}`)
   const last = ctx.last
   if (last) {
     const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
@@ -111,6 +112,7 @@ Règles :
 - "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
 - "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
 - "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
+- Si la phrase revient sur un échange précédent (« tu t'es trompé », « pas celle-là, l'autre », « remets-la »), lis les « Derniers échanges » pour savoir de quoi elle parle.
 - Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.

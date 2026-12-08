@@ -6,6 +6,7 @@ import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
 import { getLessons, runJarvis } from './run'
+import { canUndoLater, getJournal, undoJournal } from './journal'
 
 const now = new Date('2026-12-07T10:00:00') // lundi
 const ctx: Ctx = {
@@ -73,6 +74,7 @@ describe('Consignes sans @', () => {
     expect(soundsLikeCommand('On ne sait pas encore ce qu’on fera là-bas, tu peux supprimer')).toBe(true)
     expect(soundsLikeCommand('supprime-la')).toBe(true)
     expect(soundsLikeCommand('pas nécessaire')).toBe(true)
+    expect(soundsLikeCommand('supprimer')).toBe(true)
     expect(soundsLikeCommand('Supprimer mon compte Facebook')).toBe(false)
     expect(soundsLikeCommand('Acheter du pain')).toBe(false)
   })
@@ -127,6 +129,7 @@ describe('Jarvis bout à bout (base locale, sans IA)', () => {
     expect(r.command?.kind).toBe('delete')
   })
   it('sans @ ni tâche reconnaissable : la consigne ne devient pas une tâche', async () => {
+    expect((await runJarvis('tu peux supprimer', { fallback: 'task' })).keepText).toBe(true)
     const r = await runJarvis('tu peux supprimer, c’est plus nécessaire', { fallback: 'task' })
     expect(r.ok).toBe(false)
     expect(r.keepText).toBe(true)
@@ -159,5 +162,19 @@ describe('Jarvis bout à bout (base locale, sans IA)', () => {
     expect((await db.tasks.get(keep))!.deletedAt).toBeFalsy()
     await r.undo()
     expect((await db.tasks.get(lt))!.deletedAt).toBeFalsy()
+  })
+  it('historique : chaque échange est gardé, et une action se défait plus tard depuis l’historique', async () => {
+    const id = await A.createTask({ title: 'Réserver le longtail', tags: [] })
+    await runJarvis('rappelle-moi d’appeler maman demain', { fallback: 'task' })
+    await runJarvis('tu peux supprimer', { fallback: 'task', focus: [{ type: 'task', id, label: 'Réserver le longtail' }] })
+    const j = await getJournal()
+    expect(j.map((e) => e.said)).toEqual(['rappelle-moi d’appeler maman demain', 'tu peux supprimer'])
+    expect(canUndoLater(j[0])).toBe(true)
+    // On défait la suppression (la plus récente), puis la création (plus ancienne)
+    expect((await undoJournal(j[1].id)).ok).toBe(true)
+    expect((await db.tasks.get(id))!.deletedAt).toBeFalsy()
+    await undoJournal(j[0].id)
+    expect((await db.tasks.toArray()).map((t) => t.title)).toEqual(['Réserver le longtail'])
+    expect((await getJournal())[0].undoneAt).toBeTruthy()
   })
 })

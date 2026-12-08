@@ -6,7 +6,7 @@ import { IconMic } from '../../ui/icons'
 import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
 import { listen, speechSupported, type Listening } from '../../lib/speech'
 import { isQuestionFor } from '../../domain/jarvis/answer'
-import { askJarvis } from './JarvisChat'
+import { askJarvis, openJarvis } from './JarvisChat'
 import { dropMentionQuery, mentionKind, mentionQuery, searchMentions, shortLabel, type Mention } from '../../domain/jarvis/mentions'
 import { hasIntent, type Target } from '../../domain/jarvis/focused'
 import { db } from '../../db/schema'
@@ -128,16 +128,16 @@ export function useJarvisSubmit() {
 }
 
 /** Barre du Cockpit : tape ou dicte. « @ » cite des tâches, notes ou projets (pastilles colorées, plusieurs possibles). */
-export function JarvisBar({ autoFocus, onDone, taskId, page }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string } } = {}) {
+export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, history }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string }; seed?: Mention[]; prefill?: string; history?: boolean } = {}) {
   const toast = useToast()
   const submitTo = useJarvisSubmit()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(prefill ?? '')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState<Listening | null>(null)
   const [help, setHelp] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
-  const [picked, setPicked] = useState<Mention[]>([])
+  const [picked, setPicked] = useState<Mention[]>(seed ?? [])
   // Sur une page de tâche, de note ou de projet, l'objet ouvert est cité d'office (on peut retirer la pastille)
   const cite = page ?? (taskId ? { type: 'task' as const, id: taskId } : undefined)
   useEffect(() => {
@@ -206,6 +206,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page }: { autoFocus?: boo
             autoComplete="off"
             autoCorrect="on"
           />
+          {history && <button type="button" onClick={(e) => { e.stopPropagation(); openJarvis() }} className="shrink-0 px-1 text-[15px] text-ink-3" aria-label="Historique de Jarvis">🕘</button>}
           <button type="button" onClick={(e) => { e.stopPropagation(); setHelp(true) }} className="shrink-0 px-1 text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
         </div>
         <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-[46px] w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}>{busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <IconMic />}</button>

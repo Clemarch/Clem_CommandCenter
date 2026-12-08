@@ -30,6 +30,8 @@ export interface Ctx {
   focus?: Array<{ type: 'task' | 'note' | 'project' | 'listItem' | 'resolution' | 'list'; id: string; label: string }>
   /** Corrections passées : ce que l'utilisateur a dit, ce que Jarvis a fait de travers, ce qu'il voulait (V0.18). */
   lessons?: Lesson[]
+  /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
+  history?: string
 }
 
 /** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */

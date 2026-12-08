@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNav } from './nav'
-import { Sheet } from '../ui/Sheet'
 import { IconBack, IconMic } from '../ui/icons'
-import { JarvisBar, useJarvisToast } from '../features/jarvis/JarvisBar'
-import { findSiteForTask } from '../domain/jarvis/site'
+import { openJarvis } from '../features/jarvis/JarvisChat'
 
 /** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
 function useScrolled(px = 90) {
@@ -42,11 +40,8 @@ export function FloatingButtons() {
   const { stack, pop, tab } = useNav()
   const scrolled = useScrolled()
   const typing = useTyping()
-  const [open, setOpen] = useState(false)
   const top = stack[stack.length - 1]
-  const taskId = top?.kind === 'task' ? top.id : undefined
   const page = top && (top.kind === 'task' || top.kind === 'project' || (top.kind === 'note' && top.id)) ? { type: top.kind, id: (top as { id: string }).id } as const : undefined
-  const toast = useJarvisToast()
   // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé
   const showJarvis = !typing && (stack.length > 0 || tab !== 'cockpit' || scrolled)
   const showBack = !typing && stack.length > 0 && scrolled
@@ -58,19 +53,60 @@ export function FloatingButtons() {
         </button>
       )}
       {showJarvis && (
-        <button onClick={() => setOpen(true)} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
+        <button onClick={() => openJarvis({ page })} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
           <IconMic width={22} height={22} />
         </button>
       )}
-      <Sheet open={open} onClose={() => setOpen(false)} title="Jarvis">
-        <div className="pb-2">
-          {open && <JarvisBar autoFocus taskId={taskId} page={page} onDone={() => setOpen(false)} />}
-          {taskId && (
-            <button className="mt-2 w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent" onClick={() => { setOpen(false); void findSiteForTask(taskId).then(toast) }}>🔎 Trouver le site pour faire cette tâche</button>
-          )}
-          <p className="mt-2 px-1 text-[12.5px] text-ink-3">{page ? 'La pastille indique ce dont tu parles : « supprime », « c’est fait », « reporte à lundi », « urgent », « ajoute aux détails : … ». Retire-la pour une demande sans rapport. ' : ''}Une tâche (« appeler le garage demain 9h »), une commande (« reporte les impôts à lundi », « autorise Instagram 5 min ») ou une question (« j’ai quoi demain ? »).</p>
-        </div>
-      </Sheet>
     </>
+  )
+}
+
+/**
+ * Retour par glissement depuis le bord gauche (V0.18) : une app installée sur l'écran d'accueil n'a pas
+ * le geste de Safari. On le refait : glisse depuis le bord gauche vers la droite pour revenir en arrière.
+ */
+export function EdgeSwipeBack() {
+  const { stack, pop } = useNav()
+  const [dx, setDx] = useState(0)
+  useEffect(() => {
+    if (!stack.length) return
+    let start: { x: number; y: number } | null = null
+    let cur = 0
+    const ts = (e: TouchEvent) => {
+      const t = e.touches[0]
+      start = t.clientX <= 22 && e.touches.length === 1 && !document.querySelector('[role="dialog"]') ? { x: t.clientX, y: t.clientY } : null
+      cur = 0
+    }
+    const tm = (e: TouchEvent) => {
+      if (!start) return
+      const t = e.touches[0]
+      const ddx = t.clientX - start.x
+      if (Math.abs(t.clientY - start.y) > 50 && ddx < 30) { start = null; setDx(0); return }
+      cur = Math.max(0, ddx)
+      setDx(cur)
+    }
+    const te = () => {
+      if (start && cur > 80) pop()
+      start = null
+      cur = 0
+      setDx(0)
+    }
+    document.addEventListener('touchstart', ts, { passive: true })
+    document.addEventListener('touchmove', tm, { passive: true })
+    document.addEventListener('touchend', te)
+    document.addEventListener('touchcancel', te)
+    return () => {
+      document.removeEventListener('touchstart', ts)
+      document.removeEventListener('touchmove', tm)
+      document.removeEventListener('touchend', te)
+      document.removeEventListener('touchcancel', te)
+    }
+  }, [stack.length, pop])
+  if (dx < 8) return null
+  const ready = dx > 80
+  return (
+    <div className="pointer-events-none fixed top-1/2 z-50 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full shadow-lg" style={{ left: Math.min(dx, 110) - 44, background: ready ? 'var(--c-accent)' : 'var(--c-bg-2)', color: ready ? 'var(--c-accent-ink)' : 'var(--c-accent)' }}>
+      <IconBack width={22} height={22} />
+    </div>
   )
 }

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 
-interface ToastData { id: number; message: string; undo?: () => Promise<void> | void; action?: { label: string; run: () => void } }
+interface ToastData { id: number; top?: boolean; message: string; undo?: () => Promise<void> | void; action?: { label: string; run: () => void } }
 interface ToastApi { show: (message: string, opts?: { undo?: ToastData['undo']; action?: ToastData['action'] }) => void }
 
 const Ctx = createContext<ToastApi>({ show: () => {} })
@@ -12,7 +12,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback<ToastApi['show']>((message, opts) => {
     window.clearTimeout(timer.current)
     const id = Date.now()
-    setToast({ id, message, ...opts })
+    // Une feuille ouverte (discussion Jarvis…) : le bandeau passe en haut pour ne pas cacher le champ
+    setToast({ id, message, top: typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')), ...opts })
     // Le temps de lire : plus le message est long, plus il reste (et un Annuler laisse le temps de réagir)
     const read = Math.min(9000, Math.max(opts?.undo || opts?.action ? 5500 : 2500, message.length * 60))
     timer.current = window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), read)
@@ -21,7 +22,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ show }}>
       {children}
       {toast && (
-        <div className="toast fixed inset-x-3 z-50 anim-fade" style={{ bottom: 'calc(var(--nav-h) + var(--sab) + 22px)' }} role="status">
+        <div className="toast fixed inset-x-3 z-50 anim-fade" style={toast.top ? { top: 'calc(var(--sat, 0px) + 10px)' } : { bottom: 'calc(var(--nav-h) + var(--sab) + 22px)' }} role="status">
           <div className="glass flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: 'var(--c-bg-2)' }}>
             <span className="flex-1 text-[15px] text-ink-1">{toast.message}</span>
             {toast.action && (

@@ -7,6 +7,7 @@ import { nowIso, uid } from '../../lib/ids'
 import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { UndoLog, type Undo } from '../actions/undo'
+import { addJournal, getJournal, journalForAi, patchJournal } from './journal'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
@@ -30,6 +31,8 @@ export interface JarvisResult {
   ai?: boolean
   /** Question (Siri, Rappels) : l'interface ouvre la discussion avec Jarvis pour y répondre. */
   question?: string
+  /** Échange gardé dans l'historique de Jarvis. */
+  journalId?: string
   /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
   keepText?: boolean
   /** Ce que la commande a créé ou modifié : cible d'une correction « non, je voulais… ». */
@@ -474,6 +477,10 @@ export async function bumpAiCount() {
 export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date; focus?: Target[] } = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
   const ctx = await buildCtx(opts.now)
+  const journal = await getJournal()
+  if (journal.length) ctx.history = journalForAi(journal)
+  // Chaque état « avant » est copié : l'action pourra être annulée depuis l'historique, même plus tard
+  UndoLog.recorder = []
   const focus = (opts.focus ?? []).filter((f) => f.type === 'task' || f.type === 'note' || f.type === 'project' || f.type === 'listItem')
   if (focus.length) ctx.focus = focus
   const objects = focus.filter((f) => f.type !== 'project')
@@ -501,7 +508,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   } else {
     let cmd = clean ? parseCommand(clean, ctx, opts.now) : null
     // « …, tu peux la supprimer » sans @ : la tâche est retrouvée par ses mots, ou c'est celle que Jarvis vient de toucher
-    if (!cmd && clean && soundsLikeCommand(clean)) {
+    if (!cmd && clean && soundsLikeCommand(text)) {
       const back = refersBack(clean) && ctx.last && (ctx.last.type === 'task' || ctx.last.type === 'note' || ctx.last.type === 'listItem')
         ? { type: ctx.last.type as Target['type'], id: ctx.last.id, label: ctx.last.title ?? '' } : undefined
       const target = guessTarget(clean, ctx) ?? back
@@ -509,7 +516,10 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     }
     if (clean && (!cmd || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
-      if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
+      const risky = plan ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
+      if (plan && risky) result = { ok: false, ai: true, keepText: true, message: `À confirmer : ${plan.summary}`, apply: () => executePlan(plan) }
+      else if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
       else if (plan && !cmd) {
         const id = await captureInbox({ kind: 'text', text: clean })
         await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
@@ -521,7 +531,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     }
     if (result) { /* déjà traité par l'IA */ }
     else if (cmd) result = await execute(cmd)
-    else if (clean && soundsLikeCommand(clean)) {
+    else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
       result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
     } else if (clean && opts.fallback === 'task') {
@@ -532,8 +542,22 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
       result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
     } else result = { ok: false, message: 'Pas compris' }
   }
+  const snapshots = UndoLog.recorder ?? []
+  UndoLog.recorder = null
   await learnFrom(clean, ctx, result, opts.now)
   watchUndo(clean, result)
+  if (clean) {
+    const id = uid()
+    result.journalId = id
+    await addJournal({
+      id, at: (opts.now ?? new Date()).toISOString(), said: text.trim(), kind: 'command', reply: result.message, ok: result.ok,
+      ...(result.ai ? { ai: true } : {}), ...(focus.length ? { focus } : {}), ...(result.touched ? { touched: result.touched } : {}),
+      ...(result.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app',
+    })
+    // Annuler depuis le bandeau : l'historique le note aussi
+    const u = result.undo
+    if (u) result.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
+  }
   await rememberLast(clean, result, opts.now)
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
