@@ -10,6 +10,8 @@ export function pickAudioMime(): string | undefined {
 }
 
 export interface Recording {
+  /** Flux du micro (pour mesurer le volume). */
+  stream?: MediaStream
   stop: () => Promise<{ blob: Blob; durationMs: number }>
   cancel: () => void
 }
@@ -26,6 +28,7 @@ export async function startRecording(): Promise<Recording> {
   const release = () => stream.getTracks().forEach((t) => t.stop())
   const timer = setTimeout(() => rec.state === 'recording' && rec.stop(), MAX_AUDIO_MS)
   return {
+    stream,
     stop: () =>
       new Promise((res) => {
         rec.onstop = () => {

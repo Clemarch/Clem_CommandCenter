@@ -5,8 +5,11 @@ import { Sheet } from '../../ui/Sheet'
 import { IconMic } from '../../ui/icons'
 import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
 import { listen, speechSupported, type Listening } from '../../lib/speech'
+import { canRecord, isStandalone, recordVoice, type VoiceTake } from '../../lib/voice'
+import { aiEndpoint } from '../../domain/jarvis/run'
+import { transcribeAudio } from '../../domain/jarvis/ai'
 import { isQuestionFor } from '../../domain/jarvis/answer'
-import { askJarvis, openJarvis } from './JarvisChat'
+import { askJarvis, beginWork, consumeMic, endWork, isJarvisOpen, openJarvis } from './JarvisChat'
 import { dropMentionQuery, mentionKind, mentionQuery, searchMentions, shortLabel, type Mention } from '../../domain/jarvis/mentions'
 import { hasIntent, type Target } from '../../domain/jarvis/focused'
 import { db } from '../../db/schema'
@@ -116,14 +119,17 @@ export function useJarvisSubmit() {
     // Sur un objet cité, une demande d'action passe avant la question (« tu peux la supprimer ? »)
     const acts = objects.length > 0 && hasIntent(t, objects[0].type === 'note' ? 'note' : 'task') && !/^(?:qu|quand|combien|comment|pourquoi|est-ce|o[uù] |quel|c'est quoi)/i.test(t)
     if (!acts && await isQuestionFor(t)) { void askJarvis(t, { focus }); return true }
-    const r = await runJarvis(t, { fallback: 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] })
+    const work = beginWork(t, focus)
+    let r: JarvisResult
+    try { r = await runJarvis(t, { fallback: 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] }) } finally { endWork(work) }
     // « @Roadtrip acheter un adaptateur » : la tâche créée va dans le projet mentionné, sans son nom dans le titre
     const project = focus.find((m) => m.type === 'project')
     if (project && r.ok && r.touched?.type === 'task' && r.touched.created) {
       const tk = await db.tasks.get(r.touched.id)
       if (tk && !tk.projectId) await updateTask(tk.id, { projectId: project.id, title: essentialTitle(tk.title.split(project.label).join(' ').replace(/\s+/g, ' ').trim()) || tk.title })
     }
-    show(r)
+    // Discussion ouverte : la réponse y est déjà (avec Annuler) ; le bandeau ne sert que pour choisir
+    if (!isJarvisOpen() || r.choices || r.apply) show(r)
     return !r.keepText
   }
 }
@@ -168,24 +174,79 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
     const raw = dropMentionQuery(value).trim()
     if ((!raw && !picked.length) || busy) return
     setBusy(true)
+    // Le champ se vide tout de suite (Jarvis répond dans la discussion) ; il revient si rien n'a été fait
+    const keep = { text: value, picked }
+    setText('')
     try {
       const ok = await submitTo(raw, picked, { pageTaskId: taskId })
-      if (ok) { setText(''); setPicked([]); onDone?.() }
+      if (ok) { setPicked([]); onDone?.() } else setText(keep.text)
+    } catch (e) {
+      setText(keep.text)
+      throw e
     } finally { setBusy(false) }
   }
 
-  const mic = () => {
+  // Micro (V0.20) : enregistrement + transcription Whisper quand l'IA est réglée (marche dans l'app installée) ;
+  // sinon reconnaissance du navigateur, surveillée : si elle ne renvoie rien, on le dit au lieu de rester muet.
+  const [take, setTake] = useState<VoiceTake | null>(null)
+  const [hearing, setHearing] = useState('')
+  const takeRef = useRef<VoiceTake | null>(null)
+  const finishTake = async () => {
+    const tk = takeRef.current
+    if (!tk) return
+    takeRef.current = null
+    setTake(null)
+    const blob = await tk.stop()
+    if (!blob) { toast.show('Je n’ai rien entendu. Touche le micro et parle, il s’arrête tout seul quand tu as fini'); return }
+    const ep = await aiEndpoint()
+    if (!ep) { toast.show('Transcription impossible (hors ligne ?) : utilise la dictée 🎙 du clavier'); input.current?.focus(); return }
+    setHearing('Je transcris…')
+    try {
+      const said = await transcribeAudio(ep, blob)
+      setHearing('')
+      if (!said) { toast.show('Je n’ai rien compris, réessaie'); return }
+      setText(said)
+      void submit(said)
+    } catch {
+      setHearing('')
+      toast.show('Transcription impossible : utilise la dictée 🎙 du clavier')
+      input.current?.focus()
+    }
+  }
+  const mic = async () => {
+    if (takeRef.current) { void finishTake(); return }
     if (listening) { listening.stop(); return }
-    const l = speechSupported() ? listen((t) => setText(t), (final, error) => {
+    const ep = canRecord() ? await aiEndpoint() : null
+    if (ep) {
+      try {
+        const tk = await recordVoice(() => void finishTake())
+        takeRef.current = tk
+        setTake(tk)
+        navigator.vibrate?.(8)
+      } catch {
+        toast.show('Micro refusé : autorise-le dans Réglages › Safari › Micro, ou utilise la dictée 🎙 du clavier')
+        input.current?.focus()
+      }
+      return
+    }
+    if (!speechSupported() || isStandalone()) { input.current?.focus(); toast.show('Touche 🎙 sur le clavier pour dicter'); return }
+    let heard = false
+    const l = listen((t) => { heard = true; setText(t) }, (final, error) => {
       setListening(null)
       if (error && error !== 'no-speech' && error !== 'aborted') {
         toast.show('Micro indisponible ici : utilise la dictée 🎙 du clavier')
         input.current?.focus()
       } else if (final) void submit(final)
-    }) : null
-    if (l) setListening(l)
-    else { input.current?.focus(); toast.show('Touche 🎙 sur le clavier pour dicter') }
+      else toast.show('Je n’ai rien entendu')
+    })
+    if (!l) { input.current?.focus(); toast.show('Touche 🎙 sur le clavier pour dicter'); return }
+    setListening(l)
+    // Garde-fou : rien reçu en 7 s, on arrête et on le dit
+    window.setTimeout(() => { if (!heard) l.abort() }, 7000)
   }
+  useEffect(() => () => takeRef.current?.cancel(), [])
+  // Ouvert par le bouton micro : on écoute tout de suite
+  useEffect(() => { if (consumeMic()) void mic() }, [])
 
   useEffect(() => () => listening?.abort(), [listening])
   useEffect(() => { if (autoFocus) setTimeout(() => input.current?.focus(), 250) }, [autoFocus])
@@ -198,7 +259,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
           <input
             ref={input}
             className="min-w-[9ch] flex-1 bg-transparent py-1 outline-none"
-            placeholder={listening ? 'Je t’écoute…' : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…') : 'Tâche, commande, question… (@ pour citer)'}
+            placeholder={take ? 'Je t’écoute… (touche ■ quand tu as fini)' : hearing ? hearing : listening ? 'Je t’écoute…' : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…') : 'Tâche, commande, question… (@ pour citer)'}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Backspace' && !text && picked.length) setPicked((p) => p.slice(0, -1)) }}
@@ -210,7 +271,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
           {history && <button type="button" onClick={(e) => { e.stopPropagation(); openJarvis() }} className="shrink-0 px-1 text-[15px] text-ink-3" aria-label="Historique de Jarvis">🕘</button>}
           <button type="button" onClick={(e) => { e.stopPropagation(); setHelp(true) }} className="shrink-0 px-1 text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
         </div>
-        <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-[46px] w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}>{busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <IconMic />}</button>
+        <button type="button" onClick={() => void mic()} aria-label={take || listening ? 'Arrêter et envoyer' : 'Dicter à Jarvis'} className={`flex h-[46px] w-12 shrink-0 items-center justify-center rounded-xl ${take || listening ? 'bg-[#ff3b30] text-white' : 'bg-bg-3 text-accent'}`}>{busy || hearing ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : take || listening ? <span className="h-3.5 w-3.5 rounded-[3px] bg-white" /> : <IconMic />}</button>
       </form>
       {choices.length > 0 && (
         <div className="card mt-1.5 divide-y divide-line overflow-hidden" role="listbox" aria-label="Citer">

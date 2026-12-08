@@ -40,7 +40,7 @@ const PIECES: Piece[] = [
   { re: /\b(aujourd'?hui|aujourd hui)\b/, apply: (_m, now) => ({ date: now, dayOnly: true }) },
   { re: /\bce soir\b/, apply: (_m, now) => ({ date: at(now, 19), hasTime: true }) },
   { re: /\bce matin\b/, apply: (_m, now) => ({ date: at(now, 9), hasTime: true }) },
-  { re: /\bcet apres-?midi\b/, apply: (_m, now) => ({ date: at(now, 14), hasTime: true }) },
+  { re: /\bcet (?:apres-?midi|aprem)\b/, apply: (_m, now) => ({ date: at(now, 14), hasTime: true }) },
   { re: /\bce (week-?end|we)\b/, apply: (_m, now) => (now.getDay() === 0 ? { date: now, dayOnly: true } : { date: at(addDays(now, 6 - now.getDay()), 10), hasTime: true }) },
   { re: /\bla semaine prochaine\b/, apply: (_m, now) => { const d = ((8 - now.getDay()) % 7) || 7; return { date: addDays(now, d), dayOnly: true } } },
   { re: /\ble mois prochain\b/, apply: (_m, now) => ({ date: new Date(now.getFullYear(), now.getMonth() + 1, 1), dayOnly: true }) },

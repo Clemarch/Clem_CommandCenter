@@ -53,7 +53,7 @@ export function FloatingButtons() {
         </button>
       )}
       {showJarvis && (
-        <button onClick={() => openJarvis({ page })} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
+        <button onClick={() => openJarvis({ page, listen: true })} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
           <IconMic width={22} height={22} />
         </button>
       )}

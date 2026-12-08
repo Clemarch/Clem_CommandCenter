@@ -2,7 +2,15 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## 0. V0.19 : corriger sans rien perdre
+## 0. V0.20 : le micro marche, et Jarvis dit ce qu'il a compris
+
+- **Micro** : dans l'app installée, iOS laissait la reconnaissance vocale de Safari démarrer sans jamais rien renvoyer. Le micro enregistre maintenant ta voix et la fait transcrire par Whisper (via ta boîte aux lettres), plus juste que la dictée du clavier. Il s'arrête tout seul quand tu te tais (ou touche ■). Le bouton micro flottant écoute dès l'ouverture.
+- **Réponse immédiate** : la discussion affiche « Compris, je m'en occupe… » dès l'envoi, puis ce qui a été fait (avec Annuler, Pas ça).
+- **Blocs de temps** : « @tâche crée une seule tâche pour tout cet après-midi afin de réserver le bateau et l'hébergement » cale la tâche citée de 14 h à 18 h, avec ce titre. Aussi : « bloque mon après-midi pour… », « fais-en une tâche pour demain matin », « garde-moi le créneau de 14h à 16h pour… », « mets une tâche ce soir pour appeler maman ». Matin 9–12 h, après-midi 14–18 h, soir 19–21 h, journée 9–18 h.
+- **Plus jamais la consigne dans le titre** : « peux-tu me créer une tâche pour appeler la banque » donne « Appeler la banque ».
+- **Pas de doublon** : « rappelle-moi cet aprem de réserver le bateau » alors que la tâche existe la cale au lieu d'en créer une seconde.
+
+## 0 bis. V0.19 : corriger sans rien perdre
 
 - **Annuler n'écrase plus tes retouches** : depuis l'historique, seuls les champs que Jarvis a changés reviennent en arrière. Si tu as modifié la tâche entre-temps (titre, date…), ta modification reste, et Jarvis te dit ce qu'il a gardé.
 - **Deux lectures quand il hésite** : si l'IA n'est pas sûre (« @tâche pas pour l'instant » : reporter ou supprimer ?), le bandeau propose les deux, un toucher choisit. « Ni l'un ni l'autre » ferme sans rien faire.
@@ -11,7 +19,7 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 - **Chercher dans l'historique** : un champ apparaît en haut de la discussion à partir de 8 échanges.
 - **Balayer une ligne** d'« Aujourd'hui » : vers la droite = fait, vers la gauche = reporter.
 
-## 0 bis. V0.18 : Jarvis comprend ce que tu demandes sur une tâche
+## 0 ter. V0.18 : Jarvis comprend ce que tu demandes sur une tâche
 
 - **Citer = pastille** : « @ » puis quelques lettres, choisis une tâche, une note ou un projet. Elle devient une pastille colorée et courte (bleu tâche, ambre note, violet projet) à côté de ton texte ; tu peux en citer plusieurs. ✕ ou la touche Effacer retire la dernière.
 - **L'intention est lue dans toute la phrase** : « @Réserver le longtail On ne sait pas encore ce qu'on fera là-bas, tu peux supprimer » supprime la tâche. Aussi : « pas nécessaire » (supprime), « pas nécessaire pour l'instant » / « pas maintenant » (plus tard, sans culpabilité), « c'est bon j'ai réservé » (fait), « décale à lundi et mets-la en urgent », « priorité absolue », « pas pressé », « renomme en … », « ajoute aux détails : … », « mets-la dans le projet … », « avant vendredi » (deadline), « passe-la en note », « focus 25 min ». Sur plusieurs pastilles, l'action vaut pour chacune.

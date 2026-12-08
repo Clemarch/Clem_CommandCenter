@@ -263,8 +263,20 @@ export function extractReminderOptions(text: string): { text: string; followUpMi
 }
 
 /** Phrase → tâche (titre, date, deadline, niveaux, tags, projet, relance, alarme). Exporté pour le tri de l'Inbox. */
+/**
+ * Retire la consigne d'un titre (V0.20) : « peux-tu me créer une tâche pour appeler la banque » → « appeler la banque ».
+ * Une consigne adressée à Jarvis ne doit jamais devenir le titre d'une tâche.
+ */
+const TASK_WANT = /^(?:je (?:veux|voudrais)|il me faut|j'ai besoin d'|j'aimerais)\s*(?:une?|1)\s+(?:seule?\s+|nouvelle?\s+|petite?\s+)?(?:t[âa]che|rappel|todo)\b\s*(?::|pour\s+(?:me\s+(?:rappeler|dire)\s+)?|afin\s+(?:de\s+|d')|de\s+|d')?\s*(?:(?:de|d'|que)\s+)?/i
+const TASK_ORDER = /^(?:(?:est-ce que )?(?:tu peux|peux-tu|pourrais-tu|tu pourrais|merci de|il faut que (?:je|tu)|je (?:veux|voudrais|dois)|j'aimerais)\s+)?(?:me\s+|m')?(?:cr[ée]{1,2}r?|cr[ée]es?|ajoute[rz]?|fai[st]|faire|mets?|mettre|programme[rz]?|planifie[rz]?|cale[rz]?|pr[ée]voi[rst]?)(?:[- ]?moi)?\s+(?:une?|1)\s+(?:seule?\s+|nouvelle?\s+|petite?\s+|autre\s+)?(?:t[âa]che|rappel|todo|to-do)\b\s*(?::|pour\s+(?:me\s+(?:rappeler|dire)\s+)?|afin\s+(?:de\s+|d')|qui\s+(?:dit|me\s+rappelle)\s+|de\s+|d')?\s*(?:(?:de|d'|que)\s+)?/i
+export function stripTaskOrder(raw: string): string {
+  const t = raw.trim()
+  const m = TASK_ORDER.exec(t) ?? TASK_WANT.exec(t)
+  return m && m[0].trim() ? t.slice(m[0].length).replace(/^[\s,;:.-]+/, '').trim() : t
+}
+
 export function parseTask(raw: string, ctx: Ctx, now: Date = new Date()) {
-  const c = buildTask(stripWake(raw).replace(/^(?:rappelle[- ]moi|n'oublie pas|il faut que je|je dois|penser? [àa])\s*(?:de |d'|que )?/i, ''), ctx, now)
+  const c = buildTask(stripTaskOrder(stripWake(raw)).replace(/^(?:rappelle[- ]moi|n'oublie pas|il faut que je|je dois|penser? [àa])\s*(?:de |d'|que )?/i, ''), ctx, now)
   return c?.kind === 'task' ? c : null
 }
 

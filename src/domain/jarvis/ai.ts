@@ -134,6 +134,7 @@ Exemples :
 « @T1 pas nécessaire pour l'instant » → {"actions":[{"type":"snooze","task":"T1","to":"later"}],"confidence":0.85}
 « @T3 c'est bon j'ai réservé » → {"actions":[{"type":"complete","task":"T3"}],"confidence":0.95}
 « @T1 décale à lundi et mets-la en urgent » → {"actions":[{"type":"snooze","task":"T1","to":"<lundi>T09:00"},{"type":"edit","task":"T1","urgency":2}],"confidence":0.9}
+« @T2 crée une seule tâche pour tout cet après-midi afin de réserver le bateau et l'hébergement » → {"actions":[{"type":"edit","task":"T2","title":"Réserver le bateau et l'hébergement","due":"<aujourd'hui>T14:00","durationMin":240}],"confidence":0.9}  (la consigne « crée une tâche » ne va JAMAIS dans un titre)
 « @T4 ajoute le lien booking.com/xyz » → {"actions":[{"type":"edit","task":"T4","addDetails":"booking.com/xyz"}],"confidence":0.9}
 - Si tu hésites entre deux lectures (confidence sous 0.75), ajoute la seconde : "alt":{"actions":[...],"confidence":...}. Ex. « @T1 pas pour l'instant » → {"actions":[{"type":"snooze","task":"T1","to":"later"}],"confidence":0.6,"alt":{"actions":[{"type":"delete","task":"T1"}],"confidence":0.4}}
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
