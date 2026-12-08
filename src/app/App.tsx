@@ -24,7 +24,7 @@ import { DashboardView } from '../features/dashboard/DashboardView'
 import { NetworkView } from '../features/network/NetworkView'
 import { ReviewView } from '../features/review/ReviewView'
 import { FocusHost } from '../features/focus/Focus'
-import { EdgeSwipeBack, FloatingButtons } from './Floating'
+import { EdgeSwipeBack, FloatingButtons, JarvisWorking } from './Floating'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -68,6 +68,7 @@ function Shell() {
       <BottomNav />
       <FloatingButtons />
       <EdgeSwipeBack />
+      <JarvisWorking />
       <CaptureSheet />
       <JarvisAnnouncer />
       <JarvisChat />

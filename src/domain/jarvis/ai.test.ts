@@ -184,12 +184,13 @@ describe('Jarvis IA : dans l’app', () => {
     expect((await db.inbox.get(id))!.status).toBe('new')
   })
 
-  it('briefing IA : un appel par moment de la journée, sans IA → null', async () => {
+  it('briefing IA : mêmes faits → même texte ; faits changés → texte local (null) jusqu’au prochain appel, sans IA → null', async () => {
     reply = new Response(JSON.stringify({ content: '« Trois choses comptent, commence par les impôts. »' }), { status: 200 })
     const t1 = await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')
     expect(t1).toBe('Trois choses comptent, commence par les impôts.')
-    const t2 = await cachedAiBriefing('Focus : autre', 'morning', '2026-12-07')
-    expect(t2).toBe(t1)
+    expect(await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')).toBe(t1)
+    // Une tâche supprimée change les faits : plus l'ancien texte, le résumé local prend le relais
+    expect(await cachedAiBriefing('Focus : autre', 'morning', '2026-12-07')).toBeNull()
     expect(calls).toHaveLength(1)
     await db.meta.put({ key: 'aiEnabled', value: false })
     expect(await cachedAiBriefing('x', 'evening', '2026-12-07')).toBeNull()

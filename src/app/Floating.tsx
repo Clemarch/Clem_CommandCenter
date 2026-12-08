@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { busyStore } from '../lib/busy'
 import { useNav } from './nav'
 import { IconBack, IconMic } from '../ui/icons'
 import { openJarvis } from '../features/jarvis/JarvisChat'
@@ -108,5 +109,27 @@ export function EdgeSwipeBack() {
     <div className="pointer-events-none fixed top-1/2 z-50 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full shadow-lg" style={{ left: Math.min(dx, 110) - 44, background: ready ? 'var(--c-accent)' : 'var(--c-bg-2)', color: ready ? 'var(--c-accent-ink)' : 'var(--c-accent)' }}>
       <IconBack width={22} height={22} />
     </div>
+  )
+}
+
+/**
+ * Pastille « Jarvis travaille » (V0.21), en haut de l'écran, tant qu'un traitement tourne
+ * (commande, IA, rangement des entrées du raccourci, contrôles). Touche-la pour ouvrir la conversation.
+ */
+export function JarvisWorking() {
+  const jobs = useSyncExternalStore(busyStore.subscribe, busyStore.get)
+  const [shown, setShown] = useState(false)
+  // Pas de clignotement pour un traitement instantané : la pastille n'apparaît qu'après 350 ms
+  useEffect(() => {
+    if (!jobs.length) { setShown(false); return }
+    const t = window.setTimeout(() => setShown(true), 350)
+    return () => window.clearTimeout(t)
+  }, [jobs.length])
+  if (!shown || !jobs.length) return null
+  return (
+    <button onClick={() => openJarvis()} aria-live="polite" className="anim-fade fixed left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5 text-[12.5px] font-semibold text-accent shadow-lg" style={{ top: 'calc(var(--sat, 0px) + 6px)', background: 'var(--c-bg-2)', WebkitBackdropFilter: 'blur(12px)', backdropFilter: 'blur(12px)' }}>
+      <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      {jobs[jobs.length - 1].label}
+    </button>
   )
 }

@@ -7,18 +7,20 @@ import { nowIso, uid } from '../../lib/ids'
 import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
 import { fmtDuration } from '../rules/plan'
+import { working } from '../../lib/busy'
 import { parseBlockRequest, type BlockRequest } from './block'
 import { essentialTitle } from '../rules/title'
-import { UndoLog, type Undo } from '../actions/undo'
+import { UndoLog, type Snapshot, type Undo } from '../actions/undo'
 import { addJournal, captureAfter, getJournal, journalForAi, patchJournal } from './journal'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
-  deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
+  createResolution, deleteProject, updateProject, deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
 import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
+import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
 import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
 
 export interface JarvisResult {
@@ -38,6 +40,8 @@ export interface JarvisResult {
   journalId?: string
   /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
   keepText?: boolean
+  /** Jarvis pose une question pour comprendre (V0.21) : la réponse choisie repart avec la phrase. */
+  clarify?: { question: string; options: string[] }
   /** Jarvis hésite : deux lectures possibles, à choisir d'un tap (V0.19). */
   choices?: Array<{ label: string; apply: () => Promise<JarvisResult> }>
   /** Hors ligne : la demande attend le réseau (V0.19). */
@@ -103,7 +107,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     listItems: listItems.map((i) => ({ id: i.id, listId: i.listId, text: i.text })),
     resolutions: resolutions.map((r) => ({ id: r.id, name: r.name, slug: r.slug, description: r.description, autoTrack: r.autoTrack })),
     projects: projects.map((p) => ({ id: p.id, name: p.name })),
-    tasks: tasks.map((t) => ({ id: t.id, title: t.title, kind: t.kind })),
+    tasks: tasks.map((t) => ({ id: t.id, title: t.title, kind: t.kind, projectId: t.projectId, dueAt: t.dueAt, importance: t.importance, urgency: t.urgency })),
     notes: notes.map((n) => ({ id: n.id, title: n.title })),
     last,
     rules,
@@ -152,6 +156,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
         followUpMin: cmd.followUpMin, alarm: cmd.alarm, nudgeEveryDays: cmd.nudgeEveryDays,
       }, log)
+      if (cmd.durationMin) await db.tasks.update(id, { durationMin: cmd.durationMin })
       const what = cmd.thread ? 'Fil continu créé' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
       const extra = [cmd.thread && cmd.nudgeEveryDays ? `relance tous les ${cmd.nudgeEveryDays} jours` : '', cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
@@ -280,6 +285,68 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       await setNoteMeta(n.id, { projectId: cmd.projectId })
       const pr = cmd.projectId ? await db.projects.get(cmd.projectId) : undefined
       return { ok: true, message: `Note ${pr ? `rangée dans ${pr.name}` : 'sortie du projet'} : ${n.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: false, title: n.title } }
+    }
+    case 'resolution': {
+      const id = await createResolution({ name: cmd.name, description: cmd.description, goal: cmd.goal, streak: cmd.streak })
+      log.created(db.resolutions, id)
+      const goal = cmd.goal ? ` · objectif ${cmd.goal.n} par ${{ week: 'semaine', month: 'mois', year: 'an' }[cmd.goal.per]}` : ''
+      return { ok: true, message: `Suivi créé : ${cmd.name}${goal}`, undo, command: cmd }
+    }
+    case 'noteEdit': {
+      const n = await db.notes.get(cmd.noteId)
+      if (!n) break
+      await log.track(db.notes, n.id)
+      const said: string[] = []
+      if (cmd.title !== undefined || cmd.append) {
+        await saveNote({ id: n.id, title: cmd.title ?? n.title, body: cmd.append ? `${n.body.trimEnd()}\n\n${cmd.append}` : n.body, projectId: n.projectId })
+        if (cmd.title) said.push(`renommée « ${cmd.title} »`)
+        if (cmd.append) said.push('complétée')
+      }
+      if (cmd.projectId !== undefined) {
+        await setNoteMeta(n.id, { projectId: cmd.projectId })
+        const pr = cmd.projectId ? await db.projects.get(cmd.projectId) : undefined
+        said.push(pr ? `rangée dans ${pr.name}` : 'sortie du projet')
+      }
+      return { ok: true, message: `Note ${said.join(', ') || 'inchangée'} : ${cmd.title ?? n.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: false, title: cmd.title ?? n.title } }
+    }
+    case 'projectEdit': {
+      const pr = await db.projects.get(cmd.projectId)
+      if (!pr) break
+      if (cmd.remove) {
+        const u = await deleteProject(pr.id)
+        return { ok: true, message: `Projet supprimé : ${pr.name} (ses tâches et notes restent, sans projet)`, undo: u, command: cmd }
+      }
+      await log.track(db.projects, pr.id)
+      const patch: Record<string, unknown> = {}
+      if (cmd.name) patch.name = cmd.name
+      if (cmd.status) patch.status = cmd.status
+      if (cmd.emoji) patch.emoji = cmd.emoji
+      await updateProject(pr.id, patch)
+      const st = cmd.status ? ` · ${{ idea: 'en idée', active: 'actif', paused: 'en pause', done: 'terminé' }[cmd.status]}` : ''
+      return { ok: true, message: `Projet ${cmd.name ? `renommé « ${cmd.name} »` : pr.name}${st}`, undo, screen: { kind: 'project', id: pr.id }, command: cmd }
+    }
+    case 'link': {
+      // Tâche ou note → projet : on la range dedans ; tâche ↔ note : un lien visible des deux côtés
+      if (cmd.b.type === 'project') {
+        const pr = await db.projects.get(cmd.b.id)
+        if (!pr) break
+        if (cmd.a.type === 'task') { const u = await updateTask(cmd.a.id, { projectId: pr.id, stageId: undefined }); const t = await db.tasks.get(cmd.a.id); return { ok: true, message: `Rangée dans ${pr.name} : ${t?.title ?? ''}`, undo: u, command: cmd } }
+        await log.track(db.notes, cmd.a.id)
+        await setNoteMeta(cmd.a.id, { projectId: pr.id })
+        return { ok: true, message: `Note rangée dans ${pr.name}`, undo, command: cmd }
+      }
+      const note = cmd.a.type === 'note' ? cmd.a : cmd.b.type === 'note' ? cmd.b : null
+      const other = note === cmd.a ? cmd.b : cmd.a
+      if (!note || note.id === other.id) break
+      const id = uid()
+      await db.noteLinks.add({ id, fromId: note.id, toType: other.type as 'task' | 'note', toId: other.id, score: 1, reason: 'lié par Jarvis' })
+      log.created(db.noteLinks, id)
+      const [n, o] = await Promise.all([db.notes.get(note.id), other.type === 'task' ? db.tasks.get(other.id) : db.notes.get(other.id)])
+      return { ok: true, message: `Lié : « ${n?.title ?? 'note'} » ↔ « ${(o as { title?: string } | undefined)?.title ?? ''} »`, undo, command: cmd }
+    }
+    case 'ask': {
+      // Jarvis hésite vraiment : il pose la question, la réponse repart avec la phrase d'origine
+      return { ok: false, keepText: false, message: cmd.question, clarify: { question: cmd.question, options: cmd.options }, command: cmd }
     }
     case 'learn': {
       await saveRule(cmd.rule)
@@ -412,9 +479,38 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
   return { ok: false, message: 'Élément introuvable' }
 }
 
+/**
+ * Entrées traitées hors de la barre (raccourci, partage, Rappels, rangement auto) : elles vont aussi dans
+ * la conversation Jarvis (V0.21), pour les retrouver, les annuler ou corriger Jarvis depuis l'app.
+ */
+async function journalOutside(said: string, source: JarvisSource, r: JarvisResult, snapshots?: Snapshot[]) {
+  if (!said.trim()) return
+  const id = uid()
+  r.journalId = id
+  if (snapshots?.length) await captureAfter(snapshots)
+  await addJournal({
+    id, at: nowIso(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, source,
+    ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots?.length ? { snapshots } : {}),
+  })
+  const u = r.undo
+  if (u) r.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
+}
+
 async function logJarvis(text: string, source: string, result: JarvisResult) {
   await currentDb().events.add({ id: uid(), at: nowIso(), type: result.ok ? 'jarvis.done' : 'jarvis.missed', entityType: 'jarvis', entityId: result.command?.kind ?? 'none', payload: { text, source, ...(result.ai ? { ai: true } : {}) } })
 }
+
+/**
+ * Autonomie de Jarvis (V0.21), réglable dans Réglages › Jarvis IA :
+ * - suggest : l'IA propose toujours, tu valides d'un toucher (les commandes claires restent immédiates, avec Annuler) ;
+ * - balanced (défaut) : l'IA agit quand elle est sûre, demande sinon ; plusieurs suppressions sont confirmées ;
+ * - auto : l'IA agit dès qu'elle est assez sûre, sans confirmation des suppressions (Annuler reste possible).
+ */
+export type Autonomy = 'suggest' | 'balanced' | 'auto'
+export async function getAutonomy(): Promise<Autonomy> {
+  return ((await currentDb().meta.get('jarvisAutonomy'))?.value as Autonomy | undefined) ?? 'balanced'
+}
+const sureFor = (a: Autonomy) => (a === 'auto' ? 0.55 : a === 'suggest' ? 2 : SURE)
 
 /** Réglage « Jarvis IA » (activé par défaut, effectif seulement si la boîte aux lettres est configurée). */
 export async function aiEnabled(): Promise<boolean> {
@@ -491,7 +587,7 @@ async function offlineWithAi(): Promise<boolean> {
   return typeof navigator !== 'undefined' && navigator.onLine === false && (await aiEnabled()) && Boolean(await getSyncConfig())
 }
 
-export interface QueuedAsk { said: string; at: string; focus?: Target[]; source?: 'app' | 'siri' }
+export interface QueuedAsk { said: string; at: string; focus?: Target[]; source?: JarvisSource }
 
 export async function getJarvisQueue(): Promise<QueuedAsk[]> {
   return ((await currentDb().meta.get('jarvisQueue'))?.value as QueuedAsk[] | undefined) ?? []
@@ -531,9 +627,30 @@ export async function bumpAiCount() {
  *    Sûre d'elle, l'IA agit (avec Annuler) ; sinon elle propose et la phrase attend dans l'Inbox.
  * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
  */
-export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date; focus?: Target[] } = {}): Promise<JarvisResult> {
+export type JarvisSource = 'app' | 'siri' | 'shortcut' | 'share' | 'capture' | 'trip' | 'auto'
+type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task'; now?: Date; focus?: Target[]; inboxId?: string }
+export function runJarvis(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
+  // « Jarvis, contrôle des données » : le bilan de santé, à la demande
+  if (DATA_CHECK_ASK.test(stripWake(text))) return working('Jarvis contrôle tes données…', () => runDataCheck(text))
+  return working('Jarvis s’en occupe…', () => runJarvisNow(text, opts))
+}
+
+/** Contrôle des données (V0.21) : à la demande, ou une fois par jour au démarrage. */
+export async function runDataCheck(said?: string): Promise<JarvisResult> {
+  const autonomy = await getAutonomy()
+  const r = await dailyDataCheck({ force: Boolean(said), said: said?.trim(), autonomy, run: (t, o) => runJarvisNow(t, o) })
+  if (!r) return { ok: true, message: 'Contrôle déjà fait aujourd’hui' }
+  return { ok: true, message: r.message, journalId: r.journalId }
+}
+
+/** « Corriger avec l'IA » depuis la conversation ou la page Suivi. */
+export function fixDataNow(): Promise<JarvisResult> {
+  return working('Jarvis corrige tes données…', async () => ({ ok: true, ai: true, message: await fixData((t, o) => runJarvisNow(t, o)) }))
+}
+async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
   const ctx = await buildCtx(opts.now)
+  const autonomy = await getAutonomy()
   const journal = await getJournal()
   if (journal.length) ctx.history = journalForAi(journal)
   // Chaque état « avant » est copié : l'action pourra être annulée depuis l'historique, même plus tard
@@ -548,7 +665,11 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
 
   // « Une seule tâche pour cet après-midi, afin de… » : un bloc de temps, sur la tâche citée ou une nouvelle
   const block = clean ? parseBlockRequest(clean, opts.now ?? new Date()) : null
-  if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
+  // « Trouve-moi le site pour faire ça » : sur la tâche citée (ou retrouvée par ses mots), le lien va dans ses détails
+  const { asksForSite, findSiteForTask } = await import('./site')
+  const siteFor = clean && asksForSite(clean) ? (objects.find((o) => o.type === 'task')?.id ?? (guessTarget(clean, ctx)?.type === 'task' ? guessTarget(clean, ctx)!.id : undefined)) : undefined
+  if (siteFor) result = await findSiteForTask(siteFor)
+  else if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
   else if (softCmd) result = await execute(softCmd)
   else if (objects.length && !soft && clean) {
     // 1. Une tâche ou une note citée : la phrase parle d'elle, l'intention peut être n'importe où
@@ -557,7 +678,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     else {
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
-      if (plan && plan.confidence >= SURE) result = await executePlan(plan)
+      if (plan && plan.confidence >= sureFor(autonomy)) result = await executePlan(plan)
       else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
       else {
@@ -578,12 +699,13 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     if (clean && (!cmd || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
-      const risky = plan ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
+      const risky = plan && autonomy !== 'auto' ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
       if (plan && risky) result = { ok: false, ai: true, keepText: true, message: `À confirmer : ${plan.summary}`, apply: () => executePlan(plan) }
-      else if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      else if (plan && autonomy === 'suggest' && !cmd) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd) {
-        const id = await captureInbox({ kind: 'text', text: clean })
+        const id = opts.inboxId ?? await captureInbox({ kind: 'text', text: clean })
         await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
         result = {
           ok: false, ai: true, message: `Pas sûr : « ${plan.summary} » ? (gardé dans l’Inbox)`, screen: { kind: 'inbox' },
@@ -617,6 +739,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
       id, at: (opts.now ?? new Date()).toISOString(), said: text.trim(), kind: 'command', reply: result.message, ok: result.ok,
       ...(result.ai ? { ai: true } : {}), ...(focus.length ? { focus } : {}), ...(result.touched ? { touched: result.touched } : {}),
       ...(result.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app',
+      ...(result.clarify ? { clarify: result.clarify } : {}),
     })
     // Annuler depuis le bandeau : l'historique le note aussi
     const u = result.undo
@@ -763,7 +886,7 @@ export async function autoFileEnabled(): Promise<boolean> {
 let queue: Promise<unknown> = Promise.resolve()
 /** Un seul passage à la fois (ouverture, synchro et capture peuvent se croiser). */
 export function runPendingJarvisInbox(onlyId?: string): Promise<JarvisResult[]> {
-  const run = queue.then(() => runPendingOnce(onlyId))
+  const run = queue.then(() => working('Jarvis range tes entrées…', () => runPendingOnce(onlyId)))
   queue = run.catch(() => {})
   return run
 }
@@ -788,6 +911,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     }
   }
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    UndoLog.recorder = null
     const jarvis = isJarvisText(item.text)
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »
     const shared = jarvis ? splitCapture(item.text) : null
@@ -819,7 +943,27 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     }
     const ctx = await buildCtx()
     const cmd = clean ? parseCommand(clean, ctx, new Date()) : null
+    // V0.21 : une consigne « Jarvis … » (raccourci, Siri, Rappels) passe par le même Jarvis que dans l'app :
+    // mêmes règles, même IA, et elle apparaît dans la conversation
+    if (jarvis && clean) {
+      // Hors ligne et rien de clair : on réessaiera au prochain passage
+      if (!cmd && typeof navigator !== 'undefined' && navigator.onLine === false) continue
+      const src: JarvisSource = item.source === 'app' ? 'capture' : 'shortcut'
+      const jr = await runJarvis(clean, { source: src, keepIfMissed: false, inboxId: item.id })
+      if (jr.ok) {
+        await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+        const u = jr.undo
+        if (u) jr.undo = async () => { await u(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
+      } else {
+        await db.inbox.update(item.id, { autoTried: true, text: clean, updatedAt: nowIso() })
+        if (!jr.apply) jr.message = `${jr.message} · « ${short(clean, 40)} » reste dans l’Inbox`
+        jr.screen = jr.screen ?? { kind: 'inbox' }
+      }
+      out.push(jr)
+      continue
+    }
     let r: JarvisResult | null = null
+    UndoLog.recorder = []
     if (clean && (!cmd || looksMulti(clean))) {
       const ep = await aiEndpoint()
       if (ep) {
@@ -829,7 +973,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
           // Réseau coupé : on réessaiera au prochain passage, sans rien annoncer
           if (!cmd && !(e instanceof AiError && e.status)) continue
         }
-        if (plan?.commands.length && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
+        if (plan?.commands.length && plan.confidence >= sureFor(await getAutonomy()) && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
         else if (plan?.commands.length && !cmd) {
           await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence }, updatedAt: nowIso() })
           const p: JarvisResult = { ok: false, ai: true, message: `À valider dans l’Inbox : ${plan.summary}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(item.id) }
@@ -854,9 +998,13 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     r.undo = async () => { await undoCmd?.(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
     if (!jarvis) r.message = r.ai ? r.message.replace('Jarvis IA · ', 'Rangé par l’IA · ') : `Rangé · ${r.message}`
     else await rememberLast(clean, r)
+    const snaps = UndoLog.recorder ?? undefined
+    UndoLog.recorder = null
+    await journalOutside(clean, 'auto', r, snaps)
     await logJarvis(clean, item.source === 'app' ? 'capture' : 'siri', r)
     out.push(r)
   }
+  UndoLog.recorder = null
   return out
 }
 
@@ -884,6 +1032,7 @@ async function runTripImport(itemId: string, text: string, from: 'inbox' | 'task
     undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
   }
   const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
+  await journalOutside(`Carnet de voyage : ${trip.title}`, 'trip', res)
   await logJarvis(trip.title, 'trip', res)
   return res
 }
@@ -912,7 +1061,7 @@ async function runCapture(itemId: string, c: Capture): Promise<JarvisResult | nu
       }
       if (plan?.commands.length) {
         const commands = fillContent(plan.commands, c.contenu)
-        if (plan.confidence >= SURE) r = await executePlan({ commands })
+        if (plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
         else {
           await db.inbox.update(itemId, { autoTried: true, aiPlan: { commands, summary: plan.summary, confidence: plan.confidence }, updatedAt: nowIso() })
           const p: JarvisResult = { ok: false, ai: true, message: `${label} · à valider dans l’Inbox : ${plan.summary}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(itemId) }
@@ -932,6 +1081,7 @@ async function runCapture(itemId: string, c: Capture): Promise<JarvisResult | nu
   r.undo = async () => { await undoCmd?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
   r.message = `${label} · ${r.message.replace('Jarvis IA · ', '')}`
   await rememberLast(c.consigne || 'partage', r)
+  await journalOutside(c.consigne || `Partage : ${c.contenu.slice(0, 80)}`, 'share', r)
   await logJarvis(c.consigne, 'share', r)
   return r
 }
@@ -967,15 +1117,18 @@ export async function transcribePendingAudio(onlyId?: string): Promise<number> {
 export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 'evening', day: string): Promise<string | null> {
   const db = currentDb()
   const key = `${day}:${part}`
-  const cached = (await db.meta.get('aiBriefing'))?.value as { key: string; text: string } | undefined
-  if (cached?.key === key) return cached.text
+  const cached = (await db.meta.get('aiBriefing'))?.value as { key: string; text: string; facts?: string; at?: string } | undefined
+  // Même moment, mêmes faits : le texte de l'IA vaut toujours
+  if (cached?.key === key && cached.facts === facts) return cached.text
+  // Les faits ont changé : texte local (à jour) ; l'IA ne réécrit qu'au plus toutes les 10 minutes
+  if (cached?.key === key && cached.at && Date.now() - new Date(cached.at).getTime() < 10 * 60_000) return null
   const ep = await aiEndpoint()
   if (!ep) return null
   try {
     const text = await aiBriefing(ep, facts, part)
     await bumpAiCount()
     if (!text) return null
-    await db.meta.put({ key: 'aiBriefing', value: { key, text } })
+    await db.meta.put({ key: 'aiBriefing', value: { key, text, facts, at: new Date().toISOString() } })
     return text
   } catch (e) {
     await noteAiError(e)

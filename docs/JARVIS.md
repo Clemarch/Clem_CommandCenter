@@ -2,7 +2,18 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## 0. V0.20 : le micro marche, et Jarvis dit ce qu'il a compris
+## 0. V0.21 : Jarvis, le centre de tout
+
+- **Tout passe par Jarvis.** Le Raccourci iPhone, le partage, les captures de l'Inbox commençant par « Jarvis » : chaque demande est traitée par Jarvis et apparaît dans sa conversation, avec son origine (« via raccourci », « via partage », « rangé tout seul », « contrôle », « Calendrier »). Une entrée du Raccourci est traitée à la prochaine ouverture (ou synchro) du Cockpit : tes données vivent sur le téléphone, la boîte aux lettres ne peut pas agir à sa place.
+- **Tous les pouvoirs.** Créer, modifier, supprimer : tâches (avec durée), fils continus, événements, suivis (« crée un suivi Sport, 3 fois par semaine »), notes (« ajoute à la note Voyage … »), projets (« renomme le projet … », « mets le projet … en pause ») ; et relier : « range cette note dans le projet Voyage », « lie la tâche … à la note … ».
+- **Il demande quand il hésite.** Une question avec des réponses à toucher apparaît dans la conversation ; ta réponse repart avec la phrase d'origine.
+- **On voit quand il travaille.** Une pastille « Jarvis s'en occupe… » en haut de l'écran ; la toucher ouvre la conversation.
+- **Autonomie réglable** (Réglages › Jarvis IA) : *Propose* (tu valides tout ce que fait l'IA), *Équilibré* (défaut : agit quand il est sûr, confirme les suppressions multiples), *Autonome* (agit dès qu'il est assez sûr ; Annuler reste toujours possible).
+- **Contrôle quotidien des données.** Une fois par jour (ou « Jarvis, contrôle des données »), 21 contrôles : objets sans projet, tâches sans importance ni urgence choisies, consignes restées dans les titres, titres trop longs, doublons, retards de plus d'une semaine, tâches reportées 3 fois, dates limites dépassées, critiques sans date, projets actifs sans prochaine action, endormis depuis 30 jours, au-delà de leur date cible, terminés avec des tâches ouvertes, fils jamais commencés, notes vides, chevauchements avec tes rendez-vous, journée surchargée, Inbox qui traîne, objectifs en retard. Résultat dans la conversation (« Corriger avec l'IA » / « Voir le détail ») et dans **Suivi › Santé des données**. En mode Autonome, Jarvis corrige seul.
+- **Suivi** montre aussi la charge des 7 jours (durées prévues face au temps libre) et les 7 derniers jours ; « ＋ Nouveau suivi » crée un suivi avec objectif.
+- **Calendrier dans les deux sens.** Seules les tâches calées à une heure vont au Calendrier (plus de blocs à 9 h pour « dans la journée »), avec leur vraie durée. Un créneau déplacé ou étiré dans l'app Calendrier déplace la tâche. Voir docs/CALENDRIER.md.
+
+## 0 bis. V0.20 : le micro marche, et Jarvis dit ce qu'il a compris
 
 - **Micro** : dans l'app installée, iOS laissait la reconnaissance vocale de Safari démarrer sans jamais rien renvoyer. Le micro enregistre maintenant ta voix et la fait transcrire par Whisper (via ta boîte aux lettres), plus juste que la dictée du clavier. Il s'arrête tout seul quand tu te tais (ou touche ■). Le bouton micro flottant écoute dès l'ouverture.
 - **Réponse immédiate** : la discussion affiche « Compris, je m'en occupe… » dès l'envoi, puis ce qui a été fait (avec Annuler, Pas ça).

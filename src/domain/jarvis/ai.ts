@@ -49,7 +49,14 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   // Les tâches citées passent toujours, même au-delà des 60 premières
   const cited = new Set((ctx.focus ?? []).filter((f) => f.type === 'task').map((f) => f.id))
   const tasks = [...ctx.tasks.filter((t) => cited.has(t.id)), ...ctx.tasks.filter((t) => !cited.has(t.id)).slice(0, MAX_TASKS)]
-  if (tasks.length) lines.push('Tâches en cours : ' + tasks.map((t) => `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}`).join(' ; '))
+  const pRef = (id?: string) => { const i = id ? refs.P.indexOf(id) : -1; return i >= 0 ? `P${i + 1}` : '' }
+  const dd = (iso?: string) => (iso ? iso.slice(5, 10).split('-').reverse().join('/') : '')
+  if (tasks.length) lines.push('Tâches en cours (projet, date, importance/urgence) : ' + tasks.map((t) => {
+    const meta = [pRef(t.projectId), dd(t.dueAt), t.importance !== undefined || t.urgency !== undefined ? `${t.importance ?? 0}/${t.urgency ?? 0}` : ''].filter(Boolean).join(' ')
+    return `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}${meta ? ` (${meta})` : ''}`
+  }).join(' ; '))
+  const notes = (ctx.notes ?? []).filter((n) => n.title).slice(0, 40)
+  if (notes.length) lines.push('Notes (titres) : ' + notes.map((n) => `${add('N', n.id)}=${n.title.slice(0, 60)}`).join(' ; '))
   if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
   const focus = ctx.focus ?? []
@@ -57,7 +64,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     const named = focus.map((f) => {
       if (f.type === 'task') { const i = refs.T.indexOf(f.id); return i >= 0 ? `T${i + 1} (tâche « ${f.label} »)` : null }
       if (f.type === 'project') { const i = refs.P.indexOf(f.id); return i >= 0 ? `P${i + 1} (projet « ${f.label} »)` : null }
-      if (f.type === 'note') return `${add('N', f.id)} (note « ${f.label} »)`
+      if (f.type === 'note') { const i = refs.N.indexOf(f.id); return `${i >= 0 ? `N${i + 1}` : add('N', f.id)} (note « ${f.label} »)` }
       return null
     }).filter(Boolean)
     const soft = focus.every((f) => (f as { auto?: boolean }).auto)
@@ -80,7 +87,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?}
+- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
 - {"type":"listAdd","list":"L1","items":["lait","œufs"]}
 - {"type":"listCheck","item":"I1"}
 - {"type":"complete","task":"T1"}
@@ -103,11 +110,18 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"formatNotes","project":"P1"?,"all":true?}  (mettre en forme / structurer des notes existantes : titres, gras, listes ; jamais créer une note pour ça)
 - {"type":"event","title":"titre court","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"lieu"?,"notes":"infos utiles"?,"calendar":"nom d'un calendrier listé ou partagé"?}  (événement dans le Calendrier de l'iPhone)
 - {"type":"tidy"}  (supprimer les doublons et corriger les titres qui contiennent un réglage de rappel)
+- {"type":"resolution","name":"Sport","goal":{"n":3,"per":"week"}?,"description":"texte"?}  (nouveau suivi / résolution à compter)
+- {"type":"noteEdit","note":"N1","title":"nouveau titre"?,"append":"texte ajouté à la fin"?,"project":"P1"|null?}  (modifier une note existante)
+- {"type":"projectEdit","project":"P1","name":"nouveau nom"?,"status":"idea"|"active"|"paused"|"done"?,"emoji":"🏝️"?,"delete":true?}
+- {"type":"link","from":"T1"|"N1","to":"N2"|"T3"|"P1"}  (associer deux objets : une tâche à une note, ou ranger dans un projet)
+- {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
 - « supprime », « efface », « tu peux supprimer », « pas nécessaire », « plus besoin », « laisse tomber », « on oublie » = delete. Mais « pas nécessaire pour l'instant », « pas maintenant », « plus tard » sans verbe de suppression = snooze "later".
 - « c'est fait », « j'ai réservé », « c'est bon » sur une tâche existante = complete.
 - Une phrase qui explique le contexte (« on ne sait pas encore ce qu'on fera là-bas ») n'est pas une tâche : cherche la consigne qui suit.
+- « découpe », « décompose », « prépare un plan pour X » = plusieurs tâches ordonnées (une par étape, verbe d'abord) avec "durationMin" estimé et le projet si connu.
+- Toute nouvelle tâche porte "importance" et "urgency" (0 à 3) estimées, et "project" quand un projet listé correspond.
 - Ne crée une tâche que pour une NOUVELLE chose à faire. Titre = l'action seule, jamais la phrase entière.
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
 - Une phrase peut contenir plusieurs actions : une action par chose demandée.
@@ -188,6 +202,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
         kind: 'task', title: title[0].toUpperCase() + title.slice(1), ...(str(a.details, 2000) ? { details: str(a.details, 2000) } : {}), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
         importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
         ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
+        ...(typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600 ? { durationMin: Math.round(a.durationMin) } : {}),
       }
     }
     case 'listAdd': {
@@ -317,6 +332,42 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       if (!name) return null
       return { kind: 'project', name, startDate: dateOf(a.startDate, now) }
     }
+    case 'resolution': {
+      const name = str(a.name, 80)
+      if (!name) return null
+      const g = a.goal as { n?: unknown; per?: unknown } | undefined
+      const goal = g && typeof g.n === 'number' && g.n > 0 && ['week', 'month', 'year'].includes(String(g.per)) ? { n: Math.round(g.n), per: g.per as 'week' | 'month' | 'year' } : undefined
+      return { kind: 'resolution', name: name[0].toUpperCase() + name.slice(1), ...(str(a.description, 300) ? { description: str(a.description, 300) } : {}), ...(goal ? { goal } : {}) }
+    }
+    case 'noteEdit': {
+      const noteId = ref(refs, 'N', a.note)
+      if (!noteId) return null
+      const projectId = a.project === null ? null : ref(refs, 'P', a.project)
+      const c: Command = { kind: 'noteEdit', noteId, ...(str(a.title, 120) ? { title: str(a.title, 120) } : {}), ...(str(a.append, 4000) ? { append: str(a.append, 4000) } : {}), ...(projectId !== undefined ? { projectId } : {}) }
+      return Object.keys(c).length > 2 ? c : null
+    }
+    case 'projectEdit': {
+      const projectId = ref(refs, 'P', a.project)
+      if (!projectId) return null
+      const status = ['idea', 'active', 'paused', 'done'].includes(String(a.status)) ? a.status as 'idea' | 'active' | 'paused' | 'done' : undefined
+      return { kind: 'projectEdit', projectId, ...(str(a.name, 80) ? { name: str(a.name, 80) } : {}), ...(status ? { status } : {}), ...(str(a.emoji, 8) ? { emoji: str(a.emoji, 8) } : {}), ...(a.delete === true ? { remove: true } : {}) }
+    }
+    case 'link': {
+      const pick = (v: unknown): { type: 'task' | 'note' | 'project'; id: string } | undefined => {
+        const s = String(v ?? '')
+        const k = s[0] as 'T' | 'N' | 'P'
+        const id = k === 'T' || k === 'N' || k === 'P' ? ref(refs, k, s) : undefined
+        return id ? { type: k === 'T' ? 'task' : k === 'N' ? 'note' : 'project', id } : undefined
+      }
+      const x = pick(a.from); const y = pick(a.to)
+      if (!x || !y || x.type === 'project') return null
+      return { kind: 'link', a: x as { type: 'task' | 'note'; id: string }, b: y }
+    }
+    case 'ask': {
+      const question = str(a.question, 200)
+      const options = Array.isArray(a.options) ? a.options.map((o) => str(o, 80)).filter((o): o is string => Boolean(o)).slice(0, 4) : []
+      return question ? { kind: 'ask', question, options } : null
+    }
   }
   return null
 }
@@ -390,6 +441,11 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'focusStop': return 'Arrêter le focus'
       case 'event': return `Agenda : ${c.title}${fmt(c.start)}`
       case 'focusExtend': return `Prolonger le focus de ${c.minutes} min`
+      case 'resolution': return `Suivi : ${c.name}`
+      case 'noteEdit': return `Modifier la note : ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'projectEdit': return `${c.remove ? 'Supprimer' : 'Modifier'} le projet : ${name(ctx?.projects, c.projectId, 'name')}`
+      case 'link': return 'Lier'
+      case 'ask': return `Question : ${c.question}`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')

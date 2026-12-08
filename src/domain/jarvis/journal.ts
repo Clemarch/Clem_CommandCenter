@@ -24,6 +24,8 @@ export interface JournalEntry {
   snapshots?: Snapshot[]
   undoneAt?: string
   source?: string
+  /** Jarvis a posé une question (V0.21) : les réponses proposées, à toucher. */
+  clarify?: { question: string; options: string[]; answered?: string }
 }
 
 export const JOURNAL_MAX = 40

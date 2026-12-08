@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { aiEnabled } from '../../domain/jarvis/run'
+import { aiEnabled, fixDataNow, runJarvis } from '../../domain/jarvis/run'
+import { CHECK_SEE } from '../../domain/jarvis/checkup'
+import type { Target } from '../../domain/jarvis/focused'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
 import { Sheet } from '../../ui/Sheet'
@@ -10,7 +13,7 @@ import { TYPE_LABEL } from '../../domain/rules/graph'
 import { JarvisBar, useJarvisToast } from './JarvisBar'
 import { useToast } from '../../ui/Toast'
 import { uid } from '../../lib/ids'
-import { addJournal, canUndoLater, clearJournal, getJournal, undoJournal, type JournalEntry } from '../../domain/jarvis/journal'
+import { addJournal, canUndoLater, clearJournal, getJournal, patchJournal, undoJournal, type JournalEntry } from '../../domain/jarvis/journal'
 
 /**
  * Discussion avec Jarvis (V0.18) : l'historique complet (commandes et questions) est gardé dans la base,
@@ -63,6 +66,21 @@ export function endWork(id: string): void {
   emit()
 }
 
+/** Réponse à une question de Jarvis (V0.21) : la phrase d'origine repart, avec la précision. */
+async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<void> {
+  await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
+  // Contrôle des données : corriger, ou ouvrir le détail dans Suivi
+  if (e.source === 'check') {
+    if (option === CHECK_SEE) { goSuivi(); return }
+    const w = beginWork(option)
+    try { await fixDataNow() } finally { endWork(w) }
+    return
+  }
+  const said = `${e.said} (précision : ${option})`
+  const w = beginWork(option, e.focus as Mention[] | undefined)
+  try { await runJarvis(said, { fallback: 'inbox', keepIfMissed: false, focus: e.focus as Target[] | undefined }) } finally { endWork(w) }
+}
+
 /** Pose une question à Jarvis et ouvre la discussion. */
 export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: Mention[] } = {}): Promise<void> {
   const h = await history()
@@ -71,7 +89,7 @@ export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: M
   open = true
   emit()
   let a: Answer
-  try { a = await answerQuestion(q, { history: h, preferAi: opts.preferAi, focus: opts.focus }) } catch (err) {
+  try { a = await working('Jarvis réfléchit…', () => answerQuestion(q, { history: h, preferAi: opts.preferAi, focus: opts.focus })) } catch (err) {
     a = { intent: 'none', text: `Oups : ${err instanceof Error ? err.message : 'erreur'}`, items: [], actions: [] }
   }
   rich.set(e.id, { a })
@@ -112,6 +130,9 @@ const when = (iso: string) => {
   return d.toDateString() === y.toDateString() ? `hier ${t}` : `${d.getDate()}/${d.getMonth() + 1} ${t}`
 }
 
+/** D'où vient l'entrée (V0.21) : tout passe par Jarvis, et se retrouve ici. */
+const SRC: Record<string, string> = { shortcut: 'via raccourci', siri: 'via Siri', share: 'via partage', capture: 'capture', trip: 'carnet de voyage', auto: 'rangé tout seul', check: 'contrôle', calendar: 'Calendrier' }
+
 export function JarvisChat() {
   const snap = useSyncExternalStore(store.subscribe, store.get)
   const journal = useLiveQuery(getJournal, [], [] as JournalEntry[])
@@ -128,7 +149,7 @@ export function JarvisChat() {
   }, [snap.open], '')
   const show = useJarvisToast()
   const toast = useToast()
-  const { push } = useNav()
+  const { push, setTab } = useNav()
   const end = useRef<HTMLDivElement>(null)
   const [q, setQ] = useState('')
   const close = () => { open = false; prefill = undefined; emit() }
@@ -185,7 +206,7 @@ export function JarvisChat() {
               <div className="mr-4 space-y-1.5">
                 <div className={`whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[15px] leading-snug ${e.ok ? 'bg-bg-2' : 'bg-[color-mix(in_srgb,var(--c-lv2)_14%,var(--c-bg-2))]'}`}>
                   <span className={undone ? 'line-through opacity-60' : ''}>{e.reply.replace(/^Jarvis IA · /, '')}</span>
-                  <span className="ml-1.5 align-middle text-[11px] text-ink-3">· {when(e.at)}{e.ai ? ' · IA' : ''}{undone ? ' · annulé' : ''}</span>
+                  <span className="ml-1.5 align-middle text-[11px] text-ink-3">· {when(e.at)}{e.source && SRC[e.source] ? ` · ${SRC[e.source]}` : ''}{e.ai ? ' · IA' : ''}{undone ? ' · annulé' : ''}</span>
                 </div>
                 {r && r.a.items.length > 0 && <div className="space-y-1.5">{r.a.items.map((it) => <ItemChip key={it.type + it.id} it={it} onGo={close} />)}</div>}
                 {r && r.a.actions.map((act, i) => (
@@ -193,10 +214,17 @@ export function JarvisChat() {
                     {r.done?.[i] ? '✓ ' : ''}{act.label}
                   </button>
                 ))}
+                {e.clarify && !e.clarify.answered && e.clarify.options.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {e.clarify.options.map((o) => (
+                      <button key={o} onClick={() => void answerClarify(e, o, () => { close(); setTab('suivi') })} className="rounded-full bg-accent/15 px-3 py-1.5 text-[14px] font-semibold text-accent">{o}</button>
+                    ))}
+                  </div>
+                )}
                 {e.kind === 'command' && !undone && (
                   <div className="flex flex-wrap gap-3 px-1 text-[13px] font-semibold">
                     {canUndoLater(e) && <button className="text-accent" onClick={() => void undo(e)}>Annuler</button>}
-                    {e.ok && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
+                    {e.ok && e.source !== 'check' && e.source !== 'calendar' && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
                     {e.touched && e.ok && <button className="text-ink-3" onClick={() => openTouched(e)}>Ouvrir</button>}
                     {!e.ok && <button className="text-accent" onClick={() => { prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }; emit() }}>Reformuler</button>}
                   </div>

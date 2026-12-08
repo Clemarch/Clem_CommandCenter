@@ -15,8 +15,8 @@ export interface Ctx {
   listItems: Array<{ id: string; listId: string; text: string }>
   resolutions: Array<{ id: string; name: string; slug: string; description: string; autoTrack?: string }>
   projects: Array<{ id: string; name: string }>
-  tasks: Array<{ id: string; title: string; kind: 'task' | 'thread' }>
-  /** Titres des notes (pour « supprime la note… ») : jamais envoyés à l'IA par ce biais. */
+  tasks: Array<{ id: string; title: string; kind: 'task' | 'thread'; projectId?: string; dueAt?: string; importance?: number; urgency?: number }>
+  /** Titres des notes (V0.21 : les titres seuls sont envoyés à l'IA, pour qu'elle puisse les modifier ou les lier ; jamais le texte). */
   notes?: Array<{ id: string; title: string }>
   /** Ce que Jarvis vient de faire (moins de 30 min) : cible des corrections « non, je voulais… ». */
   last?: LastAction
@@ -62,7 +62,7 @@ export interface LangRule {
 export type Command =
   | { kind: 'listAdd'; listId: string; items: string[] }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean }
+  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -87,6 +87,12 @@ export type Command =
   | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean; forMin?: number }
   /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
   | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }
+  /** V0.21 : Jarvis a la main sur tout */
+  | { kind: 'resolution'; name: string; description?: string; goal?: { n: number; per: 'week' | 'month' | 'year' }; streak?: { every: number; unit: 'day' | 'week' | 'month' | 'year' } }
+  | { kind: 'noteEdit'; noteId: string; title?: string; append?: string; projectId?: string | null }
+  | { kind: 'projectEdit'; projectId: string; name?: string; status?: 'idea' | 'active' | 'paused' | 'done'; emoji?: string; remove?: boolean }
+  | { kind: 'link'; a: { type: 'task' | 'note'; id: string }; b: { type: 'task' | 'note' | 'project'; id: string } }
+  | { kind: 'ask'; question: string; options: string[] }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {

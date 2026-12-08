@@ -1,0 +1,122 @@
+/**
+ * Contrôle des données par Jarvis (V0.21) : une fois par jour (ou à la demande),
+ * Jarvis passe les contrôles de `rules/checkups`, note le résultat dans sa conversation
+ * et propose de corriger. En autonomie « Autonome », il corrige tout seul (avec Annuler).
+ */
+import { currentDb, getMeta, setMeta, tidyTasks } from '../actions'
+import { nowIso, uid } from '../../lib/ids'
+import type { CalEvent } from '../rules/dashboard'
+import type { CalDraft } from '../calendar'
+import { draftsAsEvents, taskEventIds } from '../calendar'
+import { aiFixableTaskIds, checkData, checkSummary, healthScore, nextCheckDue, type Finding } from '../rules/checkups'
+import { addJournal } from './journal'
+import type { Target } from './focused'
+
+export interface DataCheck { at: string; findings: Finding[]; score: number; total: number }
+
+export const CHECK_FIX = 'Corriger avec l’IA'
+export const CHECK_SEE = 'Voir le détail'
+
+export async function loadCheckInput() {
+  const db = currentDb()
+  const [tasks, notes, projects, inbox, sessions, resolutions, entries, meta] = await Promise.all([
+    db.tasks.toArray(), db.notes.toArray(), db.projects.toArray(), db.inbox.toArray(),
+    db.threadSessions.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(),
+    db.meta.bulkGet(['calendar', 'calOut']),
+  ])
+  const cal = meta[0]?.value as { events?: CalEvent[] } | undefined
+  const drafts = (meta[1]?.value as CalDraft[] | undefined) ?? []
+  const mine = taskEventIds(drafts)
+  const events = [...(cal?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
+  return { tasks, notes, projects, inbox, sessions, resolutions, entries, events }
+}
+
+/** Passe les contrôles et garde le résultat (meta `dataCheck`). */
+export async function computeDataCheck(now: Date = new Date()): Promise<DataCheck> {
+  const input = await loadCheckInput()
+  const findings = checkData(input, now)
+  const total = input.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).length
+    + input.notes.filter((n) => !n.deletedAt).length + input.projects.filter((p) => !p.deletedAt).length
+  const check: DataCheck = { at: now.toISOString(), findings, score: healthScore(findings, total), total }
+  await setMeta('dataCheck', check)
+  return check
+}
+
+const FIX_PROMPT: Record<string, string> = {
+  taskNoProject: 'range chaque tâche sans projet dans le projet qui lui correspond (crée le projet s’il manque vraiment)',
+  noteNoProject: 'rattache chaque note sans projet au bon projet',
+  taskNoLevels: 'donne à chaque tâche une importance et une urgence réalistes',
+  instructionTitle: 'réécris les titres qui contiennent une consigne pour ne garder que l’action',
+  longTitle: 'raccourcis les titres trop longs (le reste dans les détails)',
+  stale: 'pour les tâches en retard depuis plus d’une semaine, propose une nouvelle date réaliste',
+  snoozedOften: 'découpe les tâches reportées trop souvent en étapes plus petites',
+  criticalNoDate: 'cale les tâches critiques sans date sur un créneau proche',
+  overlap: 'décale les tâches calées qui se chevauchent aujourd’hui',
+  overload: 'repousse à plus tard ce qui peut attendre pour que la journée tienne',
+  tooManyToday: 'repousse à plus tard ce qui peut attendre aujourd’hui',
+  projectEmpty: 'propose la prochaine tâche de chaque projet actif qui n’en a pas',
+}
+
+/** La consigne envoyée à l'IA pour corriger, et les objets concernés. */
+export function fixRequest(findings: Finding[]): { text: string; focus: Target[] } | null {
+  const ids = new Set(aiFixableTaskIds(findings))
+  const focus: Target[] = []
+  for (const f of findings) {
+    if (f.fix !== 'ai') continue
+    for (const it of f.items) {
+      if (it.type === 'task' && ids.has(it.id) && !focus.some((x) => x.id === it.id)) focus.push({ type: 'task', id: it.id, label: it.label })
+      if ((it.type === 'note' || it.type === 'project') && focus.length < 30 && !focus.some((x) => x.id === it.id)) focus.push({ type: it.type, id: it.id, label: it.label })
+    }
+  }
+  const asks = [...new Set(findings.filter((f) => f.fix === 'ai' && FIX_PROMPT[f.id]).map((f) => FIX_PROMPT[f.id]))]
+  if (!asks.length || !focus.length) return null
+  return { text: `Contrôle des données : ${asks.join(' ; ')}. Ne crée pas de tâche qui reprend cette consigne.`, focus }
+}
+
+/**
+ * Corrige ce qui peut l'être : doublons fusionnés localement, le reste par l'IA (les objets cités).
+ * `runJarvis` est passé en paramètre pour éviter une dépendance circulaire.
+ */
+export async function fixData(
+  run: (text: string, opts: { focus: Target[]; source: 'auto'; keepIfMissed: false }) => Promise<{ ok: boolean; message: string }>,
+  findings?: Finding[],
+): Promise<string> {
+  const list = findings ?? (await computeDataCheck()).findings
+  const parts: string[] = []
+  if (list.some((f) => f.id === 'duplicates' || f.id === 'instructionTitle')) {
+    const t = await tidyTasks()
+    if (t.removed || t.repaired) parts.push(`${t.removed ? `${t.removed} doublon${t.removed > 1 ? 's' : ''} fusionné${t.removed > 1 ? 's' : ''}` : ''}${t.removed && t.repaired ? ', ' : ''}${t.repaired ? `${t.repaired} titre${t.repaired > 1 ? 's' : ''} réparé${t.repaired > 1 ? 's' : ''}` : ''}`)
+  }
+  const req = fixRequest(list)
+  if (req) {
+    const r = await run(req.text, { focus: req.focus, source: 'auto', keepIfMissed: false })
+    parts.push(r.message)
+  }
+  await computeDataCheck()
+  return parts.join(' · ') || 'Rien que je puisse corriger seul : le détail est dans Suivi.'
+}
+
+/**
+ * Contrôle du jour : au plus une fois par jour, ou forcé (« Jarvis, contrôle des données »).
+ * Écrit une entrée dans la conversation avec les choix « Corriger avec l'IA » / « Voir le détail ».
+ */
+export async function dailyDataCheck(opts: { force?: boolean; said?: string; autonomy?: 'suggest' | 'balanced' | 'auto'; run?: Parameters<typeof fixData>[0] } = {}): Promise<{ check: DataCheck; message: string; journalId?: string } | null> {
+  const now = new Date()
+  if (!opts.force && !nextCheckDue(await getMeta<string>('dataCheckJournaledAt'), now)) return null
+  const check = await computeDataCheck(now)
+  await setMeta('dataCheckJournaledAt', nowIso())
+  if (!check.findings.length && !opts.force) return { check, message: checkSummary([]) }
+  let message = `${checkSummary(check.findings)} Santé des données : ${check.score}/100.`
+  const fixable = check.findings.some((f) => f.fix !== 'manual')
+  if (opts.autonomy === 'auto' && opts.run && fixable) {
+    message += ` Corrigé tout seul : ${await fixData(opts.run, check.findings)}`
+  }
+  const id = uid()
+  await addJournal({
+    id, at: now.toISOString(), said: opts.said ?? 'Contrôle quotidien des données', kind: 'command', reply: message, ok: true, source: 'check',
+    ...(check.findings.length ? { clarify: { question: 'Que veux-tu faire ?', options: fixable && opts.autonomy !== 'auto' ? [CHECK_FIX, CHECK_SEE] : [CHECK_SEE] } } : {}),
+  })
+  return { check, message, journalId: id }
+}
+
+export const DATA_CHECK_ASK = /\b(?:contr[ôo]les?|v[ée]rifie|check[- ]?up|bilan)\b.*\bdonn[ée]es\b|\bsant[ée] des donn[ée]es\b/i

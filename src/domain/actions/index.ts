@@ -7,6 +7,7 @@ import { format } from 'date-fns'
 import { essentialTitle } from '../rules/title'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
+  Resolution,
   AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, Note, Project, ProjectStage, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
 } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
@@ -660,6 +661,19 @@ export async function promoteListItem(id: string): Promise<{ taskId: string; und
 }
 
 // ───────────────────────── Résolutions ─────────────────────────
+
+/** Nouveau suivi (V0.21) : créé depuis la page Suivi ou par Jarvis. */
+export async function createResolution(input: { name: string; description?: string; goal?: Resolution['goal']; streak?: Resolution['streak'] }): Promise<string> {
+  const now = nowIso()
+  const id = uid()
+  const base = input.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'suivi'
+  let slug = base
+  for (let i = 2; await DB.resolutions.where('slug').equals(slug).first(); i++) slug = `${base}-${i}`
+  const order = await DB.resolutions.count()
+  await DB.resolutions.add({ id, name: input.name, slug, description: input.description ?? '', order, ...(input.goal ? { goal: input.goal } : {}), ...(input.streak ? { streak: input.streak } : {}), createdAt: now, updatedAt: now })
+  await logEvent('resolution.created', 'resolution', id)
+  return id
+}
 
 export async function incrementResolution(resolutionId: string, delta: 1 | -1 = 1, comment?: string, log?: UndoLog, at: Date = new Date()): Promise<string> {
   const id = uid()
