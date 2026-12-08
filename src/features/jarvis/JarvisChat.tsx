@@ -2,9 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { aiEnabled, answerDigest, fixDataNow, runJarvis } from '../../domain/jarvis/run'
+import { aiEnabled, runJarvis } from '../../domain/jarvis/run'
 import { CHECK_SEE } from '../../domain/jarvis/checkup'
-import type { Target } from '../../domain/jarvis/focused'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
 import { Sheet } from '../../ui/Sheet'
@@ -67,30 +66,15 @@ export function endWork(id: string): void {
   emit()
 }
 
-/** Réponse à une question de Jarvis (V0.21) : la phrase d'origine repart, avec la précision. */
+/** Réponse à une question de Jarvis (V0.21, unifiée en V0.23) : le même chemin que « ok » ou « la 2 » tapés. */
 async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<void> {
-  await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
-  // Contrôle des données : corriger, ou ouvrir le détail dans Suivi
-  if (e.source === 'digest') {
-    const w = beginWork(option)
-    try { await answerDigest(option) } finally { endWork(w) }
+  if (e.source === 'check' && option === CHECK_SEE) {
+    await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
+    goSuivi()
     return
   }
-  if (e.source === 'replan') {
-    if (option === 'Laisser') return
-    const w = beginWork(option)
-    try { await runJarvis('replanifie', { keepIfMissed: false, source: 'auto' }) } finally { endWork(w) }
-    return
-  }
-  if (e.source === 'check') {
-    if (option === CHECK_SEE) { goSuivi(); return }
-    const w = beginWork(option)
-    try { await fixDataNow() } finally { endWork(w) }
-    return
-  }
-  const said = `${e.said} (précision : ${option})`
   const w = beginWork(option, e.focus as Mention[] | undefined)
-  try { await runJarvis(said, { fallback: 'inbox', keepIfMissed: false, focus: e.focus as Target[] | undefined }) } finally { endWork(w) }
+  try { await runJarvis(option, { answer: e.id, keepIfMissed: false }) } finally { endWork(w) }
 }
 
 /** Pose une question à Jarvis et ouvre la discussion. */

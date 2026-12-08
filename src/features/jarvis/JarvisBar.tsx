@@ -3,7 +3,7 @@ import { useNav, type Screen } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { Sheet } from '../../ui/Sheet'
 import { IconMic } from '../../ui/icons'
-import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
+import { runJarvis, shortReply, takeAnnounced, type JarvisResult } from '../../domain/jarvis/run'
 import { listen, speechSupported, type Listening } from '../../lib/speech'
 import { canRecord, isStandalone, recordVoice, type VoiceTake } from '../../lib/voice'
 import { aiEndpoint } from '../../domain/jarvis/run'
@@ -109,7 +109,7 @@ export function useJarvisSubmit() {
     const objects = focus.filter((m) => m.type === 'task' || m.type === 'note')
     // Sur un objet cité, une demande d'action passe avant la question (« tu peux la supprimer ? »)
     const acts = objects.length > 0 && hasIntent(t, objects[0].type === 'note' ? 'note' : 'task') && !/^(?:qu|quand|combien|comment|pourquoi|est-ce|o[uù] |quel|c'est quoi)/i.test(t)
-    if (!acts && await isQuestionFor(t)) { void askJarvis(t, { focus }); return true }
+    if (!acts && shortReply(t) === null && await isQuestionFor(t)) { void askJarvis(t, { focus }); return true }
     const work = beginWork(t, focus)
     let r: JarvisResult
     try { r = await runJarvis(t, { fallback: 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] }) } finally { endWork(work) }
