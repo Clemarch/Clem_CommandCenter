@@ -241,7 +241,8 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
   useEffect(() => { if (consumeMic()) void mic() }, [])
 
   useEffect(() => () => listening?.abort(), [listening])
-  useEffect(() => { if (autoFocus) setTimeout(() => input.current?.focus(), 250) }, [autoFocus])
+  // Focus tout de suite (le champ invisible garde le clavier ouvert en attendant), puis une seconde fois après l'animation
+  useEffect(() => { if (autoFocus) { input.current?.focus(); setTimeout(() => input.current?.focus(), 250) } }, [autoFocus])
 
   return (
     <>

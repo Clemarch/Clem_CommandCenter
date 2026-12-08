@@ -165,7 +165,7 @@ export function SettingsView() {
           <ShareSetup />
           <a className="block text-[14px] font-semibold text-accent" href={SYNC_GUIDE} target="_blank" rel="noreferrer">Scripts Cockpit Sync et Cockpit Focus, automatisations →</a>
           <a className="block text-[14px] font-semibold text-accent" href={CAL_GUIDE} target="_blank" rel="noreferrer">Calendrier : mode d’emploi →</a>
-          <a className="block text-[14px] font-semibold text-accent" href={AI_GUIDE} target="_blank" rel="noreferrer">Activer l’IA (2 minutes, gratuit) →</a>
+          <a className="block text-[14px] font-semibold text-accent" href={AI_GUIDE} target="_blank" rel="noreferrer">Activer l’IA : le guide des clés →</a>
           {badgeSupported() && isStandalone() && (
             typeof Notification !== 'undefined' && Notification.permission === 'granted'
               ? <p className="text-[13.5px] text-ok">Badge sur l’icône actif ✓</p>

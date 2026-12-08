@@ -1,6 +1,6 @@
 /**
  * Banc d'essai de Jarvis (V0.23) : des phrases et ce qu'elles doivent déclencher, rejouées « à blanc »
- * (rien n'est exécuté) avec le modèle choisi, pour mesurer sa fiabilité et comparer Sonnet, Auto et Groq.
+ * (rien n'est exécuté) avec le modèle choisi, pour mesurer sa fiabilité et comparer Auto (Haiku puis Sonnet) et Sonnet toujours.
  * Deux sources : un jeu de base, et tes propres phrases réussies tirées de la conversation.
  */
 import { getMeta, setMeta } from '../actions'
@@ -100,6 +100,6 @@ export async function runBench(engine: AiEngine, onProgress?: (done: number, tot
 
 /** Coût approximatif d'un passage, en dollars : environ 6 000 jetons lus et 400 écrits par phrase confiée à l'IA. */
 export function benchCost(engine: AiEngine, aiCases: number): number {
-  const per = engine === 'groq' ? 0 : engine === 'auto' ? 6000 * 0.1e-6 + 400 * 0.5e-6 + 0.3 * (6000 * 2e-6 + 400 * 10e-6) : 6000 * 2e-6 + 400 * 10e-6
+  const per = engine === 'auto' ? 6000 * 0.1e-6 + 400 * 0.5e-6 + 0.3 * (6000 * 2e-6 + 400 * 10e-6) : 6000 * 2e-6 + 400 * 10e-6
   return per * aiCases
 }

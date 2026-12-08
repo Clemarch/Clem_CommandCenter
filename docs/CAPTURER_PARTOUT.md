@@ -7,16 +7,16 @@ Partage n'importe quoi au Cockpit et dis en une phrase quoi en faire. Ça marche
 - Une capture d'écran d'une conversation › « rappelle-moi de répondre à Paul demain » : une tâche, avec la capture lue en détail.
 - Un lien › rien : Jarvis range seul (note, ou tâches si le contenu demande quelque chose de daté).
 
-Tout part vers ta [boîte aux lettres](SYNCHRO_BOITE_AUX_LETTRES.md). Les images sont lues tout de suite par l'IA (gratuite, secret `GROQ_KEY`) et rien n'est gardé sur le serveur une fois relevé. Le Cockpit fait le reste à sa prochaine ouverture, et toutes les 5 minutes quand il est ouvert.
+Tout part vers ta [boîte aux lettres](SYNCHRO_BOITE_AUX_LETTRES.md). Les images sont lues tout de suite par Claude (secret `ANTHROPIC_KEY`, environ 1 centime pour une capture d'écran) et rien n'est gardé sur le serveur une fois relevé. Le Cockpit fait le reste à sa prochaine ouverture, et toutes les 5 minutes quand il est ouvert.
 
-Prérequis : la boîte aux lettres installée, et l'IA activée pour lire les images et les vocaux. Sans IA, le texte passe quand même et rien n'est perdu : le contenu devient une note.
+Prérequis : la boîte aux lettres installée, Claude activé pour lire les images, et `GROQ_KEY` pour transcrire les vocaux. Les PDF ne sont pas lus par l'IA : partage-les vers le Cockpit ouvert (Capture › PDF) pour les joindre à une note. Sans IA, le texte passe quand même et rien n'est perdu : le contenu devient une note.
 
 | Raccourci | Ce que ça fait | Mise en place |
 | --- | --- | --- |
 | « Vers Cockpit » (feuille de partage) | Photos, captures, e-mails, PDF, pages, liens, vocaux, depuis n'importe quelle app. | 5 min (§1) |
 | « Écran → Cockpit » | Toucher deux fois le dos de l'iPhone : capture l'écran affiché et l'envoie. | 2 min (§3) |
 | « Photo → Cockpit » | Ouvre l'appareil photo, prends une affiche, un menu ou un ticket, c'est envoyé. | 2 min (§4) |
-| « Jarvis » (dictée) | Une phrase dictée, depuis l'écran verrouillé ou le Centre de contrôle. | 3 min (§5) |
+| « Jarvis » et « Jarvis voix » | Une phrase tapée ou dictée, depuis l'écran verrouillé, le bouton Action, le Centre de contrôle ou le widget. | 4 min (§5) |
 
 ## 1. Raccourci « Vers Cockpit »
 
@@ -54,7 +54,7 @@ Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième c
 - **E-mail** (app Mail) :
   - un passage : sélectionne le texte › **Partager** › **Vers Cockpit** ;
   - le mail entier : touche **Répondre** (flèche) › **Imprimer** › dans l'aperçu, touche **Partager** › **Vers Cockpit**. Le mail part en PDF, son texte est lu sur l'iPhone.
-- **PDF, devis, contrat** (Fichiers, Mail) : **Partager** › **Vers Cockpit** › « crée les tâches » ou « note pour l'appartement ».
+- **PDF, devis, contrat** (V0.23) : l'IA ne lit pas les PDF. Dans le Cockpit, **＋ › PDF** (ou **Joindre un PDF** dans une note) : le PDF est joint à une note, lisible hors ligne, et tu écris toi-même ce qu'il faut en retenir.
 - **Page web, article** (Safari) : **Partager** › **Vers Cockpit** › « à lire ce week-end » ou rien.
 - **Lieu** (Plans) : **Partager** › **Vers Cockpit** › « note ce resto pour la Thaïlande ».
 - **Vocal reçu** (WhatsApp) : appui long › **Transférer** › **Partager** › **Vers Cockpit**.
@@ -98,7 +98,7 @@ Un carnet rangé avant la V0.12.2 (une note par jour) se remet en ordre au proch
 ## 2. Ce qui passe par où
 
 - Le texte d'un PDF ou d'une page est lu sur l'iPhone par le raccourci.
-- Les images et les vocaux passent par ton Worker vers Groq, qui les lit (modèle vision) ou les transcrit (Whisper), puis sont oubliés. Le texte obtenu attend dans ta boîte aux lettres jusqu'à ce que le Cockpit le relève (30 jours au plus).
+- Les images passent par ton Worker vers Claude (Haiku, Sonnet s'il hésite) qui les lit, les vocaux vers Groq Whisper qui les transcrit, puis ils sont oubliés. Le texte obtenu attend dans ta boîte aux lettres jusqu'à ce que le Cockpit le relève (30 jours au plus).
 - Jusqu'à 9 images et 3 vocaux par envoi, 8 Mo par image.
 
 ## 3. « Écran → Cockpit » : toucher le dos
@@ -121,21 +121,30 @@ Envoie ce qui est affiché, sans passer par la feuille de partage.
 
 Pratique pour une affiche, un menu, une carte de visite, un ticket de caisse ou un tableau blanc.
 
-## 5. Raccourci « Jarvis » (dictée directe)
+## 5. Raccourcis « Jarvis » (taper) et « Jarvis voix » (parler)
 
-Pour une phrase sans pièce jointe (« ajoute du pain aux courses », « focus 30 min sur les impôts »).
+Pour une phrase sans pièce jointe (« ajoute du pain aux courses », « focus 30 min sur les impôts »), sans ouvrir l'app. La phrase part dans la boîte aux lettres et le Cockpit l'exécute à sa prochaine ouverture (Claude s'en occupe si Jarvis local ne comprend pas). Deux raccourcis, pour garder le choix :
 
-1. **Raccourcis** › ouvre **Jarvis** (ou **＋**, nommé `Jarvis`).
+**« Jarvis »** (clavier, avec le micro du clavier si tu veux dicter)
+
+1. **Raccourcis** › **＋**, nomme-le exactement `Jarvis`.
 2. Actions :
-   1. **Dicter le texte** (Français, arrêter après une pause) ;
-   2. **Texte** : `Jarvis ` puis *Texte dicté* ;
+   1. **Demander une entrée** : type **Texte**, question `Jarvis ?` ;
+   2. **Texte** : `Jarvis ` puis *Entrée demandée* (garde l'espace) ;
    3. **Obtenir le contenu de l'URL** : l'adresse du §1 en remplaçant `/capture` par `/box/to-cockpit`, `POST`, même en-tête, **Corps de la requête** : **Fichier** = *Texte*.
+
+**« Jarvis voix »** (micro direct, mains libres) : duplique « Jarvis » (appui long › **Dupliquer**), renomme-le exactement `Jarvis voix`, et remplace **Demander une entrée** par **Dicter le texte** (Français, arrêter après une pause), puis mets *Texte dicté* dans l'action **Texte**.
+
+Les noms comptent : les deux boutons du widget Scriptable (V0.23) lancent `Jarvis` et `Jarvis voix`.
 
 ## 6. Accès rapides
 
 - **Centre de contrôle** (iOS 18 et plus) : ouvre le Centre de contrôle › **＋** en haut à gauche › **Ajouter une commande** › **Raccourcis** › choisis **Vers Cockpit**, **Photo → Cockpit** ou **Jarvis**.
 - **Écran verrouillé** : appui long sur l'écran verrouillé › **Personnaliser** › écran verrouillé › touche une des deux commandes du bas › **Raccourcis** › **Photo → Cockpit** ou **Jarvis**.
 - **Toucher le dos** : §3 (deux fois) ; trois fois peut lancer **Jarvis**.
+- **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Jarvis voix** (ou **Jarvis**).
+- **Widget Scriptable « Cockpit Widget »** (V0.23) : en taille moyenne ou grande, deux boutons **⌨︎ Écrire à Jarvis** et **🎙 Parler** lancent ces deux raccourcis. Mets à jour le script dans Scriptable avec `scriptable/Cockpit Widget.js`.
+- **Siri** : « Dis Siri, Jarvis voix ».
 - **Mac** (si tu en as un) : les raccourcis arrivent par iCloud. Vers Cockpit apparaît dans le menu **Partager** et dans **Actions rapides** du Finder.
 
 ## 7. Si ça coince
@@ -143,7 +152,7 @@ Pour une phrase sans pièce jointe (« ajoute du pain aux courses », « focus 3
 | Ce que tu vois | Que faire |
 | --- | --- |
 | « Clé refusée » | L'en-tête doit être `Bearer ` (avec l'espace) suivi de ta clé : recopie-le avec **Copier l'en-tête**. |
-| « image(s) non lue(s) : ajoute le secret GROQ_KEY » | L'IA n'est pas branchée sur le Worker : voir [Jarvis IA](SYNCHRO_BOITE_AUX_LETTRES.md). La note est créée quand même, sans le texte des images. |
+| « image(s) non lue(s) » | Claude n'est pas branché sur le Worker : voir [Activer Claude](JARVIS.md#activer-claude-et-la-dictée-une-fois). La note est créée quand même, sans le texte des images. |
 | « HEIC » dans la note | Il manque l'action **Convertir** en JPEG (§1, étape 4.3). |
 | Une seule image lue sur plusieurs | Remplace l'étape 4.3 par **Répéter avec chaque** élément de *Images* (convertir, redimensionner), puis donne *Résultats de la répétition* au champ `image`. |
 | Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Synchro automatique montre le dernier échange. |

@@ -6,7 +6,7 @@ import { Button } from '../../ui/primitives'
 import type { AiEngine } from '../../domain/jarvis/ai'
 import { BASE_CASES, benchCost, casesFromHistory, getMyCases, runBench, saveMyCases, type BenchCase, type BenchRun } from '../../domain/jarvis/bench'
 
-const NAMES: Record<AiEngine, string> = { claude: 'Sonnet 5.5', auto: 'Auto', groq: 'Gratuit (Groq)' }
+const NAMES: Record<string, string> = { auto: 'Auto (Haiku puis Sonnet)', sonnet: 'Sonnet toujours', claude: 'Sonnet 5.5', groq: 'Groq' }
 const dollars = (n: number) => (n < 0.01 ? 'moins d’un centime' : `≈ ${n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`)
 
 export function BenchCard() {
@@ -39,10 +39,10 @@ export function BenchCard() {
         Rejoue {total} phrases « à blanc » (rien n’est créé) et vérifie que Jarvis comprend ce qu’il faut faire{mine.length ? ` : ${BASE_CASES.length} de base et ${mine.length} des tiennes` : ''}.
       </p>
       <div className="mt-2 grid grid-cols-1 gap-2">
-        {(['claude', 'auto', 'groq'] as AiEngine[]).map((e) => (
+        {(['auto', 'sonnet'] as AiEngine[]).map((e) => (
           <Button key={e} className="w-full justify-between" disabled={busy !== null} onClick={() => void run(e)}>
             <span>{busy === e ? `Essai en cours… ${progress}` : `Tester ${NAMES[e]}`}</span>
-            <span className="text-[12.5px] text-ink-3">{e === 'groq' ? 'gratuit' : dollars(benchCost(e, aiCases))}</span>
+            <span className="text-[12.5px] text-ink-3">{dollars(benchCost(e, aiCases))}</span>
           </Button>
         ))}
         <Button variant="ghost" className="w-full" disabled={busy !== null} onClick={() => void collect()}>Ajouter mes phrases réussies</Button>

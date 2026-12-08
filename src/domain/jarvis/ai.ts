@@ -535,13 +535,15 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
   }).join(' + ')
 }
 
-/** Moteur de Jarvis (V0.23) : Claude Sonnet 5.5, Auto (Haiku 5.5 pour le simple, Sonnet pour le reste) ou Groq gratuit. */
-export type AiEngine = 'claude' | 'auto' | 'groq'
+/** Moteur de Jarvis (V0.23) : Auto (Haiku 5.5 par défaut, Sonnet 5.5 pour les demandes difficiles) ou Sonnet 5.5 toujours. */
+export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
-/** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé et poids de la demande. */
-export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast') => ({ engine: ep.engine ?? 'claude', tier })
-/** Claude réfléchit un peu plus longtemps que Groq : on lui laisse le temps de répondre. */
-export const aiTimeout = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast') => (ep.engine === 'groq' ? 20000 : tier === 'heavy' ? 90000 : 45000)
+/** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc'
+/** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
+export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
+/** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
+export const aiTimeout = (_ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast') => (tier === 'heavy' ? 90000 : 60000)
 
 export class AiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
@@ -552,7 +554,7 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
   const timer = setTimeout(() => ctrl.abort(), timeout)
   try {
     const res = await fetchImpl(ep.url + path, { method: 'POST', body, cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': type } })
-    if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Groq manquante)' : res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
+    if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Claude ANTHROPIC_KEY manquante dans le Worker)' : res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return res
   } catch (e) {
     if (e instanceof AiError) throw e
@@ -560,36 +562,25 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
   } finally { clearTimeout(timer) }
 }
 
-/** Demande au modèle de comprendre une phrase. */
-/** Modèle des commandes (V0.18) : le plus grand modèle gratuit de Groq, bien meilleur pour suivre les consignes. */
-export const COMMAND_MODEL = 'openai/gpt-oss-120b'
-
-/** Demande lourde (V0.23) : long texte, contenu joint ou plusieurs demandes enchaînées → le modèle le plus fort. */
+/**
+ * Demande difficile (V0.23) → Sonnet 5.5 ; le reste → Haiku 5.5. Décidé sur l'iPhone, sans appel à l'IA :
+ * contenu joint, texte long, plusieurs demandes enchaînées, actions en chaîne (« toutes », « range »),
+ * planning et replanification, découpage de projet, scénarios « et si », synthèse et arbitrage.
+ */
+export const HEAVY_WORDS = /\b(?:toutes?|tous|chaque|range|r[ée]organise|nettoie|trie|fais le m[ée]nage|organise|planifie|replanifie|re-?planifie|d[ée]cale tout|cale|time[- ]?block|d[ée]coupe|d[ée]compose|[ée]tapes|semaine|et si|what[- ]if|impact|arbitre|priorise|compare|synth[èe]se|contradictions?|bilan)\b/i
 export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
-  return attached || text.length > 160 || looksMulti(text) || /\b(?:toutes?|tous|chaque|range|r[ée]organise|nettoie|trie|fais le m[ée]nage)\b/i.test(text) ? 'heavy' : 'fast'
+  return attached || text.length > 160 || looksMulti(text) || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
 }
 
 export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy'): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
   const tier = forceTier ?? tierOf(text, attached)
-  const body = (extra: Record<string, unknown> = {}) => JSON.stringify({ messages, json: true, maxTokens: 3000, ...engineOf(ep, tier), ...extra })
-  let res: Response
-  try {
-    res = await post(ep, '/ai/chat', body({ model: COMMAND_MODEL }), 'application/json', fetchImpl, aiTimeout(ep, tier))
-  } catch (e) {
-    // Grand modèle saturé ou refusé : le modèle par défaut du Worker prend le relais
-    if (!(e instanceof AiError) || !e.status || e.status === 401 || e.status === 503) throw e
-    res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
-  }
-  let { content } = (await res.json()) as { content: string }
-  // Réponse vide ou illisible (le grand modèle a pu manquer de place) : un second essai avec le modèle par défaut
-  if (!content || !content.includes('{')) {
-    const again = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
-    content = ((await again.json()) as { content: string }).content
-  }
+  const body = () => JSON.stringify({ messages, json: true, maxTokens: 3000, ...engineOf(ep, tier, attached ? 'taches-note' : 'commande') })
+  const res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
+  const { content } = (await res.json()) as { content: string }
   const plan = sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
-  // Mode Auto : le petit modèle hésite ou ne trouve rien → on redemande au grand
-  if (ep.engine === 'auto' && tier === 'fast' && !forceTier && (!plan.commands.length || plan.confidence < SURE)) {
+  // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
+  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && (!plan.commands.length || plan.confidence < SURE)) {
     return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy')
   }
   return plan
@@ -646,32 +637,31 @@ export function claudeCost(days: AiUsageDay[], since?: string): number {
     if (!m || !p) continue
     usd += (d.n / 1e6) * (m[1] === 'in' ? p[0] : m[1] === 'out' ? p[1] : p[2])
   }
+  // Recherche web de Claude : 10 $ les 1 000 recherches
+  for (const d of days) if (d.kind === 'web_search' && (!since || d.day >= since)) usd += d.n * 0.01
   return usd
 }
 
 /** État côté serveur : clé Groq présente ? combien d'appels aujourd'hui ? */
-/** Claude lit un PDF (V0.23), scans compris : texte utile et résumé, selon la consigne. Erreur si Claude n'est pas réglé. */
-export async function aiReadPdf(ep: AiEndpoint, pdf: Blob, consigne: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  if (pdf.size > 20 * 1024 * 1024) throw new AiError('PDF trop lourd (20 Mo au plus)', 413)
-  const bytes = new Uint8Array(await pdf.arrayBuffer())
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  const res = await post(ep, '/ai/read', JSON.stringify({ pdf: btoa(bin), consigne }), 'application/json', fetchImpl, 150000)
-  const j = (await res.json()) as { text?: string }
-  return String(j.text ?? '').trim()
+export interface AiUsageDay { day: string; kind: string; n: number }
+/** Journal du Worker (V0.23), par fonction et par modèle, sur 30 jours. */
+export interface AiCallStat { feature: string; model: string; n: number; tin: number; tout: number; tcache: number; ms: number; esc: number; err: number; searches: number }
+/** Coût d'une ligne du journal, en dollars. */
+export function statCost(c: AiCallStat): number {
+  const p = PRICES[c.model]
+  return p ? (c.tin * p[0] + c.tout * p[1] + c.tcache * p[2]) / 1e6 + c.searches * 0.01 : 0
 }
 
-export interface AiUsageDay { day: string; kind: string; n: number }
-
-export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean }> {
+export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }> {
   try {
     const res = await fetchImpl(`${ep.url}/ai/status`, { cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}` } })
-    if (res.status === 503) return { ok: false, message: 'Clé Groq absente du Worker (secret GROQ_KEY)' }
+    if (res.status === 503) return { ok: false, message: 'Clé Claude absente du Worker (secret ANTHROPIC_KEY, voir le guide)' }
     if (res.status === 401) return { ok: false, message: 'Clé de la boîte aux lettres refusée' }
     if (res.status === 404) return { ok: false, message: 'Worker trop ancien : redéploie la boîte aux lettres' }
     if (!res.ok) return { ok: false, message: `Erreur ${res.status}` }
-    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean }
-    return { ok: true, message: j.claude ? 'IA prête (Claude)' : 'IA prête (Groq)', today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false }
+    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }
+    const dict = j.groq === false ? ' · dictée des mémos absente (secret GROQ_KEY)' : ''
+    return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [] }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
 
@@ -685,7 +675,7 @@ export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' 
     { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Réponds avec le texte seul.` },
     { role: 'user', content: facts.slice(0, 3000) },
   ]
-  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
+  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast', 'briefing') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
   const { content } = (await res.json()) as { content: string }
   return (content ?? '').replace(/^["«\s]+|["»\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
 }

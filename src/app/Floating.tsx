@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { busyStore } from '../lib/busy'
 import { useNav } from './nav'
-import { IconBack, IconMic } from '../ui/icons'
+import { IconBack, IconMic, IconSpark } from '../ui/icons'
 import { openJarvis } from '../features/jarvis/JarvisChat'
 
 /** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
@@ -54,9 +54,16 @@ export function FloatingButtons() {
         </button>
       )}
       {showJarvis && (
-        <button onClick={() => openJarvis({ page, listen: true })} aria-label="Parler à Jarvis" className="anim-fade fixed right-3 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30 active:scale-95" style={{ bottom: ABOVE_NAV }}>
-          <IconMic width={22} height={22} />
-        </button>
+        // V0.23 : deux boutons bien distincts, au choix. « Jarvis » ouvre le clavier ; le micro dicte tout de suite
+        <div className="anim-fade fixed right-3 z-30 flex h-[52px] items-stretch overflow-hidden rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30" style={{ bottom: ABOVE_NAV }}>
+          <button onClick={() => openJarvis({ page, keyboard: true })} aria-label="Écrire à Jarvis" className="flex items-center gap-1.5 pr-3 pl-4 text-[15px] font-semibold active:bg-black/10">
+            <IconSpark width={20} height={20} />Jarvis
+          </button>
+          <span className="my-3 w-px bg-white/35" aria-hidden="true" />
+          <button onClick={() => openJarvis({ page, listen: true })} aria-label="Parler à Jarvis" className="flex w-[54px] items-center justify-center active:bg-black/10">
+            <IconMic width={22} height={22} />
+          </button>
+        </div>
       )}
     </>
   )

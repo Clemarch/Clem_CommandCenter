@@ -6,24 +6,40 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 
 ### Le modèle (Réglages › Jarvis › Modèle)
 
+Plus de modèle gratuit pour comprendre tes phrases : tout passe par Claude.
+
 | Choix | Ce qui comprend tes phrases | Coût estimé |
 |---|---|---|
-| **Sonnet 5.5** (par défaut) | Claude Sonnet 5.5 pour tout | environ 1,5 à 2 centimes par demande confiée à l'IA, soit 1 à 4 $ par mois à usage normal |
-| **Auto** | Claude Haiku 5.5 pour les phrases simples, Sonnet 5.5 pour les longues, les lots et quand Haiku n'est pas sûr | 2 à 4 fois moins cher |
-| **Gratuit** | Groq (gpt-oss-120b), comme avant | 0 € |
+| **Auto** (recommandé) | **Claude Haiku 5.5** pour le quotidien : capturer, ranger, créer, dater, extraire les tâches d'un texte, trier, répondre. **Claude Sonnet 5.5** prend le relais pour planifier ou replanifier la journée ou la semaine, découper un projet en étapes, « et si… », synthétiser ou vérifier des notes, plusieurs actions d'un coup, un long texte, et dès que Haiku hésite ou rend une réponse invalide. | environ 1 centime pour 10 demandes simples, 1,5 à 2 centimes par demande confiée à Sonnet : 1 à 3 $ par mois à usage normal |
+| **Sonnet toujours** | Claude Sonnet 5.5 pour tout | 1 à 4 $ par mois |
 
-Groq reste utilisé dans tous les cas pour la dictée (Whisper), la recherche web et en secours si Claude ne répond pas. Le coût réel du jour et des 30 derniers jours s'affiche dans Réglages › Jarvis.
+Jarvis local (sans réseau, 0 €) essaie toujours en premier : une phrase « carrée » ne part jamais vers Claude.
 
-**L'abonnement Claude Pro ne couvre pas l'app** : Pro sert à claude.ai, l'API se paie à part, à l'usage, sur la console Anthropic (source : support.claude.com, article 9876003).
+- **Recherche web** (« quels horaires pour le musée ? ») : Claude cherche lui-même, environ 1 centime par recherche.
+- **Dictée** : Groq Whisper reste là, uniquement pour transcrire ta voix (gratuit). Il ne comprend rien, il écrit.
+- **Pas de traitement différé** (Batch API) : les digests et le rangement automatique sont calculés sur l'iPhone, sans IA, donc à 0 €. Il n'y a rien à envoyer en lot.
 
-### Activer Claude (5 minutes, une fois)
+**Suivi par fonction** (Réglages › Jarvis › Tester l'IA › Usage de l'IA) : pour chaque fonction (commandes, questions, notes, photos, recherche web…) le nombre d'appels, la part passée à Sonnet, les passages de Haiku à Sonnet (↑), les échecs, le temps moyen et le coût sur 30 jours, plus la part des actions de l'IA que tu as annulées ensuite. Le Worker garde ce journal 30 jours (jamais tes phrases, seulement des compteurs).
 
-1. Sur **console.anthropic.com** (compte distinct de claude.ai), ajoute un moyen de paiement et quelques dollars de crédit (Settings › Billing). Fixe une limite mensuelle (Settings › Limits), par exemple 10 $.
-2. **API Keys › Create Key**, nom « Cockpit ». Copie la clé (elle commence par `sk-ant-`).
-3. Cloudflare › Worker `cockpit-mailbox` › **Settings › Variables and Secrets › + Add** : Type **Secret**, nom `ANTHROPIC_KEY`, valeur = la clé. **Deploy**.
-4. Dans le Cockpit : Réglages › Jarvis › **Tester l'IA**. Le message ne doit plus dire « clé Claude absente ».
+**L'abonnement Claude Pro ne couvre pas l'app** : Pro sert à claude.ai, l'API se paie à part, à l'usage, sur la console Anthropic.
 
-Le Worker doit être déployé depuis GitHub (Workers Builds) : depuis la V0.23 il utilise le SDK officiel d'Anthropic, le copier-coller du seul fichier `mailbox.js` ne suffit plus.
+### Activer Claude et la dictée (une fois)
+
+1. Ouvre **platform.claude.com** (l'ancienne console.anthropic.com ; compte distinct de claude.ai). **Settings › Billing** : ajoute une carte et 5 à 10 $ de crédit. **Settings › Limits** : fixe une limite mensuelle, par exemple 10 $, pour ne jamais être surpris.
+2. **API Keys › Create Key**, nom `Cockpit`. **Copie la clé tout de suite** (elle commence par `sk-ant-` et ne se réaffiche plus).
+3. Tableau de bord Cloudflare › **Workers & Pages** › `cockpit-mailbox` › **Settings › Variables and Secrets › + Add** : Type **Secret**, nom `ANTHROPIC_KEY`, valeur = la clé. **Deploy**.
+4. Garde le secret `GROQ_KEY` s'il existe : il sert maintenant **uniquement à la dictée**. S'il n'existe pas et que tu veux dicter : clé gratuite sur [console.groq.com/keys](https://console.groq.com/keys), puis même chemin, nom `GROQ_KEY`.
+5. Vérifie que le Worker a la version V0.23 : Cloudflare › `cockpit-mailbox` › **Deployments**, le dernier déploiement doit venir de GitHub après la fusion de la V0.23 (Workers Builds). Copier-coller `mailbox.js` à la main ne suffit plus, il utilise le SDK officiel d'Anthropic.
+6. Dans le Cockpit : **Réglages › Jarvis › Tester l'IA**. Attendu : « IA prête (Claude Haiku 5.5 et Sonnet 5.5) ». « Clé Claude absente » : l'étape 3 n'est pas enregistrée. « Dictée non configurée » : étape 4.
+
+Les clés restent dans Cloudflare : jamais dans l'app ni sur l'iPhone.
+
+### Appeler Jarvis : écrire ou parler, au choix
+
+- **Dans l'app** : le bouton bleu **✦ Jarvis | 🎙** en bas à droite (dès que tu ouvres un onglet, une page ou fais défiler). **Jarvis** ouvre la conversation avec le clavier prêt ; **🎙** démarre la dictée. Sur une tâche, une note ou un projet, l'objet est cité d'office. Sur le Cockpit, la barre Jarvis en haut fait la même chose.
+- **Hors de l'app**, sans l'ouvrir : deux raccourcis, **Jarvis** (taper, ou dicter avec le micro du clavier) et **Jarvis voix** (micro direct), à créer une fois : [Capturer partout §5](CAPTURER_PARTOUT.md#5-raccourcis--jarvis--taper-et--jarvis-voix--parler). Mets-les sur le **bouton Action**, **Toucher le dos**, le **Centre de contrôle**, l'**écran verrouillé**, ou dis « Dis Siri, Jarvis voix ». La phrase est exécutée à la prochaine ouverture du Cockpit.
+- **Widget Scriptable** (V0.23) : en taille moyenne ou grande, deux boutons **⌨︎ Écrire à Jarvis** et **🎙 Parler** lancent ces raccourcis. Remplace le script dans Scriptable par `scriptable/Cockpit Widget.js`.
+- **Adresses directes** (Mac, Safari) : `…/Clem_CommandCenter/?jarvis=clavier`, `?jarvis=micro`, `?capture=1`. Sur iPhone, iOS ouvre ces liens dans Safari et non dans l'app de l'écran d'accueil (données séparées) : passe plutôt par les raccourcis.
 
 ### Ce qui change dans la conversation
 
@@ -36,7 +52,7 @@ Le Worker doit être déployé depuis GitHub (Workers Builds) : depuis la V0.23 
 
 ### Les PDF
 
-Capture › **PDF** : un carnet de voyage devient toujours projet, notes et tâches. **Tout autre PDF** (facture, courrier, devis, ordonnance, scan) est lu par Claude : une note est créée avec un titre parlant, l'essentiel, ce qu'il y a à faire, les dates et la retranscription, PDF joint. Les actions demandées deviennent des tâches, annulables. Sans Claude, la note reprend le texte extrait sur l'iPhone (un scan sans texte est refusé).
+L'IA ne lit pas les PDF. Capture › **PDF** : un carnet de voyage devient toujours projet, notes et tâches (lu sur l'iPhone, sans IA). **Tout autre PDF** crée une note à son nom avec le PDF joint, lisible hors ligne : tu y écris ce qu'il faut en retenir. Dans une note, **Joindre un PDF** en ajoute un ; **Retirer** l'enlève (annulable).
 
 ### Les notifications iPhone
 
@@ -241,7 +257,9 @@ Durée d'une tâche dans le plan : ajoute un tag `#30min`, `#2h`… sinon Jarvis
 
 **Réseau** (accueil › « Réseau : thèmes et liens », ou « Réseau › » sous « Lié à ») : les thèmes, les objets importants sans lien, une vue en étoile autour de chaque objet, et les rattachements proposés par l'IA (une fois par jour).
 
-## 5. Jarvis IA (gratuit)
+## 5. Jarvis IA (avant la V0.23)
+
+> Depuis la V0.23, l'IA est Claude (voir §0) et Groq ne sert plus qu'à la dictée. Cette section décrit la logique, toujours valable ; les étapes Groq ci-dessous ne servent plus que pour la dictée.
 
 Jarvis local comprend vite et sans réseau les phrases « carrées ». Pour le reste, une IA gratuite prend le relais :
 

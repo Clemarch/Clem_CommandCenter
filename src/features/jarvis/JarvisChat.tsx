@@ -25,8 +25,9 @@ let open = false
 let page: { type: 'task' | 'note' | 'project'; id: string } | undefined
 let prefill: { text: string; focus?: Mention[]; n: number } | undefined
 const subs = new Set<() => void>()
-let snapshot = { pending, open, page, prefill, v: 0 }
-const emit = () => { snapshot = { pending, open, page, prefill, v: snapshot.v + 1 }; subs.forEach((f) => f()) }
+let keys = false
+let snapshot = { pending, open, page, prefill, keys, v: 0 }
+const emit = () => { snapshot = { pending, open, page, prefill, keys, v: snapshot.v + 1 }; subs.forEach((f) => f()) }
 const store = { subscribe: (f: () => void) => { subs.add(f); return () => subs.delete(f) }, get: () => snapshot }
 
 /** Ouvre la discussion (avec l'objet de la page ouverte cité d'office). */
@@ -34,13 +35,37 @@ const store = { subscribe: (f: () => void) => { subs.add(f); return () => subs.d
 export const isJarvisOpen = () => open
 
 let wantMic = false
-/** Ouvre la discussion ; `listen` : le micro démarre tout de suite (bouton micro flottant). */
-export function openJarvis(opts: { page?: typeof page; listen?: boolean; prefill?: string } = {}): void {
+let wantKeys = false
+/**
+ * Ouvre la discussion (V0.23) : `keyboard` ouvre le clavier dans le champ, `listen` démarre le micro.
+ * Le choix revient toujours à l'utilisateur : le bouton Jarvis ouvre le clavier, le bouton micro dicte.
+ */
+export function openJarvis(opts: { page?: typeof page; listen?: boolean; keyboard?: boolean; prefill?: string } = {}): void {
   open = true
   page = opts.page
   if (opts.prefill) prefill = { text: opts.prefill, n: (prefill?.n ?? 0) + 1 }
   wantMic = Boolean(opts.listen)
+  wantKeys = Boolean(opts.keyboard) && !opts.listen
+  keys = wantKeys
+  if (wantKeys) primeKeyboard()
   emit()
+}
+/**
+ * iOS n'ouvre le clavier que si un champ reçoit le focus pendant le toucher lui-même. On donne donc le focus
+ * tout de suite à un champ invisible ; le vrai champ de Jarvis le reprend dès qu'il apparaît, clavier ouvert.
+ */
+export function primeKeyboard(): void {
+  if (typeof document === 'undefined') return
+  let el = document.getElementById('kbd-primer') as HTMLInputElement | null
+  if (!el) {
+    el = document.createElement('input')
+    el.id = 'kbd-primer'
+    el.setAttribute('aria-hidden', 'true')
+    el.tabIndex = -1
+    el.style.cssText = 'position:fixed;bottom:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;pointer-events:none'
+    document.body.appendChild(el)
+  }
+  el.focus()
 }
 /** Le micro doit-il démarrer à l'ouverture ? (une seule fois) */
 export function consumeMic(): boolean {
@@ -292,7 +317,7 @@ export function JarvisChat() {
         <div ref={end} />
       </div>
       <div className="sticky bottom-0 -mx-4 bg-bg-0 px-4 pt-2 pb-1">
-        {snap.open && <JarvisBar key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill)} />}
+        {snap.open && <JarvisBar key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill) || snap.keys} />}
         <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
           <span>{ai ? <span className="font-semibold text-[color:var(--c-lv2)]">{ai}</span> : journal.length ? `${journal.length} échange${journal.length > 1 ? 's' : ''} gardé${journal.length > 1 ? 's' : ''}` : ''}</span>
           {journal.length > 0 && <button className="tap -my-3 px-1" onClick={() => void clearJournal()}>Effacer l’historique</button>}

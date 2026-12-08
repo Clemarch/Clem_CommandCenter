@@ -3,7 +3,8 @@ import { flushSync } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Header, Button, SectionTitle } from '../../ui/primitives'
-import { AttachmentView } from '../../ui/Attachment'
+import { AttachmentView, PdfCard } from '../../ui/Attachment'
+import { PdfViewer } from '../../ui/PdfViewer'
 import { useNav } from '../../app/nav'
 import { Related } from '../../ui/Related'
 import { useToast } from '../../ui/Toast'
@@ -33,6 +34,10 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   const [focused, setFocused] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const pendingSel = useRef<[number, number] | null>(null)
+  // V0.23 : PDF joints, lus dans l'app
+  const pdfInput = useRef<HTMLInputElement>(null)
+  const [pdfOpen, setPdfOpen] = useState<string | null>(null)
+  const pdfIds = useLiveQuery(async () => new Set(((await db.attachments.bulkGet(note?.attachmentIds ?? [])).filter((a) => a?.mime.includes('pdf')) as Array<{ id: string }>).map((a) => a.id)), [note?.attachmentIds.join(',')], new Set<string>())
 
   useEffect(() => {
     if (note && !counted.current) { counted.current = true; void noteOpened(note.id) }
@@ -158,7 +163,25 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             </div>
           </>
         )}
-        {note?.attachmentIds.map((a) => <div key={a} className="mt-2"><AttachmentView id={a} /></div>)}
+        {note?.attachmentIds.map((a) => (
+          <div key={a} className="mt-2">
+            {pdfIds.has(a)
+              ? <PdfCard id={a} onOpen={() => setPdfOpen(a)} onRemove={async () => { const { detachFromNote } = await import('../../domain/docPdf'); const r = await detachFromNote(id, a); toast.show('PDF retiré de la note', { undo: r.undo }) }} />
+              : <AttachmentView id={a} />}
+          </div>
+        ))}
+        {note && (
+          <>
+            <Button variant="soft" className="mt-3 w-full" onClick={() => pdfInput.current?.click()}>Joindre un PDF</Button>
+            <input ref={pdfInput} type="file" accept="application/pdf,.pdf" hidden onChange={async (e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (!f) return
+              try { await flush(); const { attachPdfToNote } = await import('../../domain/docPdf'); const r = await attachPdfToNote(id, f, f.name); toast.show(`PDF joint : ${f.name}`, { undo: r.undo }) } catch (err) { toast.show(err instanceof Error ? err.message : 'PDF impossible à joindre') }
+            }} />
+          </>
+        )}
+        {pdfOpen && <PdfViewer attachmentId={pdfOpen} title={title} onClose={() => setPdfOpen(null)} />}
         {note && <Related type="note" id={id} onNavigate={() => void flush()} />}
         {note && note.keywords.length > 0 && <p className="mt-4 text-[12px] text-ink-3">Mots-clés : {note.keywords.join(', ')}</p>}
       </div>

@@ -213,6 +213,8 @@ export interface Attachment {
   width?: number
   height?: number
   durationMs?: number
+  /** Nom du fichier (PDF joint à une note, V0.23). */
+  name?: string
   createdAt: ISO
 }
 

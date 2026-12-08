@@ -8,7 +8,7 @@
  * Sans IA : synthèse simple (premières phrases et actions repérées), recherche par mots et liens.
  */
 import type { AiEndpoint } from './ai'
-import { AiError, aiTimeout, engineOf } from './ai'
+import { AiError, aiTimeout, engineOf, type AiFeature } from './ai'
 import { extractActions } from '../rules/notes'
 
 export type SynthMode = 'summary' | 'plan'
@@ -23,7 +23,7 @@ avec une durée estimée entre parenthèses quand c'est utile (ex. « (30 min) �
 }
 
 /** Appel brut au modèle (texte ou JSON). */
-export async function aiText(ep: AiEndpoint, system: string, user: string, opts: { json?: boolean; maxTokens?: number; fetchImpl?: typeof fetch; tier?: 'fast' | 'heavy' } = {}): Promise<string> {
+export async function aiText(ep: AiEndpoint, system: string, user: string, opts: { json?: boolean; maxTokens?: number; fetchImpl?: typeof fetch; tier?: 'fast' | 'heavy'; feature?: AiFeature } = {}): Promise<string> {
   const f = opts.fetchImpl ?? fetch
   const ctrl = new AbortController()
   const tier = opts.tier ?? 'heavy'
@@ -32,7 +32,7 @@ export async function aiText(ep: AiEndpoint, system: string, user: string, opts:
     const res = await f(`${ep.url}/ai/chat`, {
       method: 'POST', cache: 'no-store', signal: ctrl.signal,
       headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...(opts.json ? { json: true } : {}), maxTokens: opts.maxTokens ?? 1500, ...engineOf(ep, tier) }),
+      body: JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], ...(opts.json ? { json: true } : {}), maxTokens: opts.maxTokens ?? 1500, ...engineOf(ep, tier, opts.feature ?? 'synthese') }),
     })
     if (!res.ok) throw new AiError(res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
     return (((await res.json()) as { content?: string }).content ?? '').trim()
@@ -86,7 +86,7 @@ Réponds en JSON : {"hits":[{"n":3,"why":"raison courte (8 mots max)"}]} (8 au p
 
 export async function expandQuery(ep: AiEndpoint, q: string, fetchImpl?: typeof fetch): Promise<string[]> {
   try {
-    const raw = await aiText(ep, EXPAND_SYSTEM, `Recherche : « ${q.slice(0, 200)} »`, { json: true, maxTokens: 300, fetchImpl, tier: 'fast' })
+    const raw = await aiText(ep, EXPAND_SYSTEM, `Recherche : « ${q.slice(0, 200)} »`, { json: true, maxTokens: 300, fetchImpl, tier: 'fast', feature: 'recherche-notes' })
     const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) as { words?: unknown }
     return Array.isArray(data.words) ? data.words.filter((w): w is string => typeof w === 'string').map((w) => w.toLowerCase().trim()).filter(Boolean).slice(0, 15) : []
   } catch { return [] }
@@ -96,7 +96,7 @@ export async function rankCandidates(ep: AiEndpoint, q: string, cands: Candidate
   if (!cands.length) return []
   try {
     const list = cands.map((c, i) => `[${i + 1}] ${c.type} « ${c.label} » : ${c.snippet.replace(/\s+/g, ' ').slice(0, 220)}`).join('\n')
-    const raw = await aiText(ep, RANK_SYSTEM, `Recherche : « ${q.slice(0, 200)} »\n\nCandidats :\n${list}`, { json: true, maxTokens: 700, fetchImpl, tier: 'fast' })
+    const raw = await aiText(ep, RANK_SYSTEM, `Recherche : « ${q.slice(0, 200)} »\n\nCandidats :\n${list}`, { json: true, maxTokens: 700, fetchImpl, tier: 'fast', feature: 'recherche-notes' })
     const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) as { hits?: Array<{ n?: unknown; why?: unknown }> }
     const out: Array<Candidate & { why: string }> = []
     for (const h of data.hits ?? []) {
@@ -138,7 +138,7 @@ export async function findIssues(ep: AiEndpoint, st: Statement[], now: Date, fet
   if (st.length < 2) return []
   try {
     const list = st.map((s, i) => `[${i + 1}] (note « ${s.title.slice(0, 50)} », modifiée ${s.at.slice(0, 10)}) ${s.text}`).join('\n')
-    const raw = await aiText(ep, COHERENCE_SYSTEM, `Aujourd'hui : ${now.toISOString().slice(0, 10)}\n\n${list}`, { json: true, maxTokens: 900, fetchImpl })
+    const raw = await aiText(ep, COHERENCE_SYSTEM, `Aujourd'hui : ${now.toISOString().slice(0, 10)}\n\n${list}`, { json: true, maxTokens: 900, fetchImpl, feature: 'coherence' })
     const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) as { issues?: Array<{ a?: unknown; b?: unknown; kind?: unknown; why?: unknown }> }
     return (data.issues ?? []).map((x) => {
       const a = typeof x.a === 'number' ? st[x.a - 1] : undefined

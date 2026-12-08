@@ -665,10 +665,10 @@ export async function aiEndpoint(): Promise<AiEndpoint | null> {
   return cfg ? { ...cfg, engine: await getAiEngine() } : null
 }
 
-/** Moteur de Jarvis (V0.23) : Claude Sonnet 5.5 par défaut (Groq prend le relais tant que la clé Claude manque). */
+/** Moteur de Jarvis (V0.23) : Auto (Haiku 5.5, Sonnet 5.5 pour les demandes difficiles) ou Sonnet 5.5 toujours. */
 export async function getAiEngine(): Promise<AiEngine> {
-  const v = await getMeta<AiEngine>('aiEngine')
-  return v === 'auto' || v === 'groq' ? v : 'claude'
+  // V0.23 : Haiku 5.5 par défaut ; Sonnet 5.5 partout seulement si tu le choisis
+  return (await getMeta<string>('aiEngine')) === 'sonnet' ? 'sonnet' : 'auto'
 }
 export async function setAiEngine(v: AiEngine): Promise<void> { await setMeta('aiEngine', v) }
 

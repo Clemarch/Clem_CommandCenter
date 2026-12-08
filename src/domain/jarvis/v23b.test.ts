@@ -8,7 +8,7 @@ import { addFact, getMemory, parseRemember, removeFact } from './memory'
 import { BASE_CASES, benchCost, casesFromHistory, dryRun } from './bench'
 import { engineOf, tierOf } from './ai'
 import { planPushes, PUSH_DEFAULT } from '../push'
-import { importDocPdf } from '../docPdf'
+import { attachPdfToNote, detachFromNote, importDocPdf } from '../docPdf'
 
 const NOW = new Date(2026, 11, 8, 10, 0)
 
@@ -42,9 +42,11 @@ describe('V0.23 : Claude, mémoire, revue, réponses rapides, notifications', ()
     return bodies
   }
 
-  it('modèle : Sonnet par défaut, Auto choisit Haiku pour les phrases simples et Sonnet pour le reste', () => {
-    expect(engineOf({ url: 'u', token: 't' }, 'fast')).toEqual({ engine: 'claude', tier: 'fast' })
-    expect(engineOf({ url: 'u', token: 't', engine: 'groq' }, 'heavy').engine).toBe('groq')
+  it('modèle : Haiku par défaut, Sonnet pour planifier, découper, synthétiser, enchaîner', () => {
+    expect(engineOf({ url: 'u', token: 't' }, 'fast', 'commande')).toEqual({ engine: 'auto', tier: 'fast', feature: 'commande' })
+    expect(engineOf({ url: 'u', token: 't', engine: 'sonnet' }, 'heavy').engine).toBe('sonnet')
+    for (const t of ['organise ma journée', 'replanifie cet après-midi', 'découpe le projet déménagement en étapes', 'et si je décale le devis à lundi ?', 'fais la synthèse de mes notes Thaïlande']) expect(tierOf(t), t).toBe('heavy')
+    for (const t of ['appeler maman ce soir', 'ajoute du lait', 'rdv dentiste jeudi 14h']) expect(tierOf(t), t).toBe('fast')
     expect(tierOf('appeler le garage demain')).toBe('fast')
     expect(tierOf('organise ma semaine : déplace toutes les tâches en retard, garde mes matinées libres et préviens-moi des conflits avec les rendez-vous')).toBe('heavy')
     expect(tierOf('range ça', 'un long contenu joint')).toBe('heavy')
@@ -134,24 +136,33 @@ describe('V0.23 : Claude, mémoire, revue, réponses rapides, notifications', ()
     const mine = await casesFromHistory()
     expect(mine[0]).toMatchObject({ said: 'ajoute du pain aux courses', expect: ['listAdd'], mine: true })
     expect(BASE_CASES.length).toBeGreaterThanOrEqual(20)
-    expect(benchCost('groq', 20)).toBe(0)
-    expect(benchCost('claude', 10)).toBeGreaterThan(benchCost('auto', 10))
+    expect(benchCost('sonnet', 10)).toBeGreaterThan(benchCost('auto', 10))
   })
 
-  it('PDF quelconque : note résumée par Claude avec le PDF joint ; sans Claude, le texte extrait', async () => {
+  it('PDF : jamais envoyé à l’IA, joint à une nouvelle note ou à une note existante, retirable et annulable', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
     const pdf = new Blob(['%PDF-1.7 …'], { type: 'application/pdf' })
-    const r = await importDocPdf(pdf, 'facture_edf.pdf', { read: async () => '# Facture EDF novembre\n## L’essentiel\n- 84,20 €\n## À faire\n- Payer avant le 20/12' }, 'texte brut')
+    const r = await importDocPdf(pdf, 'facture_edf_novembre.pdf')
     expect(r.ok).toBe(true)
     const n = await db.notes.get(r.noteId!)
-    expect(n?.title).toBe('Facture EDF novembre')
-    expect(n?.body).toMatch(/Payer avant le 20\/12/)
+    expect(n?.title).toBe('facture edf novembre')
     expect(n?.attachmentIds).toHaveLength(1)
+    expect((await db.attachments.get(n!.attachmentIds[0]))?.name).toBe('facture_edf_novembre.pdf')
+    expect(fetchSpy).not.toHaveBeenCalled()
     await r.undo!()
     expect(await db.notes.get(r.noteId!)).toBeUndefined()
     expect(await db.attachments.count()).toBe(0)
-    const local = await importDocPdf(pdf, 'devis-plombier.pdf', {}, 'Devis n° 42. Remplacement du chauffe-eau. Total 1 250 €. Valable 30 jours.')
-    expect((await db.notes.get(local.noteId!))?.title).toBe('devis plombier')
-    expect((await importDocPdf(pdf, 'scan.pdf', {}, '')).ok).toBe(false)
+    const note = await A.saveNote({ title: 'Voyage', body: 'Billets' })
+    const a = await attachPdfToNote(note.id, pdf, 'billet.pdf')
+    const id = (await db.notes.get(note.id))!.attachmentIds[0]
+    expect(id).toBeTruthy()
+    const d = await detachFromNote(note.id, id)
+    expect((await db.notes.get(note.id))!.attachmentIds).toEqual([])
+    await d.undo()
+    expect((await db.notes.get(note.id))!.attachmentIds).toEqual([id])
+    await a.undo()
+    expect((await db.notes.get(note.id))!.attachmentIds).toEqual([])
   })
 
   it('notifications : briefing 1 h avant, digest matin et soir, imprévu 30 min avant', () => {
