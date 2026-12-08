@@ -15,6 +15,7 @@ import { RichText } from '../../ui/RichText'
 import { toggleCheckAt } from '../../lib/markdown'
 import { applyFormat, continueList, type Edit } from '../../lib/mdEdit'
 import { FormatBar } from './FormatBar'
+import { ProjectSelect } from '../../ui/ProjectSelect'
 
 export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
@@ -53,8 +54,12 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   useLayoutEffect(() => {
     const el = ta.current
     if (!el) return
+    // V0.21 : « height: auto » raccourcit la page un instant et le navigateur remontait tout en haut
+    // (à chaque retour à la ligne ou mise en forme) : on garde la position de défilement
+    const y = window.scrollY
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
+    if (window.scrollY !== y) window.scrollTo(0, y)
     if (pendingSel.current) { el.setSelectionRange(...pendingSel.current); pendingSel.current = null }
   }, [body, editing])
 
@@ -131,10 +136,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
           <div className="card mt-3 space-y-3 p-3">
             <label className="flex items-center gap-3">
               <span className="w-16 shrink-0 text-[14px] text-ink-2">Projet</span>
-              <select className="field" value={note.projectId ?? ''} onChange={(e) => setNoteMeta(id, { projectId: e.target.value || null })}>
-                <option value="">Aucun</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
-              </select>
+              <ProjectSelect projects={projects} value={note.projectId} onChange={(pid) => setNoteMeta(id, { projectId: pid ?? null })} />
             </label>
             <div className="flex items-start gap-3">
               <span className="w-16 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>

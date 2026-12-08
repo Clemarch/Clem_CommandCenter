@@ -4,7 +4,8 @@ import { startOfMonth, startOfWeek, format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import type { Resolution, ResolutionEntry } from '../../db/types'
-import { Header, Button } from '../../ui/primitives'
+import { Header, Button, SectionTitle } from '../../ui/primitives'
+import { DataHealthCard, LoadCard, NewResolutionButton, WeekCard } from './SuiviOverview'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { incrementResolution, setResolutionStreak, undoEntry } from '../../domain/actions'
@@ -71,7 +72,13 @@ export function ResolutionsView() {
   return (
     <>
       <Header title="Suivi" kicker="Où j’en suis" />
-      <div className="space-y-2 px-4">
+      <div className="px-4">
+        <DataHealthCard />
+        <LoadCard />
+        <WeekCard />
+        <SectionTitle count={rows.length}>Suivis</SectionTitle>
+      </div>
+      <div className="space-y-2 px-4 pb-6">
         {rows.map((r) => (
           <div key={r.id} className="card flex items-center gap-3 py-3 pr-3 pl-4">
             <button className="min-w-0 flex-1 text-left" onClick={() => { setDetail(r); setComment('') }}>
@@ -88,6 +95,7 @@ export function ResolutionsView() {
             )}
           </div>
         ))}
+        <NewResolutionButton />
         <p className="px-1 pt-2 text-[12.5px] text-ink-3">Touche un suivi pour sa série, son objectif chiffré et la heatmap des 6 derniers mois.</p>
       </div>
       <Sheet open={!!current} onClose={() => setDetail(null)} title={current?.name}>

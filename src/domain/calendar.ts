@@ -16,6 +16,7 @@ import { stripAccents } from '../lib/text'
 import { createTask, currentDb, deleteTask, getMeta, setMeta, updateTask } from './actions'
 import type { CalEvent } from './rules/dashboard'
 import type { Task } from '../db/types'
+import { taskHasClock } from './rules/clock'
 import type { Undo } from './actions/undo'
 
 export interface CalInfo { id: string; title: string; color?: string; isDefault?: boolean }
@@ -379,14 +380,51 @@ const DAY = 864e5
  * Heure de la tâche, si elle en a une : « me la remontrer le », sinon la deadline quand elle tombe en journée.
  * Minuit (juste une date) ou une deadline de fin de journée (23 h) ne donnent pas de créneau.
  */
-export function taskSlot(t: Pick<Task, 'dueAt' | 'hardDeadline'>): Date | null {
+export function taskSlot(t: Pick<Task, 'dueAt' | 'hardDeadline'> & { timed?: boolean }): Date | null {
   const pick = (iso: string | undefined, lateOk: boolean) => {
     if (!iso) return null
     const d = new Date(iso)
     if (d.getHours() === 0 && d.getMinutes() === 0) return null
     return !lateOk && d.getHours() >= 23 ? null : d
   }
-  return t.dueAt ? pick(t.dueAt, true) : pick(t.hardDeadline, false)
+  // V0.21 : « dans la journée » (9 h pile sans heure choisie) n'est pas un rendez-vous : pas de créneau,
+  // sinon le Calendrier se remplit de blocs à 9 h qui ne correspondent à rien dans le Cockpit
+  if (t.dueAt) return taskHasClock({ dueAt: t.dueAt, timed: t.timed }) ? pick(t.dueAt, true) : null
+  return pick(t.hardDeadline, false)
+}
+
+/** Durée du créneau : celle de la tâche (fiche, bloc étiré, « de 14 h à 18 h »), sinon le réglage. */
+export const slotMinutes = (t: Pick<Task, 'durationMin'>, fallback: number) => (t.durationMin && t.durationMin >= 5 ? t.durationMin : fallback)
+
+/**
+ * Calendrier → Cockpit (V0.21) : un créneau de tâche déplacé ou étiré dans l'app Calendrier
+ * déplace la tâche (heure et durée). Seulement pour les créneaux déjà posés (« added ») :
+ * un changement fait dans le Cockpit et pas encore envoyé garde la main.
+ */
+export async function pullTaskMoves(events: CalEvent[], now: Date = new Date()): Promise<string[]> {
+  const list = await getDrafts()
+  const byIos = new Map(events.map((e) => [e.id, e]))
+  const moved: string[] = []
+  let dirty = false
+  for (const d of list) {
+    if (!d.taskId || !d.iosId || d.status !== 'added') continue
+    const e = byIos.get(d.iosId)
+    if (!e || e.allDay) continue
+    const s = new Date(e.start).getTime()
+    const en = new Date(e.end).getTime()
+    if (Math.abs(s - new Date(d.start).getTime()) < 60_000 && Math.abs(en - new Date(d.end).getTime()) < 60_000) continue
+    const t = await currentDb().tasks.get(d.taskId)
+    if (!t || t.deletedAt || t.status !== 'active') continue
+    const minutes = Math.max(5, Math.round((en - s) / 60_000))
+    await currentDb().tasks.update(t.id, { dueAt: new Date(s).toISOString(), timed: true, durationMin: minutes, updatedAt: nowIso(now) })
+    d.start = new Date(s).toISOString()
+    d.end = new Date(en).toISOString()
+    d.updatedAt = nowIso(now)
+    dirty = true
+    moved.push(t.title)
+  }
+  if (dirty) await saveDrafts(list)
+  return moved
 }
 
 /**
@@ -406,7 +444,7 @@ export async function syncTaskEvents(now: Date = new Date()): Promise<number> {
       const at = taskSlot(t)
       if (!at || at.getTime() < now.getTime() - DAY || at.getTime() > now.getTime() + 30 * DAY) continue
       if (want.size >= 60) break
-      want.set(t.id, { title: t.title.slice(0, 140), start: at.toISOString(), end: new Date(at.getTime() + conf.minutes * 60_000).toISOString() })
+      want.set(t.id, { title: t.title.slice(0, 140), start: at.toISOString(), end: new Date(at.getTime() + slotMinutes(t, conf.minutes) * 60_000).toISOString() })
     }
   }
   const list = await getDrafts()

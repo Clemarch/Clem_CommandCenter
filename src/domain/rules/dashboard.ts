@@ -85,7 +85,7 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
     if (!open(t)) continue
     if (t.dueAt && isSameDay(new Date(t.dueAt), now) && taskHasClock(t)) {
       const start = new Date(t.dueAt)
-      items.push({ id: t.id, title: t.title, start, end: new Date(start.getTime() + durationMin * 60_000), kind: 'task' })
+      items.push({ id: t.id, title: t.title, start, end: new Date(start.getTime() + (t.durationMin ?? durationMin) * 60_000), kind: 'task' })
     } else if (t.hardDeadline && isSameDay(new Date(t.hardDeadline), now)) {
       const end = new Date(t.hardDeadline)
       items.push({ id: t.id, title: t.title, start: new Date(end.getTime() - durationMin * 60_000), end, kind: 'deadline' })

@@ -10,6 +10,7 @@ export const AI_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/mai
 
 /** Réglages › Jarvis IA : interrupteur, test de la clé Groq côté Worker, compteur du jour. */
 export function AiSection() {
+  const autonomy = useLiveQuery(async () => ((await db.meta.get('jarvisAutonomy'))?.value as string | undefined) ?? 'balanced', [], 'balanced')
   const meta = useLiveQuery(async () => {
     const rows = await db.meta.bulkGet(['aiEnabled', 'aiUsage', 'aiLastError', 'aiPausedUntil', 'syncUrl', 'syncToken', 'aiReadNotes'])
     return {
@@ -63,6 +64,15 @@ export function AiSection() {
           <span className="text-[14px] text-ink-2">Pour répondre, l’IA peut lire des extraits de mes notes</span>
           <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={meta.readNotes} onChange={(e) => db.meta.put({ key: 'aiReadNotes', value: e.target.checked })} />
         </label>
+        <div>
+          <div className="mb-1.5 text-[14px] text-ink-2">Autonomie de Jarvis</div>
+          <div className="segmented" role="radiogroup" aria-label="Autonomie de Jarvis">
+            {([['suggest', 'Propose'], ['balanced', 'Équilibré'], ['auto', 'Autonome']] as const).map(([k, l]) => (
+              <button key={k} type="button" aria-pressed={autonomy === k} onClick={() => void db.meta.put({ key: 'jarvisAutonomy', value: k })}>{l}</button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[12.5px] text-ink-3">{autonomy === 'suggest' ? 'L’IA propose toujours, tu valides d’un toucher. Les commandes claires (« supprime », « c’est fait ») restent immédiates, avec Annuler.' : autonomy === 'auto' ? 'L’IA agit dès qu’elle est assez sûre, sans te demander, même pour plusieurs suppressions. Tout reste annulable depuis la conversation.' : 'L’IA agit quand elle est sûre, te propose deux lectures ou te pose une question sinon. Plusieurs suppressions sont confirmées.'}</p>
+        </div>
         {!meta.configured && <p className="text-[12.5px] text-ink-3">Nécessite la synchro automatique (boîte aux lettres) : rien ne part tant qu’elle n’est pas configurée.</p>}
         <Button className="w-full" disabled={busy} onClick={test}>{busy ? 'Test…' : 'Tester l’IA'}</Button>
         {status && <p className="text-[13.5px] text-ink-2">{status}</p>}

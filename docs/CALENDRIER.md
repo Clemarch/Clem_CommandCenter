@@ -81,3 +81,13 @@ Accueil › **Calendrier** (à côté de « Aujourd'hui » et « Tâches ») :
 - **V0.19 · 3 jours** : sur iPhone, la vue « 3 jours » remplace avantageusement la semaine (titres lisibles). Le choix de vue est gardé.
 - **V0.19 · Durée** : étire une tâche par sa poignée du bas (vues Jour et 3 jours) pour changer sa durée, au quart d'heure, avec Annuler. Aussi dans la fiche (**Durée**) ou à Jarvis : « @tâche ça prend 1h30 ». Sans durée choisie, l'estimation d'avant s'applique (#30min, type de tâche).
 - Le script **Cockpit Sync V0.18** envoie 5 semaines d'agenda (au lieu de 14 jours) pour la vue Mois : recolle-le dans Scriptable. Sans lui, tout marche, la vue Mois montre seulement 14 jours d'événements.
+
+## Synchro dans les deux sens (V0.21)
+
+- **Cockpit → Calendrier** : seules les tâches **calées à une heure** (glissées dans la vue calendrier, « de 14 h à 18 h », heure choisie dans la fiche) deviennent un créneau, avec **leur durée**. Une tâche « dans la journée » (9 h par défaut) n'en fait plus : les anciens blocs de 9 h sont retirés à la synchro suivante.
+- Chaque changement de tâche part vers la boîte aux lettres **2 à 3 secondes après** (plus seulement toutes les 5 minutes).
+- **Calendrier → Cockpit** : déplace ou étire le créneau d'une tâche dans l'app Calendrier, la tâche suit (heure et durée) à la synchro suivante. Jarvis le note dans sa conversation.
+
+### Ce qui limite le « temps réel »
+
+Le Cockpit et le Calendrier ne se parlent qu'à travers le script Scriptable, et iOS ne le lance que sur une automatisation. Pour que ce soit quasi immédiat, ajoute deux automatisations **App › Calendrier** (« Est ouverte » et « Est fermée ») qui lancent **Cockpit Sync** avec le paramètre `tout`, comme pour Rappels (docs/SYNCHRO_BOITE_AUX_LETTRES.md, section 3). Le bouton « Ajouter maintenant » de la vue calendrier lance aussi le script tout de suite.

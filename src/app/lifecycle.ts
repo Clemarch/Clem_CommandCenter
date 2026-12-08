@@ -3,8 +3,9 @@ import { db } from '../db/schema'
 import { seed } from '../db/seed'
 import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles, cleanupJarvisMistakes } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
-import { nowIso } from '../lib/ids'
-import { announce, flushJarvisQueue, runPendingAndAnnounce } from '../domain/jarvis/run'
+import { nowIso, uid } from '../lib/ids'
+import { addJournal } from '../domain/jarvis/journal'
+import { announce, flushJarvisQueue, runDataCheck, runPendingAndAnnounce } from '../domain/jarvis/run'
 import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -22,7 +23,15 @@ export function useBoot(): { ready: boolean; error?: string } {
       await refreshBadge()
       // Boîte aux lettres Rappels (sans effet si elle n'est pas configurée)
       // puis exécution des commandes Jarvis qu'elle a apportées
-      void syncNow().then(async (s) => { if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() } })
+      void syncNow().then(async (s) => {
+        if (s?.movedFromCalendar?.length) {
+          // V0.21 : déplacé dans l'app Calendrier → la tâche a suivi ; noté dans la conversation de Jarvis
+          const msg = `Calendrier : ${s.movedFromCalendar.map((t) => `« ${t.length > 40 ? `${t.slice(0, 39)}…` : t} »`).join(', ')} déplacé${s.movedFromCalendar.length > 1 ? 's' : ''} dans le Calendrier, la tâche a suivi`
+          await addJournal({ id: uid(), at: nowIso(), said: 'Changement dans le Calendrier', kind: 'command', reply: msg, ok: true, source: 'calendar' })
+          announce([{ ok: true, message: msg }])
+        }
+        if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() }
+      })
       // Tâches de fond légères, espacées
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
@@ -41,6 +50,8 @@ export function useBoot(): { ready: boolean; error?: string } {
         const r = await cleanupJarvisMistakes()
         if (r.titles.length) announce([{ ok: true, message: `Jarvis a réparé son erreur : supprimé ${r.titles.map((t) => `« ${t.length > 40 ? `${t.slice(0, 39)}…` : t} »`).join(' et ')}`, undo: r.undo }])
       }
+      // V0.21 : contrôle quotidien des données par Jarvis (résultat dans sa conversation et dans Suivi)
+      setTimeout(() => void runDataCheck().catch(() => {}), 4000)
       const linksAt = await getMeta<string>('linksComputedAt')
       if (!linksAt || Date.now() - new Date(linksAt).getTime() > 10 * 60_000) {
         setTimeout(() => void recomputeAllNoteLinks(), 1500)
@@ -63,10 +74,18 @@ export function useBoot(): { ready: boolean; error?: string } {
     })()
     const onVis = () => (document.visibilityState === 'visible' ? tick() : (refreshBadge(), void flushOnHide()))
     document.addEventListener('visibilitychange', onVis)
+    // V0.21 : une tâche calée, déplacée, cochée ou supprimée part au Calendrier dans les secondes qui suivent
+    // (le script la pose à sa prochaine exécution), plus seulement toutes les 5 minutes
+    let calTimer = 0
+    const calSoon = () => { window.clearTimeout(calTimer); calTimer = window.setTimeout(() => void import('../domain/calendar').then((c) => c.pushCalendarSoon()), 2500) }
+    const onCreate = () => { calSoon() }
+    const onUpdate = (mods: object) => { if (['dueAt', 'timed', 'durationMin', 'title', 'status', 'deletedAt', 'hardDeadline'].some((k) => k in mods)) calSoon() }
+    db.tasks.hook('creating', onCreate)
+    db.tasks.hook('updating', onUpdate)
     const onOnline = () => void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {})
     window.addEventListener('online', onOnline)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
-    return () => { alive = false; document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }
+    return () => { alive = false; db.tasks.hook('creating').unsubscribe(onCreate); db.tasks.hook('updating').unsubscribe(onUpdate); window.clearTimeout(calTimer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }
   }, [])
   return state
 }

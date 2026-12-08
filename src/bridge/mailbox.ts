@@ -18,7 +18,7 @@ const CALS_HEADER = 'COCKPIT-CALS/1'
 
 export interface SyncConfig { url: string; token: string }
 export interface MailboxEntry { seq: number; at?: string; text: string }
-export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean }
+export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean; movedFromCalendar?: string[] }
 
 export function normalizeUrl(raw: string): string {
   let u = raw.trim().replace(/\/+$/, '')
@@ -95,7 +95,7 @@ export async function testSync(cfg: SyncConfig): Promise<void> {
 export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pushed'>> {
   const res = await call(cfg, '/box/to-cockpit?format=json')
   const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
-  const out = { received: entries.length, captured: 0, added: 0, checked: 0 }
+  const out: Omit<SyncSummary, 'pushed'> = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
   const { packet, plain, calendar, calBack } = splitEntries(entries)
   // Retour du script (V0.13) : calendriers modifiables, événements créés ou en erreur
@@ -107,7 +107,10 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
     let events = parseCalendar(calendar)
     // Les créneaux des tâches (V0.15) ne comptent pas comme des événements : la tâche est déjà là
     if (events) {
-      const { getDrafts, taskEventIds } = await import('../domain/calendar')
+      const { getDrafts, taskEventIds, pullTaskMoves } = await import('../domain/calendar')
+      // V0.21 : un créneau de tâche déplacé dans le Calendrier déplace la tâche
+      const moved = await pullTaskMoves(events).catch(() => [] as string[])
+      if (moved.length) out.movedFromCalendar = moved
       const mine = taskEventIds(await getDrafts())
       events = events.filter((e) => !mine.has(e.id))
       await setMeta('calendar', { at: nowIso(), events })

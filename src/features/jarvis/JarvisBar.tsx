@@ -15,7 +15,6 @@ import { hasIntent, type Target } from '../../domain/jarvis/focused'
 import { db } from '../../db/schema'
 import { updateTask } from '../../domain/actions'
 import { essentialTitle } from '../../domain/rules/title'
-import { asksForSite, findSiteForTask } from '../../domain/jarvis/site'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
 export function useJarvisToast() {
@@ -98,9 +97,8 @@ export function MentionChip({ m, onRemove, onOpen }: { m: Mention; onRemove?: ()
  */
 export function useJarvisSubmit() {
   const show = useJarvisToast()
-  const toast = useToast()
   const { push } = useNav()
-  return async (t: string, focus: Mention[], opts: { pageTaskId?: string } = {}): Promise<boolean> => {
+  return async (t: string, focus: Mention[], _opts: { pageTaskId?: string } = {}): Promise<boolean> => {
     // Une pastille seule, sans texte : on ouvre l'objet
     if (!t && focus.length === 1) {
       const m = focus[0]
@@ -108,13 +106,6 @@ export function useJarvisSubmit() {
       return true
     }
     if (!t) return false
-    const target = focus.find((m) => m.type === 'task')?.id ?? opts.pageTaskId
-    // « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
-    if (target && asksForSite(t)) {
-      toast.show('Je cherche le site sur le web…')
-      show(await findSiteForTask(target))
-      return true
-    }
     const objects = focus.filter((m) => m.type === 'task' || m.type === 'note')
     // Sur un objet cité, une demande d'action passe avant la question (« tu peux la supprimer ? »)
     const acts = objects.length > 0 && hasIntent(t, objects[0].type === 'note' ? 'note' : 'task') && !/^(?:qu|quand|combien|comment|pourquoi|est-ce|o[uù] |quel|c'est quoi)/i.test(t)
@@ -129,7 +120,8 @@ export function useJarvisSubmit() {
       if (tk && !tk.projectId) await updateTask(tk.id, { projectId: project.id, title: essentialTitle(tk.title.split(project.label).join(' ').replace(/\s+/g, ' ').trim()) || tk.title })
     }
     // Discussion ouverte : la réponse y est déjà (avec Annuler) ; le bandeau ne sert que pour choisir
-    if (!isJarvisOpen() || r.choices || r.apply) show(r)
+    if (r.clarify && !isJarvisOpen()) openJarvis()
+    else if (!isJarvisOpen() || r.choices || r.apply) show(r)
     return !r.keepText
   }
 }

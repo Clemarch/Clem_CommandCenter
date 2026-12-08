@@ -11,6 +11,7 @@ import { useToast } from '../../ui/Toast'
 import { Related } from '../../ui/Related'
 import { addListItem, clearDoneItems, deleteList, deleteListItem, promoteListItem, renameList, setListProject, toggleListItem, updateListItem } from '../../domain/actions'
 import { domainOf, extractUrl } from '../../lib/text'
+import { ProjectSelect } from '../../ui/ProjectSelect'
 
 export function ListView({ id }: { id: string }) {
   const { pop, push } = useNav()
@@ -67,10 +68,7 @@ export function ListView({ id }: { id: string }) {
         <Related type="list" id={id} />
         <label className="card mt-6 flex items-center gap-3 px-4 py-2.5">
           <span className="shrink-0 text-[14px] text-ink-2">Projet</span>
-          <select className="field" value={list.projectId ?? ''} onChange={(e) => setListProject(id, e.target.value || undefined)}>
-            <option value="">Aucun</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
-          </select>
+          <ProjectSelect projects={projects} value={list.projectId} onChange={(pid) => setListProject(id, pid)} />
         </label>
         <div className="mt-6 flex gap-5">
           <button className="text-[12.5px] text-ink-3" onClick={() => { const n = window.prompt('Nouveau nom', list.name); if (n?.trim()) renameList(id, n) }}>Renommer la liste</button>

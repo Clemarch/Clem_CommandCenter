@@ -110,11 +110,13 @@ export function DashboardView() {
   useEffect(() => {
     if (!hasData) return
     let alive = true
-    void cachedAiBriefing(view.facts, part, day).then((t) => { if (alive) setAiText(t) })
-    return () => { alive = false }
-    // Une seule fois par moment de la journée : le cache évite de rappeler l'IA
+    // V0.21 : le texte suit les tâches (une tâche supprimée ou faite change le résumé) ; l'IA est rappelée au plus toutes les 10 min,
+    // entre-temps c'est le résumé local, toujours à jour
+    setAiText(null)
+    const t = window.setTimeout(() => void cachedAiBriefing(view.facts, part, day).then((x) => { if (alive) setAiText(x) }), 1200)
+    return () => { alive = false; window.clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part, day, hasData])
+  }, [part, day, hasData, view.facts])
 
   const inboxCount = data.inbox.length
   const plus = async (r: Resolution) => {

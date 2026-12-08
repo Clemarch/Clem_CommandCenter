@@ -173,12 +173,14 @@ describe('tâches à heure fixe → créneaux dans le Calendrier (V0.15)', () =>
 
   it('une tâche avec une heure devient un événement d’1 h dans le calendrier ESSEC ; il suit la tâche', async () => {
     await essec()
-    const id = await A.createTask({ title: 'Appeler le notaire', dueAt: at(8, 9) })
+    const id = await A.createTask({ title: 'Appeler le notaire', dueAt: at(8, 10) })
+    // V0.21 : « dans la journée » (9 h pile sans heure choisie) ne fait pas de créneau
+    await A.createTask({ title: 'Dans la journée', dueAt: at(8, 9) })
     await A.createTask({ title: 'Sans heure', dueAt: at(8, 0) })
     await A.createTask({ title: 'Pas de date' })
     expect(await C.syncTaskEvents(NOW)).toBe(1)
     const [d] = await mine()
-    expect(d).toMatchObject({ id: `cctask:${id}`, taskId: id, title: 'Appeler le notaire', start: at(8, 9), end: at(8, 10), calendarTitle: 'ESSEC', status: 'pending' })
+    expect(d).toMatchObject({ id: `cctask:${id}`, taskId: id, title: 'Appeler le notaire', start: at(8, 10), end: at(8, 11), calendarTitle: 'ESSEC', status: 'pending' })
     expect(C.opsOf(await C.getDrafts())).toEqual([expect.objectContaining({ id: `cctask:${id}`, op: 'save', cal: 'ESSEC', calId: 'C9' })])
     // Pas dans l'agenda une 2e fois, ni dans la carte « événements »
     expect(C.draftsAsEvents(await C.getDrafts())).toEqual([])
@@ -210,10 +212,32 @@ describe('tâches à heure fixe → créneaux dans le Calendrier (V0.15)', () =>
   })
 })
 
+describe('synchro dans les deux sens (V0.21)', () => {
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
+  it('le créneau prend la durée de la tâche ; déplacé dans le Calendrier, il déplace la tâche', async () => {
+    await A.setMeta('calendarList', { at: NOW.toISOString(), cals: [...CALS, { id: 'C9', title: 'ESSEC' }] })
+    const id = await A.createTask({ title: 'Réserver le bateau', dueAt: at(8, 14) })
+    await A.updateTask(id, { timed: true, durationMin: 240 })
+    await C.syncTaskEvents(NOW)
+    expect((await C.getDrafts()).find((d) => d.taskId === id)).toMatchObject({ start: at(8, 14), end: at(8, 18) })
+    await C.applyCalendarBack(`${C.CALS_HEADER}\n${JSON.stringify({ done: [{ id: `cctask:${id}`, op: 'save', ok: 1, ios: 'EV7' }] })}`, NOW)
+    // Dans l'app Calendrier : déplacé à 15 h et raccourci à 2 h
+    const moved = await C.pullTaskMoves([{ id: 'EV7', title: 'Réserver le bateau', start: at(8, 15), end: at(8, 17) }], NOW)
+    expect(moved).toEqual(['Réserver le bateau'])
+    const t = await A.currentDb().tasks.get(id)
+    expect(t).toMatchObject({ dueAt: at(8, 15), timed: true, durationMin: 120 })
+    // Plus rien à renvoyer : le Cockpit et le Calendrier sont d'accord
+    expect(await C.syncTaskEvents(NOW)).toBe(0)
+    expect(await C.pullTaskMoves([{ id: 'EV7', title: 'Réserver le bateau', start: at(8, 15), end: at(8, 17) }], NOW)).toEqual([])
+  })
+})
+
 describe('heure d’une tâche', () => {
   it('« me la remontrer » d’abord ; une deadline en journée ; ni minuit ni 23 h', () => {
     const d = (h: number, m = 0) => new Date(2026, 11, 8, h, m).toISOString()
-    expect(C.taskSlot({ dueAt: d(9) })?.getHours()).toBe(9)
+    expect(C.taskSlot({ dueAt: d(9) })).toBeNull()
+    expect(C.taskSlot({ dueAt: d(9), timed: true })?.getHours()).toBe(9)
+    expect(C.taskSlot({ dueAt: d(10) })?.getHours()).toBe(10)
     expect(C.taskSlot({ dueAt: d(0) })).toBeNull()
     expect(C.taskSlot({ hardDeadline: d(14) })?.getHours()).toBe(14)
     expect(C.taskSlot({ hardDeadline: d(23, 59) })).toBeNull()

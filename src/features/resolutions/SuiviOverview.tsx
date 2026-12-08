@@ -1,0 +1,181 @@
+/**
+ * Suivi (V0.21) : en haut de la page, la santé des données (contrôles de Jarvis), la charge des 7 jours
+ * et la semaine écoulée ; puis les suivis, avec « Nouveau suivi ».
+ */
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { format } from 'date-fns'
+import { fr } from 'date-fns/locale'
+import { db } from '../../db/schema'
+import { useNav, type Screen } from '../../app/nav'
+import { Button, SectionTitle } from '../../ui/primitives'
+import { Sheet } from '../../ui/Sheet'
+import { useToast } from '../../ui/Toast'
+import { createResolution } from '../../domain/actions'
+import { computeDataCheck, type DataCheck } from '../../domain/jarvis/checkup'
+import { fixDataNow } from '../../domain/jarvis/run'
+import { weekLoad, type Finding } from '../../domain/rules/checkups'
+import { fmtDuration, weekReview } from '../../domain/rules/plan'
+import { useAgendaData } from '../calendar/useAgendaData'
+
+const TONE: Record<Finding['level'], string> = { fix: 'bg-[#ff3b30]', warn: 'bg-[#ff9500]', info: 'bg-ink-3' }
+
+const screenFor = (it: Finding['items'][number]): Screen =>
+  it.type === 'task' ? { kind: 'task', id: it.id } : it.type === 'note' ? { kind: 'note', id: it.id } : it.type === 'project' ? { kind: 'project', id: it.id } : { kind: 'inbox' }
+
+export function DataHealthCard() {
+  const check = useLiveQuery(async () => (await db.meta.get('dataCheck'))?.value as DataCheck | undefined, [], undefined)
+  const { push } = useNav()
+  const toast = useToast()
+  const [busy, setBusy] = useState<'check' | 'fix' | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+
+  const recheck = async () => { setBusy('check'); try { await computeDataCheck() } finally { setBusy(null) } }
+  const fix = async () => {
+    setBusy('fix')
+    try { const r = await fixDataNow(); toast.show(r.message) } finally { setBusy(null) }
+  }
+  const findings = check?.findings ?? []
+  const score = check?.score ?? null
+  const color = score === null ? 'text-ink-3' : score >= 85 ? 'text-[#34c759]' : score >= 60 ? 'text-[#ff9500]' : 'text-[#ff3b30]'
+  const fixable = findings.some((f) => f.fix !== 'manual')
+
+  return (
+    <>
+      <SectionTitle right={<button className="tap text-[13.5px] text-accent" disabled={busy !== null} onClick={recheck}>{busy === 'check' ? 'Contrôle…' : 'Relancer'}</button>}>Santé des données</SectionTitle>
+      <div className="card p-4">
+        <div className="flex items-center gap-4">
+          <span className={`num text-[40px] leading-none font-semibold tracking-tight ${color}`}>{score ?? '–'}</span>
+          <div className="min-w-0 flex-1 text-[13.5px] text-ink-2">
+            {!check ? 'Pas encore contrôlé. Jarvis le fait chaque jour ; « Relancer » le fait maintenant.'
+              : findings.length ? `${findings.length} point${findings.length > 1 ? 's' : ''} à revoir · contrôlé ${format(new Date(check.at), "EEEE HH'h'mm", { locale: fr })}`
+                : `Tout est propre · contrôlé ${format(new Date(check.at), "EEEE HH'h'mm", { locale: fr })}`}
+          </div>
+        </div>
+        {fixable && (
+          <Button variant="primary" className="mt-3 w-full" disabled={busy !== null} onClick={fix}>{busy === 'fix' ? 'Jarvis corrige…' : 'Corriger avec Jarvis'}</Button>
+        )}
+        {findings.length > 0 && (
+          <ul className="mt-3 divide-y divide-line">
+            {findings.map((f) => (
+              <li key={f.id} className="py-2">
+                <button className="flex w-full items-start gap-2.5 text-left" onClick={() => setOpenId(openId === f.id ? null : f.id)}>
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${TONE[f.level]}`} aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14.5px] font-medium">{f.title}</span>
+                    <span className="block text-[12.5px] text-ink-3">{f.detail}{f.fix === 'manual' ? ' · à toi de voir' : ''}</span>
+                  </span>
+                  <span className={`text-ink-3 transition-transform ${openId === f.id ? 'rotate-90' : ''}`} aria-hidden>›</span>
+                </button>
+                {openId === f.id && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 pl-4.5">
+                    {f.items.map((it) => (
+                      <button key={it.id} onClick={() => push(screenFor(it))} className="max-w-full truncate rounded-full bg-bg-3 px-2.5 py-1 text-[12.5px]">{it.label}</button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  )
+}
+
+export function LoadCard() {
+  const { tasks, events } = useAgendaData()
+  const now = new Date()
+  const days = weekLoad(tasks, events, now)
+  const max = Math.max(60, ...days.map((d) => Math.max(d.need, d.free)))
+  return (
+    <>
+      <SectionTitle>Charge des 7 jours</SectionTitle>
+      <div className="card p-4">
+        <div className="flex items-end gap-2">
+          {days.map((d) => {
+            const over = d.need > d.free
+            return (
+              <div key={d.day.toISOString()} className="flex flex-1 flex-col items-center gap-1">
+                <div className="relative flex h-24 w-full items-end justify-center">
+                  <div className="absolute bottom-0 w-full rounded-md bg-bg-3" style={{ height: `${(d.free / max) * 100}%` }} title="Temps libre" />
+                  <div className={`relative w-2/3 rounded-md ${over ? 'bg-[#ff3b30]' : 'bg-accent'}`} style={{ height: `${Math.max(d.need ? 4 : 0, (Math.min(d.need, max) / max) * 100)}%` }} title="Prévu" />
+                </div>
+                <span className="text-[11px] text-ink-3">{format(d.day, 'EEEEE', { locale: fr })}</span>
+              </div>
+            )
+          })}
+        </div>
+        <p className="mt-2 text-[12.5px] text-ink-3">
+          {days[0].tasks ? `Aujourd’hui : ${fmtDuration(days[0].need)} de tâches pour ${fmtDuration(days[0].free)} libres.` : 'Rien de prévu aujourd’hui.'}
+          {' '}Barre pleine : durée prévue des tâches ; fond gris : temps libre (8 h–20 h moins tes rendez-vous).
+          {days.some((d) => d.need > d.free) ? ' En rouge : plus que ce qui tient. Demande à Jarvis « allège ma journée ».' : ''}
+        </p>
+      </div>
+    </>
+  )
+}
+
+export function WeekCard() {
+  const { push } = useNav()
+  const data = useLiveQuery(async () => {
+    const [tasks, projects, resolutions, entries, sessions, notes] = await Promise.all([
+      db.tasks.toArray(), db.projects.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(), db.notes.toArray(),
+    ])
+    return weekReview({ tasks, projects, resolutions, entries, sessions, notes }, new Date())
+  }, [], null)
+  if (!data) return null
+  return (
+    <>
+      <SectionTitle right={<button className="tap text-[13.5px] text-accent" onClick={() => push({ kind: 'review' })}>Revue complète</button>}>7 derniers jours</SectionTitle>
+      <div className="card p-4">
+        <p className="text-[14.5px]">{data.headline}</p>
+        <div className="num mt-3 grid grid-cols-3 gap-2 text-center">
+          <div><div className="text-[22px] font-semibold">{data.done.length}</div><div className="text-[11.5px] text-ink-3">faites</div></div>
+          <div><div className="text-[22px] font-semibold">{data.created}</div><div className="text-[11.5px] text-ink-3">créées</div></div>
+          <div><div className="text-[22px] font-semibold">{data.slipped.length}</div><div className="text-[11.5px] text-ink-3">qui glissent</div></div>
+        </div>
+        {data.byProject.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {data.byProject.slice(0, 6).map((p) => <span key={p.name} className="rounded-full bg-bg-3 px-2.5 py-1 text-[12.5px]">{p.name} · {p.count}</span>)}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
+
+export function NewResolutionButton() {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [n, setN] = useState('')
+  const [per, setPer] = useState<'week' | 'month' | 'year'>('week')
+  const toast = useToast()
+  const save = async () => {
+    if (!name.trim()) return
+    const goal = Number(n) >= 1 ? { n: Math.round(Number(n)), per } : undefined
+    await createResolution({ name: name.trim(), goal })
+    toast.show(`Suivi « ${name.trim()} » créé`)
+    setOpen(false); setName(''); setN('')
+  }
+  return (
+    <>
+      <Button variant="tinted" className="w-full" onClick={() => setOpen(true)}>＋ Nouveau suivi</Button>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Nouveau suivi">
+        <form className="space-y-3 pb-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
+          <input className="field" autoFocus placeholder="Nom (ex. Sport, Lecture, Appeler un ami)" value={name} onChange={(e) => setName(e.target.value)} />
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-[14.5px] text-ink-2">Objectif</span>
+            <input type="number" inputMode="numeric" min={1} className="field num !w-20 text-center" placeholder="–" value={n} onChange={(e) => setN(e.target.value)} aria-label="Nombre de fois" />
+            <span className="shrink-0 text-[14.5px] text-ink-2">fois par</span>
+            <select className="field flex-1" value={per} onChange={(e) => setPer(e.target.value as typeof per)} aria-label="Période">
+              <option value="week">semaine</option><option value="month">mois</option><option value="year">an</option>
+            </select>
+          </div>
+          <p className="text-[12.5px] text-ink-3">Facultatif. Tu peux aussi dire à Jarvis « crée un suivi Sport, 3 fois par semaine ».</p>
+          <Button variant="primary" type="submit" className="w-full" disabled={!name.trim()}>Créer</Button>
+        </form>
+      </Sheet>
+    </>
+  )
+}

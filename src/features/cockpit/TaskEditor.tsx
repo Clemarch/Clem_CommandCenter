@@ -19,9 +19,8 @@ import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
 import { Related } from '../../ui/Related'
 import { usefulNotes, type NoteHint } from '../../domain/network'
-import { findSiteForTask } from '../../domain/jarvis/site'
-import { useJarvisToast } from '../jarvis/JarvisBar'
 import { LinksIn } from '../../ui/Links'
+import { ProjectSelect } from '../../ui/ProjectSelect'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
 
@@ -68,7 +67,6 @@ function Group({ children }: { children: React.ReactNode }) {
 export function TaskEditor({ id }: { id: string }) {
   const { pop, push } = useNav()
   const toast = useToast()
-  const showJ = useJarvisToast()
   const a = useTaskActions()
   const task = useLiveQuery(() => db.tasks.get(id), [id])
   const history = useLiveQuery(async () => {
@@ -180,7 +178,6 @@ export function TaskEditor({ id }: { id: string }) {
 
         <textarea className="field min-h-0" rows={Math.min(6, Math.max(2, details.split('\n').length))} placeholder="Détails, lien, contexte…" value={details} onChange={(e) => setDetails(e.target.value)} onBlur={() => details !== (task.details ?? '') && save({ details: details || undefined })} />
         <LinksIn text={task.details} />
-        {live && !isThread && <button className="-mt-1 px-1 text-[13.5px] font-semibold text-accent" onClick={async () => { toast.show('Je cherche le site sur le web…'); showJ(await findSiteForTask(id)) }}>🔎 Trouver le site pour le faire</button>}
         {task.attachmentIds?.map((aid) => <AttachmentView key={aid} id={aid} />)}
 
         {!isThread && (
@@ -256,10 +253,7 @@ export function TaskEditor({ id }: { id: string }) {
           </div>
           <label className="flex items-center gap-3">
             <span className="w-20 shrink-0 text-[14px] text-ink-2">Projet</span>
-            <select className="field !py-2" value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || undefined, stageId: undefined })}>
-              <option value="">Aucun</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.emoji ? `${p.emoji} ` : ''}{p.name}</option>)}
-            </select>
+            <ProjectSelect className="field !py-2" projects={projects} value={task.projectId} onChange={(pid) => save({ projectId: pid, stageId: undefined })} />
           </label>
           {stages.length > 0 && (
             <label className="flex items-center gap-3">
