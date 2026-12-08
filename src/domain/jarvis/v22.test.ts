@@ -129,6 +129,15 @@ describe('V0.22 : étapes, dépendances, agenda', () => {
     expect(m[0].to.getHours()).toBe(10)
   })
 
+  it('capture : la durée dite part dans la tâche, pas dans le titre', async () => {
+    const { parseCommand } = await import('./parse')
+    const { buildCtx } = await import('./run')
+    const ctx = await buildCtx(NOW)
+    expect(parseCommand('rédiger le rapport demain 14h (2h)', ctx, NOW)).toMatchObject({ kind: 'task', title: 'Rédiger le rapport', durationMin: 120 })
+    expect(parseCommand('ranger le garage samedi pendant 1h30', ctx, NOW)).toMatchObject({ title: 'Ranger le garage', durationMin: 90 })
+    expect(parseCommand('appeler maman à 18h', ctx, NOW)).not.toHaveProperty('durationMin')
+  })
+
   it('deep work : phrase, plage du jour, rendez-vous qui empiètent, suggestion', () => {
     expect(parseDeepWork('protège mes matinées de 9h à 11h30')).toEqual({ on: true, start: '09:00', end: '11:30' })
     expect(parseDeepWork('deep work le mardi et jeudi de 14h à 16h dans le calendrier')).toEqual({ on: true, start: '14:00', end: '16:00', days: [2, 4], toCalendar: true })

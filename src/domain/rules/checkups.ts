@@ -16,7 +16,7 @@ export type CheckId =
   | 'longTitle' | 'instructionTitle' | 'deadlinePassed' | 'projectEmpty' | 'projectAsleep'
   | 'threadNeverStarted' | 'emptyNote' | 'overlap' | 'overload' | 'tooManyToday' | 'inboxOld'
   | 'goalBehind' | 'criticalNoDate' | 'projectPastTarget' | 'doneProjectOpenTasks'
-  | 'blockerLate' | 'brokenDependency' | 'deepInvaded' | 'bigTaskNoSteps'
+  | 'blockerLate' | 'brokenDependency' | 'deepInvaded' | 'bigTaskNoSteps' | 'contradiction' | 'outdatedNote'
 
 export type CheckLevel = 'fix' | 'warn' | 'info'
 

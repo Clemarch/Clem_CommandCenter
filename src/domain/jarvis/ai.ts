@@ -122,6 +122,8 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"eventDelete","event":"E1"}  (retirer un événement listé du Calendrier)
 - {"type":"planDay","day":"today"|"tomorrow"}  (caler les tâches du jour dans les créneaux libres : « organise ma journée », « time-block »)
 - {"type":"deepWork","on":true|false?,"days":[1,2,3,4,5]?,"start":"09:00"?,"end":"11:30"?,"toCalendar":true?}  (plages de concentration protégées ; days 1 = lundi … 7 = dimanche)
+- {"type":"noteSynth","note":"N1","mode":"summary"|"plan"}  (résumer une note, ou en tirer un plan d'action : Jarvis lit la note lui-même)
+- {"type":"extractTasks","note":"N1"}  (créer les tâches contenues dans une note : Jarvis lit la note lui-même)
 - {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
@@ -402,6 +404,8 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
     }
     case 'planDay': return { kind: 'planDay', day: a.day === 'tomorrow' ? 'tomorrow' : 'today' }
     case 'replan': return { kind: 'replan' }
+    case 'noteSynth': { const noteId = ref(refs, 'N', a.note); return noteId ? { kind: 'noteSynth', noteId, mode: a.mode === 'plan' ? 'plan' : 'summary' } : null }
+    case 'extractTasks': { const noteId = ref(refs, 'N', a.note); return noteId ? { kind: 'extractTasks', noteId } : null }
     case 'deepWork': {
       const t = (v: unknown) => (typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v) ? v.padStart(5, '0') : undefined)
       const days = Array.isArray(a.days) ? a.days.filter((d): d is number => typeof d === 'number' && d >= 1 && d <= 7) : undefined
@@ -496,6 +500,8 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'eventDelete': return `Retirer l’événement : ${name(ctx?.events, c.eventId, 'title')}`
       case 'planDay': return `Organiser ${c.day === 'tomorrow' ? 'demain' : 'ma journée'}`
       case 'replan': return 'Replanifier ce qui chevauche'
+      case 'noteSynth': return `${c.mode === 'plan' ? 'Plan d’action' : 'Résumé'} de la note ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'extractTasks': return `Tâches de la note ${name(ctx?.notes, c.noteId, 'title')}`
       case 'deepWork': return c.patch.on === false ? 'Couper le deep work' : `Deep work${c.patch.start ? ` ${c.patch.start}–${c.patch.end}` : ''}`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }

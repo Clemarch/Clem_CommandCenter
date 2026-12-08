@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { searchByMeaning, type MeaningHit } from '../../domain/jarvis/run'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
@@ -41,6 +42,24 @@ export function SearchView({ initial }: { initial?: string }) {
     return { projects, tasks, items, notes }
   }, [data, q])
 
+  // V0.22 : par le sens (mots proches et liens), puis, à la demande, avec l'IA (synonymes, tri par pertinence)
+  const [meaning, setMeaning] = useState<{ q: string; hits: MeaningHit[]; ai: boolean } | null>(null)
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    const query = q.trim()
+    if (query.length < 3 || query.startsWith('#')) { setMeaning(null); return }
+    const t = setTimeout(() => void searchByMeaning(query).then((r) => setMeaning({ q: query, ...r })).catch(() => {}), 350)
+    return () => clearTimeout(t)
+  }, [q])
+  const askAi = async () => {
+    setAsking(true)
+    try { const r = await searchByMeaning(q, { ai: true }); setMeaning({ q: q.trim(), ...r }) } finally { setAsking(false) }
+  }
+  const shown = new Set(groups ? [...groups.projects, ...groups.tasks, ...groups.notes].map((h) => h.key) : [])
+  const meaningHits = (meaning?.q === q.trim() ? meaning.hits : []).filter((h) => meaning?.ai || !shown.has(h.id))
+  const screenOf = (h: MeaningHit): Screen => (h.type === 'task' ? { kind: 'task', id: h.id } : h.type === 'note' ? { kind: 'note', id: h.id } : h.type === 'project' ? { kind: 'project', id: h.id } : h.type === 'list' ? { kind: 'list', id: h.id } : { kind: 'tasks' })
+  const ICON: Record<string, string> = { task: '☐', note: '✎', project: '◆', resolution: '◎', list: '≡' }
+
   const block = (title: string, hits: Hit[]) => hits.length > 0 && (
     <section key={title}>
       <SectionTitle count={hits.length}>{title}</SectionTitle>
@@ -63,8 +82,26 @@ export function SearchView({ initial }: { initial?: string }) {
           <IconSearch className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" width={18} height={18} />
           <input autoFocus type="search" className="field !pl-9" placeholder="Tâches, projets, listes, notes, #tag…" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
         </label>
-        {groups && !groups.projects.length && !groups.tasks.length && !groups.items.length && !groups.notes.length && <Empty>Rien trouvé.</Empty>}
+        {groups && !groups.projects.length && !groups.tasks.length && !groups.items.length && !groups.notes.length && <Empty>Rien trouvé avec ces mots exacts.</Empty>}
         {groups && [block('Projets', groups.projects), block('Tâches', groups.tasks), block('Listes', groups.items), block('Notes', groups.notes)]}
+        {q.trim().length >= 3 && !q.trim().startsWith('#') && (
+          <section>
+            <SectionTitle count={meaningHits.length || undefined} right={<button className="tap text-[13.5px] text-accent" disabled={asking} onClick={() => void askAi()}>{asking ? 'Jarvis cherche…' : meaning?.ai ? 'Relancer avec Jarvis' : 'Chercher avec Jarvis'}</button>}>Par le sens</SectionTitle>
+            {meaningHits.length > 0 ? (
+              <div className="card divide-y divide-line">
+                {meaningHits.map((h) => (
+                  <button key={`${h.type}:${h.id}`} onClick={() => push(screenOf(h))} className="flex w-full items-center gap-2.5 px-4 py-3 text-left active:opacity-70">
+                    <span className="w-4 shrink-0 text-center text-ink-3" aria-hidden>{ICON[h.type] ?? '•'}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15.5px]">{h.label}</span>
+                      <span className="block truncate text-[12px] text-ink-3">{h.why}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : <Empty>{meaning?.ai ? 'Jarvis n’a rien trouvé qui réponde.' : 'Rien de proche par les mots : « Chercher avec Jarvis » cherche aussi les synonymes.'}</Empty>}
+          </section>
+        )}
         {!groups && <p className="px-1 pt-3 text-[13px] text-ink-3">Astuce : tape « #santé » pour voir tout ce qui porte ce tag.</p>}
       </div>
     </>

@@ -537,6 +537,49 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         undo: async () => { await setMeta('deepWork', before) }, command: cmd,
       }
     }
+    case 'noteSynth': {
+      const n = await db.notes.get(cmd.noteId)
+      if (!n) break
+      const { synthesize, withSection } = await import('./notesAi')
+      const ep = await aiEndpoint()
+      const r = await synthesize(ep, n.title, n.body, cmd.mode)
+      if (ep) await bumpAiCount()
+      if (!r.md) return { ok: false, message: cmd.mode === 'plan' ? 'Pas d’action repérée dans cette note (l’IA aiderait : hors ligne ?)' : 'Rien à résumer', command: cmd }
+      const heading = cmd.mode === 'plan' ? 'Plan d’action (Jarvis)' : 'Résumé (Jarvis)'
+      await saveNote({ id: n.id, title: n.title, body: withSection(n.body, heading, r.md), projectId: n.projectId }, log)
+      return { ok: true, ai: r.ai, message: `${cmd.mode === 'plan' ? 'Plan d’action' : 'Résumé'} ajouté en tête de « ${n.title || 'la note'} »${r.ai ? '' : ' (version simple, sans l’IA)'}`, undo, command: cmd, screen: { kind: 'note', id: n.id }, touched: { type: 'note', id: n.id, created: false, title: n.title } }
+    }
+    case 'extractTasks': {
+      const n = await db.notes.get(cmd.noteId)
+      if (!n) break
+      const ep = await aiEndpoint()
+      if (ep) {
+        try {
+          const ctx = await buildCtx()
+          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, n.body)
+          await bumpAiCount()
+          const tasks = plan.commands.filter((c) => c.kind === 'task')
+          if (tasks.length) {
+            // Chaque tâche garde le lien vers sa note (liaison transversale)
+            const made: string[] = []
+            const undos: Undo[] = []
+            for (const c of tasks) {
+              const r = await execute(c.kind === 'task' && !c.projectId && n.projectId ? { ...c, projectId: n.projectId } : c)
+              if (!r.ok) continue
+              if (r.undo) undos.push(r.undo)
+              if (r.touched?.type === 'task') { await db.tasks.update(r.touched.id, { sourceNoteId: n.id }); made.push(r.touched.title ?? '') }
+            }
+            if (made.length) return { ok: true, ai: true, message: `${made.length} tâche${made.length > 1 ? 's' : ''} depuis « ${n.title || 'la note'} » : ${made.slice(0, 5).join(', ')}`, undo: async () => { for (const u of undos.reverse()) await u() }, command: cmd }
+          }
+        } catch (e) { await noteAiError(e) }
+      }
+      const { pendingNoteActions, createTaskFromNote } = await import('../actions')
+      const found = await pendingNoteActions(n.id)
+      if (!found.length) return { ok: false, message: 'Aucune action repérée dans cette note', command: cmd }
+      const undos: Undo[] = []
+      for (const a of found.slice(0, 10)) undos.push((await createTaskFromNote(n.id, a)).undo)
+      return { ok: true, message: `${found.length} tâche${found.length > 1 ? 's' : ''} depuis « ${n.title || 'la note'} » : ${found.slice(0, 5).map((a) => a.title).join(', ')}`, undo: async () => { for (const u of undos.reverse()) await u() }, command: cmd }
+    }
     case 'replan': {
       const r = await replanNow()
       return { ...r, command: cmd }
@@ -718,6 +761,9 @@ export function runJarvis(text: string, opts: RunOpts = {}): Promise<JarvisResul
 /** Contrôle des données (V0.21) : à la demande, ou une fois par jour au démarrage. */
 export async function runDataCheck(said?: string): Promise<JarvisResult> {
   const autonomy = await getAutonomy()
+  // V0.22 : une fois par semaine (ou à la demande), l'IA cherche contradictions et infos périmées dans les notes
+  const { coherenceCheck } = await import('./checkup')
+  await coherenceCheck(await aiEndpoint(), { force: Boolean(said) }).then((n) => (n !== null ? bumpAiCount() : undefined)).catch(() => null)
   const r = await dailyDataCheck({ force: Boolean(said), said: said?.trim(), autonomy, run: (t, o) => runJarvisNow(t, o) })
   if (!r) return { ok: true, message: 'Contrôle déjà fait aujourd’hui' }
   return { ok: true, message: r.message, journalId: r.journalId }
@@ -748,7 +794,12 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   // « Trouve-moi le site pour faire ça » : sur la tâche citée (ou retrouvée par ses mots), le lien va dans ses détails
   const { asksForSite, findSiteForTask } = await import('./site')
   const siteFor = clean && asksForSite(clean) ? (objects.find((o) => o.type === 'task')?.id ?? (guessTarget(clean, ctx)?.type === 'task' ? guessTarget(clean, ctx)!.id : undefined)) : undefined
-  if (siteFor) result = await findSiteForTask(siteFor)
+  // V0.22 : « résume », « plan d'action », « crée les tâches » sur une note citée ou ouverte
+  const { noteIntent } = await import('./notesAi')
+  const noteFor = clean ? objects.find((o) => o.type === 'note') : undefined
+  const ni = noteFor ? noteIntent(clean) : null
+  if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
+  else if (siteFor) result = await findSiteForTask(siteFor)
   else if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
   else if (softCmd) result = await execute(softCmd)
   else if (objects.length && !soft && clean) {
@@ -774,6 +825,15 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const { parseDeepWork } = await import('./deepwork')
       const dw = parseDeepWork(clean)
       if (dw) cmd = { kind: 'deepWork', patch: dw }
+      else if (/^(?:mon |le )?digest(?: du (matin|soir))?$|^(?:fais(?:[- ]moi)? )?(?:le |mon )?bilan (?:du jour|de la journ[ée]e)$/i.test(clean)) {
+        const h = (opts.now ?? new Date()).getHours()
+        const kind = /matin/i.test(clean) ? 'morning' : /soir|bilan/i.test(clean) ? 'evening' : h >= 15 ? 'evening' : 'morning'
+        result = (await runDigest(opts.now ?? new Date(), kind)) ?? { ok: true, message: 'Digest prêt dans la conversation' }
+      }
+      else if (/^(?:briefing|pr[ée]pare(?:[- ]moi)? (?:ma|mon|la|le) (?:prochaine? )?(?:r[ée]union|rdv|rendez-vous|call|point)|qu'?est[- ]ce que je dois savoir pour (?:ma|mon|la|le))/i.test(clean.replace(/[’]/g, "'"))) {
+        const b = await meetingBriefing(opts.now ?? new Date())
+        result = { ok: true, message: b ? b.text : 'Pas de rendez-vous dans les 24 prochaines heures' }
+      }
       else if (/^(?:replanifie|re-?planifie|j'?ai (?:un|eu un) impr[ée]vu|d[ée]cale ce qui (?:chevauche|d[ée]borde)|r[èe]gle les conflits)\b/i.test(clean.replace(/[’]/g, "'"))) cmd = { kind: 'replan' }
       else if (/^(?:organise|planifie|cale|time[- ]?block)(?:[- ]moi)? (?:ma|la) (journ[ée]e|matin[ée]e)\b|^cale mes t[âa]ches\b/i.test(clean)) cmd = { kind: 'planDay', day: 'today' }
       else if (/^(?:organise|planifie|pr[ée]pare)(?:[- ]moi)? (?:ma journ[ée]e de )?demain\b/i.test(clean)) cmd = { kind: 'planDay', day: 'tomorrow' }
@@ -785,7 +845,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const target = guessTarget(clean, ctx) ?? back
       if (target) { ctx.focus = [target]; cmd = parseFocused(clean, [target], ctx, opts.now) }
     }
-    if (clean && (!cmd || looksMulti(clean))) {
+    if (!result && clean && (!cmd || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
       const risky = plan && autonomy !== 'auto' ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
@@ -1269,4 +1329,103 @@ export async function watchConflicts(now: Date = new Date()): Promise<JarvisResu
   const reply = `${moves.length > 1 ? `${moves.length} tâches calées ne tiennent plus` : `« ${moves[0].title} » ne tient plus`} : ${moves.map((m) => `${m.title} (${m.why === 'passé' ? `créneau de ${hm(m.from)} passé` : `chevauche un rendez-vous à ${hm(m.from)}`}) → ${m.tomorrow ? 'demain' : hm(m.to)}`).join(' · ')}.`
   await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'question', reply, ok: true, source: 'replan', clarify: { question: 'Je décale ?', options: ['Décaler', 'Laisser'] } })
   return { ok: true, message: reply, journalId: id, question: reply }
+}
+
+/** Briefing du prochain rendez-vous (V0.22), ou null s'il n'y en a pas dans les 24 h. */
+export async function meetingBriefing(now: Date = new Date(), withinMin = 24 * 60) {
+  const db = currentDb()
+  const B = await import('./briefing')
+  const { knownEvents } = await import('../calendar')
+  const ev = B.nextMeeting(await knownEvents(), now, withinMin)
+  if (!ev) return null
+  const { loadGraph } = await import('../network')
+  const [g, tasks, notes] = await Promise.all([loadGraph(now), db.tasks.toArray(), db.notes.toArray()])
+  return B.buildBriefing(ev, g, { tasks, notes }, now)
+}
+
+/** Une heure avant un rendez-vous, son briefing arrive dans la conversation (une fois). */
+export async function watchMeetings(now: Date = new Date()): Promise<JarvisResult | null> {
+  const b = await meetingBriefing(now, 75)
+  if (!b || b.minutesUntil < 0) return null
+  const seen = (await getMeta<string[]>('briefed')) ?? []
+  const key = `${b.event.id}@${b.event.start}`
+  if (seen.includes(key)) return null
+  await setMeta('briefed', [...seen, key].slice(-40))
+  const id = uid()
+  await addJournal({ id, at: now.toISOString(), said: `Avant « ${b.event.title} »`, kind: 'question', reply: `Briefing : ${b.text}`, ok: true, source: 'briefing' })
+  return { ok: true, message: `Briefing : ${b.text}`, journalId: id }
+}
+
+/** Digest du matin ou du soir (V0.22), une fois par jour chacun ; `force` pour « Jarvis, mon digest ». */
+export async function runDigest(now: Date = new Date(), force?: 'morning' | 'evening'): Promise<JarvisResult | null> {
+  const D = await import('./digest')
+  const last = (await getMeta<{ morning?: string; evening?: string }>('digestDone')) ?? {}
+  const kind = force ?? D.dueDigest(now, last)
+  if (!kind) return null
+  const db = currentDb()
+  const { knownEvents } = await import('../calendar')
+  const [tasks, resolutions, entries, events] = await Promise.all([db.tasks.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), knownEvents()])
+  const d = kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, now) : D.eveningDigest({ tasks, events, resolutions, entries }, now)
+  await setMeta('digestDone', { ...last, [kind]: now.toDateString() })
+  await setMeta('digestLeft', d.leftIds)
+  const id = uid()
+  await addJournal({ id, at: now.toISOString(), said: kind === 'morning' ? 'Digest du matin' : 'Digest du soir', kind: 'question', reply: d.text, ok: true, source: 'digest', clarify: { question: 'On fait quoi ?', options: d.options } })
+  return { ok: true, message: d.text, journalId: id }
+}
+
+/** Réponse à un choix du digest. */
+export async function answerDigest(option: string): Promise<JarvisResult> {
+  const D = await import('./digest')
+  if (option === D.OPT_POSTPONE) {
+    const ids = (await getMeta<string[]>('digestLeft')) ?? []
+    const { snoozeMany } = await import('../actions')
+    const live = (await currentDb().tasks.bulkGet(ids)).filter((t) => t && !t.deletedAt && t.status === 'active').map((t) => t!.id)
+    if (!live.length) return { ok: true, message: 'Plus rien à reporter' }
+    const r = await snoozeMany(live, 'tomorrow')
+    return { ok: true, message: `${r.count} tâche${r.count > 1 ? 's' : ''} reportée${r.count > 1 ? 's' : ''} à demain`, undo: r.undo }
+  }
+  return runJarvis(option === D.OPT_PLAN_TOMORROW ? 'organise demain' : 'organise ma journée', { source: 'auto', keepIfMissed: false })
+}
+
+export interface MeaningHit { type: string; id: string; label: string; why: string }
+
+/**
+ * Recherche par le sens (V0.22) : mots et liens du réseau (sans IA), puis, si l'IA est là,
+ * mots voisins (synonymes, domaine) et tri des candidats par l'IA, qui garde ce qui répond vraiment.
+ */
+export async function searchByMeaning(q: string, opts: { ai?: boolean; fetchImpl?: typeof fetch } = {}): Promise<{ hits: MeaningHit[]; ai: boolean }> {
+  const query = q.trim()
+  if (query.length < 2) return { hits: [], ai: false }
+  const { loadGraph } = await import('../network')
+  const { retrieve } = await import('../rules/graph')
+  const g = await loadGraph()
+  const ep = opts.ai ? await aiEndpoint() : null
+  const N = await import('./notesAi')
+  let words: string[] = []
+  if (ep) { words = await N.expandQuery(ep, query, opts.fetchImpl); await bumpAiCount() }
+  const seen = new Map<string, { node: { type: string; id: string; label: string; text: string }; score: number }>()
+  for (const r of [...retrieve(g, query, 20), ...(words.length ? retrieve(g, `${query} ${words.join(' ')}`, 25) : [])]) {
+    const cur = seen.get(r.node.key)
+    if (!cur || cur.score < r.score) seen.set(r.node.key, r)
+  }
+  const ranked = [...seen.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 25)
+  const local = ranked.slice(0, 10).map(([, r]) => ({ type: r.node.type, id: r.node.id, label: r.node.label, why: 'mots et liens proches' }))
+  if (!ep) return { hits: local, ai: false }
+  const cands = ranked.map(([key, r]) => ({ key, type: r.node.type, id: r.node.id, label: r.node.label, snippet: r.node.text }))
+  const best = await N.rankCandidates(ep, query, cands, opts.fetchImpl)
+  await bumpAiCount()
+  if (!best) return { hits: local, ai: false }
+  return { hits: best.map((c) => ({ type: c.type, id: c.id, label: c.label, why: c.why })), ai: true }
+}
+
+/** Briefing d'un rendez-vous précis (V0.22) : ce qui s'y rattache dans tes notes et tâches. */
+export async function briefingFor(eventId: string, now: Date = new Date()) {
+  const db = currentDb()
+  const { knownEvents } = await import('../calendar')
+  const ev = (await knownEvents()).find((e) => e.id === eventId)
+  if (!ev) return null
+  const B = await import('./briefing')
+  const { loadGraph } = await import('../network')
+  const [g, tasks, notes] = await Promise.all([loadGraph(now), db.tasks.toArray(), db.notes.toArray()])
+  return B.buildBriefing(ev, g, { tasks, notes }, now)
 }

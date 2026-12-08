@@ -38,6 +38,24 @@ export async function computeDataCheck(now: Date = new Date()): Promise<DataChec
   // Deep work (V0.22) : rendez-vous qui empiètent sur les plages protégées
   const D = await import('./deepwork')
   const inv = D.deepInvasions(await D.getDeepWork(), input.events, now)
+  // Notes (V0.22) : contradictions et infos périmées (contrôle IA hebdomadaire), dates passées dans des notes de projets actifs
+  const N = await import('./notesAi')
+  const coh = await getMeta<{ at: string; issues: Array<{ kind: string; why: string; a: { noteId: string; title: string; text: string }; b?: { noteId: string; title: string; text: string } }> }>('coherence')
+  const live = new Set(input.notes.filter((n) => !n.deletedAt).map((n) => n.id))
+  const issues = (coh?.issues ?? []).filter((x) => live.has(x.a.noteId) && (!x.b || live.has(x.b.noteId)))
+  for (const kind of ['contradiction', 'perime'] as const) {
+    const list = issues.filter((x) => x.kind === kind)
+    if (!list.length) continue
+    findings.push({
+      id: kind === 'contradiction' ? 'contradiction' : 'outdatedNote', level: kind === 'contradiction' ? 'fix' : 'warn', fix: 'manual',
+      title: kind === 'contradiction' ? `${list.length} contradiction${list.length > 1 ? 's' : ''} entre tes notes` : `${list.length} info${list.length > 1 ? 's' : ''} périmée${list.length > 1 ? 's' : ''} dans tes notes`,
+      detail: list.slice(0, 2).map((x) => x.why || x.a.text).join(' · '),
+      items: list.flatMap((x) => [{ type: 'note' as const, id: x.a.noteId, label: x.a.title || 'Sans titre' }, ...(x.b ? [{ type: 'note' as const, id: x.b.noteId, label: x.b.title || 'Sans titre' }] : [])]).filter((it, i, all) => all.findIndex((y) => y.id === it.id) === i),
+    })
+  }
+  const activeP = new Set(input.projects.filter((p) => !p.deletedAt && p.status === 'active').map((p) => p.id))
+  const dated = input.notes.filter((n) => !n.deletedAt && n.projectId && activeP.has(n.projectId) && N.pastDatesIn(n.body, now).length && now.getTime() - new Date(n.updatedAt).getTime() > 30 * 864e5)
+  if (dated.length) findings.push({ id: 'outdatedNote', level: 'info', fix: 'manual', title: `${dated.length} note${dated.length > 1 ? 's' : ''} de projet actif avec des dates passées`, detail: 'Encore à jour ? Sinon, archive ou corrige.', items: dated.slice(0, 30).map((n) => ({ type: 'note' as const, id: n.id, label: n.title || 'Sans titre' })) })
   if (inv.length) findings.push({ id: 'deepInvaded', level: 'warn', fix: 'manual', title: `${inv.length} rendez-vous sur tes plages de deep work`, detail: 'À déplacer si possible, sinon Jarvis cale le travail de fond ailleurs.', items: [] })
   const total = input.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).length
     + input.notes.filter((n) => !n.deletedAt).length + input.projects.filter((p) => !p.deletedAt).length
@@ -135,4 +153,21 @@ export async function dailyDataCheck(opts: { force?: boolean; said?: string; aut
   return { check, message, journalId: id }
 }
 
-export const DATA_CHECK_ASK = /\b(?:contr[ôo]les?|v[ée]rifie|check[- ]?up|bilan)\b.*\bdonn[ée]es\b|\bsant[ée] des donn[ée]es\b/i
+export const DATA_CHECK_ASK = /\b(?:contr[ôo]les?|v[ée]rifie|check[- ]?up|bilan)\b.*\bdonn[ée]es\b|\bsant[ée] des donn[ée]es\b|\b(?:cherche|trouve|rep[èe]re)(?:[- ]moi)? les (?:incoh[ée]rences|contradictions|infos? p[ée]rim[ée]es)\b/i
+
+/**
+ * Contrôle de cohérence des notes (V0.22), au plus une fois par semaine (ou forcé) : l'IA relit les phrases
+ * qui portent une décision ou un fait précis et signale contradictions et infos périmées.
+ */
+export async function coherenceCheck(ep: import('./ai').AiEndpoint | null, opts: { force?: boolean; now?: Date; fetchImpl?: typeof fetch } = {}): Promise<number | null> {
+  const now = opts.now ?? new Date()
+  const last = await getMeta<{ at: string }>('coherence')
+  if (!ep) return null
+  if (!opts.force && last && now.getTime() - new Date(last.at).getTime() < 7 * 864e5) return null
+  const N = await import('./notesAi')
+  const st = N.statementsOf(await currentDb().notes.toArray())
+  const issues = await N.findIssues(ep, st, now, opts.fetchImpl)
+  if (issues === null) return null
+  await setMeta('coherence', { at: now.toISOString(), issues })
+  return issues.length
+}

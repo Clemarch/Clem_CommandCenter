@@ -101,6 +101,8 @@ export type Command =
   | { kind: 'eventDelete'; eventId: string }
   | { kind: 'planDay'; day: 'today' | 'tomorrow' }
   | { kind: 'replan' }
+  | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }
+  | { kind: 'extractTasks'; noteId: string }
   | { kind: 'deepWork'; patch: { on?: boolean; days?: number[]; start?: string; end?: string; toCalendar?: boolean } }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
@@ -301,9 +303,21 @@ function ruleFor(title: string, ctx: Ctx): LangRule | undefined {
   return ctx.rules?.find((r) => (r.thread || r.projectId) && !r.listId && !r.resolutionId && t.includes(` ${r.word} `))
 }
 
+/** Durée dite dans la capture (V0.22) : « (30 min) », « pendant 2h », « durée 1h30 », « prévoir 45 min ». */
+const CAPTURE_DURATION = /\s*(?:\(|\b(?:pendant|dur[ée]e(?: de| :)?|pr[ée]voir|compter|ça prend|ca prend))\s*(\d+(?:[.,]\d+)?)\s*(h(?![a-z])|heures?|min(?:utes?)?|mn)\s*(\d{1,2})?\s*\)?/i
+export function captureDuration(text: string): { min?: number; rest: string } {
+  const m = CAPTURE_DURATION.exec(text)
+  if (!m) return { rest: text }
+  const n = Number(m[1].replace(',', '.'))
+  const min = /^h/i.test(m[2]) ? n * 60 + (m[3] ? Number(m[3]) : 0) : n
+  if (min < 5 || min > 600) return { rest: text }
+  return { min: Math.round(min / 5) * 5, rest: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s{2,}/g, ' ').trim() }
+}
+
 function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | null {
   const opts = extractReminderOptions(raw)
-  let text = opts.text
+  const dur = captureDuration(opts.text)
+  let text = dur.rest
   const tags = hashtagsIn(` ${text}`)
   text = text.replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
   const proj = projectIn(text, ctx); text = proj.text
@@ -320,6 +334,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
     kind: 'task', title, tags, projectId: proj.projectId ?? rule?.projectId, importance: lv.importance, urgency: lv.urgency, thread,
     ...(nudge ? { nudgeEveryDays: nudge } : {}),
     followUpMin: opts.followUpMin, alarm: opts.alarm,
+    ...(dur.min ? { durationMin: dur.min } : {}),
     dueAt: d && !d.deadline ? new Date(d.date.getTime() - (opts.earlyMin ?? 0) * 60_000).toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
   }

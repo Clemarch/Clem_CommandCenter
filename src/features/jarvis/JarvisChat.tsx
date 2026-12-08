@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { aiEnabled, fixDataNow, runJarvis } from '../../domain/jarvis/run'
+import { aiEnabled, answerDigest, fixDataNow, runJarvis } from '../../domain/jarvis/run'
 import { CHECK_SEE } from '../../domain/jarvis/checkup'
 import type { Target } from '../../domain/jarvis/focused'
 import { getSyncConfig } from '../../bridge/mailbox'
@@ -36,9 +36,10 @@ export const isJarvisOpen = () => open
 
 let wantMic = false
 /** Ouvre la discussion ; `listen` : le micro démarre tout de suite (bouton micro flottant). */
-export function openJarvis(opts: { page?: typeof page; listen?: boolean } = {}): void {
+export function openJarvis(opts: { page?: typeof page; listen?: boolean; prefill?: string } = {}): void {
   open = true
   page = opts.page
+  if (opts.prefill) prefill = { text: opts.prefill, n: (prefill?.n ?? 0) + 1 }
   wantMic = Boolean(opts.listen)
   emit()
 }
@@ -70,6 +71,11 @@ export function endWork(id: string): void {
 async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<void> {
   await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
   // Contrôle des données : corriger, ou ouvrir le détail dans Suivi
+  if (e.source === 'digest') {
+    const w = beginWork(option)
+    try { await answerDigest(option) } finally { endWork(w) }
+    return
+  }
   if (e.source === 'replan') {
     if (option === 'Laisser') return
     const w = beginWork(option)
@@ -137,7 +143,7 @@ const when = (iso: string) => {
 }
 
 /** D'où vient l'entrée (V0.21) : tout passe par Jarvis, et se retrouve ici. */
-const SRC: Record<string, string> = { shortcut: 'via raccourci', siri: 'via Siri', share: 'via partage', capture: 'capture', trip: 'carnet de voyage', auto: 'rangé tout seul', check: 'contrôle', calendar: 'Calendrier', replan: 'imprévu', digest: 'digest' }
+const SRC: Record<string, string> = { shortcut: 'via raccourci', siri: 'via Siri', share: 'via partage', capture: 'capture', trip: 'carnet de voyage', auto: 'rangé tout seul', check: 'contrôle', calendar: 'Calendrier', replan: 'imprévu', digest: 'digest', briefing: 'briefing' }
 
 export function JarvisChat() {
   const snap = useSyncExternalStore(store.subscribe, store.get)
@@ -230,7 +236,7 @@ export function JarvisChat() {
                 {e.kind === 'command' && !undone && (
                   <div className="flex flex-wrap gap-3 px-1 text-[13px] font-semibold">
                     {canUndoLater(e) && <button className="text-accent" onClick={() => void undo(e)}>Annuler</button>}
-                    {e.ok && !['check', 'calendar', 'replan', 'digest'].includes(e.source ?? '') && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
+                    {e.ok && !['check', 'calendar', 'replan', 'digest', 'briefing'].includes(e.source ?? '') && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
                     {e.touched && e.ok && <button className="text-ink-3" onClick={() => openTouched(e)}>Ouvrir</button>}
                     {!e.ok && <button className="text-accent" onClick={() => { prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }; emit() }}>Reformuler</button>}
                   </div>

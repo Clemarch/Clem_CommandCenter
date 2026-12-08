@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { addDays, addMonths, format, isSameDay, isSameMonth, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
+import { EventBriefSheet } from './EventBriefSheet'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { Sheet } from '../../ui/Sheet'
@@ -37,6 +38,7 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
   const setMode = (m: CalMode) => { setModeState(m); localStorage.setItem(KEY, m) }
   const [cursor, setCursor] = useState(() => startOfDay(now))
   const [slot, setSlot] = useState<Date | null>(null)
+  const [eventId, setEventId] = useState<string | null>(null)
 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks])
   const place = async (t: Task, patch: Partial<Task>, said: string) => {
@@ -94,12 +96,13 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
         </div>
       )}
 
-      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} />}
-      {mode === '3days' && <DayGrid days={threeDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onDay={(d) => { setCursor(d); setMode('day') }} />}
-      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} />}
+      {mode === '3days' && <DayGrid days={threeDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <MonthGrid month={cursor} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <p className="mt-2 px-1 text-[12.5px] text-ink-3">Appui long sur une tâche pour la changer de jour ; touche un jour pour le voir en détail.</p>}
 
+      <EventBriefSheet id={eventId} onClose={() => setEventId(null)} />
       <SlotSheet at={slot} tasks={tasks} now={now} onClose={() => setSlot(null)} onPick={(t) => { const at = slot!; setSlot(null); void place(t, { dueAt: at.toISOString(), timed: true }, `Calée ${format(at, "EEE d 'à' HH:mm", { locale: fr })}`) }} />
       {ghost}
     </div>
@@ -108,9 +111,9 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
 
 type Bind = ReturnType<typeof useDrag>['bind']
 
-function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot, onDay, onResize }: {
+function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot, onDay, onResize, onEvent }: {
   days: Date[]; tasks: Task[]; events: CalEvent[]; now: Date; bind: Bind; dragId?: string; hover?: DropTarget | null
-  onOpen: (id: string) => void; onSlot: (d: Date) => void; onDay?: (d: Date) => void; onResize?: (id: string, minutes: number) => void
+  onOpen: (id: string) => void; onSlot: (d: Date) => void; onDay?: (d: Date) => void; onResize?: (id: string, minutes: number) => void; onEvent?: (id: string) => void
 }) {
   const week = days.length > 1
   /** 7 colonnes : texte minuscule ; 3 colonnes : lisible sur iPhone. */
@@ -167,7 +170,7 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
                   onSlot(dropAt(c.day, START_H * 60 + (e.clientY - r.top) / PPM - 15))
                 }}>
                 {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} className="pointer-events-none absolute inset-x-0 border-t border-line" style={{ top: i * 60 * PPM }} />)}
-                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} tiny={tiny} ppm={PPM} bind={bind} dragging={dragId === b.id} onOpen={onOpen} onResize={onResize} />)}
+                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} tiny={tiny} ppm={PPM} bind={bind} dragging={dragId === b.id} onOpen={onOpen} onResize={onResize} onEvent={onEvent} />)}
                 {hoverHere && (
                   <div className="pointer-events-none absolute inset-x-0.5 rounded-md border-2 border-dashed" style={{ top: (hoverTop - START_H * 60) * PPM, height: (dragged ? estimateMinutes(dragged) : 30) * PPM, borderColor: 'var(--c-accent)', background: 'color-mix(in srgb, var(--c-accent) 12%, transparent)' }}>
                     <span className="num ml-1 text-[11px] font-semibold text-accent">{String(Math.floor(hoverTop / 60)).padStart(2, '0')}:{String(hoverTop % 60).padStart(2, '0')}</span>
@@ -186,9 +189,9 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
   )
 }
 
-function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize }: {
+function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize, onEvent }: {
   b: CalBlock; top: number; h: number; compact: boolean; tiny?: boolean; ppm: number; bind: Bind; dragging: boolean
-  onOpen: (id: string) => void; onResize?: (id: string, minutes: number) => void
+  onOpen: (id: string) => void; onResize?: (id: string, minutes: number) => void; onEvent?: (id: string) => void
 }) {
   // Étirer le bloc par sa poignée du bas : la durée change par quarts d'heure (V0.19)
   const [extra, setExtra] = useState(0)
@@ -206,7 +209,7 @@ function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize
       {!compact && h >= 34 && <span className="block truncate text-[11.5px] text-ink-2">{b.kind === 'deadline' ? `deadline ${hm(b.end)}` : `${hm(b.start)}–${hm(b.end)}`}{b.where ? ` · ${b.where}` : ''}{b.calendar ? ` · ${b.calendar}` : ''}</span>}
     </>
   )
-  if (b.kind === 'event') return <div className="absolute overflow-hidden rounded-md px-1.5 py-0.5" style={style} title={b.title}>{body}</div>
+  if (b.kind === 'event') return <button type="button" onClick={() => onEvent?.(b.id)} className="absolute overflow-hidden rounded-md px-1.5 py-0.5 text-left" style={style} title={b.title}>{body}</button>
   const d = bind({ id: b.id, title: b.title, color })
   return (
     <button {...d} onClick={() => onOpen(b.id)} className={`absolute flex flex-col justify-start overflow-hidden rounded-md px-1.5 py-0.5 text-left ${dragging ? 'opacity-40' : ''} ${extra ? 'z-[2] ring-2 ring-[var(--c-accent)]' : ''}`} style={{ ...style, ...d.style, height: h }}>
