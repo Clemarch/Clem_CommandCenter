@@ -265,7 +265,7 @@ export async function deleteThreadSession(sessionId: string): Promise<Undo> {
   return () => log.undo()
 }
 
-export async function completeTask(id: string, at: Date = new Date()): Promise<{ nextId?: string; undo: Undo }> {
+export async function completeTask(id: string, at: Date = new Date()): Promise<{ nextId?: string; parentDone?: string; undo: Undo }> {
   const log = new UndoLog()
   await log.track(DB.tasks, id)
   const t = await DB.tasks.get(id)
@@ -285,8 +285,69 @@ export async function completeTask(id: string, at: Date = new Date()): Promise<{
     await log.track(DB.listItems, t.listItemId)
     await DB.listItems.update(t.listItemId, { done: true, doneAt: iso, updatedAt: iso })
   }
+  // V0.22 : dernière étape cochée → la tâche découpée est faite aussi
+  let parentDone: string | undefined
+  if (t.parentId) {
+    const sibs = await DB.tasks.filter((x) => x.parentId === t.parentId && !x.deletedAt).toArray()
+    const parent = await DB.tasks.get(t.parentId)
+    if (parent && parent.status === 'active' && sibs.every((x) => x.status === 'done')) {
+      await log.track(DB.tasks, parent.id)
+      await DB.tasks.update(parent.id, { status: 'done', completedAt: iso, updatedAt: iso })
+      parentDone = parent.title
+    }
+  }
   await logEvent('task.completed', 'task', id, { snoozeCount: t.snoozeCount, nextId, seriesId: t.seriesId })
-  return { nextId, undo: () => log.undo() }
+  return { nextId, parentDone, undo: () => log.undo() }
+}
+
+/**
+ * Découpe une tâche en étapes (V0.22) : sous-tâches ordonnées, estimées, dans le même projet ;
+ * chacune attend la précédente quand l'ordre compte. La tâche d'origine devient le « parent ».
+ */
+export async function breakdownTask(parentId: string, steps: Array<{ title: string; durationMin?: number }>, opts: { sequential?: boolean } = {}, outer?: UndoLog): Promise<{ ids: string[]; undo: Undo }> {
+  const log = outer ?? new UndoLog()
+  const parent = await DB.tasks.get(parentId)
+  if (!parent) throw new Error('Tâche introuvable')
+  const existing = await DB.tasks.filter((x) => x.parentId === parentId && !x.deletedAt).count()
+  const ids: string[] = []
+  let prev: string | undefined
+  for (const [i, st] of steps.slice(0, 12).entries()) {
+    const id = await createTask({ title: st.title, projectId: parent.projectId, tags: [], importance: parent.importance, urgency: parent.urgency }, log)
+    const patch: Partial<Task> = { parentId, step: existing + i + 1, ...(st.durationMin ? { durationMin: st.durationMin } : {}) }
+    if (opts.sequential !== false && prev) patch.blockedBy = [prev]
+    // La première étape hérite de la date de la tâche
+    if (i === 0 && parent.dueAt) patch.dueAt = parent.dueAt
+    await DB.tasks.update(id, patch)
+    ids.push(id)
+    prev = id
+  }
+  await logEvent('task.breakdown', 'task', parentId, { n: ids.length })
+  return { ids, undo: () => log.undo() }
+}
+
+/** « X attend Y » (V0.22) : ajoute ou retire une dépendance ; refuse une boucle. */
+export async function setDependency(taskId: string, onId: string, remove = false, outer?: UndoLog): Promise<Undo> {
+  const log = outer ?? new UndoLog()
+  if (taskId === onId) throw new Error('Une tâche ne peut pas s’attendre elle-même')
+  const t = await DB.tasks.get(taskId)
+  if (!t) throw new Error('Tâche introuvable')
+  if (!remove) {
+    // Boucle : Y attend déjà (directement ou non) X
+    const seen = new Set<string>()
+    const stack = [onId]
+    while (stack.length) {
+      const cur = stack.pop()!
+      if (cur === taskId) throw new Error('Ça ferait une boucle de dépendances')
+      if (seen.has(cur)) continue
+      seen.add(cur)
+      stack.push(...((await DB.tasks.get(cur))?.blockedBy ?? []))
+    }
+  }
+  await log.track(DB.tasks, taskId)
+  const cur = t.blockedBy ?? []
+  const next = remove ? cur.filter((x) => x !== onId) : [...new Set([...cur, onId])]
+  await DB.tasks.update(taskId, { blockedBy: next.length ? next : undefined, updatedAt: nowIso() })
+  return () => log.undo()
 }
 
 export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifted: boolean; askSplit: boolean; undo: Undo }> {

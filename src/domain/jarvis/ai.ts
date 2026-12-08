@@ -25,7 +25,7 @@ export const SURE = 0.75
 const MAX_TASKS = 60
 const MAX_ITEMS = 80
 
-export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[]; N: string[] }
+export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[]; N: string[]; E: string[] }
 
 export function localIso(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -35,7 +35,7 @@ export function localIso(d: Date): string {
 
 /** Contexte compact avec des identifiants courts (L1, R2, T3…) que le modèle recopie. */
 export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
-  const refs: Refs = { L: [], I: [], R: [], P: [], T: [], N: [] }
+  const refs: Refs = { L: [], I: [], R: [], P: [], T: [], N: [], E: [] }
   const lines: string[] = []
   const add = (k: keyof Refs, id: string) => { refs[k].push(id); return `${k}${refs[k].length}` }
   if (ctx.lists.length) lines.push('Listes : ' + ctx.lists.map((l) => `${add('L', l.id)}=${l.name}`).join(' ; '))
@@ -57,6 +57,8 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   }).join(' ; '))
   const notes = (ctx.notes ?? []).filter((n) => n.title).slice(0, 40)
   if (notes.length) lines.push('Notes (titres) : ' + notes.map((n) => `${add('N', n.id)}=${n.title.slice(0, 60)}`).join(' ; '))
+  const evs = (ctx.events ?? []).slice(0, 30)
+  if (evs.length) lines.push('Événements à venir (Calendrier) : ' + evs.map((e) => `${add('E', e.id)}=${e.title} (${e.allDay ? localIso(new Date(e.start)).slice(0, 10) : `${localIso(new Date(e.start))}–${localIso(new Date(e.end)).slice(11)}`}${e.calendar ? `, ${e.calendar}` : ''})`).join(' ; '))
   if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
   const focus = ctx.focus ?? []
@@ -114,13 +116,23 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"noteEdit","note":"N1","title":"nouveau titre"?,"append":"texte ajouté à la fin"?,"project":"P1"|null?}  (modifier une note existante)
 - {"type":"projectEdit","project":"P1","name":"nouveau nom"?,"status":"idea"|"active"|"paused"|"done"?,"emoji":"🏝️"?,"delete":true?}
 - {"type":"link","from":"T1"|"N1","to":"N2"|"T3"|"P1"}  (associer deux objets : une tâche à une note, ou ranger dans un projet)
+- {"type":"breakdown","task":"T1","steps":[{"title":"Comparer les ferries","durationMin":30},{"title":"Réserver le bateau","durationMin":15}],"sequential":true?}  (découper une tâche existante en étapes ordonnées et estimées ; sequential false si l'ordre ne compte pas)
+- {"type":"depend","task":"T2","on":"T1","remove":true?}  (T2 ne peut commencer qu'après T1 : « X attend Y », « X après Y », « X dépend de Y »)
+- {"type":"eventEdit","event":"E1","title":"…"?,"start":"AAAA-MM-JJTHH:MM"?,"end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?}  (modifier ou déplacer un événement listé)
+- {"type":"eventDelete","event":"E1"}  (retirer un événement listé du Calendrier)
+- {"type":"planDay","day":"today"|"tomorrow"}  (caler les tâches du jour dans les créneaux libres : « organise ma journée », « time-block »)
+- {"type":"deepWork","on":true|false?,"days":[1,2,3,4,5]?,"start":"09:00"?,"end":"11:30"?,"toCalendar":true?}  (plages de concentration protégées ; days 1 = lundi … 7 = dimanche)
+- {"type":"noteSynth","note":"N1","mode":"summary"|"plan"}  (résumer une note, ou en tirer un plan d'action : Jarvis lit la note lui-même)
+- {"type":"extractTasks","note":"N1"}  (créer les tâches contenues dans une note : Jarvis lit la note lui-même)
+- {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
 - « supprime », « efface », « tu peux supprimer », « pas nécessaire », « plus besoin », « laisse tomber », « on oublie » = delete. Mais « pas nécessaire pour l'instant », « pas maintenant », « plus tard » sans verbe de suppression = snooze "later".
 - « c'est fait », « j'ai réservé », « c'est bon » sur une tâche existante = complete.
 - Une phrase qui explique le contexte (« on ne sait pas encore ce qu'on fera là-bas ») n'est pas une tâche : cherche la consigne qui suit.
-- « découpe », « décompose », « prépare un plan pour X » = plusieurs tâches ordonnées (une par étape, verbe d'abord) avec "durationMin" estimé et le projet si connu.
+- « découpe », « décompose », « prépare un plan pour X » : si X est une tâche existante (citée ou listée) = "breakdown" (3 à 8 étapes, verbe d'abord, "durationMin" estimé) ; sinon une tâche X puis "breakdown" n'est pas possible : crée plusieurs tâches ordonnées avec "durationMin" et le projet.
+- Pour déplacer, renommer ou supprimer un rendez-vous du Calendrier : eventEdit / eventDelete sur un E listé, jamais une tâche.
 - Toute nouvelle tâche porte "importance" et "urgency" (0 à 3) estimées, et "project" quand un projet listé correspond.
 - Ne crée une tâche que pour une NOUVELLE chose à faire. Titre = l'action seule, jamais la phrase entière.
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
@@ -187,7 +199,7 @@ export function dateOf(v: unknown, now: Date): string | undefined {
 
 function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
-  const m = v.trim().toUpperCase().replace(/^@/, '').match(/^([LIRPTN])(\d+)$/)
+  const m = v.trim().toUpperCase().replace(/^@/, '').match(/^([LIRPTNE])(\d+)$/)
   if (!m || m[1] !== kind) return undefined
   return refs[kind][+m[2] - 1]
 }
@@ -363,6 +375,42 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       if (!x || !y || x.type === 'project') return null
       return { kind: 'link', a: x as { type: 'task' | 'note'; id: string }, b: y }
     }
+    case 'breakdown': {
+      const taskId = ref(refs, 'T', a.task)
+      const steps = Array.isArray(a.steps) ? a.steps.map((x) => {
+        const o = (typeof x === 'string' ? { title: x } : x) as { title?: unknown; durationMin?: unknown }
+        const title = str(o.title, 120)
+        const d = typeof o.durationMin === 'number' && o.durationMin >= 5 && o.durationMin <= 600 ? Math.round(o.durationMin) : undefined
+        return title ? { title: title[0].toUpperCase() + title.slice(1), ...(d ? { durationMin: d } : {}) } : null
+      }).filter((x): x is { title: string; durationMin?: number } => Boolean(x)).slice(0, 12) : []
+      return taskId && steps.length >= 2 ? { kind: 'breakdown', taskId, steps, ...(a.sequential === false ? { sequential: false } : {}) } : null
+    }
+    case 'depend': {
+      const taskId = ref(refs, 'T', a.task)
+      const on = ref(refs, 'T', a.on)
+      return taskId && on && taskId !== on ? { kind: 'depend', taskId, on, ...(a.remove === true ? { remove: true } : {}) } : null
+    }
+    case 'eventEdit': {
+      const eventId = ref(refs, 'E', a.event)
+      if (!eventId) return null
+      const start = dateOf(a.start, now)
+      const end = dateOf(a.end, now)
+      const c: Command = { kind: 'eventEdit', eventId, ...(str(a.title, 140) ? { title: str(a.title, 140) } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}), ...(typeof a.allDay === 'boolean' ? { allDay: a.allDay } : {}), ...(str(a.location, 200) ? { location: str(a.location, 200) } : {}) }
+      return Object.keys(c).length > 2 ? c : null
+    }
+    case 'eventDelete': {
+      const eventId = ref(refs, 'E', a.event)
+      return eventId ? { kind: 'eventDelete', eventId } : null
+    }
+    case 'planDay': return { kind: 'planDay', day: a.day === 'tomorrow' ? 'tomorrow' : 'today' }
+    case 'replan': return { kind: 'replan' }
+    case 'noteSynth': { const noteId = ref(refs, 'N', a.note); return noteId ? { kind: 'noteSynth', noteId, mode: a.mode === 'plan' ? 'plan' : 'summary' } : null }
+    case 'extractTasks': { const noteId = ref(refs, 'N', a.note); return noteId ? { kind: 'extractTasks', noteId } : null }
+    case 'deepWork': {
+      const t = (v: unknown) => (typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v) ? v.padStart(5, '0') : undefined)
+      const days = Array.isArray(a.days) ? a.days.filter((d): d is number => typeof d === 'number' && d >= 1 && d <= 7) : undefined
+      return { kind: 'deepWork', patch: { ...(typeof a.on === 'boolean' ? { on: a.on } : { on: true }), ...(days?.length ? { days } : {}), ...(t(a.start) ? { start: t(a.start) } : {}), ...(t(a.end) ? { end: t(a.end) } : {}), ...(a.toCalendar === true ? { toCalendar: true } : {}) } }
+    }
     case 'ask': {
       const question = str(a.question, 200)
       const options = Array.isArray(a.options) ? a.options.map((o) => str(o, 80)).filter((o): o is string => Boolean(o)).slice(0, 4) : []
@@ -446,6 +494,15 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'projectEdit': return `${c.remove ? 'Supprimer' : 'Modifier'} le projet : ${name(ctx?.projects, c.projectId, 'name')}`
       case 'link': return 'Lier'
       case 'ask': return `Question : ${c.question}`
+      case 'breakdown': return `Découper ${name(ctx?.tasks, c.taskId, 'title')} en ${c.steps.length} étapes`
+      case 'depend': return `${name(ctx?.tasks, c.taskId, 'title')} ${c.remove ? 'n’attend plus' : 'attend'} ${name(ctx?.tasks, c.on, 'title')}`
+      case 'eventEdit': return `Modifier l’événement : ${name(ctx?.events, c.eventId, 'title')}${c.start ? fmt(c.start) : ''}`
+      case 'eventDelete': return `Retirer l’événement : ${name(ctx?.events, c.eventId, 'title')}`
+      case 'planDay': return `Organiser ${c.day === 'tomorrow' ? 'demain' : 'ma journée'}`
+      case 'replan': return 'Replanifier ce qui chevauche'
+      case 'noteSynth': return `${c.mode === 'plan' ? 'Plan d’action' : 'Résumé'} de la note ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'extractTasks': return `Tâches de la note ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'deepWork': return c.patch.on === false ? 'Couper le deep work' : `Deep work${c.patch.start ? ` ${c.patch.start}–${c.patch.end}` : ''}`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }
   }).join(' + ')

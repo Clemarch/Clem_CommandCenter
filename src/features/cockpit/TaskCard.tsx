@@ -90,6 +90,8 @@ export function TaskCard({ task, now, projectName, onOpen, onComplete, onSnooze,
               <LevelChip axis="urgency" level={task.urgency} auto={task.urgencySource === 'rule'} onChange={(l) => onLevel('urgency', l)} />
               {task.recurrence && <IconRepeat width={15} height={15} className="text-ink-3" aria-label="Récurrente" />}
               {task.snoozeCount >= 2 && <span className="num text-[12px] text-ink-3" title="Reports">×{task.snoozeCount}</span>}
+              {(task.blockedBy?.length ?? 0) > 0 && <span className="text-[12px] text-ink-3" title="Attend une autre tâche">⏳ attend</span>}
+              {task.parentId && <span className="num text-[12px] text-ink-3" title="Étape d’une tâche découpée">étape {task.step ?? ''}</span>}
             </div>
           )}
         </div>

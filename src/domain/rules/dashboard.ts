@@ -10,6 +10,7 @@ import { taskHasClock } from './clock'
 import { computeStreak, type StreakState } from './streak'
 import { findDuplicates } from './duplicates'
 import { goalProgress } from './goals'
+import { blockingCount, depIndex, notActionable } from './deps'
 
 export type DayPart = 'morning' | 'day' | 'evening'
 
@@ -42,7 +43,11 @@ export function focusScore(t: Task, now: Date): number {
 /** Trois choses, pas trente : les tâches qui comptent aujourd'hui (au plus un fil continu). */
 export function focusOfDay(tasks: Task[], now: Date, n = 3): Task[] {
   const eod = endOfDay(now)
+  // V0.22 : une tâche qui attend une autre, ou découpée en étapes, laisse la place
+  const skip = notActionable(tasks)
+  const idx = depIndex(tasks)
   const candidates = tasks.filter((t) => {
+    if (skip.has(t.id)) return false
     // Critique (importance et urgence au max, ou « Immédiat » choisi) : toujours là, même reportée ou à la dérive
     if (!t.deletedAt && (t.status === 'active' || t.status === 'drift') && isCritical(t)) return true
     if (!open(t)) return false
@@ -52,7 +57,9 @@ export function focusOfDay(tasks: Task[], now: Date, n = 3): Task[] {
     const s = sectionOf(t, now)
     return s === 'now' || s === 'today'
   })
-  const sorted = candidates.sort((a, b) => focusScore(b, now) - focusScore(a, now) || a.createdAt.localeCompare(b.createdAt))
+  // Débloquer passe avant : +2 par tâche qui attend celle-ci (au plus +4)
+  const score = (t: Task) => focusScore(t, now) + Math.min(4, 2 * blockingCount(t, idx))
+  const sorted = candidates.sort((a, b) => score(b) - score(a) || a.createdAt.localeCompare(b.createdAt))
   const out: Task[] = []
   let thread = false
   for (const t of sorted) {

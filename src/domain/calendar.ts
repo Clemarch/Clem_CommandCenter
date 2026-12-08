@@ -41,6 +41,8 @@ export interface CalDraft {
   taskIds?: string[]
   /** Créneau d'une tâche à heure fixe (V0.15) : l'événement suit la tâche (heure, titre, fait, supprimée). */
   taskId?: string
+  /** Événement de ton Calendrier (pas créé par le Cockpit) modifié ou retiré par Jarvis (V0.22) : seuls les champs changés sont touchés. */
+  external?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -246,7 +248,7 @@ export async function retryEvent(id: string): Promise<void> {
 /** Ce que l'accueil montre : à confirmer, en route, en erreur, et ce qui vient d'être ajouté (24 h). */
 export function visibleDrafts(list: CalDraft[], now: Date = new Date()): CalDraft[] {
   return list
-    .filter((d) => !d.taskId)
+    .filter((d) => !d.taskId && !d.external && !d.id.startsWith('deep:'))
     .filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error'
       || (d.status === 'added' && now.getTime() - new Date(d.updatedAt).getTime() < 24 * 3600_000 && new Date(d.end) > now))
     .sort((a, b) => a.start.localeCompare(b.start))
@@ -255,7 +257,7 @@ export function visibleDrafts(list: CalDraft[], now: Date = new Date()): CalDraf
 /** Événements pas encore dans le Calendrier, montrés dans l'agenda du jour (le plan en tient compte). */
 export function draftsAsEvents(list: CalDraft[]): CalEvent[] {
   // Les créneaux de tâches ne comptent pas : la tâche est déjà dans l'agenda
-  return list.filter((d) => !d.taskId).filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error').map((d) => ({
+  return list.filter((d) => !d.taskId && !d.external && !d.id.startsWith('deep:')).filter((d) => d.status === 'draft' || d.status === 'pending' || d.status === 'error').map((d) => ({
     id: d.id, title: d.title, start: d.start, end: d.end, ...(d.allDay ? { allDay: true } : {}),
     ...(d.calendarTitle ? { calendar: d.calendarTitle } : {}), ...(d.location ? { location: d.location } : {}),
   }))
@@ -263,13 +265,16 @@ export function draftsAsEvents(list: CalDraft[]): CalEvent[] {
 
 // ─── Échange avec le script ─────────────────────────────────────────────────
 
-export interface CalOp { id: string; op: 'save' | 'remove'; t?: string; s?: string; e?: string; a?: number; l?: string; n?: string; cal?: string; calId?: string; ios?: string }
+export interface CalOp { id: string; op: 'save' | 'remove'; t?: string; s?: string; e?: string; a?: number; l?: string; n?: string; cal?: string; calId?: string; ios?: string; k?: 1 }
 
 /** Les opérations que le script doit faire. */
 export function opsOf(list: CalDraft[]): CalOp[] {
   const out: CalOp[] = []
   for (const d of list) {
-    if (d.status === 'pending') {
+    if (d.status === 'pending' && d.external) {
+      // Événement à toi : le script ne change que l'heure, le titre et le lieu (ni les notes, ni le calendrier)
+      out.push({ id: d.id, op: 'save', k: 1, t: d.title, s: d.start, e: d.end, a: d.allDay ? 1 : 0, ...(d.location ? { l: d.location } : {}), ...(d.calendarTitle ? { cal: d.calendarTitle } : {}), ...(d.iosId ? { ios: d.iosId } : {}) })
+    } else if (d.status === 'pending') {
       out.push({
         id: d.id, op: 'save', t: d.title, s: d.start, e: d.end, a: d.allDay ? 1 : 0,
         ...(d.location ? { l: d.location } : {}), ...(d.notes ? { n: d.notes } : {}),
@@ -287,6 +292,7 @@ export async function pushCalendarOut(cfg?: { url: string; token: string } | nul
   const conf = cfg === undefined ? await (await import('../bridge/mailbox')).getSyncConfig() : cfg
   if (!conf) return false
   await syncTaskEvents().catch(() => 0)
+  await syncDeepEvents().catch(() => 0)
   const ops = opsOf(await getDrafts())
   const body = JSON.stringify(ops)
   const fp = ops.length ? hash(body) : ''
@@ -313,12 +319,13 @@ export async function addNow(): Promise<void> {
   if (typeof window !== 'undefined') window.location.href = SCRIPTABLE_RUN
 }
 
-interface CalsPacket { cals?: Array<{ id?: unknown; t?: unknown; c?: unknown; d?: unknown }>; done?: Array<{ id?: unknown; op?: unknown; ok?: unknown; ios?: unknown; err?: unknown }> }
+interface CalsPacket { v?: unknown; cals?: Array<{ id?: unknown; t?: unknown; c?: unknown; d?: unknown }>; done?: Array<{ id?: unknown; op?: unknown; ok?: unknown; ios?: unknown; err?: unknown }> }
 
 /** Lit le retour du script : calendriers modifiables et résultat de chaque opération. */
 export async function applyCalendarBack(text: string, now: Date = new Date()): Promise<{ done: number; errors: number }> {
   let data: CalsPacket
   try { data = JSON.parse(text.slice(text.indexOf('\n') + 1)) as CalsPacket } catch { return { done: 0, errors: 0 } }
+  if (typeof data.v === 'string') await setMeta('scriptVersion', data.v.slice(0, 12))
   if (Array.isArray(data.cals)) {
     const cals: CalInfo[] = data.cals.filter((c) => typeof c.id === 'string' && typeof c.t === 'string').slice(0, 50).map((c) => ({
       id: String(c.id), title: String(c.t).slice(0, 60), ...(typeof c.c === 'string' ? { color: c.c.replace(/^#?/, '#').slice(0, 9) } : {}), ...(c.d ? { isDefault: true } : {}),
@@ -500,4 +507,135 @@ export function whenLabel(d: Pick<CalDraft, 'start' | 'allDay'>): string {
   const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
   const day = `${days[x.getDay()]} ${x.getDate()} ${months[x.getMonth()]}`
   return d.allDay ? `${day} (journée)` : `${day} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`
+}
+
+// ─── V0.22 : Jarvis modifie et retire aussi les événements de ton Calendrier ───
+
+/** Version du script Scriptable, apprise par son retour (V0.22+). */
+export async function scriptVersion(): Promise<number> {
+  const v = await getMeta<string>('scriptVersion')
+  const m = v?.match(/V0\.(\d+)/)
+  return m ? +m[1] : 0
+}
+
+/** Tous les événements connus : ceux du Calendrier (envoyés par le script) et ceux créés par le Cockpit pas encore posés. */
+export async function knownEvents(): Promise<CalEvent[]> {
+  const [cal, drafts] = await Promise.all([getMeta<{ events?: CalEvent[] }>('calendar'), getDrafts()])
+  const mine = taskEventIds(drafts)
+  return [...(cal?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
+}
+
+async function patchCalendarCache(id: string, fn: (e: CalEvent) => CalEvent | null): Promise<CalEvent | undefined> {
+  const cal = await getMeta<{ at: string; events?: CalEvent[] }>('calendar')
+  const before = cal?.events?.find((e) => e.id === id)
+  if (!cal?.events || !before) return undefined
+  const events = cal.events.flatMap((e) => (e.id === id ? (fn(e) ? [fn(e)!] : []) : [e]))
+  await setMeta('calendar', { ...cal, events })
+  return before
+}
+
+export type EventPatch = Partial<Pick<CalDraft, 'title' | 'start' | 'end' | 'allDay' | 'location'>>
+
+/**
+ * Modifie un événement, qu'il vienne du Cockpit (brouillon) ou de ton Calendrier.
+ * Renvoie un message d'erreur lisible si ce n'est pas possible.
+ */
+export async function editAnyEvent(id: string, patch: EventPatch): Promise<{ ok: true; title: string; start: string; undo: Undo } | { ok: false; message: string }> {
+  const drafts = await getDrafts()
+  const own = drafts.find((d) => d.id === id && !d.taskId)
+  if (own) {
+    const before = { title: own.title, start: own.start, end: own.end, allDay: own.allDay, location: own.location }
+    const next = await updateEvent(id, patch)
+    if (!next) return { ok: false, message: 'Événement introuvable' }
+    return { ok: true, title: next.title, start: next.start, undo: async () => { await updateEvent(id, before) } }
+  }
+  const ev = (await getMeta<{ events?: CalEvent[] }>('calendar'))?.events?.find((e) => e.id === id)
+  if (!ev) return { ok: false, message: 'Événement introuvable dans ton Calendrier' }
+  if ((await scriptVersion()) < 22) return { ok: false, message: 'Pour modifier un événement de ton Calendrier, mets à jour le script « Cockpit Sync » (V0.22, docs/CALENDRIER.md)' }
+  let start = patch.start ?? ev.start
+  let end = patch.end ?? (patch.start ? new Date(new Date(ev.end).getTime() + (new Date(patch.start).getTime() - new Date(ev.start).getTime())).toISOString() : ev.end)
+  if (new Date(end) <= new Date(start)) end = defaultEnd(start, patch.allDay ?? ev.allDay)
+  const allDay = patch.allDay ?? ev.allDay
+  if (allDay) ({ start, end } = allDaySpan(start, end))
+  const did = `ccext:${id.slice(0, 40)}`
+  const draft: CalDraft = {
+    id: did, iosId: id, external: true, title: (patch.title ?? ev.title).slice(0, 140), start, end, ...(allDay ? { allDay: true } : {}),
+    ...((patch.location ?? ev.location) ? { location: patch.location ?? ev.location } : {}), ...(ev.calendar ? { calendarTitle: ev.calendar } : {}),
+    status: 'pending', createdAt: nowIso(), updatedAt: nowIso(),
+  }
+  await saveDrafts([...drafts.filter((d) => d.id !== did), draft])
+  const old = await patchCalendarCache(id, (e) => ({ ...e, title: draft.title, start, end, ...(allDay ? { allDay: true } : {}), ...(draft.location ? { location: draft.location } : {}) }))
+  void pushCalendarSoon()
+  return {
+    ok: true, title: draft.title, start,
+    undo: async () => {
+      if (!old) return
+      await saveDrafts([...(await getDrafts()).filter((d) => d.id !== did), { ...draft, title: old.title, start: old.start, end: old.end, allDay: old.allDay, location: old.location, updatedAt: nowIso() }])
+      await patchCalendarCache(id, () => old)
+      void pushCalendarSoon()
+    },
+  }
+}
+
+/** Retire un événement, du Cockpit ou de ton Calendrier. */
+export async function removeAnyEvent(id: string): Promise<{ ok: true; title: string; undo?: Undo } | { ok: false; message: string }> {
+  const drafts = await getDrafts()
+  const own = drafts.find((d) => d.id === id && !d.taskId)
+  if (own) {
+    await removeEvent(id)
+    return { ok: true, title: own.title, undo: async () => { await patchDraft(id, (d) => ({ ...d, status: own.status === 'draft' ? 'draft' : 'pending' })); void pushCalendarSoon() } }
+  }
+  const ev = (await getMeta<{ events?: CalEvent[] }>('calendar'))?.events?.find((e) => e.id === id)
+  if (!ev) return { ok: false, message: 'Événement introuvable dans ton Calendrier' }
+  const did = `ccext:${id.slice(0, 40)}`
+  await saveDrafts([...drafts.filter((d) => d.id !== did), {
+    id: did, iosId: id, external: true, title: ev.title, start: ev.start, end: ev.end, ...(ev.allDay ? { allDay: true } : {}),
+    ...(ev.calendar ? { calendarTitle: ev.calendar } : {}), status: 'remove', createdAt: nowIso(), updatedAt: nowIso(),
+  }])
+  await patchCalendarCache(id, () => null)
+  void pushCalendarSoon()
+  // Une fois effacé par le script, l'événement ne peut pas revenir tel quel (Annuler seulement avant)
+  return {
+    ok: true, title: ev.title,
+    undo: async () => {
+      const left = await getDrafts()
+      const d = left.find((x) => x.id === did)
+      if (d?.status !== 'remove') return
+      await saveDrafts(left.filter((x) => x.id !== did))
+      const cal = await getMeta<{ at: string; events?: CalEvent[] }>('calendar')
+      if (cal?.events) await setMeta('calendar', { ...cal, events: [...cal.events, ev] })
+    },
+  }
+}
+
+/**
+ * Plages de deep work dans le Calendrier (V0.22, si « bloquer dans l'agenda » est choisi) :
+ * 7 jours glissants, retirées si la protection est coupée ou la plage changée.
+ */
+export async function syncDeepEvents(now: Date = new Date()): Promise<number> {
+  const D = await import('./jarvis/deepwork')
+  const conf = await D.getDeepWork()
+  const want = new Map(D.deepSlots(conf, now).map((x) => [x.id, x]))
+  const cal = (await getTaskCal()).calendar
+  const list = await getDrafts()
+  let changes = 0
+  const out: CalDraft[] = []
+  for (const d of list) {
+    if (!d.id.startsWith(D.DEEP_PREFIX)) { out.push(d); continue }
+    const w = want.get(d.id)
+    want.delete(d.id)
+    if (w) {
+      if (d.status === 'remove' || d.status === 'removed' || d.start !== w.start || d.end !== w.end) { changes++; out.push({ ...d, start: w.start, end: w.end, status: 'pending', updatedAt: nowIso(now) }) } else out.push(d)
+      continue
+    }
+    // Passée : on l'oublie ; sinon le script la retire
+    if (new Date(d.end) < now) { if (d.status === 'remove') out.push(d); continue }
+    if (d.status !== 'remove' && d.status !== 'removed') { changes++; out.push({ ...d, status: 'remove', updatedAt: nowIso(now) }) } else out.push(d)
+  }
+  for (const w of want.values()) {
+    changes++
+    out.push({ id: w.id, title: D.DEEP_TITLE, start: w.start, end: w.end, notes: 'Plage de concentration protégée par le Cockpit.', ...(cal ? { calendarId: cal.id, calendarTitle: cal.title } : {}), status: 'pending', createdAt: nowIso(now), updatedAt: nowIso(now) })
+  }
+  if (changes) await saveDrafts(out)
+  return changes
 }

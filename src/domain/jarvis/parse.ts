@@ -32,6 +32,8 @@ export interface Ctx {
   lessons?: Lesson[]
   /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
   history?: string
+  /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
+  events?: Array<{ id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string }>
 }
 
 /** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */
@@ -93,6 +95,15 @@ export type Command =
   | { kind: 'projectEdit'; projectId: string; name?: string; status?: 'idea' | 'active' | 'paused' | 'done'; emoji?: string; remove?: boolean }
   | { kind: 'link'; a: { type: 'task' | 'note'; id: string }; b: { type: 'task' | 'note' | 'project'; id: string } }
   | { kind: 'ask'; question: string; options: string[] }
+  | { kind: 'breakdown'; taskId: string; steps: Array<{ title: string; durationMin?: number }>; sequential?: boolean }
+  | { kind: 'depend'; taskId: string; on: string; remove?: boolean }
+  | { kind: 'eventEdit'; eventId: string; title?: string; start?: string; end?: string; allDay?: boolean; location?: string }
+  | { kind: 'eventDelete'; eventId: string }
+  | { kind: 'planDay'; day: 'today' | 'tomorrow' }
+  | { kind: 'replan' }
+  | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }
+  | { kind: 'extractTasks'; noteId: string }
+  | { kind: 'deepWork'; patch: { on?: boolean; days?: number[]; start?: string; end?: string; toCalendar?: boolean } }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {
@@ -292,9 +303,21 @@ function ruleFor(title: string, ctx: Ctx): LangRule | undefined {
   return ctx.rules?.find((r) => (r.thread || r.projectId) && !r.listId && !r.resolutionId && t.includes(` ${r.word} `))
 }
 
+/** Durée dite dans la capture (V0.22) : « (30 min) », « pendant 2h », « durée 1h30 », « prévoir 45 min ». */
+const CAPTURE_DURATION = /\s*(?:\(|\b(?:pendant|dur[ée]e(?: de| :)?|pr[ée]voir|compter|ça prend|ca prend))\s*(\d+(?:[.,]\d+)?)\s*(h(?![a-z])|heures?|min(?:utes?)?|mn)\s*(\d{1,2})?\s*\)?/i
+export function captureDuration(text: string): { min?: number; rest: string } {
+  const m = CAPTURE_DURATION.exec(text)
+  if (!m) return { rest: text }
+  const n = Number(m[1].replace(',', '.'))
+  const min = /^h/i.test(m[2]) ? n * 60 + (m[3] ? Number(m[3]) : 0) : n
+  if (min < 5 || min > 600) return { rest: text }
+  return { min: Math.round(min / 5) * 5, rest: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s{2,}/g, ' ').trim() }
+}
+
 function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | null {
   const opts = extractReminderOptions(raw)
-  let text = opts.text
+  const dur = captureDuration(opts.text)
+  let text = dur.rest
   const tags = hashtagsIn(` ${text}`)
   text = text.replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
   const proj = projectIn(text, ctx); text = proj.text
@@ -311,6 +334,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
     kind: 'task', title, tags, projectId: proj.projectId ?? rule?.projectId, importance: lv.importance, urgency: lv.urgency, thread,
     ...(nudge ? { nudgeEveryDays: nudge } : {}),
     followUpMin: opts.followUpMin, alarm: opts.alarm,
+    ...(dur.min ? { durationMin: dur.min } : {}),
     dueAt: d && !d.deadline ? new Date(d.date.getTime() - (opts.earlyMin ?? 0) * 60_000).toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
   }

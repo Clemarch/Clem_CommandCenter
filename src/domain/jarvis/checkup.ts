@@ -35,6 +35,28 @@ export async function loadCheckInput() {
 export async function computeDataCheck(now: Date = new Date()): Promise<DataCheck> {
   const input = await loadCheckInput()
   const findings = checkData(input, now)
+  // Deep work (V0.22) : rendez-vous qui empiètent sur les plages protégées
+  const D = await import('./deepwork')
+  const inv = D.deepInvasions(await D.getDeepWork(), input.events, now)
+  // Notes (V0.22) : contradictions et infos périmées (contrôle IA hebdomadaire), dates passées dans des notes de projets actifs
+  const N = await import('./notesAi')
+  const coh = await getMeta<{ at: string; issues: Array<{ kind: string; why: string; a: { noteId: string; title: string; text: string }; b?: { noteId: string; title: string; text: string } }> }>('coherence')
+  const live = new Set(input.notes.filter((n) => !n.deletedAt).map((n) => n.id))
+  const issues = (coh?.issues ?? []).filter((x) => live.has(x.a.noteId) && (!x.b || live.has(x.b.noteId)))
+  for (const kind of ['contradiction', 'perime'] as const) {
+    const list = issues.filter((x) => x.kind === kind)
+    if (!list.length) continue
+    findings.push({
+      id: kind === 'contradiction' ? 'contradiction' : 'outdatedNote', level: kind === 'contradiction' ? 'fix' : 'warn', fix: 'manual',
+      title: kind === 'contradiction' ? `${list.length} contradiction${list.length > 1 ? 's' : ''} entre tes notes` : `${list.length} info${list.length > 1 ? 's' : ''} périmée${list.length > 1 ? 's' : ''} dans tes notes`,
+      detail: list.slice(0, 2).map((x) => x.why || x.a.text).join(' · '),
+      items: list.flatMap((x) => [{ type: 'note' as const, id: x.a.noteId, label: x.a.title || 'Sans titre' }, ...(x.b ? [{ type: 'note' as const, id: x.b.noteId, label: x.b.title || 'Sans titre' }] : [])]).filter((it, i, all) => all.findIndex((y) => y.id === it.id) === i),
+    })
+  }
+  const activeP = new Set(input.projects.filter((p) => !p.deletedAt && p.status === 'active').map((p) => p.id))
+  const dated = input.notes.filter((n) => !n.deletedAt && n.projectId && activeP.has(n.projectId) && N.pastDatesIn(n.body, now).length && now.getTime() - new Date(n.updatedAt).getTime() > 30 * 864e5)
+  if (dated.length) findings.push({ id: 'outdatedNote', level: 'info', fix: 'manual', title: `${dated.length} note${dated.length > 1 ? 's' : ''} de projet actif avec des dates passées`, detail: 'Encore à jour ? Sinon, archive ou corrige.', items: dated.slice(0, 30).map((n) => ({ type: 'note' as const, id: n.id, label: n.title || 'Sans titre' })) })
+  if (inv.length) findings.push({ id: 'deepInvaded', level: 'warn', fix: 'manual', title: `${inv.length} rendez-vous sur tes plages de deep work`, detail: 'À déplacer si possible, sinon Jarvis cale le travail de fond ailleurs.', items: [] })
   const total = input.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).length
     + input.notes.filter((n) => !n.deletedAt).length + input.projects.filter((p) => !p.deletedAt).length
   const check: DataCheck = { at: now.toISOString(), findings, score: healthScore(findings, total), total }
@@ -55,6 +77,7 @@ const FIX_PROMPT: Record<string, string> = {
   overload: 'repousse à plus tard ce qui peut attendre pour que la journée tienne',
   tooManyToday: 'repousse à plus tard ce qui peut attendre aujourd’hui',
   projectEmpty: 'propose la prochaine tâche de chaque projet actif qui n’en a pas',
+  bigTaskNoSteps: 'découpe chaque grosse tâche en 3 à 6 étapes estimées (breakdown)',
 }
 
 /** La consigne envoyée à l'IA pour corriger, et les objets concernés. */
@@ -86,6 +109,17 @@ export async function fixData(
   if (list.some((f) => f.id === 'duplicates' || f.id === 'instructionTitle')) {
     const t = await tidyTasks()
     if (t.removed || t.repaired) parts.push(`${t.removed ? `${t.removed} doublon${t.removed > 1 ? 's' : ''} fusionné${t.removed > 1 ? 's' : ''}` : ''}${t.removed && t.repaired ? ', ' : ''}${t.repaired ? `${t.repaired} titre${t.repaired > 1 ? 's' : ''} réparé${t.repaired > 1 ? 's' : ''}` : ''}`)
+  }
+  if (list.some((f) => f.id === 'brokenDependency')) {
+    const db = currentDb()
+    const all = await db.tasks.toArray()
+    const alive = new Set(all.filter((t) => !t.deletedAt).map((t) => t.id))
+    let n = 0
+    for (const t of all) {
+      const keep = (t.blockedBy ?? []).filter((b) => alive.has(b))
+      if (t.blockedBy && keep.length !== t.blockedBy.length) { await db.tasks.update(t.id, { blockedBy: keep.length ? keep : undefined }); n++ }
+    }
+    if (n) parts.push(`${n} dépendance${n > 1 ? 's' : ''} morte${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}`)
   }
   const req = fixRequest(list)
   if (req) {
@@ -119,4 +153,21 @@ export async function dailyDataCheck(opts: { force?: boolean; said?: string; aut
   return { check, message, journalId: id }
 }
 
-export const DATA_CHECK_ASK = /\b(?:contr[ôo]les?|v[ée]rifie|check[- ]?up|bilan)\b.*\bdonn[ée]es\b|\bsant[ée] des donn[ée]es\b/i
+export const DATA_CHECK_ASK = /\b(?:contr[ôo]les?|v[ée]rifie|check[- ]?up|bilan)\b.*\bdonn[ée]es\b|\bsant[ée] des donn[ée]es\b|\b(?:cherche|trouve|rep[èe]re)(?:[- ]moi)? les (?:incoh[ée]rences|contradictions|infos? p[ée]rim[ée]es)\b/i
+
+/**
+ * Contrôle de cohérence des notes (V0.22), au plus une fois par semaine (ou forcé) : l'IA relit les phrases
+ * qui portent une décision ou un fait précis et signale contradictions et infos périmées.
+ */
+export async function coherenceCheck(ep: import('./ai').AiEndpoint | null, opts: { force?: boolean; now?: Date; fetchImpl?: typeof fetch } = {}): Promise<number | null> {
+  const now = opts.now ?? new Date()
+  const last = await getMeta<{ at: string }>('coherence')
+  if (!ep) return null
+  if (!opts.force && last && now.getTime() - new Date(last.at).getTime() < 7 * 864e5) return null
+  const N = await import('./notesAi')
+  const st = N.statementsOf(await currentDb().notes.toArray())
+  const issues = await N.findIssues(ep, st, now, opts.fetchImpl)
+  if (issues === null) return null
+  await setMeta('coherence', { at: now.toISOString(), issues })
+  return issues.length
+}

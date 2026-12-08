@@ -8,6 +8,8 @@ import { db } from '../../db/schema'
 import type { InboxItem, Project, Resolution, ResolutionEntry, Task } from '../../db/types'
 import type { TripRecord } from '../../domain/tripImport'
 import { useNow } from '../../app/lifecycle'
+import { MeetingCard } from './MeetingCard'
+import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { Header } from '../../ui/primitives'
@@ -143,6 +145,8 @@ export function DashboardView() {
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
     now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
     calout: <CalendarOutCard key="calout" now={now} />,
+    meeting: <MeetingCard key="meeting" now={now} />,
+    load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
     focus: <TodayBlock key="focus" tasks={part === 'day' ? view.today.slice(1) : view.today} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
@@ -150,9 +154,9 @@ export function DashboardView() {
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
-  const order = part === 'morning' ? ['focus', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['now', 'focus', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : ['review', 'focus', 'trip', 'calout', 'streaks', 'radar', 'projects']
+  const order = part === 'morning' ? ['meeting', 'focus', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['meeting', 'review', 'focus', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>

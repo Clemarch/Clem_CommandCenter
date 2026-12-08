@@ -91,3 +91,11 @@ Accueil › **Calendrier** (à côté de « Aujourd'hui » et « Tâches ») :
 ### Ce qui limite le « temps réel »
 
 Le Cockpit et le Calendrier ne se parlent qu'à travers le script Scriptable, et iOS ne le lance que sur une automatisation. Pour que ce soit quasi immédiat, ajoute deux automatisations **App › Calendrier** (« Est ouverte » et « Est fermée ») qui lancent **Cockpit Sync** avec le paramètre `tout`, comme pour Rappels (docs/SYNCHRO_BOITE_AUX_LETTRES.md, section 3). Le bouton « Ajouter maintenant » de la vue calendrier lance aussi le script tout de suite.
+
+## Modifier tes événements et deep work (V0.22)
+
+- **Recopie le script** `scriptable/Cockpit Sync.js` (V0.22) dans Scriptable : il sait maintenant modifier le titre, l'heure et le lieu d'un événement existant de ton Calendrier, sans toucher au reste (invités, notes, alertes). Le Cockpit détecte la version du script : tant qu'il est plus ancien, Jarvis refuse de modifier un événement iPhone et te le dit.
+- Jarvis peut déplacer, renommer ou supprimer un événement (« décale la réunion Dupont à 15h »), avec Annuler.
+- **Deep work** : avec « Bloquer aussi dans le Calendrier », tes plages protégées apparaissent comme événements « 🎯 Deep work » ; les décocher les retire.
+- Le Cockpit repère les rendez-vous ajoutés sur une tâche calée et propose de la décaler.
+- Pour que ce soit quasi immédiat, garde les deux automatisations Calendrier « Est ouverte » / « Est fermée » (section précédente).

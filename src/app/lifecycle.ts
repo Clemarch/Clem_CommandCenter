@@ -5,7 +5,7 @@ import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNo
 import { refreshBadge } from '../lib/badge'
 import { nowIso, uid } from '../lib/ids'
 import { addJournal } from '../domain/jarvis/journal'
-import { announce, flushJarvisQueue, runDataCheck, runPendingAndAnnounce } from '../domain/jarvis/run'
+import { announce, flushJarvisQueue, runDataCheck, runDigest, runPendingAndAnnounce, watchConflicts, watchMeetings } from '../domain/jarvis/run'
 import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -52,6 +52,12 @@ export function useBoot(): { ready: boolean; error?: string } {
       }
       // V0.21 : contrôle quotidien des données par Jarvis (résultat dans sa conversation et dans Suivi)
       setTimeout(() => void runDataCheck().catch(() => {}), 4000)
+      // V0.22 : un rendez-vous arrivé sur une tâche calée, ou un créneau passé → replanifier (ou le proposer)
+      setTimeout(() => void watchConflicts().then((r) => { if (r) announce([r]) }).catch(() => {}), 6000)
+      // V0.22 : une heure avant un rendez-vous, son briefing (notes, décisions, points ouverts)
+      setTimeout(() => void watchMeetings().then((r) => { if (r) announce([r]) }).catch(() => {}), 7000)
+      // V0.22 : digest du matin (priorités, vigilances) et du soir (bilan, reports, demain)
+      setTimeout(() => void runDigest().then((r) => { if (r) announce([r]) }).catch(() => {}), 8000)
       const linksAt = await getMeta<string>('linksComputedAt')
       if (!linksAt || Date.now() - new Date(linksAt).getTime() > 10 * 60_000) {
         setTimeout(() => void recomputeAllNoteLinks(), 1500)

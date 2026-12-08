@@ -20,10 +20,10 @@ import { essentialTitle } from '../../domain/rules/title'
 export function useJarvisToast() {
   const toast = useToast()
   const { push } = useNav()
-  const show = (r: JarvisResult, prefix = ''): void => toast.show(`${prefix}${r.message}`, {
+  const show = (r: JarvisResult, prefix = ''): void => toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
     undo: r.undo,
     choices: r.choices?.map((c) => ({ label: c.label, run: async () => show(await c.apply()) })),
-    action: r.choices ? undefined : r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
+    action: r.choices ? undefined : r.chat ? { label: r.chat, run: () => openJarvis({}) } : r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
       : !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
   })
   return show
