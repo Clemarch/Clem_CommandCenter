@@ -38,6 +38,8 @@ export interface JarvisResult {
   question?: string
   /** Échange gardé dans l'historique de Jarvis. */
   journalId?: string
+  /** Déjà écrit dans la conversation (digest, briefing, imprévu) : le toast propose de l'ouvrir avec ce libellé. */
+  chat?: string
   /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
   keepText?: boolean
   /** Jarvis pose une question pour comprendre (V0.21) : la réponse choisie repart avec la phrase. */
@@ -825,14 +827,16 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const { parseDeepWork } = await import('./deepwork')
       const dw = parseDeepWork(clean)
       if (dw) cmd = { kind: 'deepWork', patch: dw }
-      else if (/^(?:mon |le )?digest(?: du (matin|soir))?$|^(?:fais(?:[- ]moi)? )?(?:le |mon )?bilan (?:du jour|de la journ[ée]e)$/i.test(clean)) {
+      else if (/^(?:mon |le )?digest(?: du (matin|soir))?$|^(?:fais(?:[- ]moi)? )?(?:le |mon )?bilan(?: du jour| du soir| de (?:la )?journ[ée]e)?$/i.test(clean)) {
         const h = (opts.now ?? new Date()).getHours()
         const kind = /matin/i.test(clean) ? 'morning' : /soir|bilan/i.test(clean) ? 'evening' : h >= 15 ? 'evening' : 'morning'
-        result = (await runDigest(opts.now ?? new Date(), kind)) ?? { ok: true, message: 'Digest prêt dans la conversation' }
+        result = (await runDigest(opts.now ?? new Date(), kind, text.trim())) ?? { ok: true, message: 'Digest prêt dans la conversation' }
       }
       else if (/^(?:briefing|pr[ée]pare(?:[- ]moi)? (?:ma|mon|la|le) (?:prochaine? )?(?:r[ée]union|rdv|rendez-vous|call|point)|qu'?est[- ]ce que je dois savoir pour (?:ma|mon|la|le))/i.test(clean.replace(/[’]/g, "'"))) {
         const b = await meetingBriefing(opts.now ?? new Date())
-        result = { ok: true, message: b ? b.text : 'Pas de rendez-vous dans les 24 prochaines heures' }
+        const jid = uid()
+        result = { ok: true, message: b ? b.text : 'Pas de rendez-vous dans les 24 prochaines heures', journalId: jid }
+        await addJournal({ id: jid, at: (opts.now ?? new Date()).toISOString(), said: text.trim(), kind: 'question', reply: result.message, ok: true, source: 'briefing' })
       }
       else if (/^(?:replanifie|re-?planifie|j'?ai (?:un|eu un) impr[ée]vu|d[ée]cale ce qui (?:chevauche|d[ée]borde)|r[èe]gle les conflits)\b/i.test(clean.replace(/[’]/g, "'"))) cmd = { kind: 'replan' }
       else if (/^(?:organise|planifie|cale|time[- ]?block)(?:[- ]moi)? (?:ma|la) (journ[ée]e|matin[ée]e)\b|^cale mes t[âa]ches\b/i.test(clean)) cmd = { kind: 'planDay', day: 'today' }
@@ -881,7 +885,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   await captureAfter(snapshots)
   await learnFrom(clean, ctx, result, opts.now)
   watchUndo(clean, result)
-  if (clean) {
+  if (clean && !result.journalId) {
     const id = uid()
     result.journalId = id
     await addJournal({
@@ -1323,12 +1327,16 @@ export async function watchConflicts(now: Date = new Date()): Promise<JarvisResu
   if (autonomy === 'auto') {
     const r = await replanNow(now)
     await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'command', reply: r.message, ok: r.ok, source: 'replan' })
-    return { ...r, journalId: id }
+    return { ...r, journalId: id, chat: 'Voir' }
   }
   const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
-  const reply = `${moves.length > 1 ? `${moves.length} tâches calées ne tiennent plus` : `« ${moves[0].title} » ne tient plus`} : ${moves.map((m) => `${m.title} (${m.why === 'passé' ? `créneau de ${hm(m.from)} passé` : `chevauche un rendez-vous à ${hm(m.from)}`}) → ${m.tomorrow ? 'demain' : hm(m.to)}`).join(' · ')}.`
+  const why = (m: (typeof moves)[number]) => (m.why === 'passé' ? `créneau de ${hm(m.from)} passé` : `prévue à ${hm(m.from)}, tombe sur un rendez-vous`)
+  const to = (m: (typeof moves)[number]) => (m.tomorrow ? 'demain' : hm(m.to))
+  const reply = moves.length === 1
+    ? `« ${moves[0].title} » ne tient plus (${why(moves[0])}) : je propose ${to(moves[0])}.`
+    : `${moves.length} tâches calées ne tiennent plus : ${moves.map((m) => `${m.title} (${why(m)}) → ${to(m)}`).join(' · ')}.`
   await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'question', reply, ok: true, source: 'replan', clarify: { question: 'Je décale ?', options: ['Décaler', 'Laisser'] } })
-  return { ok: true, message: reply, journalId: id, question: reply }
+  return { ok: true, message: moves.length === 1 ? `« ${moves[0].title} » ne tient plus : je la décale ?` : `${moves.length} tâches ne tiennent plus : je les décale ?`, journalId: id, chat: 'Répondre' }
 }
 
 /** Briefing du prochain rendez-vous (V0.22), ou null s'il n'y en a pas dans les 24 h. */
@@ -1353,11 +1361,11 @@ export async function watchMeetings(now: Date = new Date()): Promise<JarvisResul
   await setMeta('briefed', [...seen, key].slice(-40))
   const id = uid()
   await addJournal({ id, at: now.toISOString(), said: `Avant « ${b.event.title} »`, kind: 'question', reply: `Briefing : ${b.text}`, ok: true, source: 'briefing' })
-  return { ok: true, message: `Briefing : ${b.text}`, journalId: id }
+  return { ok: true, message: `Briefing prêt pour « ${b.event.title} »`, journalId: id, chat: 'Voir' }
 }
 
 /** Digest du matin ou du soir (V0.22), une fois par jour chacun ; `force` pour « Jarvis, mon digest ». */
-export async function runDigest(now: Date = new Date(), force?: 'morning' | 'evening'): Promise<JarvisResult | null> {
+export async function runDigest(now: Date = new Date(), force?: 'morning' | 'evening', said?: string): Promise<JarvisResult | null> {
   const D = await import('./digest')
   const last = (await getMeta<{ morning?: string; evening?: string }>('digestDone')) ?? {}
   const kind = force ?? D.dueDigest(now, last)
@@ -1369,8 +1377,8 @@ export async function runDigest(now: Date = new Date(), force?: 'morning' | 'eve
   await setMeta('digestDone', { ...last, [kind]: now.toDateString() })
   await setMeta('digestLeft', d.leftIds)
   const id = uid()
-  await addJournal({ id, at: now.toISOString(), said: kind === 'morning' ? 'Digest du matin' : 'Digest du soir', kind: 'question', reply: d.text, ok: true, source: 'digest', clarify: { question: 'On fait quoi ?', options: d.options } })
-  return { ok: true, message: d.text, journalId: id }
+  await addJournal({ id, at: now.toISOString(), said: said || (kind === 'morning' ? 'Digest du matin' : 'Digest du soir'), kind: 'question', reply: d.text, ok: true, source: 'digest', clarify: { question: 'On fait quoi ?', options: d.options } })
+  return { ok: true, message: d.text, journalId: id, chat: 'Voir' }
 }
 
 /** Réponse à un choix du digest. */

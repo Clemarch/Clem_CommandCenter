@@ -31,7 +31,8 @@ const DECISION = /\b(d[ée]cid[ée]s?|d[ée]cision|valid[ée]e?s?|on part sur|on
 export function nextMeeting(events: CalEvent[], now: Date, withinMin = 24 * 60): CalEvent | null {
   return events
     .filter((e) => !e.allDay && !e.id.startsWith('deep:') && !e.id.startsWith('cctask:') && !/^🎯/.test(e.title))
-    .filter((e) => new Date(e.end) > now && differenceInMinutes(new Date(e.start), now) <= withinMin)
+    // déjà commencé depuis plus de 10 min : trop tard pour un briefing
+    .filter((e) => new Date(e.end) > now && differenceInMinutes(new Date(e.start), now) <= withinMin && differenceInMinutes(now, new Date(e.start)) <= 10)
     .sort((a, b) => a.start.localeCompare(b.start))[0] ?? null
 }
 
@@ -50,7 +51,9 @@ export function buildBriefing(ev: CalEvent, g: Graph, data: { tasks: Task[]; not
     const body = data.notes.find((x) => x.id === n.id)?.body ?? ''
     for (const line of plain(body).split(/\n|(?<=[.!?])\s+/)) {
       const l = line.trim()
-      if (l.length >= 8 && l.length <= 220 && DECISION.test(l)) decisions.push({ noteId: n.id, text: l })
+      // « Décidé : maquette validée. » → « maquette validée » (l'en-tête « Déjà décidé » le dit déjà)
+      const text = l.replace(/^(?:[-•*]\s*)?(?:d[ée]cid[ée]s?|d[ée]cisions?|on a d[ée]cid[ée])\s*:\s*/i, '').replace(/[.;\s]+$/, '')
+      if (l.length >= 8 && l.length <= 220 && DECISION.test(l) && text.length >= 3) decisions.push({ noteId: n.id, text: text[0].toUpperCase() + text.slice(1) })
       if (decisions.length >= 4) break
     }
   }

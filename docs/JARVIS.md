@@ -2,7 +2,23 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## 0. V0.21 : Jarvis, le centre de tout
+## 0. V0.22 : Jarvis organise, protège et prépare
+
+- **Durée dans la phrase.** « préparer le devis demain (2h) », « réviser pendant 1h30 » : la tâche garde sa durée, utilisée partout (charge du jour, plan, Calendrier).
+- **Découper une tâche.** « découpe la refonte du site en étapes » : Jarvis (IA) crée des sous-tâches numérotées, avec leur durée, dans le même projet. La fiche de la tâche montre les **Étapes** (progression, temps restant) et un bouton « Ajouter des étapes avec Jarvis ». La tâche mère se coche toute seule quand toutes ses étapes sont faites.
+- **Dépendances.** « le devis attend le rendez-vous banque » : la tâche bloquée affiche ⏳, sort de « Maintenant » et du plan tant que l'autre n'est pas faite. Une tâche qui en débloque d'autres remonte. Les boucles sont refusées.
+- **Événements.** « déplace la réunion Dupont à 15h », « supprime le déjeuner de jeudi » : Jarvis modifie aussi les événements de ton Calendrier iPhone (script Scriptable V0.22 requis, voir docs/CALENDRIER.md), avec Annuler. Toucher un événement dans la vue calendrier ouvre sa fiche : briefing et « Dire à Jarvis ».
+- **Organiser la journée.** « organise ma journée » / « organise demain » : les tâches sont calées dans les trous (avec leur durée), le travail de fond dans les plages deep work. Carte **Charge du jour** dans le Cockpit : temps prévu face au temps libre, avec « Organiser ma journée » et « Replanifier ».
+- **Imprévus.** Un rendez-vous qui tombe sur une tâche calée, ou un créneau passé : Jarvis propose de décaler (« Décaler / Laisser ») ou décale tout seul en mode Autonome. Tu peux aussi dire « replanifie » ou « j'ai un imprévu ».
+- **Deep work.** « protège mes matinées de 9h à 11h30 » ou Réglages › Jarvis : plages protégées, jours au choix, option « Bloquer aussi dans le Calendrier ». Le contrôle des données signale les rendez-vous qui empiètent.
+- **Briefings.** Carte dans le Cockpit dans les 3 h avant un rendez-vous, et message de Jarvis une heure avant : notes liées, ce qui a déjà été décidé, points ouverts. « prépare ma réunion » à tout moment.
+- **Digest.** Le matin : priorités, rendez-vous, vigilances. Le soir : bilan, reports en un geste (« Tout reporter à demain »), aperçu de demain. « mon digest », « fais-moi le bilan ».
+- **Notes.** Sur une note ouverte ou citée : « résume cette note », « synthèse », « extrais les actions » (tâches liées à la note).
+- **Recherche par le sens.** Recherche › « Par le sens » : les notes et tâches proches même sans les mots exacts ; « Chercher avec Jarvis » pour une recherche par l'IA.
+- **Ce qui demande l'IA.** Découper, poser une dépendance, modifier un événement, chercher les contradictions entre notes et « Chercher avec Jarvis » passent par Jarvis IA (section 5). Le reste (durées, plan, replanification, deep work, briefings, digest, recherche par le sens locale) marche sans réseau.
+- **Cohérence.** Une fois par semaine (ou « cherche les incohérences ») : notes qui se contredisent, informations datées ou dépassées, dépendances cassées, grosses tâches sans étapes. Résultat dans Suivi et dans la conversation.
+
+## 0 bis. V0.21 : Jarvis, le centre de tout
 
 - **Tout passe par Jarvis.** Le Raccourci iPhone, le partage, les captures de l'Inbox commençant par « Jarvis » : chaque demande est traitée par Jarvis et apparaît dans sa conversation, avec son origine (« via raccourci », « via partage », « rangé tout seul », « contrôle », « Calendrier »). Une entrée du Raccourci est traitée à la prochaine ouverture (ou synchro) du Cockpit : tes données vivent sur le téléphone, la boîte aux lettres ne peut pas agir à sa place.
 - **Tous les pouvoirs.** Créer, modifier, supprimer : tâches (avec durée), fils continus, événements, suivis (« crée un suivi Sport, 3 fois par semaine »), notes (« ajoute à la note Voyage … »), projets (« renomme le projet … », « mets le projet … en pause ») ; et relier : « range cette note dans le projet Voyage », « lie la tâche … à la note … ».

@@ -177,6 +177,8 @@ export function TaskEditor({ id }: { id: string }) {
           </Group>
         )}
 
+        <TaskSteps task={task} />
+
         <textarea className="field min-h-0" rows={Math.min(6, Math.max(2, details.split('\n').length))} placeholder="Détails, lien, contexte…" value={details} onChange={(e) => setDetails(e.target.value)} onBlur={() => details !== (task.details ?? '') && save({ details: details || undefined })} />
         <LinksIn text={task.details} />
         {task.attachmentIds?.map((aid) => <AttachmentView key={aid} id={aid} />)}
@@ -277,8 +279,6 @@ export function TaskEditor({ id }: { id: string }) {
             </select>
           </label>
         </Group>
-
-        <TaskSteps task={task} />
 
         <Related type="task" id={id} exclude={['note']} />
 
