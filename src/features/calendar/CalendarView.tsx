@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { addDays, addMonths, format, isSameDay, isSameMonth, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
@@ -7,14 +7,16 @@ import { useToast } from '../../ui/Toast'
 import { Sheet } from '../../ui/Sheet'
 import { levelColor } from '../../ui/primitives'
 import { updateTask } from '../../domain/actions'
-import { estimateMinutes } from '../../domain/rules/plan'
+import { estimateMinutes, fmtDuration } from '../../domain/rules/plan'
 import { isCritical } from '../../domain/rules/matrix'
 import { blocksOfDay, dropAt, firstFree, monthGrid, moveToDay, tasksOnDay, toSchedule, weekDays, type CalBlock } from '../../domain/rules/calendarView'
 import type { CalEvent } from '../../domain/rules/dashboard'
 import { useDrag, type DragItem, type DropTarget } from './useDrag'
 import { askJarvis } from '../jarvis/JarvisChat'
 
-export type CalMode = 'day' | 'week' | 'month'
+export type CalMode = 'day' | '3days' | 'week' | 'month'
+const MODE_LABEL: Record<CalMode, string> = { day: 'Jour', '3days': '3 jours', week: 'Semaine', month: 'Mois' }
+const threeDays = (d: Date) => [0, 1, 2].map((i) => addDays(d, i))
 const KEY = 'cockpit.calMode'
 const START_H = 6
 const END_H = 24
@@ -51,17 +53,19 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
     void place(t, { dueAt: at.toISOString(), timed: true }, `Calée ${format(at, "EEE d 'à' HH:mm", { locale: fr })}`)
   }
   const { bind, ghost, drag } = useDrag(onDrop)
+  const resize = (id: string, minutes: number) => { const t = byId.get(id); if (t) void place(t, { durationMin: minutes }, `Durée ${fmtDuration(minutes)}`) }
 
-  const step = (n: number) => setCursor((c) => (mode === 'month' ? addMonths(c, n) : addDays(c, mode === 'week' ? 7 * n : n)))
+  const step = (n: number) => setCursor((c) => (mode === 'month' ? addMonths(c, n) : addDays(c, mode === 'week' ? 7 * n : mode === '3days' ? 3 * n : n)))
   const title = mode === 'day' ? format(cursor, 'EEEE d MMMM', { locale: fr })
     : mode === 'week' ? (() => { const w = weekDays(cursor); return `${format(w[0], 'd MMM', { locale: fr })} – ${format(w[6], 'd MMM', { locale: fr })}` })()
+    : mode === '3days' ? `${format(cursor, 'EEE d', { locale: fr })} – ${format(addDays(cursor, 2), 'EEE d MMM', { locale: fr })}`
     : format(cursor, 'MMMM yyyy', { locale: fr })
   const tray = toSchedule(tasks, mode === 'day' ? cursor : now, now)
 
   return (
     <div className="mt-4">
       <div className="segmented">
-        {(['day', 'week', 'month'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'day' ? 'Jour' : m === 'week' ? 'Semaine' : 'Mois'}</button>)}
+        {(['day', '3days', 'week', 'month'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{MODE_LABEL[m]}</button>)}
       </div>
       <div className="mt-2.5 flex items-center gap-1">
         <button className="tap -ml-2 flex items-center justify-center text-[22px] text-accent" aria-label="Précédent" onClick={() => step(-1)}>‹</button>
@@ -90,8 +94,9 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
         </div>
       )}
 
-      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} />}
-      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} />}
+      {mode === '3days' && <DayGrid days={threeDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <MonthGrid month={cursor} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <p className="mt-2 px-1 text-[12.5px] text-ink-3">Appui long sur une tâche pour la changer de jour ; touche un jour pour le voir en détail.</p>}
 
@@ -103,11 +108,14 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
 
 type Bind = ReturnType<typeof useDrag>['bind']
 
-function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot, onDay }: {
+function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot, onDay, onResize }: {
   days: Date[]; tasks: Task[]; events: CalEvent[]; now: Date; bind: Bind; dragId?: string; hover?: DropTarget | null
-  onOpen: (id: string) => void; onSlot: (d: Date) => void; onDay?: (d: Date) => void
+  onOpen: (id: string) => void; onSlot: (d: Date) => void; onDay?: (d: Date) => void; onResize?: (id: string, minutes: number) => void
 }) {
   const week = days.length > 1
+  /** 7 colonnes : texte minuscule ; 3 colonnes : lisible sur iPhone. */
+  const tiny = days.length > 3
+  const gridCols = { gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }
   const PPM = week ? 0.75 : 1 // pixels par minute
   const height = (END_H - START_H) * 60 * PPM
   const cols = days.map((d) => ({ day: d, ...blocksOfDay(tasks, events, d) }))
@@ -115,17 +123,17 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
   return (
     <div className="mt-2">
       {week && (
-        <div className="ml-9 grid grid-cols-7 gap-px text-center">
+        <div className="ml-9 grid gap-px text-center" style={gridCols}>
           {days.map((d) => (
             <button key={ymd(d)} onClick={() => onDay?.(d)} className={`rounded-lg py-1 text-[11.5px] ${isSameDay(d, now) ? 'bg-accent font-bold text-accent-ink' : 'text-ink-2'}`}>
-              {format(d, 'EEEEE', { locale: fr }).toUpperCase()}<br /><span className="num text-[14px] font-semibold">{format(d, 'd')}</span>
+              {format(d, tiny ? 'EEEEE' : 'EEE', { locale: fr }).toUpperCase()}<br /><span className="num text-[14px] font-semibold">{format(d, 'd')}</span>
             </button>
           ))}
         </div>
       )}
       {/* Journée entière et tâches « dans la journée » */}
       {cols.some((c) => c.allDay.length || c.dated.length) && (
-        <div className={week ? 'mt-1 ml-9 grid grid-cols-7 gap-px' : 'mt-1 flex flex-wrap gap-1.5'}>
+        <div className={week ? 'mt-1 ml-9 grid gap-px' : 'mt-1 flex flex-wrap gap-1.5'} style={week ? gridCols : undefined}>
           {cols.map((c) => (
             <div key={ymd(c.day)} className={week ? 'min-w-0 space-y-0.5' : 'contents'}>
               {c.allDay.map((e) => <span key={e.id} className="block truncate rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold" style={{ background: 'color-mix(in srgb, var(--c-ok) 18%, transparent)', color: 'var(--c-ok)' }}>📅 {e.title}</span>)}
@@ -145,7 +153,7 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
             <span key={i} className="num absolute -translate-y-1/2 text-[10.5px] text-ink-3" style={{ top: i * 60 * PPM }}>{i ? `${START_H + i}h` : ''}</span>
           ))}
         </div>
-        <div className={`relative grid flex-1 gap-px ${week ? 'grid-cols-7' : 'grid-cols-1'}`}>
+        <div className="relative grid flex-1 gap-px" style={gridCols}>
           {cols.map((c) => {
             const hoverHere = hover && hover.day === ymd(c.day) && hover.minutes !== undefined && dragId
             const hoverTop = hoverHere ? Math.round(hover!.minutes! / 15) * 15 : 0
@@ -159,7 +167,7 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
                   onSlot(dropAt(c.day, START_H * 60 + (e.clientY - r.top) / PPM - 15))
                 }}>
                 {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} className="pointer-events-none absolute inset-x-0 border-t border-line" style={{ top: i * 60 * PPM }} />)}
-                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} bind={bind} dragging={dragId === b.id} onOpen={onOpen} />)}
+                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} tiny={tiny} ppm={PPM} bind={bind} dragging={dragId === b.id} onOpen={onOpen} onResize={onResize} />)}
                 {hoverHere && (
                   <div className="pointer-events-none absolute inset-x-0.5 rounded-md border-2 border-dashed" style={{ top: (hoverTop - START_H * 60) * PPM, height: (dragged ? estimateMinutes(dragged) : 30) * PPM, borderColor: 'var(--c-accent)', background: 'color-mix(in srgb, var(--c-accent) 12%, transparent)' }}>
                     <span className="num ml-1 text-[11px] font-semibold text-accent">{String(Math.floor(hoverTop / 60)).padStart(2, '0')}:{String(hoverTop % 60).padStart(2, '0')}</span>
@@ -178,22 +186,44 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
   )
 }
 
-function Block({ b, top, h, compact, bind, dragging, onOpen }: { b: CalBlock; top: number; h: number; compact: boolean; bind: Bind; dragging: boolean; onOpen: (id: string) => void }) {
+function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize }: {
+  b: CalBlock; top: number; h: number; compact: boolean; tiny?: boolean; ppm: number; bind: Bind; dragging: boolean
+  onOpen: (id: string) => void; onResize?: (id: string, minutes: number) => void
+}) {
+  // Étirer le bloc par sa poignée du bas : la durée change par quarts d'heure (V0.19)
+  const [extra, setExtra] = useState(0)
+  const rs = useRef<{ y0: number; base: number } | null>(null)
+  const baseMin = Math.round((b.end.getTime() - b.start.getTime()) / 60_000)
+  const snap = (dy: number) => Math.max(15, Math.round((baseMin + dy / ppm) / 15) * 15) - baseMin
+  if (extra) h = Math.max(16, (baseMin + extra) * ppm)
   const color = b.kind === 'event' ? 'var(--c-ok)' : b.kind === 'deadline' ? 'var(--c-lv3)' : taskColor(b.task)
   const width = `calc(${100 / b.lanes}% - 2px)`
   const left = `calc(${(100 / b.lanes) * b.lane}% + 1px)`
   const style = { top, height: h, width, left, background: `color-mix(in srgb, ${color} ${b.kind === 'event' ? 16 : 20}%, var(--c-bg-1))`, borderLeft: `3px solid ${color}` }
   const body = (
     <>
-      <span className={`block truncate font-semibold ${compact ? 'text-[10.5px]' : 'text-[13px]'}`}>{b.kind === 'deadline' ? '⚑ ' : ''}{b.title}</span>
+      <span className={`block font-semibold ${tiny ? 'truncate text-[10.5px]' : compact ? 'line-clamp-2 text-[12px] leading-tight' : 'truncate text-[13px]'}`}>{b.kind === 'deadline' ? '⚑ ' : ''}{b.title}</span>
       {!compact && h >= 34 && <span className="block truncate text-[11.5px] text-ink-2">{b.kind === 'deadline' ? `deadline ${hm(b.end)}` : `${hm(b.start)}–${hm(b.end)}`}{b.where ? ` · ${b.where}` : ''}{b.calendar ? ` · ${b.calendar}` : ''}</span>}
     </>
   )
   if (b.kind === 'event') return <div className="absolute overflow-hidden rounded-md px-1.5 py-0.5" style={style} title={b.title}>{body}</div>
   const d = bind({ id: b.id, title: b.title, color })
   return (
-    <button {...d} onClick={() => onOpen(b.id)} className={`absolute overflow-hidden rounded-md px-1.5 py-0.5 text-left ${dragging ? 'opacity-40' : ''}`} style={{ ...style, ...d.style }}>
+    <button {...d} onClick={() => onOpen(b.id)} className={`absolute flex flex-col justify-start overflow-hidden rounded-md px-1.5 py-0.5 text-left ${dragging ? 'opacity-40' : ''} ${extra ? 'z-[2] ring-2 ring-[var(--c-accent)]' : ''}`} style={{ ...style, ...d.style, height: h }}>
       {body}
+      {extra !== 0 && <span className="num absolute right-1 bottom-2 rounded bg-[var(--c-bg-1)] px-1 text-[11px] font-semibold text-accent">{fmtDuration(baseMin + extra)}</span>}
+      {b.kind === 'task' && onResize && !tiny && h >= 34 && (
+        <span role="slider" aria-label="Étirer pour changer la durée" aria-valuenow={baseMin + extra}
+          className="absolute inset-x-0 bottom-0 flex h-3.5 cursor-ns-resize items-end justify-center" style={{ touchAction: 'none' }}
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); rs.current = { y0: e.clientY, base: baseMin } }}
+          onPointerMove={(e) => { if (rs.current) setExtra(snap(e.clientY - rs.current.y0)) }}
+          onPointerUp={(e) => { e.stopPropagation(); const x = extra; rs.current = null; setExtra(0); if (x) onResize(b.id, baseMin + x) }}
+          onPointerCancel={() => { rs.current = null; setExtra(0) }}>
+          <span className="mb-0.5 h-[3px] w-6 rounded-full bg-[var(--c-ink-3)] opacity-60" />
+        </span>
+      )}
     </button>
   )
 }

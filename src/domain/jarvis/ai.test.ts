@@ -24,6 +24,18 @@ describe('Jarvis IA : validation de la réponse', () => {
     expect(messages[1].content).toContain('2026-12-06T17:00 (dimanche)')
   })
 
+  it('hésitation : la seconde lecture est gardée à côté de la première', () => {
+    const plan = parseAiReply(JSON.stringify({
+      confidence: 0.55, actions: [{ type: 'snooze', task: 'T1', to: 'later' }],
+      alt: { confidence: 0.4, actions: [{ type: 'delete', task: 'T1' }] },
+    }), refs, NOW, ctx)
+    expect(plan.commands[0].kind).toBe('snooze')
+    expect(plan.alt?.commands[0]).toMatchObject({ kind: 'delete' })
+    // Sûre d'elle : pas de seconde lecture
+    const sure = parseAiReply(JSON.stringify({ confidence: 0.9, actions: [{ type: 'complete', task: 'T1' }], alt: { actions: [{ type: 'delete', task: 'T1' }] } }), refs, NOW, ctx)
+    expect(sure.alt).toBeUndefined()
+  })
+
   it('plusieurs actions, identifiants traduits, dates locales', () => {
     const plan = parseAiReply(JSON.stringify({
       confidence: 0.9,

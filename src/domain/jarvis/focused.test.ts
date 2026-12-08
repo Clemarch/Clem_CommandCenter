@@ -5,8 +5,9 @@ import type { Ctx } from './parse'
 import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
-import { getLessons, runJarvis } from './run'
-import { canUndoLater, getJournal, undoJournal } from './journal'
+import { getJarvisQueue, getLessons, runJarvis } from './run'
+import { canUndoLater, getJournal, mergeUndo, undoJournal } from './journal'
+import { durationOf } from './focused'
 
 const now = new Date('2026-12-07T10:00:00') // lundi
 const ctx: Ctx = {
@@ -176,5 +177,46 @@ describe('Jarvis bout à bout (base locale, sans IA)', () => {
     await undoJournal(j[0].id)
     expect((await db.tasks.toArray()).map((t) => t.title)).toEqual(['Réserver le longtail'])
     expect((await getJournal())[0].undoneAt).toBeTruthy()
+  })
+  it('annulation fine : ta retouche faite depuis est gardée', async () => {
+    const id = await A.createTask({ title: 'Réserver le longtail', tags: [] })
+    const focus = [{ type: 'task' as const, id, label: 'Réserver le longtail' }]
+    await runJarvis('reporte à lundi', { fallback: 'task', focus })
+    const due = (await db.tasks.get(id))!.dueAt
+    expect(due).toBeTruthy()
+    await A.updateTask(id, { title: 'Réserver le longtail à Biarritz' })
+    const j = await getJournal()
+    const r = await undoJournal(j[j.length - 1].id)
+    expect(r.ok).toBe(true)
+    const t = (await db.tasks.get(id))!
+    expect(t.title).toBe('Réserver le longtail à Biarritz')
+    expect(t.dueAt).toBeUndefined()
+  })
+  it('annulation fine : un champ changé par Jarvis puis par toi n’est pas écrasé', () => {
+    const r = mergeUndo({ dueAt: 'a', title: 'x' }, { dueAt: 'b', title: 'x' }, { dueAt: 'c', title: 'x' })
+    expect(r.value.dueAt).toBe('c')
+    expect(r.kept).toEqual(['dueAt'])
+  })
+  it('durée : « ça prend 1h30 » sur la tâche citée', async () => {
+    expect(durationOf('ca prend 1h30')).toBe(90)
+    expect(durationOf('duree 45 min')).toBe(45)
+    expect(durationOf('prevois une heure')).toBe(60)
+    expect(durationOf('ca prend une demi-heure')).toBe(30)
+    expect(durationOf('appeler le garage a 14h')).toBeUndefined()
+    const id = await A.createTask({ title: 'Préparer la présentation', tags: [] })
+    const r = await runJarvis('ça prend 1h30', { fallback: 'task', focus: [{ type: 'task', id, label: 'Préparer la présentation' }] })
+    expect(r.ok).toBe(true)
+    expect((await db.tasks.get(id))!.durationMin).toBe(90)
+  })
+  it('hors ligne : une consigne pour l’IA attend le réseau au lieu de devenir une tâche', async () => {
+    await A.setMeta('syncUrl', 'https://exemple.invalid')
+    await A.setMeta('syncToken', 'x')
+    vi.stubGlobal('navigator', { onLine: false })
+    try {
+      const r = await runJarvis('tu peux virer les trucs de vacances', { fallback: 'task' })
+      expect(r.queued).toBe(true)
+      expect(await getJarvisQueue()).toHaveLength(1)
+      expect(await db.tasks.count()).toBe(0)
+    } finally { vi.unstubAllGlobals() }
   })
 })

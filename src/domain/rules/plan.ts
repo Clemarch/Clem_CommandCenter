@@ -17,7 +17,11 @@ const STEP = 15 * 60_000
 const ceil15 = (d: Date) => new Date(Math.ceil(d.getTime() / STEP) * STEP)
 
 /** Durée estimée : un tag #30min / #2h l'emporte, sinon selon le type et l'importance. */
-export function estimateMinutes(t: Pick<Task, 'kind' | 'importance' | 'tags' | 'title'>): number {
+/** 90 → « 1 h30 ». */
+export const fmtDuration = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`)
+
+export function estimateMinutes(t: Pick<Task, 'kind' | 'importance' | 'tags' | 'title'> & { durationMin?: number }): number {
+  if (t.durationMin) return Math.min(600, Math.max(5, t.durationMin))
   for (const tag of t.tags ?? []) {
     const m = tag.match(/^(\d+)(min|m|h)$/)
     if (m) return Math.min(240, Math.max(15, m[2] === 'h' ? +m[1] * 60 : +m[1]))

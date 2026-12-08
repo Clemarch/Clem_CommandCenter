@@ -6,8 +6,9 @@ import type { Screen } from '../../app/nav'
 import { nowIso, uid } from '../../lib/ids'
 import { relDay } from '../../lib/format'
 import { SNOOZE_LABEL, type SnoozeKind } from '../rules/snooze'
+import { fmtDuration } from '../rules/plan'
 import { UndoLog, type Undo } from '../actions/undo'
-import { addJournal, getJournal, journalForAi, patchJournal } from './journal'
+import { addJournal, captureAfter, getJournal, journalForAi, patchJournal } from './journal'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
@@ -35,6 +36,10 @@ export interface JarvisResult {
   journalId?: string
   /** Rien n'a été fait : la phrase reste dans la barre pour être reformulée. */
   keepText?: boolean
+  /** Jarvis hésite : deux lectures possibles, à choisir d'un tap (V0.19). */
+  choices?: Array<{ label: string; apply: () => Promise<JarvisResult> }>
+  /** Hors ligne : la demande attend le réseau (V0.19). */
+  queued?: boolean
   /** Ce que la commande a créé ou modifié : cible d'une correction « non, je voulais… ». */
   touched?: Omit<LastAction, 'at' | 'text'>
 }
@@ -200,6 +205,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       }
       if (p.dueAt !== undefined && !asThread) { patch.dueAt = p.dueAt ?? undefined; said.push(p.dueAt ? relDay(p.dueAt) : 'sans date') }
       if (p.hardDeadline !== undefined) { patch.hardDeadline = p.hardDeadline ?? undefined; said.push(p.hardDeadline ? `deadline ${relDay(p.hardDeadline)}` : 'sans deadline') }
+      if (p.durationMin !== undefined) { patch.durationMin = p.durationMin ?? undefined; said.push(p.durationMin ? `durée ${fmtDuration(p.durationMin)}` : 'durée estimée') }
       if (p.addDetails) { patch.details = [t.details?.trim(), p.addDetails.trim()].filter(Boolean).join('\n'); said.push('détails complétés') }
       if (p.projectId !== undefined) {
         patch.projectId = p.projectId ?? undefined
@@ -448,16 +454,52 @@ export async function applyInboxPlan(itemId: string): Promise<JarvisResult> {
 
 /** Demande à l'IA ; null si pas d'IA, échec réseau ou rien d'actionnable. */
 async function tryAi(text: string, ctx: Ctx, now?: Date): Promise<AiPlan | null> {
+  aiUnreachable = false
   const ep = await aiEndpoint()
-  if (!ep) return null
+  if (!ep) { aiUnreachable = await offlineWithAi(); return null }
   try {
     const plan = await askAi(ep, text, ctx, now)
     await bumpAiCount()
     return plan.commands.length ? plan : null
   } catch (e) {
     await noteAiError(e)
+    aiUnreachable = !(e instanceof AiError && e.status)
     return null
   }
+}
+
+// ─── V0.19 : hors ligne, les demandes pour l'IA attendent le réseau ─────────────
+
+/** Vrai quand le dernier appel à l'IA a échoué faute de réseau (pas un refus, pas un réglage). */
+let aiUnreachable = false
+async function offlineWithAi(): Promise<boolean> {
+  return typeof navigator !== 'undefined' && navigator.onLine === false && (await aiEnabled()) && Boolean(await getSyncConfig())
+}
+
+export interface QueuedAsk { said: string; at: string; focus?: Target[]; source?: 'app' | 'siri' }
+
+export async function getJarvisQueue(): Promise<QueuedAsk[]> {
+  return ((await currentDb().meta.get('jarvisQueue'))?.value as QueuedAsk[] | undefined) ?? []
+}
+
+async function queueAsk(q: QueuedAsk): Promise<JarvisResult> {
+  const list = (await getJarvisQueue()).filter((x) => x.said !== q.said)
+  await currentDb().meta.put({ key: 'jarvisQueue', value: [...list, q].slice(-20) })
+  return { ok: true, message: 'Hors ligne : je m’en occupe dès que le réseau revient', queued: true }
+}
+
+/** Rejoue les demandes gardées hors ligne ; renvoie ce qui a été fait. */
+export async function flushJarvisQueue(): Promise<JarvisResult[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return []
+  const list = await getJarvisQueue()
+  if (!list.length) return []
+  await currentDb().meta.put({ key: 'jarvisQueue', value: [] })
+  const out: JarvisResult[] = []
+  for (const q of list) {
+    const r = await runJarvis(q.said, { focus: q.focus, source: q.source, keepIfMissed: true })
+    out.push({ ...r, message: `${r.queued ? '' : `« ${short(q.said, 36)} » → `}${r.message}` })
+  }
+  return out
 }
 
 export async function bumpAiCount() {
@@ -498,7 +540,8 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
       if (plan && plan.confidence >= SURE) result = await executePlan(plan)
-      else if (plan) result = { ok: false, ai: true, keepText: true, message: `Tu veux : ${plan.summary} ?`, apply: () => executePlan(plan) }
+      else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
+      else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
       else {
         // 3. Rien de sûr : on demande, la phrase reste dans la barre pour la reformuler
         const name = objects.map((o) => `« ${short(o.label)} »`).join(', ')
@@ -520,6 +563,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
       const risky = plan ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
       if (plan && risky) result = { ok: false, ai: true, keepText: true, message: `À confirmer : ${plan.summary}`, apply: () => executePlan(plan) }
       else if (plan && plan.confidence >= SURE && (plan.commands.length > 1 || !cmd)) result = await executePlan(plan)
+      else if (plan && !cmd && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd) {
         const id = await captureInbox({ kind: 'text', text: clean })
         await currentDb().inbox.update(id, { autoTried: true, aiPlan: { commands: plan.commands, summary: plan.summary, confidence: plan.confidence } })
@@ -531,6 +575,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
     }
     if (result) { /* déjà traité par l'IA */ }
     else if (cmd) result = await execute(cmd)
+    else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
       result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
@@ -544,6 +589,7 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   }
   const snapshots = UndoLog.recorder ?? []
   UndoLog.recorder = null
+  await captureAfter(snapshots)
   await learnFrom(clean, ctx, result, opts.now)
   watchUndo(clean, result)
   if (clean) {
@@ -561,6 +607,17 @@ export async function runJarvis(text: string, opts: { source?: 'app' | 'siri'; k
   await rememberLast(clean, result, opts.now)
   await logJarvis(clean, opts.source ?? 'app', result)
   return result
+}
+
+/** Une proposition, ou deux lectures au choix quand l'IA en donne une seconde. */
+function pickOne(plan: AiPlan): Pick<JarvisResult, 'message' | 'apply' | 'choices'> {
+  const alt = plan.alt
+  if (!alt?.commands.length || alt.summary === plan.summary) return { message: `Tu veux : ${plan.summary} ?`, apply: () => executePlan(plan) }
+  return {
+    message: `Pas sûr : « ${plan.summary} » ou « ${alt.summary} » ?`,
+    apply: () => executePlan(plan),
+    choices: [{ label: plan.summary, apply: () => executePlan(plan) }, { label: alt.summary, apply: () => executePlan(alt) }],
+  }
 }
 
 const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1).trim()}…` : s)

@@ -17,6 +17,8 @@ export interface AiPlan {
   /** Résumé lisible, ex. « Tâche : Appeler maman (demain 9h) + Courses : lait ». */
   summary: string
   dropped: number
+  /** Seconde lecture possible quand l'IA hésite (V0.19). */
+  alt?: AiPlan
 }
 
 export const SURE = 0.75
@@ -87,7 +89,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"session","task":"T1","note":"texte"?}
 - {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
 - {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
-- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?,"deadline":"AAAA-MM-JJTHH:MM"|null?,"addDetails":"texte à ajouter aux détails"?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
+- {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?,"deadline":"AAAA-MM-JJTHH:MM"|null?,"addDetails":"texte à ajouter aux détails"?,"durationMin":90?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
 - {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"} ou {"type":"delete","note":"N1"}  (supprimer)
 - {"type":"toNote","task":"T1"}  (la tâche devient une note)
 - {"type":"toList","task":"T1","list":"L1"}  (la tâche devient un élément de liste)
@@ -133,6 +135,7 @@ Exemples :
 « @T3 c'est bon j'ai réservé » → {"actions":[{"type":"complete","task":"T3"}],"confidence":0.95}
 « @T1 décale à lundi et mets-la en urgent » → {"actions":[{"type":"snooze","task":"T1","to":"<lundi>T09:00"},{"type":"edit","task":"T1","urgency":2}],"confidence":0.9}
 « @T4 ajoute le lien booking.com/xyz » → {"actions":[{"type":"edit","task":"T4","addDetails":"booking.com/xyz"}],"confidence":0.9}
+- Si tu hésites entre deux lectures (confidence sous 0.75), ajoute la seconde : "alt":{"actions":[...],"confidence":...}. Ex. « @T1 pas pour l'instant » → {"actions":[{"type":"snooze","task":"T1","to":"later"}],"confidence":0.6,"alt":{"actions":[{"type":"delete","task":"T1"}],"confidence":0.4}}
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
 /** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
@@ -236,6 +239,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       if (a.deadline === null) patch.hardDeadline = null
       else if (dateOf(a.deadline, now)) patch.hardDeadline = dateOf(a.deadline, now)
       if (str(a.addDetails, 2000)) patch.addDetails = str(a.addDetails, 2000)
+      if (typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600) patch.durationMin = Math.round(a.durationMin)
       if (a.every === null) patch.recurrence = null
       else if (a.every && typeof a.every === 'object') {
         const e = a.every as { n?: unknown; unit?: unknown }
@@ -338,7 +342,14 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   }
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
-  return { commands, confidence, summary: summarize(commands, ctx), dropped }
+  const plan: AiPlan = { commands, confidence, summary: summarize(commands, ctx), dropped }
+  // L'IA hésite : sa seconde lecture, proposée à côté de la première
+  const alt = (obj as { alt?: unknown }).alt
+  if (confidence < SURE && alt && typeof alt === 'object' && !('alt' in (alt as object) && (alt as { alt?: unknown }).alt)) {
+    const a = parseAiReply(JSON.stringify(alt), refs, now, ctx)
+    if (a.commands.length) plan.alt = a
+  }
+  return plan
 }
 
 function fmt(iso?: string): string {
@@ -442,8 +453,12 @@ export function sanitizePlan(plan: AiPlan, text: string, ctx: Ctx): AiPlan {
     return tw.length > 0 && tw.filter((w) => words.has(w)).length / tw.length >= 0.6
   }
   const kept = plan.commands.filter((c) => c.kind !== 'task' || !(ORDER_IN_TITLE.test(s0(c.title)) || (cited && echo(c.title))))
-  if (kept.length === plan.commands.length) return plan
-  return { ...plan, commands: kept, dropped: plan.dropped + plan.commands.length - kept.length, confidence: Math.min(plan.confidence, kept.length ? 0.6 : 0), summary: summarize(kept, ctx) }
+  const alt = plan.alt ? sanitizePlan(plan.alt, text, ctx) : undefined
+  const withAlt = alt?.commands.length ? { alt } : { alt: undefined }
+  if (kept.length === plan.commands.length) return { ...plan, ...withAlt }
+  // La première lecture est vidée par le garde-fou : la seconde, si elle tient, devient la proposition
+  if (!kept.length && alt?.commands.length) return { ...alt, confidence: Math.min(alt.confidence, 0.6) }
+  return { ...plan, ...withAlt, commands: kept, dropped: plan.dropped + plan.commands.length - kept.length, confidence: Math.min(plan.confidence, kept.length ? 0.6 : 0), summary: summarize(kept, ctx) }
 }
 
 /** Transcrit un mémo vocal (Whisper, français). */

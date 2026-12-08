@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { SwipeRow } from '../../ui/SwipeRow'
 import { openFocus } from '../focus/Focus'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addDays, differenceInCalendarDays, format, isSameDay } from 'date-fns'
@@ -387,7 +388,8 @@ function TodayBlock({ tasks, title, projects, now, onAll, onDone, onOpen, onSnoo
           const meta = [t.kind === 'thread' ? 'fil continu' : '', pname(t.projectId), when, t.snoozeCount >= 3 ? `reportée ${t.snoozeCount}×` : '', t.status === 'drift' ? 'à la dérive' : ''].filter(Boolean).join(' · ')
           const big = i < 3
           return (
-            <div key={t.id} className={`flex items-center gap-3 px-3 ${big ? 'py-3' : 'py-2'}`}>
+            <SwipeRow key={t.id} onDone={() => onDone(t)} onSnooze={() => onSnooze(t)} doneLabel={t.kind === 'thread' ? 'Séance' : 'Fait'}>
+            <div className={`flex items-center gap-3 px-3 ${big ? 'py-3' : 'py-2'}`}>
               <button aria-label={`Fait : ${t.title}`} onClick={() => onDone(t)} className="tap -m-2 flex shrink-0 items-center justify-center p-2">
                 <span className={`${big ? 'h-[24px] w-[24px]' : 'h-[20px] w-[20px]'} rounded-full border-2`} style={{ borderColor: crit ? 'var(--c-lv3)' : t.importance ? levelColor(t.importance) : 'var(--c-ink-3)' }} />
               </button>
@@ -400,6 +402,7 @@ function TodayBlock({ tasks, title, projects, now, onAll, onDone, onOpen, onSnoo
               </button>
               <button aria-label={`Reporter : ${t.title}`} onClick={() => onSnooze(t)} className="tap -m-2 flex shrink-0 items-center justify-center p-2 text-ink-3"><IconClock width={18} height={18} /></button>
             </div>
+            </SwipeRow>
           )
         })}
         {tasks.length > LIMIT && (
