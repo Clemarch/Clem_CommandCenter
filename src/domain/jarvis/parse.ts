@@ -225,11 +225,25 @@ export function levels(text: string): { text: string; importance?: Level; urgenc
   let importance: Level | undefined
   let urgency: Level | undefined
   let t = text
-  const take = (re: RegExp, fn: () => void) => { if (re.test(simple(t))) { fn(); t = t.replace(new RegExp(re.source, 'i'), ' ') } }
-  take(/\b(tres important|critique|vital)e?\b/, () => { importance = 3 })
-  take(/\bimportante?\b/, () => { importance = importance ?? 2 })
-  take(/\b(tres urgent|immediatement|tout de suite)e?\b/, () => { urgency = 3 })
-  take(/\burgente?\b/, () => { urgency = urgency ?? 2 })
+  // V0.23.1 : l'intensité dite autour du mot (« hyper important », « assez urgent », « pas très urgent ») donne le niveau
+  // et disparaît du titre, avec son « c'est » éventuel.
+  const LEAD = "(?:(?:c'est|c est|et|mais|,)\\s+)*"
+  const HIGH = '(?:tres|hyper|super|ultra|vraiment|extremement|trop|archi|over|mega|vachement)'
+  const MID = '(?:assez|plutot|relativement|quand meme)'
+  const LOW = '(?:un peu|moyennement|moyen|peu|legerement)'
+  const NONE = '(?:pas(?: tres| trop| du tout| vraiment)?|aucunement)'
+  const grade = (w: string, base: Level): Level => new RegExp(`^${NONE}\\b`).test(w) ? 0 : new RegExp(`^${HIGH}\\b`).test(w) ? 3 : new RegExp(`^${LOW}\\b`).test(w) ? 1 : base
+  const levelOf = (word: string, set: (l: Level) => void, strong: string) => {
+    const re = new RegExp(`${LEAD}\\b((?:${NONE}|${HIGH}|${MID}|${LOW})\\s+)?(${word})e?s?\\b`, 'g')
+    // « critique », « vital » seuls ne comptent qu'en fin de phrase (« lire la critique du film » reste un titre)
+    const m = [...simple(t).matchAll(re)].find((x) => !new RegExp(`^(?:${strong})$`).test(x[2]) || x[1] || /^[\s,.!]*(?:$|et\b)/.test(simple(t).slice((x.index ?? 0) + x[0].length)))
+    if (!m) return
+    const mod = (m[1] ?? '').trim()
+    set(new RegExp(`^(?:${strong})$`).test(m[2]) ? (mod && new RegExp(`^${NONE}`).test(mod) ? 0 : 3) : grade(mod, 2))
+    t = t.slice(0, m.index) + ' ' + t.slice((m.index ?? 0) + m[0].length)
+  }
+  levelOf('critique|vitale?|cruciale?|prioritaire|important', (l) => { importance = l }, 'critique|vitale?|crucial')
+  levelOf('immediatement|tout de suite|urgent', (l) => { urgency = l }, 'immediatement|tout de suite')
   // le texte simplifié et le texte réel ont la même longueur : on nettoie aussi les accents restants
   if (importance !== undefined || urgency !== undefined) {
     // « …, important et urgent » / « c'est très important » : on retire les liaisons restées seules
@@ -327,7 +341,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   const lv = levels(text); text = lv.text
   const d = findDate(text, now)
   if (d) text = d.rest
-  const title = cap(clean(text.replace(/^(?:de |d')/i, '')))
+  const title = cap(clean(text.replace(/^(?:de |d')/i, '')).replace(/^[«"“]\s*(.+?)\s*[»"”]$/, '$1'))
   if (!title) return null
   // Règles apprises : « apprendre… » devient un fil tous les 2 jours, etc.
   const rule = ruleFor(title, ctx)
