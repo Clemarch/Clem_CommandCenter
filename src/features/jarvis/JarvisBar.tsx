@@ -112,7 +112,7 @@ export function useJarvisSubmit() {
     if (!acts && shortReply(t) === null && await isQuestionFor(t)) { void askJarvis(t, { focus }); return true }
     const work = beginWork(t, focus)
     let r: JarvisResult
-    try { r = await runJarvis(t, { fallback: 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] }) } finally { endWork(work) }
+    try { r = await runJarvis(t, { fallback: isJarvisOpen() ? 'ask' : 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] }) } finally { endWork(work) }
     // « @Roadtrip acheter un adaptateur » : la tâche créée va dans le projet mentionné, sans son nom dans le titre
     const project = focus.find((m) => m.type === 'project')
     if (project && r.ok && r.touched?.type === 'task' && r.touched.created) {

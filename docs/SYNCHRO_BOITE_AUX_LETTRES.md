@@ -96,6 +96,8 @@ Bonus : chaque mise à jour de la boîte aux lettres publiée sur GitHub se dép
 
 ### Méthode B : coller le code (plus simple depuis un ordinateur)
 
+> **Depuis la V0.23, cette méthode ne marche plus** : le Worker utilise le SDK d'Anthropic (Claude) et un second fichier (`push.js`, notifications). Utilise la méthode A (GitHub) ou `npx wrangler deploy`. Les secrets se règlent toujours à part : `TOKEN`, `GROQ_KEY` et, pour Claude, `ANTHROPIC_KEY` (voir JARVIS.md, section V0.23).
+
 1. Crée la base : **Storage & Databases › D1 SQL Database › Create**, nom `cockpit-mailbox`.
 2. Crée le Worker « Hello World » `cockpit-mailbox`, touche **Edit code**, efface tout et colle le contenu de [`worker/mailbox.js`](../worker/mailbox.js) (bouton *Raw* sur GitHub, puis tout sélectionner), puis **Deploy**. Sur iPhone, si le menu de l'éditeur refuse de coller, essaie un appui long dans la zone de code puis **Coller** dans la bulle d'iOS.
 3. Lie la base : **Settings › Bindings › Add › D1 database**, *Variable name* `DB`, base `cockpit-mailbox`.

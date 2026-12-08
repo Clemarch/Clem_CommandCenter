@@ -110,9 +110,9 @@ export async function aiFormatChunk(ep: FormatEndpoint, title: string, text: str
     { role: 'user', content: `Titre de la note : ${title || '(sans titre)'}\n\nTexte :\n"""\n${text}\n"""` },
   ]
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 45000)
+  const timer = setTimeout(() => ctrl.abort(), 120000)
   try {
-    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, maxTokens: 6000 }) })
+    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, maxTokens: 6000, engine: (ep as { engine?: string }).engine ?? 'claude', tier: 'heavy' }) })
     if (!res.ok) throw Object.assign(new Error(res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`), { status: res.status })
     const { content } = (await res.json()) as { content?: string }
     const md = (content ?? '').trim().replace(/^```(?:markdown|md)?\s*\n/, '').replace(/\n```\s*$/, '').trim()

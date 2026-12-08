@@ -1,8 +1,54 @@
-# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond, V0.8 se corrige)
+# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond, V0.8 se corrige, V0.23 Claude)
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## 0. V0.22.1 : répondre à Jarvis en un mot
+## 0. V0.23 : Jarvis passe sur Claude, et te prévient sur l'iPhone
+
+### Le modèle (Réglages › Jarvis › Modèle)
+
+| Choix | Ce qui comprend tes phrases | Coût estimé |
+|---|---|---|
+| **Sonnet 5.5** (par défaut) | Claude Sonnet 5.5 pour tout | environ 1,5 à 2 centimes par demande confiée à l'IA, soit 1 à 4 $ par mois à usage normal |
+| **Auto** | Claude Haiku 5.5 pour les phrases simples, Sonnet 5.5 pour les longues, les lots et quand Haiku n'est pas sûr | 2 à 4 fois moins cher |
+| **Gratuit** | Groq (gpt-oss-120b), comme avant | 0 € |
+
+Groq reste utilisé dans tous les cas pour la dictée (Whisper), la recherche web et en secours si Claude ne répond pas. Le coût réel du jour et des 30 derniers jours s'affiche dans Réglages › Jarvis.
+
+**L'abonnement Claude Pro ne couvre pas l'app** : Pro sert à claude.ai, l'API se paie à part, à l'usage, sur la console Anthropic (source : support.claude.com, article 9876003).
+
+### Activer Claude (5 minutes, une fois)
+
+1. Sur **console.anthropic.com** (compte distinct de claude.ai), ajoute un moyen de paiement et quelques dollars de crédit (Settings › Billing). Fixe une limite mensuelle (Settings › Limits), par exemple 10 $.
+2. **API Keys › Create Key**, nom « Cockpit ». Copie la clé (elle commence par `sk-ant-`).
+3. Cloudflare › Worker `cockpit-mailbox` › **Settings › Variables and Secrets › + Add** : Type **Secret**, nom `ANTHROPIC_KEY`, valeur = la clé. **Deploy**.
+4. Dans le Cockpit : Réglages › Jarvis › **Tester l'IA**. Le message ne doit plus dire « clé Claude absente ».
+
+Le Worker doit être déployé depuis GitHub (Workers Builds) : depuis la V0.23 il utilise le SDK officiel d'Anthropic, le copier-coller du seul fichier `mailbox.js` ne suffit plus.
+
+### Ce qui change dans la conversation
+
+- **Une phrase floue n'est jamais une tâche** dans la conversation : Jarvis demande « C'est une tâche à créer ? » avec **Crée la tâche**, **Réponds-moi**, **Non**. La barre du Cockpit, elle, crée toujours une tâche.
+- **Écran de revue** : dès 2 actions proposées, une case par action. Décoche ce que tu ne veux pas, puis **Appliquer 2** (ou **Tout appliquer**, ou **Rien**). « ok » applique tout.
+- **Annuler une seule action d'un lot** : sous un lot appliqué, chaque action a son **Annuler** ; le **Annuler** général défait le reste.
+- **Réponses rapides** sous le dernier message qui a créé ou touché une tâche : **Fait**, **Demain**, **Plus tard**.
+- **Mémoire** (Réglages › Jarvis › Ce que Jarvis sait de toi) : « Jarvis, retiens que mes voyages commencent par un drapeau ». Tout est lisible, modifiable, effaçable, et envoyé à l'IA avec chaque demande.
+- **Banc d'essai** (Réglages › Jarvis) : 20 phrases types, plus tes phrases réussies (bouton **Ajouter mes phrases réussies**), rejouées à blanc avec le modèle de ton choix. Tu vois le score et les phrases ratées. Rien n'est créé. Coût affiché avant de lancer.
+
+### Les PDF
+
+Capture › **PDF** : un carnet de voyage devient toujours projet, notes et tâches. **Tout autre PDF** (facture, courrier, devis, ordonnance, scan) est lu par Claude : une note est créée avec un titre parlant, l'essentiel, ce qu'il y a à faire, les dates et la retranscription, PDF joint. Les actions demandées deviennent des tâches, annulables. Sans Claude, la note reprend le texte extrait sur l'iPhone (un scan sans texte est refusé).
+
+### Les notifications iPhone
+
+Réglages › Jarvis › **Notifications iPhone › Activer**, depuis le Cockpit ouvert **depuis l'écran d'accueil** (iOS 16.4 ou plus ; Safari seul ne peut pas). iOS demande la permission, une notification d'essai arrive.
+
+- **Briefing** 1 h avant chaque rendez-vous (notes, décisions, points ouverts).
+- **Digest** à 7h30 (priorités, vigilances) et **bilan** à 19h.
+- **Imprévus** : une tâche calée qui tombe sur un rendez-vous, 30 min avant.
+
+Le Cockpit calcule les notifications des 36 prochaines heures à chaque synchro et les confie au Worker, qui les envoie à l'heure (déclencheur toutes les 5 minutes, gratuit). Toucher une notification ouvre la conversation de Jarvis. Limite : un rendez-vous ajouté dans l'app Calendrier n'est pris en compte qu'à la prochaine ouverture du Cockpit.
+
+## 0 bis. V0.22.1 : répondre à Jarvis en un mot
 
 - Quand Jarvis propose quelque chose, il liste **une action par ligne** (« « Vlog Singapour » : importance critique ») et pose la question avec deux boutons, **Oui, applique** / **Non**.
 - Tu peux aussi taper ou dire **« ok », « oui », « vas-y », « non », « la 2 »** : la réponse va à sa dernière question (30 min), sans repasser par l'IA. Un « ok » ou un « merci » sans question en attente ne crée **jamais** de tâche.

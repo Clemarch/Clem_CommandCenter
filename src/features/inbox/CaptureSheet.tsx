@@ -9,7 +9,9 @@ import { compressImage } from '../../lib/image'
 import { startRecording, type Recording } from '../../lib/audio'
 import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
-import { runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
+import { aiEndpoint, runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
+import { working } from '../../lib/busy'
+import { aiReadPdf } from '../../domain/jarvis/ai'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 
 export function CaptureSheet() {
@@ -86,16 +88,32 @@ export function CaptureSheet() {
     }
   }
 
-  // Carnet de voyage en PDF (Fichiers → PDF) : gardé pour le lire dans le Cockpit, et rangé en projet, notes, tâches
+  // PDF (Fichiers → PDF) : un carnet de voyage devient projet, notes, tâches ; tout autre PDF (V0.23) est lu par Claude,
+  // rangé en note avec le PDF joint, et ses actions deviennent des tâches
   const onPdf = async (f?: File) => {
     if (!f) return
     setBusy(true)
     try {
-      const { importTripPdf } = await import('../../domain/tripPdf')
-      const r = await importTripPdf(f)
-      if (r.ok) setText('')
+      const { pdfToText } = await import('../../lib/pdf')
+      const text = await pdfToText(f).catch(() => '')
+      const { parseTrip } = await import('../../domain/trip')
+      if (text && parseTrip(text)) {
+        const { importTripPdf } = await import('../../domain/tripPdf')
+        const r = await importTripPdf(f, async () => text)
+        if (r.ok) setText('')
+        close()
+        showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+        return
+      }
+      const { importDocPdf, PDF_CONSIGNE } = await import('../../domain/docPdf')
+      const ep = await aiEndpoint()
+      const r = await working('Claude lit le PDF…', () => importDocPdf(f, f.name, { read: ep && ep.engine !== 'groq' ? (b) => aiReadPdf(ep, b, PDF_CONSIGNE) : undefined }, text))
       close()
-      showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+      if (!r.ok || !r.noteId) { showJarvis({ ok: false, message: r.message }); return }
+      setText('')
+      // Les actions demandées par le document deviennent des tâches (journalisé, annulable dans la conversation)
+      const t = ep ? await runJarvis('crée les tâches', { focus: [{ type: 'note', id: r.noteId, label: r.title ?? 'PDF' }], keepIfMissed: false }).catch(() => null) : null
+      showJarvis({ ok: true, message: t?.ok ? `${r.message} · ${t.message.replace(/^Jarvis IA · /, '')}` : r.message, undo: r.undo, screen: { kind: 'note', id: r.noteId } })
     } catch (e) {
       toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
     } finally {
@@ -157,7 +175,7 @@ export function CaptureSheet() {
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
       <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => onPdf(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches, et reste lisible dans l’app.</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches ; tout autre PDF (facture, courrier, devis…) devient une note résumée par Claude, avec ses actions en tâches.</p>
     </Sheet>
   )
 }

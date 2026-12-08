@@ -30,6 +30,8 @@ export interface Ctx {
   focus?: Array<{ type: 'task' | 'note' | 'project' | 'listItem' | 'resolution' | 'list'; id: string; label: string }>
   /** Corrections passées : ce que l'utilisateur a dit, ce que Jarvis a fait de travers, ce qu'il voulait (V0.18). */
   lessons?: Lesson[]
+  /** Ce que Jarvis sait de l'utilisateur (V0.23), en phrases courtes. */
+  memory?: string[]
   /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
   history?: string
   /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
@@ -95,6 +97,7 @@ export type Command =
   | { kind: 'projectEdit'; projectId: string; name?: string; status?: 'idea' | 'active' | 'paused' | 'done'; emoji?: string; remove?: boolean }
   | { kind: 'link'; a: { type: 'task' | 'note'; id: string }; b: { type: 'task' | 'note' | 'project'; id: string } }
   | { kind: 'ask'; question: string; options: string[] }
+  | { kind: 'remember'; fact: string }
   | { kind: 'breakdown'; taskId: string; steps: Array<{ title: string; durationMin?: number }>; sequential?: boolean }
   | { kind: 'depend'; taskId: string; on: string; remove?: boolean }
   | { kind: 'eventEdit'; eventId: string; title?: string; start?: string; end?: string; allDay?: boolean; location?: string }

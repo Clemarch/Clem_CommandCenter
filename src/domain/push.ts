@@ -1,0 +1,121 @@
+/**
+ * Notifications iPhone (V0.23). L'app installée sur l'écran d'accueil s'abonne au Web Push du Worker,
+ * puis lui dépose, à chaque passage, les notifications des 36 prochaines heures :
+ * briefing 1 h avant un rendez-vous, digest du matin (7h30) et du soir (19h), chevauchements (30 min avant).
+ * Le Worker les envoie à l'heure dite, même app fermée. Rien ne part sans ton accord (permission iOS).
+ */
+import { addDays, addMinutes, setHours, setMinutes, startOfDay } from 'date-fns'
+import { getMeta, setMeta, currentDb } from './actions'
+import type { CalEvent } from './rules/dashboard'
+import type { Task } from '../db/types'
+
+export interface PushItem { id: string; at: string; title: string; body: string; url?: string }
+export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean }
+export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true }
+const HORIZON_H = 36
+export const MORNING = { h: 7, m: 30 }
+export const EVENING = { h: 19, m: 0 }
+
+export async function getPushPrefs(): Promise<PushPrefs> { return { ...PUSH_DEFAULT, ...((await getMeta<Partial<PushPrefs>>('pushPrefs')) ?? {}) } }
+export async function setPushPrefs(p: Partial<PushPrefs>): Promise<void> { await setMeta('pushPrefs', { ...(await getPushPrefs()), ...p }); await setMeta('pushHash', '') }
+
+export function pushSupported(): boolean {
+  return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+}
+/** Sur iPhone, les notifications ne marchent que dans l'app ajoutée à l'écran d'accueil. */
+export function isInstalled(): boolean {
+  return typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
+}
+
+const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
+const isMeeting = (e: CalEvent) => !e.allDay && !e.id.startsWith('deep:') && !e.id.startsWith('cctask:') && !/^🎯/.test(e.title)
+
+/** Les notifications à venir, calculées sur l'appareil (fonction pure, testée). */
+export function planPushes(input: { events: CalEvent[]; tasks: Task[]; briefing: (ev: CalEvent, at: Date) => string; digest: (kind: 'morning' | 'evening', at: Date) => string; conflicts: (at: Date) => Array<{ taskId: string; title: string; from: Date; why: string }> }, prefs: PushPrefs, now: Date): PushItem[] {
+  const until = addMinutes(now, HORIZON_H * 60)
+  const out: PushItem[] = []
+  if (prefs.briefing) {
+    for (const ev of input.events.filter(isMeeting).sort((a, b) => a.start.localeCompare(b.start))) {
+      const start = new Date(ev.start)
+      const at = addMinutes(start, -60)
+      if (at <= now || at > until) continue
+      out.push({ id: `brief:${ev.id}@${ev.start}`, at: at.toISOString(), title: `Dans 1 h : ${ev.title}`, body: input.briefing(ev, at).slice(0, 500), url: '?jarvis=1' })
+      if (out.length >= 10) break
+    }
+  }
+  if (prefs.digest) {
+    for (let d = 0; d < 2; d++) {
+      const day = startOfDay(addDays(now, d))
+      for (const [kind, t] of [['morning', MORNING], ['evening', EVENING]] as const) {
+        const at = setMinutes(setHours(day, t.h), t.m)
+        if (at <= now || at > until) continue
+        out.push({ id: `digest:${kind}:${day.toDateString()}`, at: at.toISOString(), title: kind === 'morning' ? 'Ta journée' : 'Bilan du jour', body: input.digest(kind, at).slice(0, 500), url: '?jarvis=1' })
+      }
+    }
+  }
+  if (prefs.conflicts) {
+    for (const c of input.conflicts(now).filter((x) => x.why !== 'passé').slice(0, 5)) {
+      const at = addMinutes(c.from, -30) > now ? addMinutes(c.from, -30) : addMinutes(now, 1)
+      out.push({ id: `clash:${c.taskId}@${c.from.toISOString()}`, at: at.toISOString(), title: 'Imprévu', body: `« ${c.title} » (${hm(c.from)}) tombe sur un rendez-vous. Ouvre Jarvis pour la décaler.`, url: '?jarvis=1' })
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at))
+}
+
+/** Calcule et dépose les notifications au Worker si elles ont changé. Sans effet si elles sont coupées. */
+export async function schedulePushes(cfg: { url: string; token: string }, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<number | null> {
+  const prefs = await getPushPrefs()
+  if (!prefs.on) return null
+  const db = currentDb()
+  const { knownEvents } = await import('./calendar')
+  const B = await import('./jarvis/briefing')
+  const D = await import('./jarvis/digest')
+  const { replanConflicts } = await import('./rules/plan')
+  const { loadGraph } = await import('./network')
+  const [events, tasks, notes, resolutions, entries, g] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), loadGraph(now)])
+  const items = planPushes({
+    events, tasks,
+    briefing: (ev, at) => B.buildBriefing(ev, g, { tasks, notes }, at).text,
+    digest: (kind, at) => (kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, at) : D.eveningDigest({ tasks, events, resolutions, entries }, at)).text.replace(/^(Bonjour|Bilan du jour)\.\s*/, ''),
+    conflicts: (at) => replanConflicts(tasks, events.filter((e) => !e.id.startsWith('deep:')), at).map((m) => ({ taskId: m.taskId, title: m.title, from: m.from, why: m.why })),
+  }, prefs, now)
+  const hash = JSON.stringify(items)
+  if (hash === (await getMeta<string>('pushHash'))) return items.length
+  const res = await fetchImpl(`${cfg.url}/push/schedule`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })
+  if (!res.ok) throw new Error(`Notifications : erreur ${res.status}`)
+  await setMeta('pushHash', hash)
+  return items.length
+}
+
+/** Demande la permission iOS, abonne l'iPhone, envoie une notification d'essai. */
+export async function enablePush(cfg: { url: string; token: string }): Promise<{ ok: boolean; message: string }> {
+  if (!pushSupported()) return { ok: false, message: 'Notifications indisponibles ici. Sur iPhone : ouvre le Cockpit depuis l’écran d’accueil (Partager › Sur l’écran d’accueil), iOS 16.4 ou plus.' }
+  const perm = await Notification.requestPermission()
+  if (perm !== 'granted') return { ok: false, message: 'Permission refusée. Réglages iOS › Notifications › Cockpit pour l’autoriser.' }
+  const head = { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }
+  const keyRes = await fetch(`${cfg.url}/push/key`, { headers: head })
+  if (!keyRes.ok) return { ok: false, message: keyRes.status === 404 ? 'Worker trop ancien : redéploie-le (V0.23)' : `Worker : erreur ${keyRes.status}` }
+  const { key } = (await keyRes.json()) as { key: string }
+  const reg = await navigator.serviceWorker.ready
+  const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4)), (c) => c.charCodeAt(0))
+  const old = await reg.pushManager.getSubscription()
+  const sub = old ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw })
+  const r = await fetch(`${cfg.url}/push/subscribe`, { method: 'POST', headers: head, body: JSON.stringify({ subscription: sub.toJSON(), origin: location.origin + location.pathname.replace(/[^/]*$/, '') }) })
+  if (!r.ok) return { ok: false, message: `Abonnement refusé (${r.status})` }
+  await setPushPrefs({ on: true })
+  await fetch(`${cfg.url}/push/test`, { method: 'POST', headers: head, body: '{}' }).catch(() => null)
+  const n = await schedulePushes(cfg).catch(() => null)
+  return { ok: true, message: `Notifications activées${n ? ` · ${n} prévue(s) dans les 36 h` : ''}` }
+}
+
+export async function disablePush(cfg: { url: string; token: string } | null): Promise<void> {
+  await setPushPrefs({ on: false })
+  if (!cfg || !pushSupported()) return
+  const reg = await navigator.serviceWorker.ready
+  const sub = await reg.pushManager.getSubscription()
+  if (sub) {
+    await fetch(`${cfg.url}/push/subscribe`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON(), remove: true }) }).catch(() => null)
+    await sub.unsubscribe().catch(() => false)
+  }
+  await fetch(`${cfg.url}/push/schedule`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [] }) }).catch(() => null)
+}

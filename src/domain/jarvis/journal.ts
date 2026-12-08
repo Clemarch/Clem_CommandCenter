@@ -25,7 +25,14 @@ export interface JournalEntry {
   undoneAt?: string
   source?: string
   /** Jarvis a posé une question (V0.21) : les réponses proposées, à toucher. */
-  clarify?: { question: string; options: string[]; answered?: string }
+  clarify?: { question: string; options: string[]; answered?: string; /** V0.23 : une ligne par action proposée, à cocher. */ review?: string[] }
+  /** Types d'actions faites (V0.23), pour rejouer tes phrases au banc d'essai. */
+  kinds?: string[]
+  /** V0.23 : chaque action d'un lot (texte court), et celles déjà annulées une à une. */
+  parts?: string[]
+  partsUndone?: number[]
+  /** V0.23 : plans proposés, en attente de « ok » ou d'un bouton (gardés avec le message). */
+  pending?: Array<{ summary: string; commands: unknown[]; inboxId?: string }>
 }
 
 export const JOURNAL_MAX = 40
@@ -102,7 +109,9 @@ export async function undoJournal(id: string): Promise<{ ok: boolean; message: s
   if (!e || !canUndoLater(e)) return { ok: false, message: 'Cette action ne peut plus être annulée d’ici' }
   const db = currentDb()
   const kept = new Set<string>()
+  const gone = new Set(e.partsUndone ?? [])
   for (const s of [...e.snapshots!].reverse()) {
+    if (s.part !== undefined && gone.has(s.part)) continue
     const table = db.table(s.table)
     const now = (await table.get(s.id)) as Record<string, unknown> | undefined
     if (s.before === undefined) { await table.delete(s.id); continue }
@@ -116,6 +125,26 @@ export async function undoJournal(id: string): Promise<{ ok: boolean; message: s
   await setMeta('jarvisUndone', { text: e.said, wrong: e.reply.replace(/^Jarvis IA · /, ''), at: new Date().toISOString() })
   const tail = kept.size ? ` (ta retouche gardée : ${[...kept].join(', ')})` : ''
   return { ok: true, message: `Annulé : ${e.reply.replace(/^Jarvis IA · /, '')}${tail}` }
+}
+
+/** N'annule qu'une action d'un lot (V0.23) : ses états d'avant seulement ; le lot entier reste annulable pour le reste. */
+export async function undoJournalPart(id: string, part: number): Promise<{ ok: boolean; message: string }> {
+  const e = (await getJournal()).find((x) => x.id === id)
+  if (!e || !canUndoLater(e) || !e.parts?.[part] || e.partsUndone?.includes(part)) return { ok: false, message: 'Cette action ne peut plus être annulée d’ici' }
+  const mine = e.snapshots!.filter((s) => s.part === part)
+  if (!mine.length) return { ok: false, message: 'Rien à annuler pour cette action' }
+  const db = currentDb()
+  for (const s of [...mine].reverse()) {
+    const table = db.table(s.table)
+    const now = (await table.get(s.id)) as Record<string, unknown> | undefined
+    if (s.before === undefined) { await table.delete(s.id); continue }
+    if (!now || s.after === undefined) { await table.put(s.before); continue }
+    await table.put(mergeUndo(s.before as Record<string, unknown>, s.after as Record<string, unknown>, now).value)
+  }
+  const partsUndone = [...(e.partsUndone ?? []), part]
+  const all = e.parts.every((_, i) => partsUndone.includes(i) || !e.snapshots!.some((s) => s.part === i))
+  await patchJournal(id, { partsUndone, ...(all ? { undoneAt: new Date().toISOString() } : {}) })
+  return { ok: true, message: `Annulé : ${e.parts[part]}` }
 }
 
 /** Les derniers échanges, en texte court, pour l'IA. */

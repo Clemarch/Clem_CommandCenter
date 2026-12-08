@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { aiEnabled, runJarvis } from '../../domain/jarvis/run'
+import { aiEnabled, OPT_YES, QUICK, quickTaskReply, runJarvis } from '../../domain/jarvis/run'
 import { CHECK_SEE } from '../../domain/jarvis/checkup'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
@@ -12,7 +12,7 @@ import { TYPE_LABEL } from '../../domain/rules/graph'
 import { JarvisBar, useJarvisToast } from './JarvisBar'
 import { useToast } from '../../ui/Toast'
 import { uid } from '../../lib/ids'
-import { addJournal, canUndoLater, clearJournal, getJournal, patchJournal, undoJournal, type JournalEntry } from '../../domain/jarvis/journal'
+import { addJournal, canUndoLater, clearJournal, getJournal, patchJournal, undoJournal, undoJournalPart, type JournalEntry } from '../../domain/jarvis/journal'
 
 /**
  * Discussion avec Jarvis (V0.18) : l'historique complet (commandes et questions) est gardé dans la base,
@@ -75,6 +75,34 @@ async function answerClarify(e: JournalEntry, option: string, goSuivi: () => voi
   }
   const w = beginWork(option, e.focus as Mention[] | undefined)
   try { await runJarvis(option, { answer: e.id, keepIfMissed: false }) } finally { endWork(w) }
+}
+
+/** Écran de revue (V0.23) : une case par action proposée, toutes cochées au départ. */
+function Review({ e, onSee }: { e: JournalEntry; onSee: () => void }) {
+  const lines = e.clarify!.review!
+  const [on, setOn] = useState<boolean[]>(() => lines.map(() => true))
+  const n = on.filter(Boolean).length
+  const apply = async () => {
+    const pick = on.flatMap((v, i) => (v ? [i] : []))
+    const w = beginWork(n === lines.length ? OPT_YES : `Seulement ${n} sur ${lines.length}`, e.focus as Mention[] | undefined)
+    try { await runJarvis(OPT_YES, { answer: e.id, keepIfMissed: false, pick }) } finally { endWork(w) }
+  }
+  return (
+    <div className="rounded-2xl bg-bg-2 p-2">
+      {lines.map((l, i) => (
+        <label key={i} className="flex min-h-[44px] items-center gap-3 rounded-xl px-2 py-1.5 text-[14.5px] active:bg-bg-3">
+          <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--c-accent)]" checked={on[i]} onChange={() => setOn(on.map((v, j) => (j === i ? !v : v)))} />
+          <span className={on[i] ? '' : 'text-ink-3 line-through'}>{l}</span>
+        </label>
+      ))}
+      <div className="mt-1 grid grid-cols-2 gap-2">
+        <button disabled={!n} onClick={() => void apply()} className="rounded-xl bg-accent px-3 py-2.5 text-[14.5px] font-semibold text-accent-ink disabled:opacity-40">
+          {n === lines.length ? 'Tout appliquer' : `Appliquer ${n}`}
+        </button>
+        <button onClick={() => void answerClarify(e, 'Non', onSee)} className="rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent">Rien</button>
+      </div>
+    </div>
+  )
 }
 
 /** Pose une question à Jarvis et ouvre la discussion. */
@@ -178,6 +206,11 @@ export function JarvisChat() {
     else if (t.type === 'listItem') push({ kind: 'inbox' })
   }
 
+  // Réponses rapides : seulement sous le dernier message qui a touché une tâche encore ouverte
+  const touchedIds = journal.flatMap((e) => (e.touched?.type === 'task' ? [e.touched.id] : []))
+  const openTasks = useLiveQuery(async () => new Set((await db.tasks.bulkGet([...new Set(touchedIds)])).flatMap((t) => (t && t.status !== 'done' ? [t.id] : []))), [touchedIds.join(',')], new Set<string>())
+  const lastTouch = new Map<string, string>()
+  for (const e of journal) if (e.touched?.type === 'task' && !e.undoneAt) lastTouch.set(e.touched.id, e.id)
   const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const shown = q.trim() ? journal.filter((e) => norm(`${e.said} ${e.reply} ${e.focus?.map((f) => f.label).join(' ') ?? ''}`).includes(norm(q.trim()))) : journal
 
@@ -201,7 +234,7 @@ export function JarvisChat() {
               </div>
               <div className="mr-4 space-y-1.5">
                 <div className={`whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[15px] leading-snug ${e.ok ? 'bg-bg-2' : 'bg-[color-mix(in_srgb,var(--c-lv2)_14%,var(--c-bg-2))]'}`}>
-                  <span className={undone ? 'line-through opacity-60' : ''}>{e.reply.replace(/^Jarvis IA · /, '')}</span>
+                  <span className={undone ? 'line-through opacity-60' : ''}>{(e.parts && e.parts.length > 1 && !undone && canUndoLater(e) && e.snapshots?.some((x) => x.part !== undefined) ? `${e.parts.length} actions :` : e.clarify?.review && !e.clarify.answered ? e.reply.split('\n').filter((l) => !l.startsWith('• ')).join('\n').replace(/ :$/m, ', à cocher :') : e.reply).replace(/^Jarvis IA · /, '')}</span>
                   <span className="ml-1.5 align-middle text-[11px] text-ink-3">· {when(e.at)}{e.source && SRC[e.source] ? ` · ${SRC[e.source]}` : ''}{e.ai ? ' · IA' : ''}{undone ? ' · annulé' : ''}</span>
                 </div>
                 {r && r.a.items.length > 0 && <div className="space-y-1.5">{r.a.items.map((it) => <ItemChip key={it.type + it.id} it={it} onGo={close} />)}</div>}
@@ -210,10 +243,28 @@ export function JarvisChat() {
                     {r.done?.[i] ? '✓ ' : ''}{act.label}
                   </button>
                 ))}
-                {e.clarify && !e.clarify.answered && e.clarify.options.length > 0 && (
+                {e.clarify && !e.clarify.answered && (e.clarify.review?.length ?? 0) >= 2 && <Review e={e} onSee={() => { close(); setTab('suivi') }} />}
+                {e.clarify && !e.clarify.answered && !(e.clarify.review && e.clarify.review.length >= 2) && e.clarify.options.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {e.clarify.options.map((o) => (
                       <button key={o} onClick={() => void answerClarify(e, o, () => { close(); setTab('suivi') })} className="rounded-full bg-accent/15 px-3 py-1.5 text-[14px] font-semibold text-accent">{o}</button>
+                    ))}
+                  </div>
+                )}
+                {e.kind === 'command' && !undone && e.parts && e.parts.length > 1 && canUndoLater(e) && (
+                  <ul className="space-y-1 px-1">
+                    {e.parts.map((p, i) => (e.snapshots?.some((s) => s.part === i) ? (
+                      <li key={i} className="flex items-center gap-2 text-[13px]">
+                        <span className={`flex-1 ${e.partsUndone?.includes(i) ? 'text-ink-3 line-through' : 'text-ink-2'}`}>{p}</span>
+                        {!e.partsUndone?.includes(i) && <button className="px-1 py-1 font-semibold text-accent" onClick={() => void undoJournalPart(e.id, i).then((r) => toast.show(r.message))}>Annuler</button>}
+                      </li>
+                    ) : null))}
+                  </ul>
+                )}
+                {e.ok && !undone && !e.parts && e.touched?.type === 'task' && openTasks.has(e.touched.id) && lastTouch.get(e.touched.id) === e.id && (
+                  <div className="flex gap-1.5">
+                    {(Object.keys(QUICK) as Array<keyof typeof QUICK>).map((k) => (
+                      <button key={k} onClick={() => void quickTaskReply(e.touched!.id, e.touched!.title ?? 'la tâche', k).then((r) => { if (!r.ok) toast.show(r.message) })} className="rounded-full bg-bg-3 px-3.5 py-1.5 text-[13.5px] font-semibold text-ink-2">{QUICK[k]}</button>
                     ))}
                   </div>
                 )}

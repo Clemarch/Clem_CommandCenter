@@ -12,7 +12,8 @@ import { ResolutionsView } from '../features/resolutions/ResolutionsView'
 import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
-import { JarvisChat } from '../features/jarvis/JarvisChat'
+import { JarvisChat, openJarvis } from '../features/jarvis/JarvisChat'
+import { useEffect } from 'react'
 import { CommandPalette } from '../features/jarvis/CommandPalette'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
@@ -53,6 +54,15 @@ function Screens() {
 
 function Shell() {
   const boot = useBoot()
+  // V0.23 : une notification touchée (briefing, digest, imprévu) ouvre la conversation de Jarvis
+  useEffect(() => {
+    if (!boot.ready) return
+    const u = new URL(location.href)
+    if (u.searchParams.get('jarvis') !== '1') return
+    u.searchParams.delete('jarvis')
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+    openJarvis()
+  }, [boot.ready])
   if (boot.error) {
     return (
       <div className="safe-top p-6">

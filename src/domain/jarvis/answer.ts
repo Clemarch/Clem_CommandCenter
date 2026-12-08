@@ -22,7 +22,7 @@ import { keyOf, neighbors, retrieve, TYPE_LABEL, type GraphNode, type NodeType }
 import { loadGraph } from '../network'
 import { findDate, LATE_NIGHT_HOUR } from './dates'
 import { bestMatch, findResolution, stripWake, type Command } from './parse'
-import { buildContext, localIso, summarize, toCommand, AiError, type AiEndpoint } from './ai'
+import { buildContext, localIso, summarize, toCommand, AiError, aiTimeout, engineOf, type AiEndpoint } from './ai'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
 import { normalizePhrase, stripAccents } from '../../lib/text'
 
@@ -426,9 +426,9 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
     { role: 'user', content: question.slice(0, 800) },
   ]
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 25000)
+  const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, 'fast'))
   try {
-    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
+    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, ...engineOf(ep, 'fast') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
     if (!res.ok) throw new AiError(res.status === 429 ? 'Quota IA du jour atteint' : `IA : erreur ${res.status}`, res.status)
     return ((await res.json()) as { content?: string }).content ?? ''
   } catch (e) {
