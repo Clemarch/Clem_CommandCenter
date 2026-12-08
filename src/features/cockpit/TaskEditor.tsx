@@ -21,6 +21,7 @@ import { Related } from '../../ui/Related'
 import { usefulNotes, type NoteHint } from '../../domain/network'
 import { LinksIn } from '../../ui/Links'
 import { ProjectSelect } from '../../ui/ProjectSelect'
+import { TaskSteps } from './TaskSteps'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
 
@@ -276,6 +277,8 @@ export function TaskEditor({ id }: { id: string }) {
             </select>
           </label>
         </Group>
+
+        <TaskSteps task={task} />
 
         <Related type="task" id={id} exclude={['note']} />
 

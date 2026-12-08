@@ -16,6 +16,7 @@ export type CheckId =
   | 'longTitle' | 'instructionTitle' | 'deadlinePassed' | 'projectEmpty' | 'projectAsleep'
   | 'threadNeverStarted' | 'emptyNote' | 'overlap' | 'overload' | 'tooManyToday' | 'inboxOld'
   | 'goalBehind' | 'criticalNoDate' | 'projectPastTarget' | 'doneProjectOpenTasks'
+  | 'blockerLate' | 'brokenDependency' | 'deepInvaded' | 'bigTaskNoSteps'
 
 export type CheckLevel = 'fix' | 'warn' | 'info'
 
@@ -151,6 +152,19 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
   } else if (dueToday.length > 12) {
     add({ id: 'tooManyToday', level: 'info', fix: 'ai', title: `${dueToday.length} tâches pour aujourd’hui`, detail: 'Au-delà d’une douzaine, la liste décourage plus qu’elle n’aide.', items: dueToday.map(tItem) })
   }
+
+  // 9 bis. Dépendances (V0.22) : une tâche en retard qui en bloque d'autres ; une dépendance vers une tâche supprimée
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const waiting = new Map<string, number>()
+  for (const t of open) for (const b of t.blockedBy ?? []) waiting.set(b, (waiting.get(b) ?? 0) + 1)
+  const blockerLate = open.filter((t) => waiting.get(t.id) && ((t.dueAt && new Date(t.dueAt) < startOfDay(now)) || (t.hardDeadline && new Date(t.hardDeadline) < now)))
+  add({ id: 'blockerLate', level: 'warn', fix: 'manual', title: `${plural(blockerLate.length, 'tâche en retard', 'tâches en retard')} qui en bloque${blockerLate.length > 1 ? 'nt' : ''} d’autres`, detail: 'Tant qu’elle n’est pas faite, la suite attend : à faire en premier.', items: blockerLate.map(tItem) })
+  const broken = open.filter((t) => (t.blockedBy ?? []).some((b) => { const x = byId.get(b); return !x || Boolean(x.deletedAt) }))
+  add({ id: 'brokenDependency', level: 'fix', fix: 'local', title: `${plural(broken.length, 'tâche')} qui attend${broken.length > 1 ? 'ent' : ''} une tâche supprimée`, detail: 'La dépendance ne sert plus : Jarvis la retire.', items: broken.map(tItem) })
+  // Grosse tâche jamais découpée (2 h ou plus, ou reportée 2 fois), sans étapes
+  const hasSteps = new Set(tasks.filter((t) => t.parentId && !t.deletedAt).map((t) => t.parentId!))
+  const big = open.filter((t) => t.kind === 'task' && !t.parentId && !hasSteps.has(t.id) && (estimateMinutes(t) >= 120 || (t.snoozeCount >= 2 && t.importance >= 2)))
+  add({ id: 'bigTaskNoSteps', level: 'info', fix: 'ai', title: `${plural(big.length, 'grosse tâche', 'grosses tâches')} à découper`, detail: 'Des étapes de 15 à 60 min se lancent plus facilement. Jarvis peut les proposer.', items: big.map(tItem) })
 
   // 10. Inbox qui traîne
   const oldInbox = inbox.filter((i) => !i.deletedAt && i.status === 'new' && differenceInCalendarDays(now, new Date(i.createdAt)) > 3)

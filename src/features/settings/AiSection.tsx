@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { Button } from '../../ui/primitives'
+import { DeepWorkCard } from './DeepWorkCard'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { aiStatus, type AiUsageDay } from '../../domain/jarvis/ai'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
@@ -73,6 +74,7 @@ export function AiSection() {
           </div>
           <p className="mt-1.5 text-[12.5px] text-ink-3">{autonomy === 'suggest' ? 'L’IA propose toujours, tu valides d’un toucher. Les commandes claires (« supprime », « c’est fait ») restent immédiates, avec Annuler.' : autonomy === 'auto' ? 'L’IA agit dès qu’elle est assez sûre, sans te demander, même pour plusieurs suppressions. Tout reste annulable depuis la conversation.' : 'L’IA agit quand elle est sûre, te propose deux lectures ou te pose une question sinon. Plusieurs suppressions sont confirmées.'}</p>
         </div>
+        <div className="border-t border-line pt-3"><DeepWorkCard /></div>
         {!meta.configured && <p className="text-[12.5px] text-ink-3">Nécessite la synchro automatique (boîte aux lettres) : rien ne part tant qu’elle n’est pas configurée.</p>}
         <Button className="w-full" disabled={busy} onClick={test}>{busy ? 'Test…' : 'Tester l’IA'}</Button>
         {status && <p className="text-[13.5px] text-ink-2">{status}</p>}

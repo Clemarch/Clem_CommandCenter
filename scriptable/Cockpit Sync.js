@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.18 (08/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.22 (08/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -61,7 +61,7 @@ const EV_FILE = 'cockpit-events.json'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.18'
+const VERSION = 'V0.22'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -509,6 +509,20 @@ async function calendarOut(cfg) {
       if (!cal) throw new Error('aucun calendrier modifiable')
       let ev = known ? await findEvent(known.ios, [known.s, op.s], await allEventCals()) : null
       if (known && !ev) throw new Error('introuvable dans Calendrier (supprimé à la main ?)')
+      // V0.22 : un événement à toi modifié par Jarvis : seuls le titre, l'heure et le lieu changent
+      if (op.k === 1) {
+        if (!ev) throw new Error('introuvable dans Calendrier')
+        if (op.t) ev.title = String(op.t)
+        if (op.s) ev.startDate = new Date(op.s)
+        if (op.e) ev.endDate = new Date(op.e)
+        ev.isAllDay = op.a === 1
+        if (op.l) ev.location = op.l
+        ev.save()
+        map[op.id] = { ios: ev.identifier, s: op.s }
+        res.saved++
+        done.push({ id: op.id, op: 'save', ok: 1, ios: ev.identifier })
+        continue
+      }
       if (!ev) ev = new CalendarEvent()
       ev.title = String(op.t || 'Événement')
       ev.startDate = new Date(op.s)
@@ -535,8 +549,9 @@ async function calendarOut(cfg) {
   const list = cals.map((c) => ({ id: c.identifier, t: c.title, c: c.color && c.color.hex ? c.color.hex : undefined, d: def && def.identifier === c.identifier ? 1 : undefined }))
   const calsHash = hashOf(JSON.stringify(list))
   const calsChanged = list.length && !(Keychain.contains(K_CALS) && Keychain.get(K_CALS) === calsHash)
-  if (done.length || calsChanged) {
-    await call(cfg, '/box/to-cockpit', 'POST', CALS_HEADER + ' ' + new Date().toISOString() + '\n' + JSON.stringify({ cals: list, done }))
+  if (done.length || calsChanged || !Keychain.contains(K_CALS + '.v22')) {
+    await call(cfg, '/box/to-cockpit', 'POST', CALS_HEADER + ' ' + new Date().toISOString() + '\n' + JSON.stringify({ v: VERSION, cals: list, done }))
+    Keychain.set(K_CALS + '.v22', '1')
     if (list.length) Keychain.set(K_CALS, calsHash)
   }
   const parts = []

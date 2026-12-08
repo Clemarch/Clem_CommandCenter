@@ -246,7 +246,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.18')
+    expect(out).toContain('Script V0.22')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
@@ -299,6 +299,25 @@ describe('Scriptable « Cockpit Sync »', () => {
     await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([{ ...op, id: 'ccev:b2', ios: 'EV999' }]) })
     expect(await run('agenda')).toContain('introuvable')
     expect(events).toHaveLength(0)
+  })
+
+  it('V0.22 : un événement à toi modifié par Jarvis garde ses notes et son calendrier ; la version part au Cockpit', async () => {
+    const perso = { title: 'Perso', identifier: 'C1' }
+    const nous = { title: 'Nous deux', identifier: 'C2' }
+    evCals = [perso, nous]
+    events = []
+    await run('agenda') // crée un événement à la main, comme dans Calendrier
+    const s0 = new Date(Date.now() + 2 * 864e5); s0.setHours(14, 0, 0, 0)
+    const ev = { identifier: 'MINE1', title: 'Dentiste', startDate: s0, endDate: new Date(s0.getTime() + 3600e3), isAllDay: false, calendar: nous, location: 'Rue X', notes: 'Apporter la radio', save() {}, remove() {} }
+    events.push(ev as never)
+    const s1 = new Date(s0.getTime() + 2 * 3600e3)
+    await box('/box/to-calendar?replace=1', { method: 'POST', body: JSON.stringify([{ id: 'ccext:MINE1', op: 'save', k: 1, t: 'Dentiste', s: s1.toISOString(), e: new Date(s1.getTime() + 3600e3).toISOString(), a: 0, cal: 'Nous deux', ios: 'MINE1' }]) })
+    expect(await run('agenda')).toContain('1 ajouté(s) ou modifié(s)')
+    expect(ev).toMatchObject({ notes: 'Apporter la radio', calendar: nous, location: 'Rue X' })
+    expect(ev.startDate.getTime()).toBe(s1.getTime())
+    const back = (await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }).entries
+    const cals = back.filter((e) => e.text.startsWith('COCKPIT-CALS/1')).at(-1)!
+    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.22')
   })
 
   it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {

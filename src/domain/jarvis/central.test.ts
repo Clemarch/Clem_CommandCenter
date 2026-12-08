@@ -22,7 +22,7 @@ describe('V0.21 : Jarvis au centre', () => {
   it('crée un suivi, modifie une note et un projet, relie les objets', async () => {
     const r = await execute({ kind: 'resolution', name: 'Sport', goal: { n: 3, per: 'week' } })
     expect(r.ok).toBe(true)
-    expect((await db.resolutions.toArray()).find((x) => x.name === 'Sport')?.goal).toEqual({ n: 3, per: 'week' })
+    expect((await db.resolutions.toArray()).filter((x) => x.name === 'Sport').map((x) => x.goal)).toEqual([{ n: 3, per: 'week' }])
 
     const pid = await A.createProject({ name: 'Voyage' })
     const note = await A.saveNote({ title: 'Idées', body: '<p>Bali</p>' })

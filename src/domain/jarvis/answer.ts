@@ -12,6 +12,7 @@ import { addDays, differenceInCalendarDays, endOfDay, format, isSameDay, startOf
 import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
 import { currentDb, createTask, updateTask } from '../actions'
+import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
 import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
@@ -133,7 +134,8 @@ export async function applyDayPlan(plan: Pick<DayPlan, 'blocks'>): Promise<Jarvi
   const log = new UndoLog()
   for (const b of plan.blocks) {
     await log.track(db.tasks, b.taskId)
-    await updateTask(b.taskId, { dueAt: b.start.toISOString() })
+    // V0.21+ : calée = heure choisie et durée, pour l'agenda et le Calendrier
+    await updateTask(b.taskId, { dueAt: b.start.toISOString(), timed: true, durationMin: b.minutes })
   }
   return { ok: true, message: `Plan appliqué : ${plural(plan.blocks.length, 'bloc')} dans ta journée, les rappels suivent`, undo: () => log.undo() }
 }
@@ -169,7 +171,7 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       const text = (items.length
         ? `${dayName(day, now)[0].toUpperCase()}${dayName(day, now).slice(1)} : ${plural(items.length, 'chose')} de prévue${items.length > 1 ? 's' : ''}${fixed ? `, dont ${fixed} à heure fixe` : ''}. ${free >= 60 ? `Il te reste environ ${Math.round(free / 60)} h de libre entre 8 h et 20 h.` : 'Peu de temps libre.'}`
         : `Rien de prévu ${dayName(day, now)}. ${free >= 60 ? `${Math.round(free / 60)} h de libre.` : ''}`) + evText
-      const plan = planDay(d.tasks, now, { day, events: d.events })
+      const plan = planDay(d.tasks, now, await planOpts(d.events, day))
       const proposal = plan.blocks.length ? `\n\n${planText(plan, now)}` : ''
       return { intent: 'agenda', text: text + proposal, items, actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: async () => applyDayPlan(plan) }] : [] }
     }
@@ -195,7 +197,7 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
     }
     case 'focus': {
       const f = focusOfDay(d.tasks, now)
-      const plan = planDay(d.tasks, now, { events: d.events })
+      const plan = planDay(d.tasks, now, await planOpts(d.events))
       return {
         intent: 'focus',
         text: f.length ? `Commence par « ${f[0].title} ».${f.length > 1 ? ` Ensuite : ${f.slice(1).map((t) => t.title).join(', ')}.` : ''}` : 'Rien d’urgent : avance un fil continu ou prends de l’avance sur la semaine.',
@@ -203,7 +205,7 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       }
     }
     case 'plan': {
-      const plan = planDay(d.tasks, now, { day: intent.day, events: d.events })
+      const plan = planDay(d.tasks, now, await planOpts(d.events, intent.day))
       return { intent: 'plan', text: planText(plan, now), items: plan.blocks.map((b) => taskItem(d.tasks.find((t) => t.id === b.taskId)!, `${hm(b.start)}–${hm(b.end)}`)), actions: plan.blocks.length ? [{ label: 'Appliquer ce plan', run: () => applyDayPlan(plan) }] : [] }
     }
     case 'slot': {

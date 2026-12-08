@@ -209,7 +209,7 @@ describe('Jarvis répond : dans l’app', () => {
   })
 
   it('réponse IA : texte brut accepté, identifiants inconnus laissés', () => {
-    const actx = { text: '', refs: { L: [], I: [], R: [], P: [], T: [], N: [] }, nodes: new Map() }
+    const actx = { text: '', refs: { L: [], I: [], R: [], P: [], T: [], N: [], E: [] }, nodes: new Map() }
     expect(parseAnswerReply('Bonjour', actx, NOW).text).toBe('Bonjour')
     expect(parseAnswerReply('{"answer":"Voir T9","refs":["T9"],"actions":[{"type":"complete","task":"T9"}]}', actx, NOW)).toEqual({ text: 'Voir T9', items: [], commands: [] })
   })

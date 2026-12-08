@@ -70,6 +70,12 @@ export function endWork(id: string): void {
 async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<void> {
   await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
   // Contrôle des données : corriger, ou ouvrir le détail dans Suivi
+  if (e.source === 'replan') {
+    if (option === 'Laisser') return
+    const w = beginWork(option)
+    try { await runJarvis('replanifie', { keepIfMissed: false, source: 'auto' }) } finally { endWork(w) }
+    return
+  }
   if (e.source === 'check') {
     if (option === CHECK_SEE) { goSuivi(); return }
     const w = beginWork(option)
@@ -131,7 +137,7 @@ const when = (iso: string) => {
 }
 
 /** D'où vient l'entrée (V0.21) : tout passe par Jarvis, et se retrouve ici. */
-const SRC: Record<string, string> = { shortcut: 'via raccourci', siri: 'via Siri', share: 'via partage', capture: 'capture', trip: 'carnet de voyage', auto: 'rangé tout seul', check: 'contrôle', calendar: 'Calendrier' }
+const SRC: Record<string, string> = { shortcut: 'via raccourci', siri: 'via Siri', share: 'via partage', capture: 'capture', trip: 'carnet de voyage', auto: 'rangé tout seul', check: 'contrôle', calendar: 'Calendrier', replan: 'imprévu', digest: 'digest' }
 
 export function JarvisChat() {
   const snap = useSyncExternalStore(store.subscribe, store.get)
@@ -224,7 +230,7 @@ export function JarvisChat() {
                 {e.kind === 'command' && !undone && (
                   <div className="flex flex-wrap gap-3 px-1 text-[13px] font-semibold">
                     {canUndoLater(e) && <button className="text-accent" onClick={() => void undo(e)}>Annuler</button>}
-                    {e.ok && e.source !== 'check' && e.source !== 'calendar' && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
+                    {e.ok && !['check', 'calendar', 'replan', 'digest'].includes(e.source ?? '') && <button className="text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
                     {e.touched && e.ok && <button className="text-ink-3" onClick={() => openTouched(e)}>Ouvrir</button>}
                     {!e.ok && <button className="text-accent" onClick={() => { prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }; emit() }}>Reformuler</button>}
                   </div>

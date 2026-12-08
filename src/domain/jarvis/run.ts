@@ -102,7 +102,12 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     }).catch(() => []),
     getLessons(),
   ])
+  const events = await import('../calendar').then((c) => c.knownEvents()).catch(() => [])
+  const horizon = now.getTime() + 14 * 864e5
+  const soon = events.filter((e) => new Date(e.end).getTime() >= now.getTime() - 3600_000 && new Date(e.start).getTime() <= horizon)
+    .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30)
   return {
+    ...(soon.length ? { events: soon.map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, ...(e.allDay ? { allDay: true } : {}), ...(e.calendar ? { calendar: e.calendar } : {}) })) } : {}),
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
     listItems: listItems.map((i) => ({ id: i.id, listId: i.listId, text: i.text })),
     resolutions: resolutions.map((r) => ({ id: r.id, name: r.name, slug: r.slug, description: r.description, autoTrack: r.autoTrack })),
@@ -287,9 +292,17 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       return { ok: true, message: `Note ${pr ? `rangée dans ${pr.name}` : 'sortie du projet'} : ${n.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: false, title: n.title } }
     }
     case 'resolution': {
+      const goal = cmd.goal ? ` · objectif ${cmd.goal.n} par ${{ week: 'semaine', month: 'mois', year: 'an' }[cmd.goal.per]}` : ''
+      // Un suivi du même nom existe déjà : on le complète au lieu d'en créer un second
+      const norm = (x: string) => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      const same = (await db.resolutions.toArray()).find((r) => !r.deletedAt && norm(r.name) === norm(cmd.name))
+      if (same) {
+        await log.track(db.resolutions, same.id)
+        await db.resolutions.update(same.id, { ...(cmd.goal ? { goal: cmd.goal } : {}), ...(cmd.streak ? { streak: cmd.streak } : {}), ...(cmd.description ? { description: cmd.description } : {}), updatedAt: nowIso() })
+        return { ok: true, message: `Suivi ${same.name} mis à jour${goal}`, undo, command: cmd }
+      }
       const id = await createResolution({ name: cmd.name, description: cmd.description, goal: cmd.goal, streak: cmd.streak })
       log.created(db.resolutions, id)
-      const goal = cmd.goal ? ` · objectif ${cmd.goal.n} par ${{ week: 'semaine', month: 'mois', year: 'an' }[cmd.goal.per]}` : ''
       return { ok: true, message: `Suivi créé : ${cmd.name}${goal}`, undo, command: cmd }
     }
     case 'noteEdit': {
@@ -460,6 +473,73 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const extra = r.tasks.length ? ` · + ${r.tasks.length === 1 ? '1 tâche' : `${r.tasks.length} tâches`} (${(await Promise.all(r.tasks.map((id) => db.tasks.get(id)))).map((t) => t?.title.split(' — ')[0].toLowerCase()).join(', ')})` : ''
       const head = d.status === 'draft' ? `Événement à confirmer${where}` : `Agenda${where}`
       return { ok: true, message: `${head} : ${d.title} · ${C.whenLabel(d)}${extra}`, undo: r.undo, command: cmd, touched: { type: 'event', id: d.id, created: true, title: d.title } }
+    }
+    case 'breakdown': {
+      const parent = await db.tasks.get(cmd.taskId)
+      if (!parent) break
+      const { breakdownTask } = await import('../actions')
+      const r = await breakdownTask(cmd.taskId, cmd.steps, { sequential: cmd.sequential }, log)
+      const total = cmd.steps.reduce((a, x) => a + (x.durationMin ?? 0), 0)
+      return {
+        ok: true, message: `${parent.title} découpée en ${r.ids.length} étapes${total ? ` (${fmtDuration(total)} en tout)` : ''} : ${cmd.steps.map((x, i) => `${i + 1}. ${x.title}`).join(' · ')}`,
+        undo, command: cmd, screen: { kind: 'task', id: parent.id }, touched: { type: 'task', id: parent.id, created: false, title: parent.title },
+      }
+    }
+    case 'depend': {
+      const [a, b] = await Promise.all([db.tasks.get(cmd.taskId), db.tasks.get(cmd.on)])
+      if (!a || !b) break
+      const { setDependency } = await import('../actions')
+      try { await setDependency(cmd.taskId, cmd.on, cmd.remove, log) } catch (e) { return { ok: false, message: e instanceof Error ? e.message : String(e) } }
+      return { ok: true, message: cmd.remove ? `« ${a.title} » n’attend plus « ${b.title} »` : `« ${a.title} » attendra « ${b.title} » (elle sort du focus tant que l’autre n’est pas faite)`, undo, command: cmd, touched: { type: 'task', id: a.id, created: false, title: a.title } }
+    }
+    case 'eventEdit': {
+      const C = await import('../calendar')
+      const r = await C.editAnyEvent(cmd.eventId, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}), ...(cmd.allDay !== undefined ? { allDay: cmd.allDay } : {}), ...(cmd.location ? { location: cmd.location } : {}) })
+      if (!r.ok) return { ok: false, message: r.message }
+      return { ok: true, message: `Agenda modifié : ${r.title} · ${C.whenLabel({ start: r.start })}`, undo: r.undo, command: cmd }
+    }
+    case 'eventDelete': {
+      const C = await import('../calendar')
+      const r = await C.removeAnyEvent(cmd.eventId)
+      if (!r.ok) return { ok: false, message: r.message }
+      return { ok: true, message: `Retiré du Calendrier : ${r.title}`, undo: r.undo, command: cmd }
+    }
+    case 'planDay': {
+      const { planDay } = await import('../rules/plan')
+      const { knownEvents } = await import('../calendar')
+      const { applyDayPlan } = await import('./answer')
+      const all = await db.tasks.toArray()
+      const now = new Date()
+      const day = cmd.day === 'tomorrow' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8) : now
+      const D = await import('./deepwork')
+      const w = D.deepWindow(await D.getDeepWork(), day)
+      const plan = planDay(all, now, { day, events: (await knownEvents()).filter((e) => !D.isDeepEvent(e)), ...(w ? { deep: [w] } : {}) })
+      if (!plan.blocks.length) return { ok: true, message: plan.freeMinutes < 30 ? 'Journée déjà pleine : rien à caser de plus' : 'Rien de pressant à caler', command: cmd }
+      const r = await applyDayPlan(plan)
+      const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
+      return { ...r, message: `${cmd.day === 'tomorrow' ? 'Demain' : 'Ta journée'} : ${plan.blocks.map((b) => `${hm(b.start)} ${b.title}`).join(' · ')}${plan.left.length ? ` · pas de place pour ${plan.left.length}` : ''}`, command: cmd }
+    }
+    case 'deepWork': {
+      const D = await import('./deepwork')
+      const before = await D.getDeepWork()
+      const patch = { ...cmd.patch }
+      // Allumé sans heures et jamais réglé : la meilleure plage libre de ta semaine
+      if (patch.on && !patch.start && !(await getMeta('deepWork'))) {
+        const { knownEvents } = await import('../calendar')
+        const s = D.suggestDeepWindow(await knownEvents(), new Date())
+        if (s) Object.assign(patch, s)
+      }
+      const next = await D.setDeepWork(patch)
+      const { knownEvents } = await import('../calendar')
+      const inv = D.deepInvasions(next, await knownEvents(), new Date())
+      return {
+        ok: true, message: `C’est noté : ${D.describeDeep(next)}. Le plan du jour y mettra seulement le travail de fond.${inv.length ? ` ${inv.length} rendez-vous empiète${inv.length > 1 ? 'nt' : ''} dessus cette semaine (${inv.slice(0, 2).map((x) => x.event.title).join(', ')}).` : ''}`,
+        undo: async () => { await setMeta('deepWork', before) }, command: cmd,
+      }
+    }
+    case 'replan': {
+      const r = await replanNow()
+      return { ...r, command: cmd }
     }
     case 'batch': {
       const done: string[] = []
@@ -689,6 +769,15 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     }
   } else {
     let cmd = clean ? parseCommand(clean, ctx, opts.now) : null
+    // V0.22 : « protège mes matinées de 9h à 11h30 » (deep work), « replanifie », « organise ma journée »
+    if (!cmd && clean) {
+      const { parseDeepWork } = await import('./deepwork')
+      const dw = parseDeepWork(clean)
+      if (dw) cmd = { kind: 'deepWork', patch: dw }
+      else if (/^(?:replanifie|re-?planifie|j'?ai (?:un|eu un) impr[ée]vu|d[ée]cale ce qui (?:chevauche|d[ée]borde)|r[èe]gle les conflits)\b/i.test(clean.replace(/[’]/g, "'"))) cmd = { kind: 'replan' }
+      else if (/^(?:organise|planifie|cale|time[- ]?block)(?:[- ]moi)? (?:ma|la) (journ[ée]e|matin[ée]e)\b|^cale mes t[âa]ches\b/i.test(clean)) cmd = { kind: 'planDay', day: 'today' }
+      else if (/^(?:organise|planifie|pr[ée]pare)(?:[- ]moi)? (?:ma journ[ée]e de )?demain\b/i.test(clean)) cmd = { kind: 'planDay', day: 'tomorrow' }
+    }
     // « …, tu peux la supprimer » sans @ : la tâche est retrouvée par ses mots, ou c'est celle que Jarvis vient de toucher
     if (!cmd && clean && soundsLikeCommand(text)) {
       const back = refersBack(clean) && ctx.last && (ctx.last.type === 'task' || ctx.last.type === 'note' || ctx.last.type === 'listItem')
@@ -1134,4 +1223,50 @@ export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 
     await noteAiError(e)
     return null
   }
+}
+
+/**
+ * Replanifie maintenant (V0.22) : les tâches calées qui chevauchent un rendez-vous ou dont le créneau est passé
+ * glissent au prochain trou libre (ou à demain). Un seul Annuler pour tout.
+ */
+export async function replanNow(now: Date = new Date()): Promise<JarvisResult> {
+  const db = currentDb()
+  const { replanConflicts } = await import('../rules/plan')
+  const { knownEvents } = await import('../calendar')
+  const moves = replanConflicts(await db.tasks.toArray(), await knownEvents(), now)
+  if (!moves.length) return { ok: true, message: 'Rien ne chevauche : ta journée tient' }
+  const log = new UndoLog()
+  for (const m of moves) {
+    await log.track(db.tasks, m.taskId)
+    await db.tasks.update(m.taskId, m.tomorrow ? { dueAt: m.to.toISOString(), timed: false, updatedAt: nowIso() } : { dueAt: m.to.toISOString(), timed: true, durationMin: m.minutes, updatedAt: nowIso() })
+  }
+  const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
+  return { ok: true, message: `Replanifié : ${moves.map((m) => `${m.title} → ${m.tomorrow ? 'demain' : hm(m.to)}${m.why === 'passé' ? ' (créneau passé)' : ''}`).join(' · ')}`, undo: () => log.undo() }
+}
+
+/**
+ * Imprévu (V0.22) : à chaque passage, si des tâches calées chevauchent un rendez-vous ou ont laissé passer leur créneau,
+ * Jarvis replanifie seul (Autonome) ou le propose une fois dans sa conversation.
+ */
+export async function watchConflicts(now: Date = new Date()): Promise<JarvisResult | null> {
+  const db = currentDb()
+  const { replanConflicts } = await import('../rules/plan')
+  const { knownEvents } = await import('../calendar')
+  const D = await import('./deepwork')
+  const moves = replanConflicts(await db.tasks.toArray(), (await knownEvents()).filter((e) => !D.isDeepEvent(e)), now)
+  if (!moves.length) return null
+  const key = moves.map((m) => `${m.taskId}@${m.from.toISOString()}`).sort().join('|')
+  if ((await getMeta<string>('replanAsked')) === key) return null
+  await setMeta('replanAsked', key)
+  const autonomy = await getAutonomy()
+  const id = uid()
+  if (autonomy === 'auto') {
+    const r = await replanNow(now)
+    await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'command', reply: r.message, ok: r.ok, source: 'replan' })
+    return { ...r, journalId: id }
+  }
+  const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
+  const reply = `${moves.length > 1 ? `${moves.length} tâches calées ne tiennent plus` : `« ${moves[0].title} » ne tient plus`} : ${moves.map((m) => `${m.title} (${m.why === 'passé' ? `créneau de ${hm(m.from)} passé` : `chevauche un rendez-vous à ${hm(m.from)}`}) → ${m.tomorrow ? 'demain' : hm(m.to)}`).join(' · ')}.`
+  await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'question', reply, ok: true, source: 'replan', clarify: { question: 'Je décale ?', options: ['Décaler', 'Laisser'] } })
+  return { ok: true, message: reply, journalId: id, question: reply }
 }

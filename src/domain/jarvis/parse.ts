@@ -32,6 +32,8 @@ export interface Ctx {
   lessons?: Lesson[]
   /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
   history?: string
+  /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
+  events?: Array<{ id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string }>
 }
 
 /** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */
@@ -93,6 +95,13 @@ export type Command =
   | { kind: 'projectEdit'; projectId: string; name?: string; status?: 'idea' | 'active' | 'paused' | 'done'; emoji?: string; remove?: boolean }
   | { kind: 'link'; a: { type: 'task' | 'note'; id: string }; b: { type: 'task' | 'note' | 'project'; id: string } }
   | { kind: 'ask'; question: string; options: string[] }
+  | { kind: 'breakdown'; taskId: string; steps: Array<{ title: string; durationMin?: number }>; sequential?: boolean }
+  | { kind: 'depend'; taskId: string; on: string; remove?: boolean }
+  | { kind: 'eventEdit'; eventId: string; title?: string; start?: string; end?: string; allDay?: boolean; location?: string }
+  | { kind: 'eventDelete'; eventId: string }
+  | { kind: 'planDay'; day: 'today' | 'tomorrow' }
+  | { kind: 'replan' }
+  | { kind: 'deepWork'; patch: { on?: boolean; days?: number[]; start?: string; end?: string; toCalendar?: boolean } }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
 export interface TaskPatch {

@@ -35,6 +35,10 @@ export async function loadCheckInput() {
 export async function computeDataCheck(now: Date = new Date()): Promise<DataCheck> {
   const input = await loadCheckInput()
   const findings = checkData(input, now)
+  // Deep work (V0.22) : rendez-vous qui empiètent sur les plages protégées
+  const D = await import('./deepwork')
+  const inv = D.deepInvasions(await D.getDeepWork(), input.events, now)
+  if (inv.length) findings.push({ id: 'deepInvaded', level: 'warn', fix: 'manual', title: `${inv.length} rendez-vous sur tes plages de deep work`, detail: 'À déplacer si possible, sinon Jarvis cale le travail de fond ailleurs.', items: [] })
   const total = input.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).length
     + input.notes.filter((n) => !n.deletedAt).length + input.projects.filter((p) => !p.deletedAt).length
   const check: DataCheck = { at: now.toISOString(), findings, score: healthScore(findings, total), total }
@@ -55,6 +59,7 @@ const FIX_PROMPT: Record<string, string> = {
   overload: 'repousse à plus tard ce qui peut attendre pour que la journée tienne',
   tooManyToday: 'repousse à plus tard ce qui peut attendre aujourd’hui',
   projectEmpty: 'propose la prochaine tâche de chaque projet actif qui n’en a pas',
+  bigTaskNoSteps: 'découpe chaque grosse tâche en 3 à 6 étapes estimées (breakdown)',
 }
 
 /** La consigne envoyée à l'IA pour corriger, et les objets concernés. */
@@ -86,6 +91,17 @@ export async function fixData(
   if (list.some((f) => f.id === 'duplicates' || f.id === 'instructionTitle')) {
     const t = await tidyTasks()
     if (t.removed || t.repaired) parts.push(`${t.removed ? `${t.removed} doublon${t.removed > 1 ? 's' : ''} fusionné${t.removed > 1 ? 's' : ''}` : ''}${t.removed && t.repaired ? ', ' : ''}${t.repaired ? `${t.repaired} titre${t.repaired > 1 ? 's' : ''} réparé${t.repaired > 1 ? 's' : ''}` : ''}`)
+  }
+  if (list.some((f) => f.id === 'brokenDependency')) {
+    const db = currentDb()
+    const all = await db.tasks.toArray()
+    const alive = new Set(all.filter((t) => !t.deletedAt).map((t) => t.id))
+    let n = 0
+    for (const t of all) {
+      const keep = (t.blockedBy ?? []).filter((b) => alive.has(b))
+      if (t.blockedBy && keep.length !== t.blockedBy.length) { await db.tasks.update(t.id, { blockedBy: keep.length ? keep : undefined }); n++ }
+    }
+    if (n) parts.push(`${n} dépendance${n > 1 ? 's' : ''} morte${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}`)
   }
   const req = fixRequest(list)
   if (req) {

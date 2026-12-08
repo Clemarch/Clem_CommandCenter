@@ -92,6 +92,12 @@ export interface Task extends Base {
   followUpMin?: number
   /** Sonnerie façon réveil (alarme de l'app Horloge) plutôt qu'une simple notification. */
   alarm?: boolean
+  /** Sous-tâche (V0.22) : la tâche découpée dont elle est une étape. */
+  parentId?: ID
+  /** Ordre de l'étape dans la tâche découpée (V0.22). */
+  step?: number
+  /** Dépendances (V0.22) : tâches à finir avant celle-ci. */
+  blockedBy?: ID[]
 }
 
 export interface List extends Base {

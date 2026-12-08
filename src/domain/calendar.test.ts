@@ -72,7 +72,7 @@ describe('Jarvis comprend « ajoute à l’agenda »', () => {
       { type: 'event', title: 'vol Paris → Bangkok (AF166)', start: '2026-12-12T10:35', end: '2026-12-13T05:50', location: 'CDG T2E', notes: 'Réf. XYZ', calendar: 'partagé' },
       { type: 'event', title: 'Hôtel Riva', start: '2026-12-13', end: '2026-12-16', allDay: true },
       { type: 'event', title: 'cassé', start: 'demain' },
-    ] }), { L: [], I: [], R: [], P: [], T: [], N: [] }, NOW)
+    ] }), { L: [], I: [], R: [], P: [], T: [], N: [], E: [] }, NOW)
     expect(plan.commands).toHaveLength(2)
     expect(plan.dropped).toBe(1)
     expect(plan.commands[0]).toMatchObject({ kind: 'event', title: 'Vol Paris → Bangkok (AF166)', location: 'CDG T2E', calendar: 'partagé' })
@@ -80,7 +80,7 @@ describe('Jarvis comprend « ajoute à l’agenda »', () => {
     // Enregistrement déjà proposé par l'IA : pas de tâche automatique en double
     const p2 = parseAiReply(JSON.stringify({ confidence: 0.9, actions: [
       { type: 'event', title: 'Vol', start: '2026-12-12T10:35' }, { type: 'task', title: 'Faire l’enregistrement', due: '2026-12-11T10:35' },
-    ] }), { L: [], I: [], R: [], P: [], T: [], N: [] }, NOW)
+    ] }), { L: [], I: [], R: [], P: [], T: [], N: [], E: [] }, NOW)
     expect(p2.commands[0]).toMatchObject({ kind: 'event', noAutoTasks: true })
   })
 })
