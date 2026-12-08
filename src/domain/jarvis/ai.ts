@@ -148,7 +148,7 @@ Règles :
 - Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
-- importance/urgency : 3 seulement si "critique"/"immédiat", 2 pour "important"/"urgent".
+- importance/urgency : 3 pour "critique", "immédiat", "très/hyper/super/vraiment important ou urgent" ; 2 pour "important"/"urgent"/"assez important" ; 1 pour "un peu" ; 0 pour "pas important"/"pas urgent". Ces mots, comme les moments ("fin de journée" = 18:00, "fin de matinée" = 11:00, "en soirée" = 20:00), ne restent jamais dans le titre.
 - S'il y a un « Contenu partagé » (photo lue, capture d'écran, e-mail, page web) : la phrase est la consigne de l'utilisateur sur ce contenu.
   « note ça (pour X) », « garde », « range » = UNE note avec "body":"@contenu" (le contenu complet est recopié tel quel), un titre court et parlant tiré du contenu, et le projet X s'il existe.
   « crée les tâches », « qu'est-ce que je dois faire » = une tâche par action concrète demandée dans le contenu (dates et échéances comprises), avec "details" = la phrase utile du contenu.

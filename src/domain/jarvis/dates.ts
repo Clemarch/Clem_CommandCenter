@@ -71,8 +71,17 @@ const PIECES: Piece[] = [
 /** Jusqu'à cette heure, la nuit compte encore pour la veille. */
 export const LATE_NIGHT_HOUR = 4
 
-const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(midi|minuit))(?![\w])/
-const PART_RE = /\b(?:le |au )?(matin|apres-?midi|soir)\b/
+const TIME_RE = /\b(?:a |vers |pour )?(?:(\d{1,2}) ?(?:h|heures?|:) ?(\d{2})?|(?<!-)(midi|minuit))(?![\w])/
+// V0.23.1 : moments parlés de la journée, avec ou sans date (« pour fin de journée », « en début d'après-midi »)
+const PART_RE = /\b(?:(?:pour|vers|en|dans|des|d'ici|a) )?(?:le |la |au |l')?((?:fin|debut|milieu) (?:de |d')(?:la )?(?:journee|matinee|apres-?midi|soiree)|matinee|soiree|matin|apres-?midi|aprem|soir)\b/
+const PART_HOUR: Record<string, number> = {
+  matin: 9, matinee: 10, 'apres-midi': 14, apresmidi: 14, aprem: 14, soir: 19, soiree: 20,
+  'debut de journee': 9, 'milieu de journee': 12, 'fin de journee': 18,
+  'debut de matinee': 8, 'milieu de matinee': 10, 'fin de matinee': 11,
+  "debut d'apres-midi": 14, "milieu d'apres-midi": 15, "fin d'apres-midi": 17,
+  'debut de soiree': 19, 'fin de soiree': 22,
+}
+const partHour = (p: string) => PART_HOUR[p.replace(/ de la /, ' de ').replace(/apres-?midi/, 'apres-midi')] ?? PART_HOUR[p] ?? 14
 
 function simplify(s: string): string {
   // stripAccents garde la longueur des lettres de base : on retire les marques combinantes après NFD, puis on recompose
@@ -147,13 +156,17 @@ export function findDate(input: string, now: Date = new Date()): FoundDate | nul
     }
   }
   const part = simple.match(PART_RE)
-  if (part && date && !hasTime) {
-    const h = part[1] === 'matin' ? 9 : part[1] === 'soir' ? 19 : 14
-    date = at(date, h); hasTime = true
+  // Sans date, seulement un moment clairement dit (« pour fin de journée », « en soirée ») : pas « le café du matin »
+  if (part && !hasTime && (date || /^(?:pour|vers|en|dans|des|d'ici|a) /.test(part[0]) || /^(?:fin|debut|milieu) /.test(part[1]))) {
+    const h = partHour(part[1])
+    // Sans jour dit : aujourd'hui, ou demain si le moment est déjà passé
+    if (date) date = at(date, h)
+    else { date = at(now, h); if (date <= now) date = addDays(date, 1) }
+    hasTime = true
     ;[text, simple] = cut(text, simple, part)
   }
   if (!date) return null
   if (!hasTime) date = at(date, deadline ? 18 : DEFAULT_HOUR)
-  const rest = text.replace(/\s+/g, ' ').replace(/\s+([,.])/g, '$1').replace(/(?:^|\s)(pour|a|à|le|de|vers)\s*$/i, '').trim()
+  const rest = text.replace(/\b(?:pour|vers|d'ici|des|dès)\s{2,}/gi, ' ').replace(/\s+/g, ' ').replace(/\s+([,.])/g, '$1').replace(/(?:^|\s)(pour|a|à|le|de|vers|en|d'ici)\s*$/i, '').trim()
   return { date, hasTime, deadline, rest }
 }
