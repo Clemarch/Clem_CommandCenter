@@ -1,0 +1,258 @@
+import { useMemo, useState } from 'react'
+import { addDays, addMonths, format, isSameDay, isSameMonth, startOfDay } from 'date-fns'
+import { fr } from 'date-fns/locale'
+import type { Task } from '../../db/types'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { Sheet } from '../../ui/Sheet'
+import { levelColor } from '../../ui/primitives'
+import { updateTask } from '../../domain/actions'
+import { estimateMinutes } from '../../domain/rules/plan'
+import { isCritical } from '../../domain/rules/matrix'
+import { blocksOfDay, dropAt, firstFree, monthGrid, moveToDay, tasksOnDay, toSchedule, weekDays, type CalBlock } from '../../domain/rules/calendarView'
+import type { CalEvent } from '../../domain/rules/dashboard'
+import { useDrag, type DragItem, type DropTarget } from './useDrag'
+import { askJarvis } from '../jarvis/JarvisChat'
+
+export type CalMode = 'day' | 'week' | 'month'
+const KEY = 'cockpit.calMode'
+const START_H = 6
+const END_H = 24
+const ymd = (d: Date) => format(d, 'yyyy-MM-dd')
+const hm = (d: Date) => format(d, 'HH:mm')
+
+const taskColor = (t?: Task) => (!t ? 'var(--c-ok)' : isCritical(t) ? 'var(--c-lv3)' : t.importance >= 2 ? levelColor(t.importance) : 'var(--c-accent)')
+
+/**
+ * Calendrier du Cockpit (V0.18) : jour, semaine, mois. Les tâches à heure précise, les deadlines et
+ * l'agenda de l'iPhone au même endroit. Appui long sur une tâche pour la glisser vers un créneau libre
+ * (ou un autre jour en vue mois) ; toucher un créneau vide pour y caler une tâche.
+ */
+export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: CalEvent[]; now: Date }) {
+  const { push } = useNav()
+  const toast = useToast()
+  const [mode, setModeState] = useState<CalMode>(() => (localStorage.getItem(KEY) as CalMode | null) ?? 'day')
+  const setMode = (m: CalMode) => { setModeState(m); localStorage.setItem(KEY, m) }
+  const [cursor, setCursor] = useState(() => startOfDay(now))
+  const [slot, setSlot] = useState<Date | null>(null)
+
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks])
+  const place = async (t: Task, patch: Partial<Task>, said: string) => {
+    const undo = await updateTask(t.id, { ...patch, ...(t.status === 'drift' ? { status: 'active' as const } : {}) })
+    toast.show(`${said} : ${t.title}`, { undo })
+  }
+  const onDrop = (item: DragItem, target: DropTarget) => {
+    const t = byId.get(item.id)
+    if (!t) return
+    const day = new Date(`${target.day}T00:00`)
+    if (target.kind === 'unschedule') { const d = startOfDay(day); d.setHours(9); void place(t, { dueAt: d.toISOString(), timed: undefined }, 'Dans la journée'); return }
+    if (target.minutes === undefined) { void place(t, moveToDay(t, day), `Déplacée au ${format(day, 'EEEE d', { locale: fr })}`); return }
+    const at = dropAt(day, target.minutes)
+    void place(t, { dueAt: at.toISOString(), timed: true }, `Calée ${format(at, "EEE d 'à' HH:mm", { locale: fr })}`)
+  }
+  const { bind, ghost, drag } = useDrag(onDrop)
+
+  const step = (n: number) => setCursor((c) => (mode === 'month' ? addMonths(c, n) : addDays(c, mode === 'week' ? 7 * n : n)))
+  const title = mode === 'day' ? format(cursor, 'EEEE d MMMM', { locale: fr })
+    : mode === 'week' ? (() => { const w = weekDays(cursor); return `${format(w[0], 'd MMM', { locale: fr })} – ${format(w[6], 'd MMM', { locale: fr })}` })()
+    : format(cursor, 'MMMM yyyy', { locale: fr })
+  const tray = toSchedule(tasks, mode === 'day' ? cursor : now, now)
+
+  return (
+    <div className="mt-4">
+      <div className="segmented">
+        {(['day', 'week', 'month'] as const).map((m) => <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'day' ? 'Jour' : m === 'week' ? 'Semaine' : 'Mois'}</button>)}
+      </div>
+      <div className="mt-2.5 flex items-center gap-1">
+        <button className="tap -ml-2 flex items-center justify-center text-[22px] text-accent" aria-label="Précédent" onClick={() => step(-1)}>‹</button>
+        <button className="min-w-0 flex-1 truncate text-center text-[16px] font-semibold first-letter:uppercase" onClick={() => setCursor(startOfDay(now))}>{title}</button>
+        <button className="tap -mr-2 flex items-center justify-center text-[22px] text-accent" aria-label="Suivant" onClick={() => step(1)}>›</button>
+      </div>
+      {!isSameDay(cursor, now) && <div className="text-center"><button className="text-[13px] font-semibold text-accent" onClick={() => setCursor(startOfDay(now))}>Revenir à aujourd’hui</button></div>}
+
+      {/* Tâches à caler : appui long puis glisser dans la grille */}
+      {mode !== 'month' && (
+        <div className="sticky z-10 -mx-4 mt-2 px-4 py-2" style={{ top: 'var(--sat, 0px)', background: 'color-mix(in srgb, var(--c-bg-0) 92%, transparent)', WebkitBackdropFilter: 'blur(12px)', backdropFilter: 'blur(12px)' }} data-drop-day={ymd(cursor)} data-drop-kind="unschedule">
+          <div className="mb-1 flex items-baseline justify-between px-1">
+            <span className="kicker !text-[11.5px]">À caler {tray.length ? `· ${tray.length}` : ''}</span>
+            <button className="text-[12.5px] font-semibold text-accent" onClick={() => void askJarvis(isSameDay(cursor, now) ? 'organise ma journée' : `fais-moi un plan pour ${format(cursor, 'EEEE d MMMM', { locale: fr })}`)}>Jarvis, organise ›</button>
+          </div>
+          {tray.length ? (
+            <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5">
+              {tray.map((t) => (
+                <button key={t.id} {...bind({ id: t.id, title: t.title, color: taskColor(t) })} onClick={() => push({ kind: 'task', id: t.id })}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-[13.5px] ${drag?.item.id === t.id ? 'opacity-40' : ''}`} style={{ ...bind({ id: t.id, title: t.title }).style, borderColor: taskColor(t), background: `color-mix(in srgb, ${taskColor(t)} 10%, transparent)` }}>
+                  {t.title.length > 30 ? `${t.title.slice(0, 29)}…` : t.title}
+                </button>
+              ))}
+            </div>
+          ) : <p className="px-1 text-[12.5px] text-ink-3">Rien à caler. Appui long sur une tâche de la grille pour la déplacer.</p>}
+        </div>
+      )}
+
+      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} />}
+      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'month' && <MonthGrid month={cursor} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'month' && <p className="mt-2 px-1 text-[12.5px] text-ink-3">Appui long sur une tâche pour la changer de jour ; touche un jour pour le voir en détail.</p>}
+
+      <SlotSheet at={slot} tasks={tasks} now={now} onClose={() => setSlot(null)} onPick={(t) => { const at = slot!; setSlot(null); void place(t, { dueAt: at.toISOString(), timed: true }, `Calée ${format(at, "EEE d 'à' HH:mm", { locale: fr })}`) }} />
+      {ghost}
+    </div>
+  )
+}
+
+type Bind = ReturnType<typeof useDrag>['bind']
+
+function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot, onDay }: {
+  days: Date[]; tasks: Task[]; events: CalEvent[]; now: Date; bind: Bind; dragId?: string; hover?: DropTarget | null
+  onOpen: (id: string) => void; onSlot: (d: Date) => void; onDay?: (d: Date) => void
+}) {
+  const week = days.length > 1
+  const PPM = week ? 0.75 : 1 // pixels par minute
+  const height = (END_H - START_H) * 60 * PPM
+  const cols = days.map((d) => ({ day: d, ...blocksOfDay(tasks, events, d) }))
+  const top = (d: Date) => (d.getHours() * 60 + d.getMinutes() - START_H * 60) * PPM
+  return (
+    <div className="mt-2">
+      {week && (
+        <div className="ml-9 grid grid-cols-7 gap-px text-center">
+          {days.map((d) => (
+            <button key={ymd(d)} onClick={() => onDay?.(d)} className={`rounded-lg py-1 text-[11.5px] ${isSameDay(d, now) ? 'bg-accent font-bold text-accent-ink' : 'text-ink-2'}`}>
+              {format(d, 'EEEEE', { locale: fr }).toUpperCase()}<br /><span className="num text-[14px] font-semibold">{format(d, 'd')}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {/* Journée entière et tâches « dans la journée » */}
+      {cols.some((c) => c.allDay.length || c.dated.length) && (
+        <div className={week ? 'mt-1 ml-9 grid grid-cols-7 gap-px' : 'mt-1 flex flex-wrap gap-1.5'}>
+          {cols.map((c) => (
+            <div key={ymd(c.day)} className={week ? 'min-w-0 space-y-0.5' : 'contents'}>
+              {c.allDay.map((e) => <span key={e.id} className="block truncate rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold" style={{ background: 'color-mix(in srgb, var(--c-ok) 18%, transparent)', color: 'var(--c-ok)' }}>📅 {e.title}</span>)}
+              {c.dated.map((t) => (
+                <button key={t.id} {...bind({ id: t.id, title: t.title, color: taskColor(t) })} onClick={() => onOpen(t.id)} className={`block max-w-full truncate rounded-md border px-1.5 py-0.5 text-left text-[12px] ${dragId === t.id ? 'opacity-40' : ''}`} style={{ ...bind({ id: t.id, title: t.title }).style, borderColor: taskColor(t) }}>
+                  {week ? t.title : `☐ ${t.title}`}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="relative mt-2 flex">
+        {/* Heures */}
+        <div className="relative w-9 shrink-0" style={{ height }}>
+          {Array.from({ length: END_H - START_H }, (_, i) => (
+            <span key={i} className="num absolute -translate-y-1/2 text-[10.5px] text-ink-3" style={{ top: i * 60 * PPM }}>{i ? `${START_H + i}h` : ''}</span>
+          ))}
+        </div>
+        <div className={`relative grid flex-1 gap-px ${week ? 'grid-cols-7' : 'grid-cols-1'}`}>
+          {cols.map((c) => {
+            const hoverHere = hover && hover.day === ymd(c.day) && hover.minutes !== undefined && dragId
+            const hoverTop = hoverHere ? Math.round(hover!.minutes! / 15) * 15 : 0
+            const dragged = dragId ? tasks.find((t) => t.id === dragId) : undefined
+            return (
+              <div key={ymd(c.day)} className="relative rounded-md" style={{ height, background: isSameDay(c.day, now) && week ? 'color-mix(in srgb, var(--c-accent) 5%, transparent)' : undefined }}
+                data-drop-day={ymd(c.day)} data-drop-start={START_H * 60} data-drop-ppm={PPM}
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget) return
+                  const r = e.currentTarget.getBoundingClientRect()
+                  onSlot(dropAt(c.day, START_H * 60 + (e.clientY - r.top) / PPM - 15))
+                }}>
+                {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} className="pointer-events-none absolute inset-x-0 border-t border-line" style={{ top: i * 60 * PPM }} />)}
+                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} bind={bind} dragging={dragId === b.id} onOpen={onOpen} />)}
+                {hoverHere && (
+                  <div className="pointer-events-none absolute inset-x-0.5 rounded-md border-2 border-dashed" style={{ top: (hoverTop - START_H * 60) * PPM, height: (dragged ? estimateMinutes(dragged) : 30) * PPM, borderColor: 'var(--c-accent)', background: 'color-mix(in srgb, var(--c-accent) 12%, transparent)' }}>
+                    <span className="num ml-1 text-[11px] font-semibold text-accent">{String(Math.floor(hoverTop / 60)).padStart(2, '0')}:{String(hoverTop % 60).padStart(2, '0')}</span>
+                  </div>
+                )}
+                {isSameDay(c.day, now) && now.getHours() >= START_H && (
+                  <div className="pointer-events-none absolute inset-x-0 z-[1] h-[2px] bg-[#ff3b30]" style={{ top: top(now) }}><span className="absolute -top-[3px] -left-1 h-2 w-2 rounded-full bg-[#ff3b30]" /></div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      {!week && <FreeHint day={days[0]} blocks={cols[0].blocks} now={now} onSlot={onSlot} />}
+    </div>
+  )
+}
+
+function Block({ b, top, h, compact, bind, dragging, onOpen }: { b: CalBlock; top: number; h: number; compact: boolean; bind: Bind; dragging: boolean; onOpen: (id: string) => void }) {
+  const color = b.kind === 'event' ? 'var(--c-ok)' : b.kind === 'deadline' ? 'var(--c-lv3)' : taskColor(b.task)
+  const width = `calc(${100 / b.lanes}% - 2px)`
+  const left = `calc(${(100 / b.lanes) * b.lane}% + 1px)`
+  const style = { top, height: h, width, left, background: `color-mix(in srgb, ${color} ${b.kind === 'event' ? 16 : 20}%, var(--c-bg-1))`, borderLeft: `3px solid ${color}` }
+  const body = (
+    <>
+      <span className={`block truncate font-semibold ${compact ? 'text-[10.5px]' : 'text-[13px]'}`}>{b.kind === 'deadline' ? '⚑ ' : ''}{b.title}</span>
+      {!compact && h >= 34 && <span className="block truncate text-[11.5px] text-ink-2">{b.kind === 'deadline' ? `deadline ${hm(b.end)}` : `${hm(b.start)}–${hm(b.end)}`}{b.where ? ` · ${b.where}` : ''}{b.calendar ? ` · ${b.calendar}` : ''}</span>}
+    </>
+  )
+  if (b.kind === 'event') return <div className="absolute overflow-hidden rounded-md px-1.5 py-0.5" style={style} title={b.title}>{body}</div>
+  const d = bind({ id: b.id, title: b.title, color })
+  return (
+    <button {...d} onClick={() => onOpen(b.id)} className={`absolute overflow-hidden rounded-md px-1.5 py-0.5 text-left ${dragging ? 'opacity-40' : ''}`} style={{ ...style, ...d.style }}>
+      {body}
+    </button>
+  )
+}
+
+/** Sous la journée : le prochain créneau libre, en un toucher. */
+function FreeHint({ day, blocks, now, onSlot }: { day: Date; blocks: CalBlock[]; now: Date; onSlot: (d: Date) => void }) {
+  const free = firstFree(blocks, day, now, 60)
+  if (!free) return null
+  return <button className="mt-2 w-full rounded-xl bg-bg-2 px-3 py-2.5 text-left text-[14px]" onClick={() => onSlot(free)}><span className="text-ink-3">Prochain créneau libre d’1 h : </span><span className="font-semibold text-accent">{format(free, "EEE d 'à' HH:mm", { locale: fr })} ›</span></button>
+}
+
+function MonthGrid({ month, tasks, events, now, bind, dragId, hover, onDay }: { month: Date; tasks: Task[]; events: CalEvent[]; now: Date; bind: Bind; dragId?: string; hover?: DropTarget | null; onDay: (d: Date) => void }) {
+  const weeks = monthGrid(month)
+  return (
+    <div className="mt-2">
+      <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-ink-3">{['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => <span key={i}>{d}</span>)}</div>
+      <div className="mt-1 grid grid-cols-7 gap-px overflow-hidden rounded-xl bg-line">
+        {weeks.flat().map((d) => {
+          const list = tasksOnDay(tasks, d)
+          const evs = events.filter((e) => isSameDay(new Date(e.start), d) || (e.allDay && new Date(e.start) <= d && new Date(e.end) > d))
+          const isHover = hover?.day === ymd(d) && dragId
+          return (
+            <div key={ymd(d)} data-drop-day={ymd(d)} onClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; onDay(d) }}
+              className={`min-h-[78px] p-1 ${isSameMonth(d, month) ? 'bg-bg-1' : 'bg-bg-0 opacity-60'}`} style={isHover ? { background: 'color-mix(in srgb, var(--c-accent) 18%, var(--c-bg-1))' } : undefined}>
+              <div className={`num mx-auto mb-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[12px] ${isSameDay(d, now) ? 'bg-accent font-bold text-accent-ink' : 'text-ink-2'}`}>{format(d, 'd')}</div>
+              {list.slice(0, 3).map((t) => (
+                <button key={t.id} {...bind({ id: t.id, title: t.title, color: taskColor(t) })} onClick={() => onDay(d)} className={`mb-px block w-full truncate rounded px-0.5 text-left text-[10px] leading-[14px] ${dragId === t.id ? 'opacity-40' : ''}`} style={{ ...bind({ id: t.id, title: t.title }).style, background: `color-mix(in srgb, ${taskColor(t)} 18%, transparent)` }}>{t.title}</button>
+              ))}
+              {list.length > 3 && <div className="text-[10px] text-ink-3">+{list.length - 3}</div>}
+              {evs.length > 0 && <div className="mt-0.5 flex gap-0.5">{evs.slice(0, 4).map((e) => <span key={e.id + e.start} className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--c-ok)' }} />)}</div>}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Créneau touché : on y cale une tâche à caler (ou n'importe quelle tâche ouverte). */
+function SlotSheet({ at, tasks, now, onClose, onPick }: { at: Date | null; tasks: Task[]; now: Date; onClose: () => void; onPick: (t: Task) => void }) {
+  const [q, setQ] = useState('')
+  if (!at) return null
+  const first = toSchedule(tasks, at, now, 8)
+  const n = q.trim().toLowerCase()
+  const others = tasks.filter((t) => t.kind === 'task' && !first.includes(t) && (!n || t.title.toLowerCase().includes(n))).slice(0, n ? 12 : 6)
+  const shown = n ? first.filter((t) => t.title.toLowerCase().includes(n)) : first
+  return (
+    <Sheet open onClose={() => { setQ(''); onClose() }} title={`Caler ${format(at, "EEEE d 'à' HH:mm", { locale: fr })}`}>
+      <input className="field" placeholder="Chercher une tâche…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="mt-2 space-y-1.5 pb-2">
+        {[...shown, ...others].map((t) => (
+          <button key={t.id} onClick={() => { setQ(''); onPick(t) }} className="flex w-full items-center gap-2 rounded-xl border border-line bg-bg-2 px-3 py-2.5 text-left">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: taskColor(t) }} />
+            <span className="min-w-0 flex-1 truncate text-[14.5px]">{t.title}</span>
+            <span className="num shrink-0 text-[12px] text-ink-3">{estimateMinutes(t)} min</span>
+          </button>
+        ))}
+        {!shown.length && !others.length && <p className="px-1 text-[13.5px] text-ink-3">Aucune tâche ouverte.</p>}
+      </div>
+    </Sheet>
+  )
+}

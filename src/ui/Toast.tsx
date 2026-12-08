@@ -13,7 +13,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(timer.current)
     const id = Date.now()
     setToast({ id, message, ...opts })
-    timer.current = window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), opts?.undo || opts?.action ? 5000 : 2500)
+    // Le temps de lire : plus le message est long, plus il reste (et un Annuler laisse le temps de réagir)
+    const read = Math.min(9000, Math.max(opts?.undo || opts?.action ? 5500 : 2500, message.length * 60))
+    timer.current = window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), read)
   }, [])
   return (
     <Ctx.Provider value={{ show }}>

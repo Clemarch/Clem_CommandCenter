@@ -203,6 +203,8 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Undo
   const t = await DB.tasks.get(id)
   if (!t) throw new Error('Tâche introuvable')
   let next: Task = { ...t, ...patch, updatedAt: nowIso() }
+  // Une nouvelle date sans précision : l'heure « calée » ne tient plus (V0.18)
+  if ('dueAt' in patch && !('timed' in patch)) delete next.timed
   if (next.recurrence && !next.seriesId) next.seriesId = next.id
   if (next.recurrence && !next.scheduledAt) next.scheduledAt = next.dueAt ?? nowIso()
   next = applyMatrixRules(next, new Date())
@@ -890,4 +892,29 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
 }
 export async function setMeta(key: string, value: unknown): Promise<void> {
   await DB.meta.put({ key, value })
+}
+
+/**
+ * V0.18, une fois : retire les tâches nées d'une consigne mal comprise (« …, tu peux supprimer »),
+ * et la tâche du longtail que tu avais demandé de supprimer ce jour-là. Un seul Annuler remet tout.
+ */
+export async function cleanupJarvisMistakes(): Promise<{ titles: string[]; undo: Undo }> {
+  const log = new UndoLog()
+  const titles: string[] = []
+  const plain = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’‘]/g, "'")
+  const live = await DB.tasks.filter((t) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')).toArray()
+  const bogus = live.filter((t) => /\b(?:tu peux (?:la |le )?supprimer|peux-tu (?:la |le )?supprimer|tu peux l'effacer)\b/.test(plain(t.title)))
+  for (const t of bogus) {
+    await log.track(DB.tasks, t.id)
+    await DB.tasks.update(t.id, { deletedAt: nowIso(), updatedAt: nowIso() })
+    titles.push(t.title)
+  }
+  // La demande d'origine : supprimer la tâche du longtail (seulement si elle est unique et qu'une consigne bancale a été trouvée)
+  const longtail = live.filter((t) => !bogus.includes(t) && /\blong ?tail\b/.test(plain(t.title)))
+  if (bogus.some((t) => /on ne sait pas encore/.test(plain(t.title))) && longtail.length === 1) {
+    await log.track(DB.tasks, longtail[0].id)
+    await DB.tasks.update(longtail[0].id, { deletedAt: nowIso(), updatedAt: nowIso() })
+    titles.push(longtail[0].title)
+  }
+  return { titles, undo: () => log.undo() }
 }

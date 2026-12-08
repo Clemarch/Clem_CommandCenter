@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import { seed } from '../db/seed'
-import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles } from '../domain/actions'
+import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles, cleanupJarvisMistakes } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
 import { announce, runPendingAndAnnounce } from '../domain/jarvis/run'
@@ -32,6 +32,12 @@ export function useBoot(): { ready: boolean; error?: string } {
         await setMeta('titlesEssential', nowIso())
         const r = await shortenTitles()
         if (r.count) announce([{ ok: true, message: `${r.count} titre${r.count > 1 ? 's' : ''} de tâche raccourci${r.count > 1 ? 's' : ''} (ex. « ${r.examples[0]} »)`, undo: r.undo }])
+      }
+      // V0.18 : une fois, la tâche née de « …, tu peux supprimer » disparaît (avec la tâche que tu voulais supprimer)
+      if (!(await getMeta('jarvisCleanup18'))) {
+        await setMeta('jarvisCleanup18', nowIso())
+        const r = await cleanupJarvisMistakes()
+        if (r.titles.length) announce([{ ok: true, message: `Jarvis a réparé son erreur : supprimé ${r.titles.map((t) => `« ${t.length > 40 ? `${t.slice(0, 39)}…` : t} »`).join(' et ')}`, undo: r.undo }])
       }
       const linksAt = await getMeta<string>('linksComputedAt')
       if (!linksAt || Date.now() - new Date(linksAt).getTime() > 10 * 60_000) {

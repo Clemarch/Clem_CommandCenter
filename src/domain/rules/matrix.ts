@@ -85,8 +85,17 @@ export function threadIsDue(t: Task, now: Date): boolean {
   return now.getTime() - last.getTime() >= every * 86_400_000
 }
 
+/**
+ * Tâche critique (V0.18) : importance ET urgence au maximum, ou « Immédiat » choisi à la main.
+ * Elle reste en « Maintenant » quoi qu'il arrive : même reportée à plus tard, même partie à la dérive.
+ */
+export function isCritical(t: Pick<Task, 'kind' | 'importance' | 'urgency' | 'urgencySource'>): boolean {
+  return t.kind === 'task' && ((t.importance === 3 && t.urgency === 3) || (t.urgency === 3 && t.urgencySource === 'user'))
+}
+
 export function sectionOf(t: Task, now: Date): Section {
   if (t.deletedAt || t.status === 'done' || t.status === 'ghost') return 'hidden'
+  if (isCritical(t)) return 'now'
   if (t.status === 'drift') return 'drift'
   const due = d(t.dueAt)
   const eod = endOfDay(now)

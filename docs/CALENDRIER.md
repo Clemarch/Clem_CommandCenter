@@ -67,3 +67,15 @@ Si un jour ça manque vraiment, la bonne solution sera une **adresse de transfer
 | « Événements du Cockpit : erreur (… 404 …) » dans la fenêtre du script | La boîte aux lettres n'est pas à jour : elle se redéploie seule depuis GitHub après la fusion, attends quelques minutes. |
 | L'événement reste « En route vers le Calendrier » | Touche **Ajouter maintenant**, ou lance Cockpit Sync. Vérifie que Scriptable a l'**accès complet** au Calendrier (Réglages › Apps › Scriptable › Calendriers). |
 | Il est dans le mauvais calendrier | Touche-le sur l'accueil, choisis la bonne pastille, **Enregistrer** : il est déplacé au passage suivant. |
+
+
+## Vue calendrier dans le Cockpit (V0.18)
+
+Accueil › **Calendrier** (à côté de « Aujourd'hui » et « Tâches ») :
+
+- **Jour, Semaine, Mois**, flèches ‹ › et « Revenir à aujourd'hui ». Les tâches à heure précise, les deadlines (⚑) et les événements de l'iPhone (en vert) sont au même endroit ; une ligne rouge marque l'heure.
+- **Glisser une tâche** : appui long (un tiers de seconde) sur une tâche, puis glisse-la vers un créneau. Elle est calée au quart d'heure près, avec Annuler. En vue Mois, glisse-la vers un autre jour (elle garde son heure). La page défile toute seule près des bords.
+- **À caler** : la barre collée en haut liste les tâches sans heure qui comptent (en retard, du jour, importantes, critiques). Glisse-les dans la grille, ou relâche une tâche sur cette barre pour lui retirer son heure.
+- **Toucher un créneau vide** : choisis la tâche à y caler. Sous la journée, « Prochain créneau libre d'1 h » en un toucher. « Jarvis, organise » propose un plan.
+- Une tâche calée part dans le calendrier des tâches (ESSEC) comme avant.
+- Le script **Cockpit Sync V0.18** envoie 5 semaines d'agenda (au lieu de 14 jours) pour la vue Mois : recolle-le dans Scriptable. Sans lui, tout marche, la vue Mois montre seulement 14 jours d'événements.

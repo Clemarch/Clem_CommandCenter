@@ -3,10 +3,10 @@ import { useNav, type Screen } from '../../app/nav'
 import { Sheet } from '../../ui/Sheet'
 import { answerQuestion, type Answer, type AnswerItem, type Mention, type Turn } from '../../domain/jarvis/answer'
 import { TYPE_LABEL } from '../../domain/rules/graph'
-import { useJarvisToast } from './JarvisBar'
+import { MentionChip, useJarvisSubmit, useJarvisToast } from './JarvisBar'
 
 /** Fil de discussion avec Jarvis : gardé tant que l'app est ouverte (questions de suite : « et demain ? »). */
-interface Entry { id: number; q: string; a?: Answer; done?: Record<number, boolean> }
+interface Entry { id: number; q: string; a?: Answer; done?: Record<number, boolean>; focus?: Mention[] }
 let entries: Entry[] = []
 let open = false
 const subs = new Set<() => void>()
@@ -21,7 +21,7 @@ function history(): Turn[] {
 /** Pose une question à Jarvis et ouvre la discussion. */
 export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: Mention[] } = {}): Promise<void> {
   const h = history()
-  const e: Entry = { id: Date.now(), q }
+  const e: Entry = { id: Date.now(), q, ...(opts.focus?.length ? { focus: opts.focus } : {}) }
   entries = [...entries.slice(-19), e]
   open = true
   emit()
@@ -59,7 +59,12 @@ export function ItemChip({ it, onGo }: { it: AnswerItem; onGo: () => void }) {
 export function JarvisChat() {
   const { entries: list, open: isOpen } = useSyncExternalStore(store.subscribe, store.get)
   const show = useJarvisToast()
+  const submitTo = useJarvisSubmit()
   const [text, setText] = useState('')
+  // La suite de la discussion parle des mêmes objets (« supprime-la », « et pour lundi ? »)
+  const lastFocus = list[list.length - 1]?.focus ?? []
+  const [dropped, setDropped] = useState<string[]>([])
+  const focus = lastFocus.filter((m) => !dropped.includes(m.id))
   const end = useRef<HTMLDivElement>(null)
   const close = () => { open = false; emit() }
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [list, isOpen])
@@ -101,8 +106,17 @@ export function JarvisChat() {
         ))}
         <div ref={end} />
       </div>
-      <form className="sticky bottom-0 flex gap-2 bg-bg-0 py-2" onSubmit={(ev) => { ev.preventDefault(); const t = text.trim(); if (t) { setText(''); void askJarvis(t) } }}>
-        <input className="field" placeholder="Une autre question…" value={text} onChange={(ev) => setText(ev.target.value)} enterKeyHint="send" aria-label="Question à Jarvis" />
+      {focus.length > 0 && <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[12.5px] text-ink-3">À propos de {focus.map((m) => <MentionChip key={m.id} m={m} onRemove={() => setDropped((d) => [...d, m.id])} />)}</div>}
+      <form className="sticky bottom-0 flex gap-2 bg-bg-0 py-2" onSubmit={(ev) => {
+        ev.preventDefault()
+        const t = text.trim()
+        if (!t) return
+        setText('')
+        // Une consigne (« supprime-la », « reporte à lundi ») s'exécute ; une question continue la discussion
+        if (focus.length) void submitTo(t, focus).then((ok) => { if (!ok) setText(t) })
+        else void askJarvis(t)
+      }}>
+        <input className="field" placeholder={focus.length ? "Une question, ou « supprime », « reporte »…" : "Une autre question…"} value={text} onChange={(ev) => setText(ev.target.value)} enterKeyHint="send" aria-label="Question à Jarvis" />
         {list.length > 0 && <button type="button" className="shrink-0 px-2 text-[13px] text-ink-3" onClick={() => { entries = []; emit() }}>Effacer</button>}
       </form>
     </Sheet>

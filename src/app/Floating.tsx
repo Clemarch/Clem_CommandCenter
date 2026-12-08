@@ -45,6 +45,7 @@ export function FloatingButtons() {
   const [open, setOpen] = useState(false)
   const top = stack[stack.length - 1]
   const taskId = top?.kind === 'task' ? top.id : undefined
+  const page = top && (top.kind === 'task' || top.kind === 'project' || (top.kind === 'note' && top.id)) ? { type: top.kind, id: (top as { id: string }).id } as const : undefined
   const toast = useJarvisToast()
   // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé
   const showJarvis = !typing && (stack.length > 0 || tab !== 'cockpit' || scrolled)
@@ -63,11 +64,11 @@ export function FloatingButtons() {
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title="Jarvis">
         <div className="pb-2">
-          {open && <JarvisBar autoFocus taskId={taskId} onDone={() => setOpen(false)} />}
+          {open && <JarvisBar autoFocus taskId={taskId} page={page} onDone={() => setOpen(false)} />}
           {taskId && (
             <button className="mt-2 w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent" onClick={() => { setOpen(false); void findSiteForTask(taskId).then(toast) }}>🔎 Trouver le site pour faire cette tâche</button>
           )}
-          <p className="mt-2 px-1 text-[12.5px] text-ink-3">Une tâche (« appeler le garage demain 9h »), une commande (« reporte les impôts à lundi », « autorise Instagram 5 min ») ou une question (« j’ai quoi demain ? »).</p>
+          <p className="mt-2 px-1 text-[12.5px] text-ink-3">{page ? 'La pastille indique ce dont tu parles : « supprime », « c’est fait », « reporte à lundi », « urgent », « ajoute aux détails : … ». Retire-la pour une demande sans rapport. ' : ''}Une tâche (« appeler le garage demain 9h »), une commande (« reporte les impôts à lundi », « autorise Instagram 5 min ») ou une question (« j’ai quoi demain ? »).</p>
         </div>
       </Sheet>
     </>

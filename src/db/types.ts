@@ -64,6 +64,8 @@ export interface Task extends Base {
   windowEnd?: ISO
   /** Moment où la tâche (ré)apparaît dans le Cockpit. */
   dueAt?: ISO
+  /** Vrai quand l'heure de dueAt a été choisie (calée dans le calendrier), même 9 h pile (V0.18). */
+  timed?: boolean
   /** Date prévue d'origine de l'occurrence (récurrences fixes). */
   scheduledAt?: ISO
   snoozeCount: number

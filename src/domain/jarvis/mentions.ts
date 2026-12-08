@@ -55,3 +55,17 @@ export function resolveMentions(text: string, picked: Mention[]): { plain: strin
   for (const m of focus) plain = plain.split(`@${m.label}`).join(m.label)
   return { plain: plain.replace(/\s+/g, ' ').trim(), focus }
 }
+
+/** Retire « @mot » en cours de frappe (le choix devient une pastille, hors du texte). */
+export function dropMentionQuery(text: string): string {
+  return text.replace(/(^|\s)@([^@\n]{0,40})$/, '$1')
+}
+
+/** Libellé court d'une pastille : les premiers mots, sans dépasser n caractères. */
+export function shortLabel(label: string, n = 22): string {
+  const l = label.replace(/\s+/g, ' ').trim()
+  if (l.length <= n) return l
+  const cut = l.slice(0, n)
+  const sp = cut.lastIndexOf(' ')
+  return `${(sp > n * 0.5 ? cut.slice(0, sp) : cut).replace(/[\s,.;:–-]+$/, '')}…`
+}

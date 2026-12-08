@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNav } from '../../app/nav'
+import { useNav, type Screen } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { Sheet } from '../../ui/Sheet'
 import { IconMic } from '../../ui/icons'
@@ -7,7 +7,8 @@ import { runJarvis, takeAnnounced, type JarvisResult } from '../../domain/jarvis
 import { listen, speechSupported, type Listening } from '../../lib/speech'
 import { isQuestionFor } from '../../domain/jarvis/answer'
 import { askJarvis } from './JarvisChat'
-import { insertMention, mentionKind, mentionQuery, resolveMentions, searchMentions, type Mention } from '../../domain/jarvis/mentions'
+import { dropMentionQuery, mentionKind, mentionQuery, searchMentions, shortLabel, type Mention } from '../../domain/jarvis/mentions'
+import { hasIntent, type Target } from '../../domain/jarvis/focused'
 import { db } from '../../db/schema'
 import { updateTask } from '../../domain/actions'
 import { essentialTitle } from '../../domain/rules/title'
@@ -49,6 +50,7 @@ export function JarvisAnnouncer() {
 }
 
 export const JARVIS_EXAMPLES = [
+  ['Sur une tâche citée (@ puis son nom)', 'supprime', 'pas nécessaire pour l’instant', 'c’est fait', 'décale à lundi et mets-la en urgent', 'ajoute aux détails : départ 9h du port', 'renomme en Réserver le bateau', 'mets-la dans le projet Roadtrip', 'focus 25 min'],
   ['Questions', 'j’ai quoi demain ?', 'organise ma journée', 'trouve-moi 1h demain pour le dossier', 'qu’est-ce qui est en retard ?', 'où j’en suis au sport ?', 'qu’est-ce que j’ai sur le Vietnam ?', 'bilan de la semaine'],
   ['Listes', 'ajoute du lait et des œufs aux courses', 'courses : pain, beurre', 'j’ai acheté le lait'],
   ['Tâches', 'appeler le plombier demain 18h', 'rappelle-moi de payer les impôts avant le 15, c’est important', 'réserver l’hôtel pour le projet roadtrip asie #voyage'],
@@ -64,10 +66,71 @@ export const JARVIS_EXAMPLES = [
   ['Courses en vrac', 'il manque du café', 'on n’a plus de beurre', 'acheter des piles'],
 ]
 
-/** Barre du Cockpit : tape ou dicte. Une commande est exécutée ; sinon la phrase devient une tâche. */
-export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; onDone?: () => void; taskId?: string } = {}) {
+const CHIP: Record<Mention['type'], { color: string; icon: string }> = {
+  task: { color: 'var(--c-accent)', icon: '☐' },
+  note: { color: '#d48806', icon: '✎' },
+  project: { color: '#8e44ad', icon: '◆' },
+  resolution: { color: 'var(--c-ok)', icon: '◎' },
+  list: { color: 'var(--c-ok)', icon: '≡' },
+}
+
+/** Pastille colorée et courte d'un objet cité (le texte tapé reste lisible à côté). */
+export function MentionChip({ m, onRemove, onOpen }: { m: Mention; onRemove?: () => void; onOpen?: () => void }) {
+  const c = CHIP[m.type]
+  return (
+    <span className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-full py-0.5 pr-1 pl-2 text-[13.5px] font-semibold" style={{ color: c.color, background: `color-mix(in srgb, ${c.color} 14%, transparent)` }}>
+      <button type="button" className="flex min-w-0 items-center gap-1" onClick={onOpen} title={m.label}>
+        <span aria-hidden className="text-[11px]">{c.icon}</span>
+        <span className="truncate">{shortLabel(m.label)}</span>
+      </button>
+      {onRemove && <button type="button" aria-label={`Retirer ${m.label}`} onClick={onRemove} className="-my-1 flex h-6 w-6 items-center justify-center rounded-full text-[15px] opacity-70">×</button>}
+    </span>
+  )
+}
+
+/**
+ * Envoie une phrase à Jarvis, avec les objets cités : commande sur ces objets, question, ou nouvelle tâche.
+ * Renvoie false quand rien n'a été fait (la phrase doit rester dans le champ pour être reformulée).
+ */
+export function useJarvisSubmit() {
   const show = useJarvisToast()
   const toast = useToast()
+  const { push } = useNav()
+  return async (t: string, focus: Mention[], opts: { pageTaskId?: string } = {}): Promise<boolean> => {
+    // Une pastille seule, sans texte : on ouvre l'objet
+    if (!t && focus.length === 1) {
+      const m = focus[0]
+      if (m.type === 'task' || m.type === 'note' || m.type === 'project' || m.type === 'list') push({ kind: m.type, id: m.id } as Screen)
+      return true
+    }
+    if (!t) return false
+    const target = focus.find((m) => m.type === 'task')?.id ?? opts.pageTaskId
+    // « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
+    if (target && asksForSite(t)) {
+      toast.show('Je cherche le site sur le web…')
+      show(await findSiteForTask(target))
+      return true
+    }
+    const objects = focus.filter((m) => m.type === 'task' || m.type === 'note')
+    // Sur un objet cité, une demande d'action passe avant la question (« tu peux la supprimer ? »)
+    const acts = objects.length > 0 && hasIntent(t, objects[0].type === 'note' ? 'note' : 'task') && !/^(?:qu|quand|combien|comment|pourquoi|est-ce|o[uù] |quel|c'est quoi)/i.test(t)
+    if (!acts && await isQuestionFor(t)) { void askJarvis(t, { focus }); return true }
+    const r = await runJarvis(t, { fallback: 'task', focus: focus.filter((m) => m.type !== 'resolution' && m.type !== 'list') as Target[] })
+    // « @Roadtrip acheter un adaptateur » : la tâche créée va dans le projet mentionné, sans son nom dans le titre
+    const project = focus.find((m) => m.type === 'project')
+    if (project && r.ok && r.touched?.type === 'task' && r.touched.created) {
+      const tk = await db.tasks.get(r.touched.id)
+      if (tk && !tk.projectId) await updateTask(tk.id, { projectId: project.id, title: essentialTitle(tk.title.split(project.label).join(' ').replace(/\s+/g, ' ').trim()) || tk.title })
+    }
+    show(r)
+    return !r.keepText
+  }
+}
+
+/** Barre du Cockpit : tape ou dicte. « @ » cite des tâches, notes ou projets (pastilles colorées, plusieurs possibles). */
+export function JarvisBar({ autoFocus, onDone, taskId, page }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string } } = {}) {
+  const toast = useToast()
+  const submitTo = useJarvisSubmit()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState<Listening | null>(null)
@@ -75,46 +138,38 @@ export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; 
   const input = useRef<HTMLInputElement>(null)
 
   const [picked, setPicked] = useState<Mention[]>([])
+  // Sur une page de tâche, de note ou de projet, l'objet ouvert est cité d'office (on peut retirer la pastille)
+  const cite = page ?? (taskId ? { type: 'task' as const, id: taskId } : undefined)
+  useEffect(() => {
+    if (!cite) return
+    const add = (m: Mention) => setPicked((p) => (p.some((x) => x.id === m.id) ? p : [m, ...p]))
+    if (cite.type === 'task') void db.tasks.get(cite.id).then((t) => { if (t) add({ type: 'task', id: t.id, label: t.title, auto: true }) })
+    else if (cite.type === 'note') void db.notes.get(cite.id).then((n) => { if (n) add({ type: 'note', id: n.id, label: n.title || n.body.split('\n')[0].slice(0, 60) || 'Note', auto: true }) })
+    else void db.projects.get(cite.id).then((x) => { if (x) add({ type: 'project', id: x.id, label: x.name, auto: true }) })
+  }, [cite?.type, cite?.id])
   const [choices, setChoices] = useState<Mention[]>([])
   const query = mentionQuery(text)
   useEffect(() => {
     if (query === null) { setChoices([]); return }
     let live = true
-    void searchMentions(query).then((x) => { if (live) setChoices(x) })
+    void searchMentions(query, 7).then((x) => { if (live) setChoices(x.filter((m) => !picked.some((p) => p.id === m.id))) })
     return () => { live = false }
-  }, [query])
+  }, [query, picked])
   const pick = (m: Mention) => {
-    setText(insertMention(text, m))
+    setText(dropMentionQuery(text))
     setPicked((p) => [...p.filter((x) => x.id !== m.id), m])
+    setChoices([])
     input.current?.focus()
   }
+  const unpick = (id: string) => setPicked((p) => p.filter((x) => x.id !== id))
 
   const submit = async (value = text) => {
-    const raw = value.trim()
-    if (!raw || busy) return
+    const raw = dropMentionQuery(value).trim()
+    if ((!raw && !picked.length) || busy) return
     setBusy(true)
-    const { plain: t, focus } = resolveMentions(raw, picked)
-    const done = () => { setText(''); setPicked([]); onDone?.() }
     try {
-      // Une tâche visée : la page ouverte, ou la tâche mentionnée avec @
-      const target = focus.find((m) => m.type === 'task')?.id ?? taskId
-      // « trouve-moi le site pour faire ça » complète la tâche avec l'adresse
-      if (target && asksForSite(t)) {
-        done()
-        toast.show('Je cherche le site sur le web…')
-        show(await findSiteForTask(target))
-        return
-      }
-      if (await isQuestionFor(t)) { done(); void askJarvis(t, { focus }); return }
-      const r = await runJarvis(t, { fallback: 'task' })
-      // « @Roadtrip acheter un adaptateur » : la tâche créée va dans le projet mentionné, sans son nom dans le titre
-      const project = focus.find((m) => m.type === 'project')
-      if (project && r.ok && r.touched?.type === 'task' && r.touched.created) {
-        const tk = await db.tasks.get(r.touched.id)
-        if (tk && !tk.projectId) await updateTask(tk.id, { projectId: project.id, title: essentialTitle(tk.title.split(project.label).join(' ').replace(/\s+/g, ' ').trim()) || tk.title })
-      }
-      done()
-      show(r)
+      const ok = await submitTo(raw, picked, { pageTaskId: taskId })
+      if (ok) { setText(''); setPicked([]); onDone?.() }
     } finally { setBusy(false) }
   }
 
@@ -136,24 +191,30 @@ export function JarvisBar({ autoFocus, onDone, taskId }: { autoFocus?: boolean; 
 
   return (
     <>
-      <form className="relative flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
-        <input
-          ref={input}
-          className="field !pr-11"
-          placeholder={listening ? 'Je t’écoute…' : taskId ? 'Sur cette tâche : « trouve-moi le site »…' : 'Tâche, commande, question… (@ pour citer)'}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          enterKeyHint="send"
-          aria-label="Jarvis"
-        />
-        <button type="button" onClick={() => setHelp(true)} className="absolute right-[64px] text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
-        <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-11 w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}><IconMic /></button>
+      <form className="relative flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+        <div className="field flex min-h-[46px] flex-wrap items-center gap-1.5 !py-1.5" onClick={() => input.current?.focus()}>
+          {picked.map((m) => <MentionChip key={m.id} m={m} onRemove={() => unpick(m.id)} />)}
+          <input
+            ref={input}
+            className="min-w-[9ch] flex-1 bg-transparent py-1 outline-none"
+            placeholder={listening ? 'Je t’écoute…' : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…') : 'Tâche, commande, question… (@ pour citer)'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Backspace' && !text && picked.length) setPicked((p) => p.slice(0, -1)) }}
+            enterKeyHint="send"
+            aria-label="Jarvis"
+            autoComplete="off"
+            autoCorrect="on"
+          />
+          <button type="button" onClick={(e) => { e.stopPropagation(); setHelp(true) }} className="shrink-0 px-1 text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>
+        </div>
+        <button type="button" onClick={mic} aria-label={listening ? 'Arrêter l’écoute' : 'Dicter à Jarvis'} className={`flex h-[46px] w-12 shrink-0 items-center justify-center rounded-xl ${listening ? 'bg-accent text-accent-ink animate-pulse' : 'bg-bg-3 text-accent'}`}>{busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <IconMic />}</button>
       </form>
       {choices.length > 0 && (
-        <div className="card mt-1.5 divide-y divide-line overflow-hidden" role="listbox" aria-label="Mentionner">
+        <div className="card mt-1.5 divide-y divide-line overflow-hidden" role="listbox" aria-label="Citer">
           {choices.map((m) => (
-            <button key={m.type + m.id} type="button" role="option" className="flex w-full items-baseline gap-2 px-3 py-2 text-left active:bg-bg-3" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)}>
-              <span className="w-12 shrink-0 text-[11.5px] font-semibold uppercase text-ink-3">{mentionKind(m.type)}</span>
+            <button key={m.type + m.id} type="button" role="option" className="flex w-full items-center gap-2 px-3 py-2 text-left active:bg-bg-3" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)}>
+              <span className="w-14 shrink-0 text-[11.5px] font-semibold uppercase" style={{ color: CHIP[m.type].color }}>{mentionKind(m.type)}</span>
               <span className="min-w-0 flex-1 truncate text-[14.5px]">{m.label}</span>
             </button>
           ))}

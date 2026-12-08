@@ -26,7 +26,14 @@ export interface Ctx {
   focusProfiles?: Array<{ name: string; minutes: number }>
   /** Calendriers où créer un événement (V0.13) ; shared = celui partagé avec Inoushka. */
   calendars?: Array<{ title: string; shared?: boolean; isDefault?: boolean }>
+  /** Objets cités par l'utilisateur (@) ou ouverts à l'écran : la demande porte sur eux (V0.18). */
+  focus?: Array<{ type: 'task' | 'note' | 'project' | 'listItem' | 'resolution' | 'list'; id: string; label: string }>
+  /** Corrections passées : ce que l'utilisateur a dit, ce que Jarvis a fait de travers, ce qu'il voulait (V0.18). */
+  lessons?: Lesson[]
 }
+
+/** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */
+export interface Lesson { said: string; wrong: string; right: string; at: string }
 
 /** Dernière chose créée ou modifiée par Jarvis. */
 export interface LastAction {
@@ -92,6 +99,10 @@ export interface TaskPatch {
   dueAt?: string | null
   projectId?: string | null
   recurrence?: { every: number; unit: 'day' | 'week' | 'month' } | null
+  /** Deadline obligatoire (null = retirer). */
+  hardDeadline?: string | null
+  /** Texte ajouté aux détails de la tâche (à la suite de l'existant). */
+  addDetails?: string
   /** Règle à retenir après une correction. */
   learn?: LangRule
 }
@@ -150,7 +161,7 @@ function ruled<K extends 'listId' | 'projectId' | 'resolutionId'>(query: string,
   return ctx.rules?.find((r) => r[key] && q.includes(` ${r.word} `))?.[key]
 }
 
-function findList(query: string, ctx: Ctx) {
+export function findList(query: string, ctx: Ctx) {
   const id = ruled(query, ctx, 'listId')
   if (id) { const l = ctx.lists.find((x) => x.id === id); if (l) return l }
   return bestMatch(query.replace(/\bliste( de)?\b/gi, ''), ctx.lists, (l) => [l.name, l.slug.replace(/-/g, ' ')], 0.6)
@@ -177,7 +188,7 @@ const findTask = (q: string, ctx: Ctx, kind?: 'task' | 'thread') => bestMatch(q,
  * Pour modifier ou reporter, un mot-clé suffit (« lentilles ») : si tous les mots de la demande
  * sont dans le titre d'une seule tâche, c'est elle. Sinon, la recherche habituelle.
  */
-function findTaskByWords(q: string, ctx: Ctx, kind?: 'task' | 'thread') {
+export function findTaskByWords(q: string, ctx: Ctx, kind?: 'task' | 'thread') {
   const exact = findTask(q, ctx, kind)
   if (exact) return exact
   const words = tokenize(q.replace(ARTICLE, ''))
@@ -186,7 +197,7 @@ function findTaskByWords(q: string, ctx: Ctx, kind?: 'task' | 'thread') {
   return hits.length === 1 ? hits[0] : undefined
 }
 
-function levels(text: string): { text: string; importance?: Level; urgency?: Level } {
+export function levels(text: string): { text: string; importance?: Level; urgency?: Level } {
   let importance: Level | undefined
   let urgency: Level | undefined
   let t = text
@@ -468,7 +479,7 @@ export function parseEvery(text: string): { text: string; every?: { n: number; u
   const unit = u.startsWith('jour') ? 'day' : u.startsWith('semaine') ? 'week' : 'month'
   return { text: clean(text.slice(0, m.index) + ' ' + text.slice((m.index ?? 0) + m[0].length)), every: { n: Math.max(1, Math.min(365, n)), unit } }
 }
-const daysOf = (e: { n: number; unit: 'day' | 'week' | 'month' }) => e.n * (e.unit === 'day' ? 1 : e.unit === 'week' ? 7 : 30)
+export const daysOf = (e: { n: number; unit: 'day' | 'week' | 'month' }) => e.n * (e.unit === 'day' ? 1 : e.unit === 'week' ? 7 : 30)
 
 const CORRECTION = /^(?:non+|nan|mais non|non pas [çc]a|pas [çc]a|corrige(?!\s+(?:les|mes|tous|toutes|des|la t[âa]che|le titre))(?:[- ](?:le|la|moi [çc]a)| [çc]a)?|correction|rectifie(?:[- ](?:le|la))?|erreur|tu t'es tromp[ée]e?|t'es tromp[ée]e?|tu t'es plant[ée]e?|tu as fait (?:une )?erreur|je me suis tromp[ée]e?|c'est pas [çc]a|oups|attends|en fait|plut[ôo]t|change[- ](?:le|la|[çc]a)|modifie[- ](?:le|la|[çc]a)|je voulais(?: dire)?|j'voulais(?: dire)?|je pensais|c'[ée]tait)(?=$|[\s,.:!;-])[\s,.:!;-]*/i
 const WEAK = /^(?:je voulais|j'voulais|je pensais|en fait|c'[ée]tait)/i
