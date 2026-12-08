@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { aiEnabled } from '../../domain/jarvis/run'
@@ -98,12 +98,15 @@ export function JarvisChat() {
     if (!on) return 'IA coupée (Réglages › Jarvis)'
     if (!box) return 'IA indisponible : boîte aux lettres non réglée'
     if (until && until > new Date().toISOString()) return `IA en pause jusqu’à ${new Date(until).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
-    return typeof navigator !== 'undefined' && navigator.onLine === false ? 'Hors ligne : Jarvis local seulement' : ''
+    const waiting = ((await db.meta.get('jarvisQueue'))?.value as unknown[] | undefined)?.length ?? 0
+    const wait = waiting ? ` · ${waiting} demande${waiting > 1 ? 's' : ''} en attente du réseau` : ''
+    return typeof navigator !== 'undefined' && navigator.onLine === false ? `Hors ligne : Jarvis local seulement${wait}` : wait.slice(3)
   }, [snap.open], '')
   const show = useJarvisToast()
   const toast = useToast()
   const { push } = useNav()
   const end = useRef<HTMLDivElement>(null)
+  const [q, setQ] = useState('')
   const close = () => { open = false; prefill = undefined; emit() }
   useEffect(() => { if (snap.open) setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 60) }, [journal.length, snap.pending.length, snap.open])
 
@@ -134,13 +137,20 @@ export function JarvisChat() {
     else if (t.type === 'listItem') push({ kind: 'inbox' })
   }
 
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const shown = q.trim() ? journal.filter((e) => norm(`${e.said} ${e.reply} ${e.focus?.map((f) => f.label).join(' ') ?? ''}`).includes(norm(q.trim()))) : journal
+
   return (
     <Sheet open={snap.open} onClose={close} title="Jarvis">
       <div className="space-y-3 pb-2">
+        {journal.length >= 8 && (
+          <input type="search" className="field w-full !py-2 text-[14.5px]" placeholder="Chercher dans l’historique" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l’historique de Jarvis" />
+        )}
+        {q.trim() && !shown.length && <p className="px-1 text-[14px] text-ink-3">Rien trouvé pour « {q.trim()} ».</p>}
         {journal.length === 0 && snap.pending.length === 0 && (
           <p className="px-1 text-[14px] text-ink-3">Tape ou dicte : une tâche, une commande, une question. Tout reste ici : tu peux revenir sur une action (« Annuler », « Pas ça ») ou lui dire qu’il s’est trompé, il voit les derniers échanges.</p>
         )}
-        {journal.map((e) => {
+        {shown.map((e) => {
           const r = rich.get(e.id)
           const undone = Boolean(e.undoneAt)
           return (

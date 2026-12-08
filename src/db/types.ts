@@ -66,6 +66,8 @@ export interface Task extends Base {
   dueAt?: ISO
   /** Vrai quand l'heure de dueAt a été choisie (calée dans le calendrier), même 9 h pile (V0.18). */
   timed?: boolean
+  /** Durée prévue en minutes (V0.19), choisie dans la fiche, au calendrier (étirer le bloc) ou dite à Jarvis. */
+  durationMin?: number
   /** Date prévue d'origine de l'occurrence (récurrences fixes). */
   scheduledAt?: ISO
   snoozeCount: number

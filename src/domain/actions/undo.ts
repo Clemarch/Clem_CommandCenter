@@ -34,7 +34,15 @@ export class UndoLog {
 export type Undo = () => Promise<void>
 
 /** État d'un objet avant une commande : `before` absent = il n'existait pas (l'annuler le supprime). */
-export interface Snapshot { table: string; id: string; before?: unknown; /** Pièce jointe (blob) : non copiable, l'annulation différée est refusée. */ unsafe?: boolean }
+export interface Snapshot {
+  table: string
+  id: string
+  before?: unknown
+  /** État juste après la commande (V0.19) : l'annulation ne défait que les champs encore identiques. */
+  after?: unknown
+  /** Pièce jointe (blob) : non copiable, l'annulation différée est refusée. */
+  unsafe?: boolean
+}
 
 function record(table: string, id: string, before: unknown) {
   const r = UndoLog.recorder

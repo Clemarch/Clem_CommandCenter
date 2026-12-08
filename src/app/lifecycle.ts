@@ -4,7 +4,7 @@ import { seed } from '../db/seed'
 import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles, cleanupJarvisMistakes } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso } from '../lib/ids'
-import { announce, runPendingAndAnnounce } from '../domain/jarvis/run'
+import { announce, flushJarvisQueue, runPendingAndAnnounce } from '../domain/jarvis/run'
 import { flushOnHide, syncNow } from '../bridge/mailbox'
 
 /** Démarrage : seed, persistance du stockage, Fil du Cockpit, passe de règles ; puis à chaque retour au premier plan. */
@@ -15,6 +15,8 @@ export function useBoot(): { ready: boolean; error?: string } {
     const tick = async () => {
       await trackAppUsage()
       await sweepTasks()
+      // V0.19 : demandes faites hors ligne, rejouées dès que le réseau est là
+      void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {})
       // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
       void runPendingAndAnnounce().catch(() => {}).then(() => refreshBadge())
       await refreshBadge()
@@ -61,8 +63,10 @@ export function useBoot(): { ready: boolean; error?: string } {
     })()
     const onVis = () => (document.visibilityState === 'visible' ? tick() : (refreshBadge(), void flushOnHide()))
     document.addEventListener('visibilitychange', onVis)
+    const onOnline = () => void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {})
+    window.addEventListener('online', onOnline)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
-    return () => { alive = false; document.removeEventListener('visibilitychange', onVis); window.clearInterval(iv) }
+    return () => { alive = false; document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }
   }, [])
   return state
 }

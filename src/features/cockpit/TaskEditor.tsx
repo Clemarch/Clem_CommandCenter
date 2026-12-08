@@ -11,6 +11,7 @@ import { useToast } from '../../ui/Toast'
 import { deleteTask, deleteThreadSession, logThreadSession, resetTaskUrgency, reviveTask, setTaskLevel, setTaskStatus, setTaskTags, updateTask } from '../../domain/actions'
 import { nudgeProfile, urgencyFromDates } from '../../domain/rules/matrix'
 import { describeRecurrence } from '../../domain/rules/recurrence'
+import { estimateMinutes, fmtDuration } from '../../domain/rules/plan'
 import { TagInput } from '../../ui/TagInput'
 import { fromLocalInput, toLocalInput } from '../../lib/format'
 import { AttachmentView } from '../../ui/Attachment'
@@ -57,6 +58,8 @@ function UsefulNotes({ taskId }: { taskId: string }) {
     </div>
   )
 }
+
+const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240]
 
 function Group({ children }: { children: React.ReactNode }) {
   return <div className="card space-y-2.5 p-3">{children}</div>
@@ -185,6 +188,14 @@ export function TaskEditor({ id }: { id: string }) {
             <div className="kicker">Quand</div>
             <DateField label="Deadline obligatoire" value={task.hardDeadline} onChange={(v) => save({ hardDeadline: v })} />
             <DateField label="Me la remontrer" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+            <label className="flex items-center gap-3 text-[14px] text-ink-2">
+              <span className="shrink-0">Durée</span>
+              <select className="field flex-1" aria-label="Durée" value={task.durationMin ?? 0} onChange={(e) => save({ durationMin: Number(e.target.value) || undefined })}>
+                <option value={0}>Estimée : {fmtDuration(estimateMinutes({ ...task, durationMin: undefined }))}</option>
+                {DURATIONS.map((m) => <option key={m} value={m}>{fmtDuration(m)}</option>)}
+                {task.durationMin && !DURATIONS.includes(task.durationMin) && <option value={task.durationMin}>{fmtDuration(task.durationMin)}</option>}
+              </select>
+            </label>
             {(task.dueAt || task.hardDeadline) && (
               <div className="flex items-center gap-3">
                 <select className="field flex-1" aria-label="Relancer" value={task.followUpMin ?? 0} onChange={(e) => save({ followUpMin: Number(e.target.value) || undefined })}>

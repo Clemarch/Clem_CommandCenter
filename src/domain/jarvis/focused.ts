@@ -45,6 +45,20 @@ const FORMAT = /\b(?:mets?[- ](?:la|le)? ?en forme|mise en forme|structure\w*|re
 const DETAILS = /(?:ajoute\S*|note\S*|pr[ée]cise\S*|mets?|rajoute\S*|compl[eè]te\S*)\s+(?:dans |aux |en |[aà] )?(?:les |la )?(?:d[ée]tails?|description|infos?|commentaires?|pr[ée]cisions?)\s*:?\s*(.+)$/i
 const DETAILS_AFTER = /^(?:d[ée]tails?|infos?|pr[ée]cision)\s*:\s*(.+)$/i
 
+const DURATION = /\b(?:ca (?:prend|dure|va prendre|demande)|(?:il|ca) (?:me )?faut|duree(?: de| :)?|prevoi[rst]|compte[rz]?|ca me prend|temps(?: estime)?(?: de| :)?)\s*:?\s*(?:environ |a peu pres |genre |une? )?(\d+(?:[.,]\d+)?|une|un|demi)?\s*(h(?![a-z])|heures?|min\b|mn\b|minutes?|demi-heure|quart d'heure)\s*(\d{1,2})?/
+
+/** « ça prend 1h30 » → 90 ; rien de reconnu → undefined. */
+export function durationOf(s: string): number | undefined {
+  const m = DURATION.exec(s)
+  if (!m) return undefined
+  const unit = m[2]
+  if (unit === 'demi-heure') return 30
+  if (unit === "quart d'heure") return 15
+  const n = !m[1] || m[1] === 'un' || m[1] === 'une' ? 1 : m[1] === 'demi' ? 0.5 : Number(m[1].replace(',', '.'))
+  const min = /^h|heure/.test(unit) ? n * 60 + (m[3] ? Number(m[3]) : 0) : n
+  return min >= 5 && min <= 600 ? Math.round(min / 5) * 5 : undefined
+}
+
 /** Toutes les intentions lisibles dans la phrase (plusieurs possibles : « décale à lundi et mets-la en urgent »). */
 export function detectIntents(raw: string, ctx: Ctx, now: Date = new Date(), targetType: Target['type'] = 'task'): Intent[] {
   const text = raw.replace(/[’‘]/g, "'").trim()
@@ -59,6 +73,9 @@ export function detectIntents(raw: string, ctx: Ctx, now: Date = new Date(), tar
   const rm = text.match(RENAME)
   if (rm && targetType !== 'listItem') return [{ kind: 'edit', patch: { title: cap(clean(rm[1].replace(/^["«\s]+|["»\s]+$/g, ''))) } }]
 
+  // Durée : « ça prend 2h », « durée 45 min », « prévois 1h30 » (V0.19)
+  const dur = durationOf(s)
+  if (dur && targetType === 'task') return [{ kind: 'edit', patch: { durationMin: dur } }]
   // Relance, sonnerie : « enlève la relance » ne veut pas dire « supprime la tâche »
   const reminderOff = /\b(?:enleve\w*|retire\w*|supprim\w*|annule\w*|coupe\w*|sans)\s+(?:la |le |les |l')?(relances?|rappels?|sonneries?|alarmes?|reveils?)\b/.exec(s)
   if (reminderOff && targetType === 'task') {

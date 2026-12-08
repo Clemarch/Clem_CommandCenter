@@ -20,7 +20,8 @@ export function useJarvisToast() {
   const { push } = useNav()
   const show = (r: JarvisResult, prefix = ''): void => toast.show(`${prefix}${r.message}`, {
     undo: r.undo,
-    action: r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
+    choices: r.choices?.map((c) => ({ label: c.label, run: async () => show(await c.apply()) })),
+    action: r.choices ? undefined : r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
       : !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
   })
   return show

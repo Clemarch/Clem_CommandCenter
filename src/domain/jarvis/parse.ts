@@ -105,6 +105,8 @@ export interface TaskPatch {
   hardDeadline?: string | null
   /** Texte ajouté aux détails de la tâche (à la suite de l'existant). */
   addDetails?: string
+  /** Durée prévue en minutes (null = revenir à l'estimation). */
+  durationMin?: number | null
   /** Règle à retenir après une correction. */
   learn?: LangRule
 }

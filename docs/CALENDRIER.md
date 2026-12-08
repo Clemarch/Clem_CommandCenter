@@ -78,4 +78,6 @@ Accueil › **Calendrier** (à côté de « Aujourd'hui » et « Tâches ») :
 - **À caler** : la barre collée en haut liste les tâches sans heure qui comptent (en retard, du jour, importantes, critiques). Glisse-les dans la grille, ou relâche une tâche sur cette barre pour lui retirer son heure.
 - **Toucher un créneau vide** : choisis la tâche à y caler. Sous la journée, « Prochain créneau libre d'1 h » en un toucher. « Jarvis, organise » propose un plan.
 - Une tâche calée part dans le calendrier des tâches (ESSEC) comme avant.
+- **V0.19 · 3 jours** : sur iPhone, la vue « 3 jours » remplace avantageusement la semaine (titres lisibles). Le choix de vue est gardé.
+- **V0.19 · Durée** : étire une tâche par sa poignée du bas (vues Jour et 3 jours) pour changer sa durée, au quart d'heure, avec Annuler. Aussi dans la fiche (**Durée**) ou à Jarvis : « @tâche ça prend 1h30 ». Sans durée choisie, l'estimation d'avant s'applique (#30min, type de tâche).
 - Le script **Cockpit Sync V0.18** envoie 5 semaines d'agenda (au lieu de 14 jours) pour la vue Mois : recolle-le dans Scriptable. Sans lui, tout marche, la vue Mois montre seulement 14 jours d'événements.
