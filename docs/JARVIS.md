@@ -2,7 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## 0. V0.22 : Jarvis organise, protège et prépare
+## 0. V0.22.1 : répondre à Jarvis en un mot
+
+- Quand Jarvis propose quelque chose, il liste **une action par ligne** (« « Vlog Singapour » : importance critique ») et pose la question avec deux boutons, **Oui, applique** / **Non**.
+- Tu peux aussi taper ou dire **« ok », « oui », « vas-y », « non », « la 2 »** : la réponse va à sa dernière question (30 min), sans repasser par l'IA. Un « ok » ou un « merci » sans question en attente ne crée **jamais** de tâche.
+- Appliquer depuis le bandeau ferme la question : un « ok » plus tard ne la rejoue pas.
+
+## 0 bis. V0.22 : Jarvis organise, protège et prépare
 
 - **Durée dans la phrase.** « préparer le devis demain (2h) », « réviser pendant 1h30 » : la tâche garde sa durée, utilisée partout (charge du jour, plan, Calendrier).
 - **Découper une tâche.** « découpe la refonte du site en étapes » : Jarvis (IA) crée des sous-tâches numérotées, avec leur durée, dans le même projet. La fiche de la tâche montre les **Étapes** (progression, temps restant) et un bouton « Ajouter des étapes avec Jarvis ». La tâche mère se coche toute seule quand toutes ses étapes sont faites.
@@ -18,7 +24,7 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 - **Ce qui demande l'IA.** Découper, poser une dépendance, modifier un événement, chercher les contradictions entre notes et « Chercher avec Jarvis » passent par Jarvis IA (section 5). Le reste (durées, plan, replanification, deep work, briefings, digest, recherche par le sens locale) marche sans réseau.
 - **Cohérence.** Une fois par semaine (ou « cherche les incohérences ») : notes qui se contredisent, informations datées ou dépassées, dépendances cassées, grosses tâches sans étapes. Résultat dans Suivi et dans la conversation.
 
-## 0 bis. V0.21 : Jarvis, le centre de tout
+## 0 ter. V0.21 : Jarvis, le centre de tout
 
 - **Tout passe par Jarvis.** Le Raccourci iPhone, le partage, les captures de l'Inbox commençant par « Jarvis » : chaque demande est traitée par Jarvis et apparaît dans sa conversation, avec son origine (« via raccourci », « via partage », « rangé tout seul », « contrôle », « Calendrier »). Une entrée du Raccourci est traitée à la prochaine ouverture (ou synchro) du Cockpit : tes données vivent sur le téléphone, la boîte aux lettres ne peut pas agir à sa place.
 - **Tous les pouvoirs.** Créer, modifier, supprimer : tâches (avec durée), fils continus, événements, suivis (« crée un suivi Sport, 3 fois par semaine »), notes (« ajoute à la note Voyage … »), projets (« renomme le projet … », « mets le projet … en pause ») ; et relier : « range cette note dans le projet Voyage », « lie la tâche … à la note … ».

@@ -7,7 +7,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
-import type { Command, Ctx } from './parse'
+import type { Command, Ctx, TaskPatch } from './parse'
 import type { Level } from './types'
 
 export interface AiPlan {
@@ -19,6 +19,8 @@ export interface AiPlan {
   dropped: number
   /** Seconde lecture possible quand l'IA hésite (V0.19). */
   alt?: AiPlan
+  /** Une ligne lisible par action (V0.23), pour montrer clairement ce qui va changer. */
+  lines?: string[]
 }
 
 export const SURE = 0.75
@@ -442,7 +444,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   }
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
-  const plan: AiPlan = { commands, confidence, summary: summarize(commands, ctx), dropped }
+  const plan: AiPlan = { commands, confidence, summary: summarize(commands, ctx), dropped, lines: commands.map((c) => summarize([c], ctx)) }
   // L'IA hésite : sa seconde lecture, proposée à côté de la première
   const alt = (obj as { alt?: unknown }).alt
   if (confidence < SURE && alt && typeof alt === 'object' && !('alt' in (alt as object) && (alt as { alt?: unknown }).alt)) {
@@ -459,6 +461,27 @@ function fmt(iso?: string): string {
   return ` (${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}h${p(d.getMinutes())})`
 }
 
+const clip = (x: string, n = 48) => (x.length > n ? `${x.slice(0, n - 1).trim()}…` : x)
+const IMP = ['mineure', 'utile', 'importante', 'critique']
+const URG = ['pas pressé', 'bientôt', 'urgent', 'immédiat']
+/** Ce que change une modification, en clair : « projet Voyage, importance haute, titre → … ». */
+function editLabel(p: TaskPatch, ctx?: Ctx): string {
+  const out: string[] = []
+  if (p.title) out.push(`titre → « ${clip(p.title, 40)} »`)
+  if (p.projectId !== undefined) out.push(p.projectId ? `projet ${ctx?.projects?.find((x) => x.id === p.projectId)?.name ?? '…'}` : 'sans projet')
+  if (p.importance !== undefined) out.push(`importance ${IMP[p.importance] ?? p.importance}`)
+  if (p.urgency !== undefined) out.push(`urgence ${URG[p.urgency] ?? p.urgency}`)
+  if (p.dueAt !== undefined) out.push(p.dueAt ? `le${fmt(p.dueAt).replace(/[()]/g, '')}` : 'sans date')
+  if (p.hardDeadline !== undefined) out.push(p.hardDeadline ? `deadline${fmt(p.hardDeadline).replace(/[()]/g, '')}` : 'sans deadline')
+  if (p.durationMin !== undefined) out.push(p.durationMin ? `durée ${p.durationMin} min` : 'durée estimée')
+  if (p.addDetails) out.push(`détails + « ${clip(p.addDetails, 40)} »`)
+  if (p.alarm) out.push('sonnerie')
+  if (p.followUpMin !== undefined) out.push(p.followUpMin ? `relance ${p.followUpMin} min` : 'sans relance')
+  if (p.thread !== undefined) out.push(p.thread ? 'devient un fil' : 'redevient une tâche')
+  if (p.recurrence !== undefined) out.push(p.recurrence ? 'récurrente' : 'plus récurrente')
+  return out.join(', ') || 'modifier'
+}
+
 export function summarize(cmds: Command[], ctx?: Ctx): string {
   const name = (arr: Array<{ id: string }> | undefined, id: string, key: 'name' | 'title' | 'text') =>
     ((arr?.find((x) => x.id === id) as Record<string, string> | undefined)?.[key]) ?? '…'
@@ -473,7 +496,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'note': return `Note : ${c.title}`
       case 'project': return `Projet : ${c.name}`
-      case 'edit': return `Modifier : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'edit': return `« ${clip(name(ctx?.tasks, c.taskId, 'title'))} » : ${editLabel(c.patch, ctx)}`
       case 'tidy': return 'Ranger les doublons'
       case 'formatNotes': return c.projectId ? `Mettre en forme les notes de ${name(ctx?.projects, c.projectId, 'name')}` : c.all ? 'Mettre en forme toutes les notes' : 'Mettre en forme la note'
       case 'delete': return `Supprimer : ${c.target.type === 'task' ? name(ctx?.tasks, c.target.id, 'title') : c.target.type === 'listItem' ? name(ctx?.listItems, c.target.id, 'text') : name(ctx?.notes, c.target.id, 'title')}`
@@ -572,7 +595,7 @@ export function sanitizePlan(plan: AiPlan, text: string, ctx: Ctx): AiPlan {
   if (kept.length === plan.commands.length) return { ...plan, ...withAlt }
   // La première lecture est vidée par le garde-fou : la seconde, si elle tient, devient la proposition
   if (!kept.length && alt?.commands.length) return { ...alt, confidence: Math.min(alt.confidence, 0.6) }
-  return { ...plan, ...withAlt, commands: kept, dropped: plan.dropped + plan.commands.length - kept.length, confidence: Math.min(plan.confidence, kept.length ? 0.6 : 0), summary: summarize(kept, ctx) }
+  return { ...plan, ...withAlt, commands: kept, dropped: plan.dropped + plan.commands.length - kept.length, confidence: Math.min(plan.confidence, kept.length ? 0.6 : 0), summary: summarize(kept, ctx), lines: kept.map((c) => summarize([c], ctx)) }
 }
 
 /** Transcrit un mémo vocal (Whisper, français). */
