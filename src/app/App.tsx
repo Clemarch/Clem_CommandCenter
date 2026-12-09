@@ -14,6 +14,7 @@ import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
 import { JarvisChat, openJarvis } from '../features/jarvis/JarvisChat'
 import { useEffect } from 'react'
+import { trackViewport } from '../lib/viewport'
 import { CommandPalette } from '../features/jarvis/CommandPalette'
 import { TaskEditor } from '../features/cockpit/TaskEditor'
 import { ArchiveView } from '../features/cockpit/ArchiveView'
@@ -58,6 +59,8 @@ function Shell() {
   // ?jarvis=1 ou ?jarvis=clavier → la conversation, prête à écrire ; ?jarvis=micro → dictée tout de suite ;
   // ?capture=1 → la feuille de capture
   const { setCaptureOpen } = useNav()
+  // V0.24 : barre du bas et boutons flottants recollés au bas visible, même après le clavier
+  useEffect(() => trackViewport(), [])
   useEffect(() => {
     if (!boot.ready) return
     const go = () => {

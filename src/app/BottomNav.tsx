@@ -27,7 +27,7 @@ export function BottomNav() {
     )
   }
   return (
-    <nav className="bottom-nav fixed inset-x-3 z-30" style={{ bottom: 'calc(var(--sab) + 8px)' }}>
+    <nav className="bottom-nav vv-fix fixed inset-x-3 z-30" style={{ bottom: 'calc(var(--sab) + 8px)' }}>
       <div className="glass flex h-[var(--nav-h)] items-stretch rounded-[28px] px-1" style={{ background: 'var(--c-bg-2)' }}>
         {btn(ITEMS[0])}
         {btn(ITEMS[1])}

@@ -3,6 +3,7 @@
  * Règles écrites à la main, testées ; ce qui n'est pas compris retourne `null` (et part dans l'Inbox).
  * L'étage IA (V0.4) produira les mêmes commandes : l'exécution ne change pas.
  */
+import { applyWordRules, DEFAULT_WORD_RULES, intensities, type WordRule } from './wordRules'
 import type { Level, SnoozeKindOrDate } from './types'
 import { findDate } from './dates'
 import { hashtagsIn } from '../rules/tags'
@@ -30,6 +31,8 @@ export interface Ctx {
   focus?: Array<{ type: 'task' | 'note' | 'project' | 'listItem' | 'resolution' | 'list'; id: string; label: string }>
   /** Corrections passées : ce que l'utilisateur a dit, ce que Jarvis a fait de travers, ce qu'il voulait (V0.18). */
   lessons?: Lesson[]
+  /** Mots-règles (V0.24) : « hyper », « parfois », « continue »… réglent un champ au lieu d'aller dans le titre. */
+  wordRules?: WordRule[]
   /** Ce que Jarvis sait de l'utilisateur (V0.23), en phrases courtes. */
   memory?: string[]
   /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
@@ -106,6 +109,7 @@ export type Command =
   | { kind: 'replan' }
   | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }
   | { kind: 'extractTasks'; noteId: string }
+  | { kind: 'mergeNotes'; noteIds: string[]; query?: string; title?: string; projectId?: string }
   | { kind: 'deepWork'; patch: { on?: boolean; days?: number[]; start?: string; end?: string; toCalendar?: boolean } }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
@@ -221,28 +225,26 @@ export function findTaskByWords(q: string, ctx: Ctx, kind?: 'task' | 'thread') {
   return hits.length === 1 ? hits[0] : undefined
 }
 
-export function levels(text: string): { text: string; importance?: Level; urgency?: Level } {
+export function levels(text: string, rules?: WordRule[]): { text: string; importance?: Level; urgency?: Level } {
   let importance: Level | undefined
   let urgency: Level | undefined
   let t = text
-  // V0.23.1 : l'intensité dite autour du mot (« hyper important », « assez urgent », « pas très urgent ») donne le niveau
-  // et disparaît du titre, avec son « c'est » éventuel.
+  // V0.24 : l'intensité dite devant le mot (« hyper important », « assez urgent », « pas très urgent ») vient des
+  // mots-règles (réglables) ; elle donne le niveau et disparaît du titre, avec son « c'est » éventuel.
   const LEAD = "(?:(?:c'est|c est|et|mais|,)\\s+)*"
-  const HIGH = '(?:tres|hyper|super|ultra|vraiment|extremement|trop|archi|over|mega|vachement)'
-  const MID = '(?:assez|plutot|relativement|quand meme)'
-  const LOW = '(?:un peu|moyennement|moyen|peu|legerement)'
-  const NONE = '(?:pas(?: tres| trop| du tout| vraiment)?|aucunement)'
-  const grade = (w: string, base: Level): Level => new RegExp(`^${NONE}\\b`).test(w) ? 0 : new RegExp(`^${HIGH}\\b`).test(w) ? 3 : new RegExp(`^${LOW}\\b`).test(w) ? 1 : base
+  const ints = intensities(rules ?? DEFAULT_WORD_RULES)
+  const MODS = ints.map(([w]) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   const levelOf = (word: string, set: (l: Level) => void, strong: string) => {
-    const re = new RegExp(`${LEAD}\\b((?:${NONE}|${HIGH}|${MID}|${LOW})\\s+)?(${word})e?s?\\b`, 'g')
+    const re = new RegExp(`${LEAD}\\b(?:(${MODS})\\s+)?(${word})e?s?\\b`, 'g')
     // « critique », « vital » seuls ne comptent qu'en fin de phrase (« lire la critique du film » reste un titre)
     const m = [...simple(t).matchAll(re)].find((x) => !new RegExp(`^(?:${strong})$`).test(x[2]) || x[1] || /^[\s,.!]*(?:$|et\b)/.test(simple(t).slice((x.index ?? 0) + x[0].length)))
     if (!m) return
-    const mod = (m[1] ?? '').trim()
-    set(new RegExp(`^(?:${strong})$`).test(m[2]) ? (mod && new RegExp(`^${NONE}`).test(mod) ? 0 : 3) : grade(mod, 2))
+    const mod = ints.find(([w]) => w === m[1])?.[1]
+    const isStrong = new RegExp(`^(?:${strong})$`).test(m[2])
+    set(mod === 0 ? 0 : isStrong ? 3 : mod ?? 2)
     t = t.slice(0, m.index) + ' ' + t.slice((m.index ?? 0) + m[0].length)
   }
-  levelOf('critique|vitale?|cruciale?|prioritaire|important', (l) => { importance = l }, 'critique|vitale?|crucial')
+  levelOf('critique|vitale?|cruciale?|prioritaire|important', (l) => { importance = l }, 'critique|vitale?|cruciale?')
   levelOf('immediatement|tout de suite|urgent', (l) => { urgency = l }, 'immediatement|tout de suite')
   // le texte simplifié et le texte réel ont la même longueur : on nettoie aussi les accents restants
   if (importance !== undefined || urgency !== undefined) {
@@ -338,7 +340,10 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   const tags = hashtagsIn(` ${text}`)
   text = text.replace(/(^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
   const proj = projectIn(text, ctx); text = proj.text
-  const lv = levels(text); text = lv.text
+  const lv = levels(text, ctx.wordRules); text = lv.text
+  // V0.24 : mots-règles (« continue », « parfois », « vite fait »…) : un réglage, jamais dans le titre
+  const wr = applyWordRules(text, ctx.wordRules ?? DEFAULT_WORD_RULES); text = wr.text
+  if (wr.thread) thread = true
   const d = findDate(text, now)
   if (d) text = d.rest
   const title = cap(clean(text.replace(/^(?:de |d')/i, '')).replace(/^[«"“]\s*(.+?)\s*[»"”]$/, '$1'))
@@ -346,18 +351,21 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   // Règles apprises : « apprendre… » devient un fil tous les 2 jours, etc.
   const rule = ruleFor(title, ctx)
   if (rule?.thread) thread = true
-  const nudge = thread ? rule?.nudgeEveryDays : undefined
+  const nudge = thread ? wr.nudgeEveryDays ?? rule?.nudgeEveryDays : undefined
   return {
-    kind: 'task', title, tags, projectId: proj.projectId ?? rule?.projectId, importance: lv.importance, urgency: lv.urgency, thread,
+    kind: 'task', title, tags: [...new Set([...tags, ...wr.tags])], projectId: proj.projectId ?? rule?.projectId, importance: lv.importance ?? wr.importance, urgency: lv.urgency ?? wr.urgency, thread,
     ...(nudge ? { nudgeEveryDays: nudge } : {}),
     followUpMin: opts.followUpMin, alarm: opts.alarm,
-    ...(dur.min ? { durationMin: dur.min } : {}),
+    ...(dur.min ?? wr.durationMin ? { durationMin: dur.min ?? wr.durationMin } : {}),
     dueAt: d && !d.deadline ? new Date(d.date.getTime() - (opts.earlyMin ?? 0) * 60_000).toISOString() : undefined,
     hardDeadline: d?.deadline ? d.date.toISOString() : undefined,
   }
 }
 
 export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): Command | null {
+  // V0.24 : « fusionne toutes mes notes sur la Thaïlande » (l'app retrouve les notes elle-même)
+  const mg = stripWake(input).replace(/[’]/g, "'").match(/^(?:peux-tu |tu peux )?(?:fusionne|assemble|regroupe|r[ée]unis|rassemble|combine|compile)[rz]?\s+(?:toutes\s+|tous\s+)?(?:mes\s+|les\s+)?notes\s+(?:sur|de|du|des|à propos de|a propos de|concernant|qui parlent d[eu']|li[ée]es? [àa])\s*(?:la |le |l'|les )?(.+?)(?:\s+(?:en une(?: seule)?(?: note)?|dans une(?: seule)? note|ensemble))?\s*[.!]?$/i)
+  if (mg) return { kind: 'mergeNotes', noteIds: [], query: mg[1].trim() }
   const text = stripWake(input)
   if (!text) return null
   const s = simple(text)

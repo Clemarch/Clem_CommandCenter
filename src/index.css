@@ -142,6 +142,7 @@
   .tap { min-height: 44px; min-width: 44px; }
 
   .safe-top { padding-top: calc(var(--sat) + 8px); }
+  .vv-fix { transform: translateY(var(--vv-fix, 0px)); }
   .pb-nav { padding-bottom: calc(var(--nav-h) + var(--sab) + 80px); }
 
   .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 10px; background: var(--c-bg-3); }

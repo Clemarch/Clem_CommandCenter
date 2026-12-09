@@ -38,6 +38,8 @@ const FOR_NOW = /\b(?:pour (?:l'instant|le moment|l'heure|maintenant)|pas (?:mai
 const COMPLETE = /(?:^|\b)(?:c'?est (?:fait|bon|regle|fini|termine|ok|reserve|paye|envoye|achete)|deja (?:fait|regle|reserve|paye)|fait(?: !)?$|j'ai (?:fini|fait|termine|reserve|achete|appele|paye|envoye|pris|reussi|regle|commande|recu)|je l'ai (?:fait|fini|reserve|achete|appele|paye|envoye|regle|commande)|termine[e]?\b|coche\w*|valide\w*|marque[- ](?:la|le)? ?(?:comme )?(?:faite?|terminee?)|done)\b/
 const SNOOZE_VERB = /\b(?:report\w*|decal\w*|repouss\w*|deplace\w*|recul\w*|remet\w*|remets|glisse\w*|bascule\w*|avance\w*)\b/
 const RENAME = /(?:renomme\w*|rebaptise\w*|change(?:r|z)? (?:le )?(?:titre|nom)|appelle[- ](?:la|le)|intitule\w*)(?:\s+(?:en|par|pour|comme))?\s*:?\s+(.+)$/i
+/** Consigne de style sur un titre (« plus court », « succinct », « clair », « il doit être… ») : à réécrire, pas à recopier. */
+export const STYLE_ASK = /^(?:le |la |l'|les )?(?:fil|tache|note|titre|projet|nom)\b|\b(?:il|elle|ca|le titre|le nom) doit\b|\b(?:doit etre|qu'il soit|qu'elle soit|de facon|de maniere|pour qu'?il|pour qu'?elle|plus (?:court|clair|simple|precis|concis|lisible|actionnable)|succinct\w*|concis\w*|clair\w*|efficace\w*|actionnable\w*|percutant\w*|propre\w*|mieux|reformul\w*|resum\w*)\b/
 const FOCUS = /\b(?:focus|pomodoro|concentr\w*|session de travail)\b/
 const TO_NOTE = /\b(?:en note|une note|transforme\w* en note|passe\w* en note|garde[- ]la en note)\b/
 const THREAD_ON = /\ben (?:fil|sujet de fond)(?: continu)?\b/
@@ -71,6 +73,8 @@ export function detectIntents(raw: string, ctx: Ctx, now: Date = new Date(), tar
   if (dm && targetType === 'task') return [{ kind: 'edit', patch: { addDetails: clean(dm[1]) } }]
   // Renommer : le nouveau titre est la fin de la phrase
   const rm = text.match(RENAME)
+  // V0.24 : « renomme-le, il doit être court et clair » est une consigne de style, pas un titre : Claude réécrit
+  if (rm && targetType !== 'listItem' && STYLE_ASK.test(simple(rm[1]))) return []
   if (rm && targetType !== 'listItem') return [{ kind: 'edit', patch: { title: cap(clean(rm[1].replace(/^["«\s]+|["»\s]+$/g, ''))) } }]
 
   // Durée : « ça prend 2h », « durée 45 min », « prévois 1h30 » (V0.19)

@@ -9,6 +9,7 @@
  */
 import type { Command, Ctx, TaskPatch } from './parse'
 import type { Level } from './types'
+import { wordRulesForAi } from './wordRules'
 
 export interface AiPlan {
   commands: Command[]
@@ -57,6 +58,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     const meta = [pRef(t.projectId), dd(t.dueAt), t.importance !== undefined || t.urgency !== undefined ? `${t.importance ?? 0}/${t.urgency ?? 0}` : ''].filter(Boolean).join(' ')
     return `${add('T', t.id)}=${t.title}${t.kind === 'thread' ? ' [fil]' : ''}${meta ? ` (${meta})` : ''}`
   }).join(' ; '))
+  if (ctx.wordRules?.length) lines.push('Mots-règles : ' + wordRulesForAi(ctx.wordRules))
   const notes = (ctx.notes ?? []).filter((n) => n.title).slice(0, 40)
   if (notes.length) lines.push('Notes (titres) : ' + notes.map((n) => `${add('N', n.id)}=${n.title.slice(0, 60)}`).join(' ; '))
   const evs = (ctx.events ?? []).slice(0, 30)
@@ -129,6 +131,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"extractTasks","note":"N1"}  (créer les tâches contenues dans une note : Jarvis lit la note lui-même)
 - {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
 - {"type":"remember","fact":"phrase courte"}  (une préférence ou un fait durable que l'utilisateur te demande de retenir : « retiens que… », « à partir de maintenant… », « je préfère… » ; jamais pour une tâche)
+- {"type":"mergeNotes","notes":["N1","N2"]?,"query":"Thaïlande"?,"title":"titre de la note réunie","project":"P1"?}  (fusionner / assembler / regrouper plusieurs notes en une seule : les notes listées, et toutes celles dont le titre, le texte ou les tags parlent de "query" ; l'app recopie leur contenu complet, garde les originales dans l'archive, annulable)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
@@ -148,6 +151,11 @@ Règles :
 - Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
+- TITRE PROPRE : un titre ne contient jamais un mot de réglage. Intensités (hyper, très, super, méga, assez, plutôt, un peu, pas), niveaux (important, urgent, prioritaire), fréquence (parfois, souvent, tous les jours, de temps en temps), nature (continu, en continu, au long cours, récurrent), effort (rapide, vite fait, léger, gros morceau), moments et dates : ils deviennent des champs (importance, urgency, thread, nudgeEveryDays, every, durationMin, due) et disparaissent du titre. « tâche continue » ou « en continu » = "thread":true ; « parfois » ou « de temps en temps » = "thread":true et "nudgeEveryDays":7.
+- MOTS-RÈGLES de l'utilisateur (liste « Mots-règles » du contexte) : ils priment sur ces valeurs par défaut.
+- RENOMMER SELON UNE CONSIGNE (« renomme-le, il doit être court, clair, efficace », « reformule le titre », « rends-le actionnable ») : "edit" (ou "noteEdit"/"projectEdit") avec un NOUVEAU titre qui réécrit le titre ACTUEL de la cible selon la consigne. Ne recopie jamais la consigne dans le titre. Ex. cible « Continue de trier mes photos avec mon app de triage. Rappel tous les 2 » + « il doit être succinct, clair et efficace » → "title":"Trier mes photos".
+- LOTS : « toutes les notes sur X », « toutes les tâches du projet Y », « range chaque tâche… » = une action par objet concerné (ou mergeNotes avec "query" pour réunir des notes). N'en oublie aucune parmi celles listées.
+- Si la cible, l'intention ou la règle est ambiguë, utilise "ask" plutôt que d'écrire une consigne brute dans un titre.
 - importance/urgency : 3 pour "critique", "immédiat", "très/hyper/super/vraiment important ou urgent" ; 2 pour "important"/"urgent"/"assez important" ; 1 pour "un peu" ; 0 pour "pas important"/"pas urgent". Ces mots, comme les moments ("fin de journée" = 18:00, "fin de matinée" = 11:00, "en soirée" = 20:00), ne restent jamais dans le titre.
 - S'il y a un « Contenu partagé » (photo lue, capture d'écran, e-mail, page web) : la phrase est la consigne de l'utilisateur sur ce contenu.
   « note ça (pour X) », « garde », « range » = UNE note avec "body":"@contenu" (le contenu complet est recopié tel quel), un titre court et parlant tiré du contenu, et le projet X s'il existe.
@@ -355,6 +363,13 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       const goal = g && typeof g.n === 'number' && g.n > 0 && ['week', 'month', 'year'].includes(String(g.per)) ? { n: Math.round(g.n), per: g.per as 'week' | 'month' | 'year' } : undefined
       return { kind: 'resolution', name: name[0].toUpperCase() + name.slice(1), ...(str(a.description, 300) ? { description: str(a.description, 300) } : {}), ...(goal ? { goal } : {}) }
     }
+    case 'mergeNotes': {
+      const ids = Array.isArray(a.notes) ? (a.notes as unknown[]).map((n) => ref(refs, 'N', n)).filter((x): x is string => Boolean(x)) : []
+      const query = str(a.query, 60)
+      if (!ids.length && !query) return null
+      const projectId = ref(refs, 'P', a.project)
+      return { kind: 'mergeNotes', noteIds: ids, ...(query ? { query } : {}), ...(str(a.title, 120) ? { title: str(a.title, 120) } : {}), ...(projectId ? { projectId } : {}) }
+    }
     case 'noteEdit': {
       const noteId = ref(refs, 'N', a.note)
       if (!noteId) return null
@@ -518,6 +533,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'focusExtend': return `Prolonger le focus de ${c.minutes} min`
       case 'resolution': return `Suivi : ${c.name}`
       case 'noteEdit': return `Modifier la note : ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'mergeNotes': return `Réunir ${c.noteIds.length ? `${c.noteIds.length} notes` : 'les notes'}${c.query ? ` sur « ${c.query} »` : ''}${c.title ? ` dans « ${c.title} »` : ''}`
       case 'projectEdit': return `${c.remove ? 'Supprimer' : 'Modifier'} le projet : ${name(ctx?.projects, c.projectId, 'name')}`
       case 'link': return 'Lier'
       case 'ask': return `Question : ${c.question}`
