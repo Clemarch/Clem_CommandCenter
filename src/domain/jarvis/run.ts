@@ -112,6 +112,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   ])
   const events = await import('../calendar').then((c) => c.knownEvents()).catch(() => [])
   const memory = await import('./memory').then((m) => m.getMemory()).catch(() => [])
+  const wordRules = await import('./wordRules').then((w) => w.getWordRules()).catch(() => undefined)
   const horizon = now.getTime() + 14 * 864e5
   const soon = events.filter((e) => new Date(e.end).getTime() >= now.getTime() - 3600_000 && new Date(e.start).getTime() <= horizon)
     .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30)
@@ -129,6 +130,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     ...(calendars.length ? { calendars } : {}),
     ...(lessons.length ? { lessons } : {}),
     ...(memory.length ? { memory: memory.map((f) => f.text) } : {}),
+    ...(wordRules ? { wordRules } : {}),
   }
 }
 
@@ -314,6 +316,13 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const id = await createResolution({ name: cmd.name, description: cmd.description, goal: cmd.goal, streak: cmd.streak })
       log.created(db.resolutions, id)
       return { ok: true, message: `Suivi créé : ${cmd.name}${goal}`, undo, command: cmd }
+    }
+    case 'mergeNotes': {
+      const { mergeNotes } = await import('./merge')
+      const r = await mergeNotes(cmd)
+      return r.ok && r.noteId
+        ? { ok: true, message: r.message, undo: r.undo, screen: { kind: 'note', id: r.noteId }, command: cmd, touched: { type: 'note', id: r.noteId, created: true, title: cmd.title } }
+        : { ok: false, message: r.message, command: cmd }
     }
     case 'noteEdit': {
       const n = await db.notes.get(cmd.noteId)
@@ -1031,6 +1040,9 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
       result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
+    } else if (clean && opts.fallback === 'ask' && stripTaskOrder(clean) !== clean.trim()) {
+      // V0.24 : « crée une tâche … » dit clairement ce qu'il faut faire, même sans IA
+      result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: stripTaskOrder(clean), tags: [] })
     } else if (clean && opts.fallback === 'ask') {
       // V0.23 : dans la conversation, une phrase floue n'est jamais une tâche d'office, on demande
       result = { ok: false, keepText: false, message: `Je ne suis pas sûr de ce que tu veux avec « ${short(clean)} ».`, clarify: { question: 'C’est une tâche à créer ?', options: [OPT_MAKE_TASK, OPT_ANSWER, OPT_NO] } }

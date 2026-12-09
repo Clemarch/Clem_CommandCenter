@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -6,7 +6,6 @@ import { aiEnabled, OPT_YES, QUICK, quickTaskReply, runJarvis } from '../../doma
 import { CHECK_SEE } from '../../domain/jarvis/checkup'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
-import { Sheet } from '../../ui/Sheet'
 import { answerQuestion, type Answer, type AnswerItem, type Mention, type Turn } from '../../domain/jarvis/answer'
 import { TYPE_LABEL } from '../../domain/rules/graph'
 import { JarvisBar, useJarvisToast } from './JarvisBar'
@@ -240,7 +239,15 @@ export function JarvisChat() {
   const shown = q.trim() ? journal.filter((e) => norm(`${e.said} ${e.reply} ${e.focus?.map((f) => f.label).join(' ') ?? ''}`).includes(norm(q.trim()))) : journal
 
   return (
-    <Sheet open={snap.open} onClose={close} title="Jarvis">
+    <JarvisPanel open={snap.open} onClose={close} footer={
+      <>
+        {snap.open && <JarvisBar key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill) || snap.keys} />}
+        <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
+          <span>{ai ? <span className="font-semibold text-[color:var(--c-lv2)]">{ai}</span> : journal.length ? `${journal.length} échange${journal.length > 1 ? 's' : ''} gardé${journal.length > 1 ? 's' : ''}` : ''}</span>
+          {journal.length > 0 && <button className="tap -my-3 px-1" onClick={() => void clearJournal()}>Effacer l’historique</button>}
+        </div>
+      </>
+    }>
       <div className="space-y-3 pb-2">
         {journal.length >= 8 && (
           <input type="search" className="field w-full !py-2 text-[14.5px]" placeholder="Chercher dans l’historique" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Chercher dans l’historique de Jarvis" />
@@ -316,13 +323,36 @@ export function JarvisChat() {
         ))}
         <div ref={end} />
       </div>
-      <div className="sticky bottom-0 -mx-4 bg-bg-0 px-4 pt-2 pb-1">
-        {snap.open && <JarvisBar key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill) || snap.keys} />}
-        <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
-          <span>{ai ? <span className="font-semibold text-[color:var(--c-lv2)]">{ai}</span> : journal.length ? `${journal.length} échange${journal.length > 1 ? 's' : ''} gardé${journal.length > 1 ? 's' : ''}` : ''}</span>
-          {journal.length > 0 && <button className="tap -my-3 px-1" onClick={() => void clearJournal()}>Effacer l’historique</button>}
-        </div>
+    </JarvisPanel>
+  )
+}
+
+/**
+ * Conversation de Jarvis en plein écran figé (V0.24) : l'en-tête (avec Fermer) et le champ restent en place,
+ * seul l'historique défile. La hauteur suit la partie visible de l'écran (clavier ouvert compris), et la page
+ * dessous ne bouge plus.
+ */
+function JarvisPanel({ open: isOpen, onClose, footer, children }: { open: boolean; onClose: () => void; footer: ReactNode; children: ReactNode }) {
+  useEffect(() => {
+    if (!isOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    // Fige la page dessous (iOS fait défiler le fond sinon) et la rend à sa place à la fermeture
+    const y = window.scrollY
+    const b = document.body.style
+    const prev = { position: b.position, top: b.top, width: b.width, overflow: b.overflow }
+    Object.assign(b, { position: 'fixed', top: `-${y}px`, width: '100%', overflow: 'hidden' })
+    return () => { window.removeEventListener('keydown', onKey); Object.assign(b, prev); window.scrollTo(0, y) }
+  }, [isOpen, onClose])
+  if (!isOpen) return null
+  return (
+    <div className="fixed inset-x-0 z-40 flex flex-col overflow-hidden" style={{ top: 'var(--vvtop, 0px)', height: 'var(--vvh, 100dvh)', background: 'var(--c-bg-0)', overscrollBehavior: 'contain' }} role="dialog" aria-label="Jarvis">
+      <div className="flex shrink-0 items-center justify-between border-b border-line px-4 pb-2" style={{ paddingTop: 'calc(var(--sat, 0px) + 8px)' }}>
+        <span className="text-[17px] font-semibold">Jarvis</span>
+        <button onClick={onClose} className="h-10 rounded-full bg-bg-3 px-5 text-[15px] font-semibold text-accent active:opacity-70">Fermer</button>
       </div>
-    </Sheet>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3" style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>{children}</div>
+      <div className="shrink-0 border-t border-line px-4 pt-2" style={{ paddingBottom: 'calc(var(--sab-kb, var(--sab)) + 6px)' }}>{footer}</div>
+    </div>
   )
 }

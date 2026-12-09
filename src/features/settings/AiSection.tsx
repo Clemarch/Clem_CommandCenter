@@ -8,6 +8,7 @@ import { aiStatus, claudeCost, statCost, type AiCallStat, type AiEngine, type Ai
 import { runPendingAndAnnounce, setAiEngine } from '../../domain/jarvis/run'
 import { BenchCard } from './BenchCard'
 import { MemoryCard } from './MemoryCard'
+import { WordRulesCard } from './WordRulesCard'
 import { NotifCard } from './NotifCard'
 
 export const AI_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md#activer-claude-et-la-dict%C3%A9e-une-fois'
@@ -95,6 +96,7 @@ export function AiSection() {
         {usage && <UsageCard usage={usage} />}
         <div className="border-t border-line pt-3"><NotifCard /></div>
         <div className="border-t border-line pt-3"><MemoryCard /></div>
+        <div className="border-t border-line pt-3"><WordRulesCard /></div>
         <div className="border-t border-line pt-3"><BenchCard /></div>
         <p className="text-[12.5px] text-ink-3">
           Utilisée aujourd’hui depuis cet iPhone : <span className="num">{meta.usage?.day === today ? meta.usage.n : 0}</span> fois.

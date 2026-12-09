@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## 0. V0.24 : titres propres, mots-règles, lots, conversation stable
+
+- **Mots-règles** (Réglages › Jarvis › Mots-règles) : des mots qui ne vont jamais dans un titre mais règlent quelque chose. Par défaut : hyper, très, méga, super… devant important/urgent = niveau max ; assez, plutôt = 2 ; un peu = 1 ; pas = 0 ; « continue », « en continu » = fil continu ; « parfois », « de temps en temps » = fil relancé chaque semaine ; « souvent » = tous les 2 jours ; « vite fait » = 15 min ; « gros morceau » = 2 h. Touche un mot pour le changer, ajoute les tiens (ex. « boulot » = tag #travail), ou remets ceux par défaut. Jarvis local et Claude les appliquent tous les deux.
+- **Renommer selon une consigne** : « @fil renomme-le, il doit être court, clair et efficace » → Claude réécrit le titre actuel au lieu de recopier la consigne.
+- **Réunir des notes** : « fusionne toutes mes notes sur la Thaïlande » → une note, une section par note, PDF et photos inclus, originales à l'archive. Marche sans IA. Annulable.
+- **Lots** : « range chaque tâche sans projet dans son projet », « toutes les tâches du projet X à lundi » : Claude fait une action par objet, et pose une question si la cible est floue.
+- **Conversation figée** : Jarvis s'ouvre en plein écran, seul l'historique défile, bouton **Fermer** en haut. La barre du bas et les boutons flottants restent collés en bas, même après le clavier.
+
 ## 0. V0.23 : Jarvis passe sur Claude, et te prévient sur l'iPhone
 
 ### Le modèle (Réglages › Jarvis › Modèle)

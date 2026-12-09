@@ -49,13 +49,13 @@ export function FloatingButtons() {
   return (
     <>
       {showBack && (
-        <button onClick={pop} aria-label="Retour" className="glass anim-fade fixed left-3 z-30 flex h-11 items-center gap-0.5 rounded-full pr-4 pl-2 text-[15px] font-semibold text-accent shadow-lg" style={{ bottom: ABOVE_NAV, background: 'var(--c-bg-2)' }}>
+        <button onClick={pop} aria-label="Retour" className="glass anim-fade vv-fix fixed left-3 z-30 flex h-11 items-center gap-0.5 rounded-full pr-4 pl-2 text-[15px] font-semibold text-accent shadow-lg" style={{ bottom: ABOVE_NAV, background: 'var(--c-bg-2)' }}>
           <IconBack width={22} height={22} />Retour
         </button>
       )}
       {showJarvis && (
         // V0.23 : deux boutons bien distincts, au choix. « Jarvis » ouvre le clavier ; le micro dicte tout de suite
-        <div className="anim-fade fixed right-3 z-30 flex h-[52px] items-stretch overflow-hidden rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30" style={{ bottom: ABOVE_NAV }}>
+        <div className="anim-fade vv-fix fixed right-3 z-30 flex h-[52px] items-stretch overflow-hidden rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30" style={{ bottom: ABOVE_NAV }}>
           <button onClick={() => openJarvis({ page, keyboard: true })} aria-label="Écrire à Jarvis" className="flex items-center gap-1.5 pr-3 pl-4 text-[15px] font-semibold active:bg-black/10">
             <IconSpark width={20} height={20} />Jarvis
           </button>
