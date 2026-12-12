@@ -697,13 +697,14 @@ export async function getAiEngine(): Promise<AiEngine> {
 }
 export async function setAiEngine(v: AiEngine): Promise<void> { await setMeta('aiEngine', v) }
 
-/** Après un refus du serveur, on laisse l'IA tranquille un moment (clé absente : 6 h, quota : 1 h). */
+/** Après un refus du serveur, on laisse l'IA tranquille un moment (clé absente : 6 h, plafond du mois : 12 h, quota : 1 h). */
 export async function noteAiError(e: unknown) {
   const status = e instanceof AiError ? e.status : 0
   const db = currentDb()
   await db.meta.put({ key: 'aiLastError', value: e instanceof Error ? e.message : String(e) })
-  if (status === 503 || status === 429 || status === 401) {
-    const h = status === 503 || status === 401 ? 6 : 1
+  // Plafond mensuel atteint (V0.29) : pause de 12 h, le Worker dira quand Claude repart
+  if (status === 503 || status === 429 || status === 401 || status === 402) {
+    const h = status === 402 ? 12 : status === 503 || status === 401 ? 6 : 1
     await db.meta.put({ key: 'aiPausedUntil', value: new Date(Date.now() + h * 3600_000).toISOString() })
   }
 }

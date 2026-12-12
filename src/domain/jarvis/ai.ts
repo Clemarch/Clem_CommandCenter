@@ -699,6 +699,7 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
   const timer = setTimeout(() => ctrl.abort(), timeout)
   try {
     const res = await fetchImpl(ep.url + path, { method: 'POST', body, cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': type } })
+    if (res.status === 402) throw new AiError((await res.text().catch(() => '')).replace(/^IA \(Claude\) : /, 'Jarvis IA en pause : ') || 'Jarvis IA en pause : plafond mensuel atteint', 402)
     if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Claude ANTHROPIC_KEY manquante dans le Worker)' : res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return res
   } catch (e) {
