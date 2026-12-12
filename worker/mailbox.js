@@ -42,7 +42,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
-import { fetchNew, mailEntry, parseMail, worthReading } from './mail.js'
+import { asideEntry, classify, fetchNew, hostFor, mailEntry, parseMail } from './mail.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -489,15 +489,38 @@ export async function handle(request, env, fetchImpl = fetch) {
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
   }
-  // V0.27 : état de la relève des e-mails (Réglages), et relève à la demande
-  if (url.pathname.replace(/\/$/, '') === '/mail/status') {
-    if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return reply(JSON.stringify({ configured: false }), 200, 'application/json; charset=utf-8')
-    const st = await mailState(env.DB)
-    return reply(JSON.stringify({ configured: true, at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, ...(st.error ? { error: st.error } : {}) }), 200, 'application/json; charset=utf-8')
+  // V0.27 : état de la relève des e-mails (Réglages), et relève à la demande ; V0.29 : plusieurs boîtes, tes règles de tri
+  const mailPath = url.pathname.replace(/\/$/, '')
+  if (mailPath === '/mail/status') {
+    const accounts = mailAccounts(env)
+    if (!accounts.length) return reply(JSON.stringify({ configured: false }), 200, 'application/json; charset=utf-8')
+    const boxes = []
+    let read = 0, kept = 0, aside = 0, at = ''
+    for (const acc of accounts) {
+      const st = await mailState(env.DB, acc.key)
+      read += st.read ?? 0; kept += st.kept ?? 0; aside += st.aside ?? 0
+      if ((st.at ?? '') > at) at = st.at
+      boxes.push({ box: acc.label, user: acc.user, ...(acc.host ? {} : { error: 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix }), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, ...(st.error ? { error: st.error } : {}) })
+    }
+    const error = boxes.find((x) => x.error)?.error
+    return reply(JSON.stringify({ configured: true, at, read, kept, aside, boxes, ...(error ? { error } : {}) }), 200, 'application/json; charset=utf-8')
   }
-  if (url.pathname.replace(/\/$/, '') === '/mail/check') {
+  if (mailPath === '/mail/check') {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)
     return reply(JSON.stringify(await pollMail(env)), 200, 'application/json; charset=utf-8')
+  }
+  if (mailPath === '/mail/rules') {
+    if (request.method === 'POST') {
+      let input
+      try { input = await request.json() } catch { return reply('JSON invalide', 400) }
+      const clean = (l) => (Array.isArray(l) ? l : []).map((x) => String(x || '').trim().slice(0, 120)).filter((x) => x.length >= 2).slice(0, 200)
+      const rules = { important: clean(input.important), aside: clean(input.aside), ignore: clean(input.ignore) }
+      await mailState(env.DB, 'rules')
+      await saveMailState(env.DB, 'rules', rules)
+      return reply(JSON.stringify(rules), 200, 'application/json; charset=utf-8')
+    }
+    const r = await mailState(env.DB, 'rules')
+    return reply(JSON.stringify({ important: r.important ?? [], aside: r.aside ?? [], ignore: r.ignore ?? [] }), 200, 'application/json; charset=utf-8')
   }
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
@@ -543,37 +566,69 @@ export async function handle(request, env, fetchImpl = fetch) {
 
 // ─── E-mails (V0.27) : relève IMAP, tri local, dépôt dans to-cockpit ─────────
 
-async function mailState(db) {
+async function mailState(db, k = 'imap') {
   await db.prepare('CREATE TABLE IF NOT EXISTS mail_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run()
-  const row = await db.prepare("SELECT v FROM mail_state WHERE k = 'imap'").first()
+  const row = await db.prepare('SELECT v FROM mail_state WHERE k = ?').bind(k).first()
   try { return row ? JSON.parse(row.v) : {} } catch { return {} }
 }
-const saveMailState = (db, st) => db.prepare("INSERT INTO mail_state (k, v) VALUES ('imap', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run()
+const saveMailState = (db, k, st) => db.prepare('INSERT INTO mail_state (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, JSON.stringify(st)).run()
 
-/** Relève la messagerie : renvoie le nombre de messages lus, gardés et l'erreur éventuelle (aussi gardée pour les Réglages). */
-export async function pollMail(env, connectImpl, now = new Date()) {
-  if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return { configured: false }
-  await ensureSchema(env.DB)
-  const st = await mailState(env.DB)
-  try {
-    const connect = connectImpl ?? (await import('cloudflare:sockets')).connect
-    const socket = connect({ hostname: env.IMAP_HOST, port: Number(env.IMAP_PORT) || 993 }, { secureTransport: 'on', allowHalfOpen: false })
-    const { messages, state } = await fetchNew(socket, { user: env.IMAP_USER, pass: env.IMAP_PASS }, st.imap, now)
-    let kept = 0
-    for (const { raw } of messages) {
-      const m = parseMail(raw)
-      if (!worthReading(m)) continue
-      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), mailEntry(m)).run()
-      kept++
-    }
-    await saveMailState(env.DB, { imap: state, at: now.toISOString(), read: (st.read ?? 0) + messages.length, kept: (st.kept ?? 0) + kept })
-    if (messages.length) await countUsage(env.DB, 'mail', messages.length)
-    return { configured: true, read: messages.length, kept }
-  } catch (e) {
-    const error = String(e && e.message ? e.message : e).slice(0, 200)
-    await saveMailState(env.DB, { ...st, at: now.toISOString(), error })
-    return { configured: true, read: 0, kept: 0, error }
+/** Les boîtes configurées (V0.29) : IMAP_USER/IMAP_PASS, puis _2, _3, _4. */
+export function mailAccounts(env) {
+  const out = []
+  for (const suffix of ['', '_2', '_3', '_4']) {
+    const user = env[`IMAP_USER${suffix}`], pass = env[`IMAP_PASS${suffix}`]
+    if (!user || !pass) continue
+    const known = hostFor(user)
+    out.push({ suffix, key: `imap${suffix}`, user, pass, host: env[`IMAP_HOST${suffix}`] || known.host, port: Number(env[`IMAP_PORT${suffix}`]) || 993, label: known.label })
   }
+  return out
+}
+
+async function pollAccount(env, acc, rules, connect, now) {
+  const st = await mailState(env.DB, acc.key)
+  if (!acc.host) return { box: acc.label, read: 0, kept: 0, aside: 0, error: `Serveur inconnu : ajoute le secret IMAP_HOST${acc.suffix}` }
+  const open = () => connect({ hostname: acc.host, port: acc.port }, { secureTransport: 'on', allowHalfOpen: false })
+  try {
+    let got
+    // iCloud : l'identifiant est le nom avant « @icloud.com » ; l'adresse complète si le serveur la préfère
+    const icloud = /mail\.me\.com$/.test(acc.host) && acc.user.includes('@')
+    try { got = await fetchNew(open(), { user: icloud ? acc.user.split('@')[0] : acc.user, pass: acc.pass }, st.imap, now) } catch (e) {
+      if (!icloud || !/AUTH|LOGIN|NO /i.test(String(e?.message))) throw e
+      got = await fetchNew(open(), { user: acc.user, pass: acc.pass }, st.imap, now)
+    }
+    let kept = 0, aside = 0
+    for (const { uid, raw } of got.messages) {
+      const m = parseMail(raw)
+      const kind = classify(m, rules)
+      if (kind === 'drop') continue
+      const body = kind === 'jarvis' ? mailEntry(m, acc.label) : asideEntry(m, acc.label, `${acc.key}:${got.state.validity}:${uid}`)
+      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), body).run()
+      if (kind === 'jarvis') kept++
+      else aside++
+    }
+    await saveMailState(env.DB, acc.key, { imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside })
+    if (got.messages.length) await countUsage(env.DB, 'mail', got.messages.length)
+    return { box: acc.label, read: got.messages.length, kept, aside }
+  } catch (e) {
+    const error = String(e && e.message ? e.message : e).replaceAll(acc.pass, '•••').slice(0, 200)
+    await saveMailState(env.DB, acc.key, { ...st, at: now.toISOString(), error })
+    return { box: acc.label, read: 0, kept: 0, aside: 0, error }
+  }
+}
+
+/** Relève chaque boîte : messages lus, gardés pour Jarvis, mis de côté, et l'erreur éventuelle (gardée pour les Réglages). */
+export async function pollMail(env, connectImpl, now = new Date()) {
+  const accounts = mailAccounts(env)
+  if (!accounts.length) return { configured: false }
+  await ensureSchema(env.DB)
+  const rules = await mailState(env.DB, 'rules')
+  const connect = connectImpl ?? (await import('cloudflare:sockets')).connect
+  const boxes = []
+  for (const acc of accounts) boxes.push(await pollAccount(env, acc, rules, connect, now))
+  const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
+  const error = boxes.find((b) => b.error)?.error
+  return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
 }
 
 export default {

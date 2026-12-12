@@ -5,7 +5,7 @@ import { useNav, type Tab } from './nav'
 
 const ITEMS: Array<{ tab: Tab; label: string; Icon: typeof IconCockpit }> = [
   { tab: 'cockpit', label: 'Cockpit', Icon: IconCockpit },
-  { tab: 'lists', label: 'Projets', Icon: IconFolder },
+  { tab: 'lists', label: 'Listes', Icon: IconFolder },
   { tab: 'notes', label: 'Notes', Icon: IconNote },
   { tab: 'suivi', label: 'Suivi', Icon: IconTrack },
 ]

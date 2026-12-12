@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error module JS autonome, sans types
-import { decodeWords, parseMail, worthReading } from './mail.js'
+import { classify, decodeWords, hostFor, parseMail, worthReading } from './mail.js'
 // @ts-expect-error module JS autonome, sans types
 import { handle, pollMail } from './mailbox.js'
 
@@ -38,16 +38,16 @@ const PARCEL = [
 const PROMO = ['From: Boutique <newsletter@shop.example>', 'Subject: -50% ce week-end', 'List-Unsubscribe: <mailto:x@y>', 'Content-Type: text/plain', '', 'Toutes nos offres.', ''].join('\r\n')
 
 /** Serveur IMAP simulé : répond aux commandes du client, ligne par ligne. */
-function fakeImap(mails: Record<number, string>, log: string[], refuse = false) {
+function fakeImap(mails: Record<number, string>, log: string[], refuse: boolean | ((user: string) => boolean) = false) {
   let push: (s: string) => void = () => {}
   const readable = new ReadableStream<Uint8Array>({ start(c) { push = (s) => c.enqueue(new TextEncoder().encode(s)) } })
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
       const line = new TextDecoder().decode(chunk).trim()
-      log.push(line.replace(/LOGIN .*/, 'LOGIN ***'))
+      log.push(line.replace(/LOGIN (\S+) .*/, 'LOGIN $1 ***'))
       const [tag, ...rest] = line.split(' ')
       const cmd = rest.join(' ')
-      if (/^LOGIN/.test(cmd)) push(refuse ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK connecté\r\n`)
+      if (/^LOGIN/.test(cmd)) push((typeof refuse === 'function' ? refuse(cmd.split(' ')[1]) : refuse) ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK connecté\r\n`)
       else if (/^EXAMINE/.test(cmd)) push(`* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n${tag} OK [READ-ONLY] fait\r\n`)
       else if (/^UID SEARCH/.test(cmd)) push(`* SEARCH ${Object.keys(mails).join(' ')}\r\n${tag} OK\r\n`)
       else if (/^UID FETCH/.test(cmd)) {
@@ -79,19 +79,22 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
     const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi', IMAP_PASS: 'secret' }
     const log: string[] = []
     const r = await pollMail(env, () => fakeImap({ 11: PARCEL, 12: PROMO }, log), new Date(2026, 11, 12, 9))
-    expect(r).toEqual({ configured: true, read: 2, kept: 1 })
+    expect(r).toEqual({ configured: true, read: 2, kept: 1, aside: 1 })
     expect(log.some((l) => /UID SEARCH SINCE 10-Dec-2026/.test(l))).toBe(true)
     expect(log.filter((l) => /BODY\.PEEK/.test(l))).toHaveLength(2)
     expect(log.join('\n')).not.toContain('secret')
     const box = await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: { Authorization: 'Bearer k' } }), env)).json()
-    expect(box.entries).toHaveLength(1)
+    expect(box.entries).toHaveLength(2)
+    // La pub est mise de côté sans IA : juste l'en-tête et un extrait, pour le Courrier
+    expect(box.entries[1].text).toMatch(/^COCKPIT-MAIL\/1\n/)
+    expect(JSON.parse(box.entries[1].text.split('\n')[1])).toMatchObject({ subject: '-50% ce week-end', snippet: 'Toutes nos offres.' })
     expect(box.entries[0].text).toMatch(/^Jarvis trie cet e-mail\n---\nE-mail reçu le Fri, 11 Dec 2026/)
     // Passage suivant : seulement après le dernier UID
     const log2: string[] = []
     await pollMail(env, () => fakeImap({ 13: PARCEL }, log2), new Date(2026, 11, 12, 9, 15))
     expect(log2.some((l) => /UID SEARCH UID 13:\*/.test(l))).toBe(true)
     const st = await (await handle(new Request('https://w.dev/mail/status', { headers: { Authorization: 'Bearer k' } }), env)).json()
-    expect(st).toMatchObject({ configured: true, read: 3, kept: 2 })
+    expect(st).toMatchObject({ configured: true, read: 3, kept: 2, aside: 1 })
   })
 
   it('identifiants refusés : erreur gardée pour les Réglages, sans le mot de passe', async () => {
@@ -102,5 +105,42 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
     expect(typeof r.error).toBe('string')
     expect(r.error).toMatch(/AUTHENTICATIONFAILED/)
     expect(r.error).not.toContain('secret')
+  })
+
+  it('V0.29 : tri en trois (Jarvis, de côté, ignoré) et tes règles passent avant tout', () => {
+    const parcel = parseMail(PARCEL), promo = parseMail(PROMO)
+    expect(classify(parcel)).toBe('jarvis')
+    expect(classify(promo)).toBe('aside')
+    expect(classify(promo, { important: ['shop.example'] })).toBe('jarvis')
+    expect(classify(parcel, { aside: ['mondialrelay'] })).toBe('aside')
+    expect(classify(promo, { ignore: ['Boutique'] })).toBe('drop')
+    // Une personne qui t'écrit : pour Jarvis
+    expect(classify(parseMail(['From: Léa <lea@example.fr>', 'Subject: Dîner samedi ?', 'Content-Type: text/plain', '', 'On se voit samedi soir ?', ''].join('\r\n')))).toBe('jarvis')
+    // Notification sans rien à faire : de côté
+    expect(classify(parseMail(['From: Instagram <no-reply@mail.instagram.com>', 'Subject: Nouvelle connexion', 'Content-Type: text/plain', '', 'Quelqu’un a aimé ta photo.', ''].join('\r\n')))).toBe('aside')
+    expect(hostFor('moi@gmail.com')).toEqual({ host: 'imap.gmail.com', label: 'Gmail' })
+    expect(hostFor('moi@laposte.net')).toEqual({ host: 'imap.laposte.net', label: 'La Poste' })
+    expect(hostFor('moi@icloud.com')).toEqual({ host: 'imap.mail.me.com', label: 'iCloud' })
+  })
+
+  it('V0.29 : plusieurs boîtes (Gmail, La Poste, iCloud), serveurs trouvés seuls, règles enregistrées', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_USER: 'a@gmail.com', IMAP_PASS: 'p1', IMAP_USER_2: 'b@laposte.net', IMAP_PASS_2: 'p2', IMAP_USER_3: 'c@icloud.com', IMAP_PASS_3: 'p3' }
+    const auth = { Authorization: 'Bearer k' }
+    await handle(new Request('https://w.dev/mail/rules', { method: 'POST', headers: auth, body: JSON.stringify({ ignore: ['shop.example'], important: [' ', 'x'] }) }), env)
+    expect(await (await handle(new Request('https://w.dev/mail/rules', { headers: auth }), env)).json()).toEqual({ important: [], aside: [], ignore: ['shop.example'] })
+    const hosts: string[] = []
+    const log: string[] = []
+    // iCloud refuse le nom court : la boîte réessaie avec l'adresse complète
+    const r = await pollMail(env, (o: { hostname: string }) => { hosts.push(o.hostname); return fakeImap({ 11: PARCEL, 12: PROMO }, log, (u) => u === '"c"') }, new Date(2026, 11, 12, 9))
+    expect(hosts).toEqual(['imap.gmail.com', 'imap.laposte.net', 'imap.mail.me.com', 'imap.mail.me.com'])
+    expect(log.filter((l) => l.includes('LOGIN')).map((l) => l.replace(/^\S+ /, ''))).toEqual(['LOGIN "a@gmail.com" ***', 'LOGIN "b@laposte.net" ***', 'LOGIN "c" ***', 'LOGIN "c@icloud.com" ***'])
+    // La pub est ignorée partout (règle), le colis part trois fois vers Jarvis
+    expect(r).toMatchObject({ configured: true, read: 6, kept: 3, aside: 0 })
+    expect(r.boxes.map((b: { box: string }) => b.box)).toEqual(['Gmail', 'La Poste', 'iCloud'])
+    const box = await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: auth }), env)).json()
+    expect(box.entries[0].text).toContain('(Gmail)')
+    const st = await (await handle(new Request('https://w.dev/mail/status', { headers: auth }), env)).json()
+    expect(st.boxes).toHaveLength(3)
+    expect(JSON.stringify(st)).not.toMatch(/p1|p2|p3/)
   })
 })

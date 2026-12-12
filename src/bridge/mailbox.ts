@@ -15,10 +15,12 @@ import type { CalEvent } from '../domain/rules/dashboard'
 
 /** Retour du script après création des événements (voir domain/calendar). */
 const CALS_HEADER = 'COCKPIT-CALS/1'
+/** E-mail mis de côté par la boîte aux lettres (V0.29), même en-tête que domain/mail. */
+const ASIDE_HEADER = 'COCKPIT-MAIL/1'
 
 export interface SyncConfig { url: string; token: string }
 export interface MailboxEntry { seq: number; at?: string; text: string }
-export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean; movedFromCalendar?: string[] }
+export interface SyncSummary { received: number; captured: number; added: number; checked: number; pushed: boolean; movedFromCalendar?: string[]; aside?: number }
 
 export function normalizeUrl(raw: string): string {
   let u = raw.trim().replace(/\/+$/, '')
@@ -54,8 +56,9 @@ export function parseCalendar(text: string): CalEvent[] | null {
 }
 
 /** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul), agenda (le plus récent) et captures en texte libre (une par dépôt). */
-export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string; calBack: string[] } {
+export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string; calBack: string[]; aside: Array<{ text: string; at?: string }> } {
   const lines: string[] = []
+  const aside: Array<{ text: string; at?: string }> = []
   const plain: Array<{ externalId: string; text: string }> = []
   const calBack: string[] = []
   let calendar: string | undefined
@@ -64,10 +67,11 @@ export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain:
     if (!t) continue
     if (t.startsWith(CAL_HEADER)) calendar = t
     else if (t.startsWith(CALS_HEADER)) calBack.push(t)
+    else if (t.startsWith(ASIDE_HEADER)) aside.push({ text: t, at: e.at })
     else if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
     else plain.push({ externalId: `ccin:mb${e.seq}`, text: t })
   }
-  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar, calBack }
+  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar, calBack, aside }
 }
 
 /** Empreinte d'un paquet sans sa ligne d'en-tête horodatée. */
@@ -97,7 +101,12 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
   const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
   const out: Omit<SyncSummary, 'pushed'> = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
-  const { packet, plain, calendar, calBack } = splitEntries(entries)
+  const { packet, plain, calendar, calBack, aside } = splitEntries(entries)
+  // V0.29 : e-mails mis de côté sans IA (newsletters, notifications) : gardés pour le Courrier
+  if (aside.length) {
+    const { addAside, parseAside } = await import('../domain/mail')
+    out.aside = await addAside(aside.map((a) => parseAside(a.text, a.at)).filter((m) => m !== null))
+  }
   // Retour du script (V0.13) : calendriers modifiables, événements créés ou en erreur
   if (calBack.length) {
     const { applyCalendarBack } = await import('../domain/calendar')

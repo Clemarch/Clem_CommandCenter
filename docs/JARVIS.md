@@ -2,9 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## Listes thématiques (V0.28)
+## Listes thématiques (V0.28, V0.29)
 
-Une liste (Projets › « ＋ Liste », ou créée par Jarvis) peut tout contenir : « Recommandations Thaïlande », « Liste cadeaux »… Chaque élément a un type, un résumé et des infos utiles :
+Les listes ont leur onglet **Listes** (en cartes : ce qu'elles contiennent, le dernier ajout, la dernière photo). Dans une liste : ajoute un mot, un lien (lu et résumé), une 🖼️ photo, un 📄 document, une 🎙️ note vocale (transcrite et résumée) ou une 📝 note écrite ; filtre par type et trie (récents, par type, A → Z, par lieu) ; change le type d'un élément ou fais-le relire.
+
+Une liste (onglet Listes › « ＋ Liste », ou créée par Jarvis) peut tout contenir : « Recommandations Thaïlande », « Liste cadeaux »… Chaque élément a un type, un résumé et des infos utiles :
 
 | Type | Exemple | Infos gardées |
 |---|---|---|
@@ -13,6 +15,7 @@ Une liste (Projets › « ＋ Liste », ou créée par Jarvis) peut tout conteni
 | 🖼️ photo | capture d'écran, photo | la photo jointe + ce qu'on y lit |
 | 📝 note | une idée écrite, avec la note liée si elle est longue | — |
 | 💡 idée, 🎁 produit, 🎬 vidéo, 📚 livre, 📅 événement, 🍳 recette, 👤 contact | | auteur, prix, quand, où |
+| 📄 document, 🎙️ note vocale (V0.29) | PDF, devis, billet ; un mémo dicté | le fichier joint, son résumé |
 
 **Ce que fait Jarvis d'une photo ou d'un lien** (feuille de partage « Vers Cockpit », 📎 dans Jarvis, ou lien seul arrivé par Rappels) : il lit l'image ou la page, en fait un résumé, puis propose **plusieurs actions cochées d'avance** dans l'Inbox : l'ajouter à la bonne liste (ou créer la liste si aucune ne correspond), une note si le contenu est riche, une tâche s'il y a quelque chose à faire, un événement s'il y a une date. Tu décoches ce que tu ne veux pas, puis « Tout faire ». S'il n'y a qu'une action sûre, elle est faite directement (avec Annuler).
 
@@ -20,17 +23,21 @@ Une liste (Projets › « ＋ Liste », ou créée par Jarvis) peut tout conteni
 
 ## E-mails
 
-Depuis la V0.27, la boîte aux lettres peut relever ta messagerie et Jarvis trie chaque message utile : il comprend la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…) et crée la tâche calée sur tes horaires et ton agenda, l'événement, ou garde le message dans l'Inbox avec ⚠️ s'il a un doute.
+Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend chaque message utile : la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…), puis la tâche calée sur tes horaires et ton agenda, l'événement, ou l'Inbox avec ⚠️ s'il a un doute. Depuis la V0.29 : **plusieurs boîtes** (Gmail, La Poste, iCloud…), un **Courrier** et **tes règles de tri**.
 
-- **Lecture seule** (IMAP, `EXAMINE` + `BODY.PEEK`) : rien n'est marqué lu, déplacé ou supprimé. Relève tous les quarts d'heure, 10 messages au plus par passage ; le premier passage ne remonte que les 2 derniers jours.
-- **Tri local d'abord (0 €)** : les pubs et newsletters sans rien d'actionnable sont écartées avant toute IA. Les autres coûtent un appel Haiku chacun (environ 0,1 centime).
-- **Activer (une fois)** : Cloudflare › Workers › `cockpit-mailbox` › Settings › Variables and Secrets › ajoute trois **secrets** :
-  - `IMAP_HOST` : `imap.laposte.net` (La Poste), `imap.gmail.com` (Gmail), `imap.mail.me.com` (iCloud), `outlook.office365.com` (Outlook) ;
-  - `IMAP_USER` : ton adresse e-mail ;
-  - `IMAP_PASS` : un **mot de passe d'application** quand ton fournisseur en propose (Gmail et iCloud l'exigent), sinon ton mot de passe de messagerie.
-  `IMAP_PORT` est facultatif (993 par défaut).
-- **Suivi** : Réglages › Jarvis › E-mails montre la dernière relève, le nombre de messages lus et gardés, la dernière erreur (identifiants refusés, serveur muet), et **Relever maintenant**.
-- Pour arrêter : supprime le secret `IMAP_PASS`.
+- **Lecture seule** (IMAP, `EXAMINE` + `BODY.PEEK`) : rien n'est marqué lu, déplacé ou supprimé. Relève tous les quarts d'heure, 10 messages au plus par boîte et par passage ; le premier passage ne remonte que les 2 derniers jours.
+- **Tri en trois, sans IA (0 €)** :
+  - **Pour Jarvis** : colis, billets, réservations, rendez-vous, factures, échéances, et les messages de vraies personnes. Un appel Haiku chacun (environ 0,1 centime).
+  - **De côté** : newsletters, notifications (no-reply), pubs. Gardés dans le Courrier avec l'objet et un extrait, sans IA. « Analyser avec Jarvis » si l'un d'eux compte quand même.
+  - **Ignoré** : les expéditeurs que tu as choisi d'ignorer.
+- **Tes règles** passent avant tout : Inbox › ✉️ Courrier (ou Réglages › Jarvis › E-mails › Courrier et règles). Sur un message, « Toujours pour Jarvis », « Toujours de côté » ou « Ignorer » crée la règle pour l'expéditeur (son adresse, ou le domaine d'un envoi automatique). Tu peux aussi ajouter un domaine (`amazon.fr`) ou un mot de l'objet.
+- **Activer** : deux **secrets** par boîte dans Cloudflare › Workers › `cockpit-mailbox` › Settings › Variables and Secrets. Le serveur est trouvé d'après l'adresse (Gmail, La Poste, iCloud, Outlook, Yahoo, Orange, Free, SFR).
+  - 1re boîte : `IMAP_USER` (ton adresse), `IMAP_PASS` (mot de passe d'application) ;
+  - 2e boîte : `IMAP_USER_2`, `IMAP_PASS_2` ; 3e : `IMAP_USER_3`, `IMAP_PASS_3` ; 4e : `IMAP_USER_4`, `IMAP_PASS_4`.
+  - Autre fournisseur : ajoute `IMAP_HOST` (ou `IMAP_HOST_2`…). `IMAP_PORT` est facultatif (993).
+  - Gmail : active la validation en deux étapes, puis crée un mot de passe d'application (myaccount.google.com › Sécurité › Mots de passe des applications). iCloud : account.apple.com › Connexion et sécurité › Mots de passe pour app. La Poste : active l'accès « logiciels de messagerie » (IMAP) dans les paramètres du webmail, puis ton mot de passe habituel.
+- **Suivi** : Réglages › Jarvis › E-mails et le Courrier montrent chaque boîte, sa dernière relève et sa dernière erreur (identifiants refusés, serveur muet), avec **Relever**.
+- Pour arrêter une boîte : supprime son secret `IMAP_PASS…`.
 
 ## 0. V0.26 : suivi des longs PDF, Calendrier de l'iPhone, Reels, tri de l'Inbox, captures, mémoire longue
 

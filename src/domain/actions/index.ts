@@ -682,8 +682,8 @@ export async function toggleListItem(id: string): Promise<void> {
   await logEvent(it.done ? 'listItem.unchecked' : 'listItem.checked', 'listItem', id)
 }
 
-export async function updateListItem(id: string, text: string): Promise<void> {
-  await DB.listItems.update(id, { text: text.trim(), updatedAt: nowIso() })
+export async function updateListItem(id: string, text: string, extra: Partial<Pick<ListItem, 'kind' | 'summary' | 'info'>> = {}): Promise<void> {
+  await DB.listItems.update(id, { text: text.trim(), ...extra, updatedAt: nowIso() })
 }
 
 export async function deleteListItem(id: string): Promise<Undo> {

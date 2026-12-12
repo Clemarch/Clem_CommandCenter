@@ -25,6 +25,7 @@ import { ProjectView } from '../features/projects/ProjectView'
 import { DashboardView } from '../features/dashboard/DashboardView'
 import { NetworkView } from '../features/network/NetworkView'
 import { ReviewView } from '../features/review/ReviewView'
+import { MailView } from '../features/mail/MailView'
 import { FocusHost } from '../features/focus/Focus'
 import { EdgeSwipeBack, FloatingButtons, JarvisWorking } from './Floating'
 
@@ -46,6 +47,7 @@ function Screens() {
       case 'tasks': content = <CockpitView />; break
       case 'network': content = <NetworkView focus={top.focus} />; break
       case 'review': content = <ReviewView />; break
+      case 'mail': content = <MailView />; break
     }
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />

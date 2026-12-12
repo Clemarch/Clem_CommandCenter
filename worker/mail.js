@@ -1,8 +1,9 @@
 /**
  * E-mails → Cockpit (V0.27) : la boîte aux lettres relève ta messagerie en IMAP toutes les 15 minutes.
  *
- * - Identifiants : secrets Cloudflare IMAP_HOST, IMAP_USER, IMAP_PASS (mot de passe d'application),
- *   IMAP_PORT facultatif (993, TLS). Rien n'est envoyé ailleurs, rien n'est marqué comme lu (BODY.PEEK).
+ * - Identifiants : secrets Cloudflare IMAP_USER et IMAP_PASS (mot de passe d'application), puis
+ *   IMAP_USER_2 / IMAP_PASS_2, IMAP_USER_3 / IMAP_PASS_3 (V0.29) pour d'autres boîtes. Le serveur est
+ *   trouvé d'après l'adresse (Gmail, La Poste, iCloud…) ; IMAP_HOST(_2…) et IMAP_PORT(_2…) facultatifs. Rien n'est envoyé ailleurs, rien n'est marqué comme lu (BODY.PEEK).
  * - Seuls les nouveaux messages (UID au-delà du dernier relevé) sont lus, 10 au plus par passage, 200 ko
  *   au plus chacun. Premier passage : les 2 derniers jours seulement.
  * - Tri local, 0 € : pubs et newsletters sans rien d'actionnable sont écartées avant toute IA.
@@ -101,9 +102,11 @@ export async function fetchNew(socket, { user, pass }, state = {}, now = new Dat
     const messages = []
     for (const uid of take) {
       const r = (await imap.cmd(`UID FETCH ${uid} (BODY.PEEK[]<0.${MAX_BYTES}>)`)).join('\r\n')
-      const i = r.indexOf('}\r\n')
-      if (i < 0) continue
-      messages.push({ uid, raw: r.slice(i + 3) })
+      const lit = r.match(/\{(\d+)\}\r\n/)
+      if (!lit) continue
+      // Le littéral fait exactement N octets : on s'arrête là (pas la parenthèse de fin de réponse)
+      const at = lit.index + lit[0].length
+      messages.push({ uid, raw: r.slice(at, at + Number(lit[1])) })
     }
     const last = uids.length ? Math.max(uids[uids.length - 1], state.last ?? 0) : (fresh ? 0 : state.last)
     return { messages, state: { validity, last } }
@@ -197,16 +200,56 @@ export function parseMail(raw) {
 
 const ACTION = /\b(colis|commande|livr|retrait|point relais|relais|consigne|locker|exp[ée]di|billets?|e-?tickets?|r[ée]servation|booking|confirm|rendez-vous|rdv|convocation|facture|[ée]ch[ée]ance|pr[ée]l[èe]vement|paiement|rembours|r[ée]silia|vol\b|flight|train|embarquement|check-?in|h[ôo]tel|concert|spectacle|match|invitation|inscription|dossier|devis|contrat|rappel|urgent|avant le|date limite|à retirer|disponible)/i
 
+/**
+ * V0.29 : tri local en trois, avant toute IA.
+ * - « jarvis » : à comprendre (colis, billets, rendez-vous, factures, messages de vraies personnes) ;
+ * - « aside » : mis de côté sans IA (newsletters, notifications, pubs), visible dans le Courrier ;
+ * - « drop » : ignoré (expéditeurs que tu as choisi d'ignorer).
+ * Tes règles passent avant tout : un motif (expéditeur, domaine ou mot de l'objet) par ligne.
+ */
+export function classify(m, rules = {}) {
+  if (!m.text && !m.subject) return 'drop'
+  const hay = `${m.from}\n${m.subject}`.toLowerCase()
+  const hit = (list) => (Array.isArray(list) ? list : []).some((p) => { const t = String(p || '').trim().toLowerCase(); return t.length >= 2 && hay.includes(t) })
+  if (hit(rules.important)) return 'jarvis'
+  if (hit(rules.ignore)) return 'drop'
+  if (hit(rules.aside)) return 'aside'
+  const action = ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)
+  if (/newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from) && !ACTION.test(m.subject)) return 'aside'
+  if (m.list && !action) return 'aside'
+  if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@/i.test(m.from) && !action) return 'aside'
+  return 'jarvis'
+}
+
 /** Pub ou newsletter sans rien d'actionnable : écartée sans IA. */
-export function worthReading(m) {
-  if (!m.text && !m.subject) return false
-  if (/no-?reply.*(newsletter|news|promo|marketing)|newsletter|promo@|marketing@/i.test(m.from) && !ACTION.test(m.subject)) return false
-  if (m.list && !ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)) return false
-  return true
+export function worthReading(m, rules) {
+  return classify(m, rules) === 'jarvis'
+}
+
+/** Boîte connue d'après l'adresse : serveur IMAP et nom affiché. */
+const HOSTS = [
+  [/@(gmail|googlemail)\.com$/i, 'imap.gmail.com', 'Gmail'],
+  [/@laposte\.net$/i, 'imap.laposte.net', 'La Poste'],
+  [/@(icloud|me|mac)\.com$/i, 'imap.mail.me.com', 'iCloud'],
+  [/@(outlook|hotmail|live)\.(com|fr)$/i, 'outlook.office365.com', 'Outlook'],
+  [/@(yahoo)\.(com|fr)$/i, 'imap.mail.yahoo.com', 'Yahoo'],
+  [/@orange\.fr$/i, 'imap.orange.fr', 'Orange'],
+  [/@free\.fr$/i, 'imap.free.fr', 'Free'],
+  [/@sfr\.fr$/i, 'imap.sfr.fr', 'SFR'],
+]
+export function hostFor(user) {
+  const h = HOSTS.find(([re]) => re.test(String(user || '').trim()))
+  return h ? { host: h[1], label: h[2] } : { host: '', label: String(user || '').split('@')[1] || 'E-mail' }
+}
+
+/** Un message mis de côté : seulement l'en-tête et un extrait, pour le Courrier (aucune IA). */
+export const ASIDE_HEADER = 'COCKPIT-MAIL/1'
+export function asideEntry(m, box, id) {
+  return `${ASIDE_HEADER}\n${JSON.stringify({ id, box, from: m.from, subject: m.subject, date: m.date, snippet: m.text.replace(/\s+/g, ' ').slice(0, 400) })}`
 }
 
 /** Le dépôt dans « to-cockpit », au format d'un partage. */
-export function mailEntry(m) {
-  const head = [`E-mail reçu${m.date ? ` le ${m.date}` : ''}`, `De : ${m.from}`, `Objet : ${m.subject}`].join('\n')
+export function mailEntry(m, box) {
+  const head = [`E-mail reçu${m.date ? ` le ${m.date}` : ''}${box ? ` (${box})` : ''}`, `De : ${m.from}`, `Objet : ${m.subject}`].join('\n')
   return `Jarvis ${MAIL_CONSIGNE}\n---\n${head}\n\n${m.text}`
 }
