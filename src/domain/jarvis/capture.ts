@@ -15,6 +15,8 @@ export interface Capture { consigne: string; contenu: string }
 
 /** Marqueur que l'IA met à la place du contenu complet (recopié ici, pas par le modèle). */
 export const CONTENT_MARK = '@contenu'
+/** Consigne des e-mails relevés par la boîte aux lettres (même texte que worker/mail.js). */
+export const MAIL_CONSIGNE = 'trie cet e-mail'
 
 export function splitCapture(text?: string): Capture | null {
   if (!text || !isJarvisText(text)) return null
@@ -61,7 +63,8 @@ export function titleFrom(contenu: string, now: Date = new Date()): string {
 /** Ce que la consigne demande, quand c'est clair sans IA. null : à confier à l'IA (ou note de secours). */
 export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Command | null {
   const consigne = c.consigne.trim()
-  if (!consigne || TASKS.test(consigne) || EVENT_WORDS.test(consigne)) return null
+  // E-mail relevé par la boîte aux lettres (V0.27) : c'est à l'IA de comprendre la situation
+  if (!consigne || consigne === MAIL_CONSIGNE || TASKS.test(consigne) || EVENT_WORDS.test(consigne)) return null
   const { rest, projectId } = projectTail(consigne, ctx)
   const isNote = NOTE_VERB.test(rest) || (!rest && projectId)
   if (isNote) {

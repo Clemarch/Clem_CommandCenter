@@ -24,7 +24,7 @@ import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target }
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
-import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
+import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
 
 export interface JarvisResult {
   ok: boolean
@@ -1564,7 +1564,18 @@ async function runCapture(itemId: string, c: Capture): Promise<JarvisResult | nu
           await logJarvis(c.consigne, 'share', p)
           return p
         }
+      } else if (plan && c.consigne === MAIL_CONSIGNE && !plan.warning) {
+        // Simple information (expédition en cours, pub) : rien à faire, l'e-mail sort de l'Inbox
+        await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+        const info: JarvisResult = { ok: true, ai: true, message: `E-mail · ${plan.say ?? 'rien à faire'}` }
+        await logJarvis(c.consigne, 'share', info)
+        return info
       }
+    }
+    // Un e-mail que l'IA n'a pas pu lire reste dans l'Inbox (pas une note par e-mail)
+    if (!r?.ok && c.consigne === MAIL_CONSIGNE) {
+      await db.inbox.update(itemId, { autoTried: true, updatedAt: nowIso() })
+      return { ok: false, message: 'E-mail gardé dans l’Inbox (IA indisponible)', screen: { kind: 'inbox' } }
     }
     if (!r?.ok) r = await execute(fallbackNote(c, ctx))
   }

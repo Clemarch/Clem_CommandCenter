@@ -10,6 +10,7 @@ import { BenchCard } from './BenchCard'
 import { MemoryCard } from './MemoryCard'
 import { WordRulesCard } from './WordRulesCard'
 import { NotifCard } from './NotifCard'
+import { MailCard } from './MailCard'
 
 export const AI_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md#activer-claude-et-la-dict%C3%A9e-une-fois'
 
@@ -95,6 +96,7 @@ export function AiSection() {
         {status && <p className="text-[13.5px] text-ink-2">{status}</p>}
         {usage && <UsageCard usage={usage} />}
         <div className="border-t border-line pt-3"><NotifCard /></div>
+        <div className="border-t border-line pt-3"><MailCard /></div>
         <div className="border-t border-line pt-3"><MemoryCard /></div>
         <div className="border-t border-line pt-3"><WordRulesCard /></div>
         <div className="border-t border-line pt-3"><BenchCard /></div>

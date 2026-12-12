@@ -42,6 +42,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
+import { fetchNew, mailEntry, parseMail, worthReading } from './mail.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -488,6 +489,16 @@ export async function handle(request, env, fetchImpl = fetch) {
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
   }
+  // V0.27 : état de la relève des e-mails (Réglages), et relève à la demande
+  if (url.pathname.replace(/\/$/, '') === '/mail/status') {
+    if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return reply(JSON.stringify({ configured: false }), 200, 'application/json; charset=utf-8')
+    const st = await mailState(env.DB)
+    return reply(JSON.stringify({ configured: true, at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, ...(st.error ? { error: st.error } : {}) }), 200, 'application/json; charset=utf-8')
+  }
+  if (url.pathname.replace(/\/$/, '') === '/mail/check') {
+    if (request.method !== 'POST') return reply('Méthode refusée', 405)
+    return reply(JSON.stringify(await pollMail(env)), 200, 'application/json; charset=utf-8')
+  }
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
   const m = url.pathname.match(/^\/box\/([a-z-]+)(\/ack)?\/?$/)
@@ -530,6 +541,41 @@ export async function handle(request, env, fetchImpl = fetch) {
   return reply('Méthode refusée', 405)
 }
 
+// ─── E-mails (V0.27) : relève IMAP, tri local, dépôt dans to-cockpit ─────────
+
+async function mailState(db) {
+  await db.prepare('CREATE TABLE IF NOT EXISTS mail_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run()
+  const row = await db.prepare("SELECT v FROM mail_state WHERE k = 'imap'").first()
+  try { return row ? JSON.parse(row.v) : {} } catch { return {} }
+}
+const saveMailState = (db, st) => db.prepare("INSERT INTO mail_state (k, v) VALUES ('imap', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run()
+
+/** Relève la messagerie : renvoie le nombre de messages lus, gardés et l'erreur éventuelle (aussi gardée pour les Réglages). */
+export async function pollMail(env, connectImpl, now = new Date()) {
+  if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return { configured: false }
+  await ensureSchema(env.DB)
+  const st = await mailState(env.DB)
+  try {
+    const connect = connectImpl ?? (await import('cloudflare:sockets')).connect
+    const socket = connect({ hostname: env.IMAP_HOST, port: Number(env.IMAP_PORT) || 993 }, { secureTransport: 'on', allowHalfOpen: false })
+    const { messages, state } = await fetchNew(socket, { user: env.IMAP_USER, pass: env.IMAP_PASS }, st.imap, now)
+    let kept = 0
+    for (const { raw } of messages) {
+      const m = parseMail(raw)
+      if (!worthReading(m)) continue
+      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), mailEntry(m)).run()
+      kept++
+    }
+    await saveMailState(env.DB, { imap: state, at: now.toISOString(), read: (st.read ?? 0) + messages.length, kept: (st.kept ?? 0) + kept })
+    if (messages.length) await countUsage(env.DB, 'mail', messages.length)
+    return { configured: true, read: messages.length, kept }
+  } catch (e) {
+    const error = String(e && e.message ? e.message : e).slice(0, 200)
+    await saveMailState(env.DB, { ...st, at: now.toISOString(), error })
+    return { configured: true, read: 0, kept: 0, error }
+  }
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -541,5 +587,7 @@ export default {
   // V0.23 : toutes les 5 minutes, les notifications dues partent vers l'iPhone
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runDuePushes(env).catch(() => null))
+    // V0.27 : les e-mails, tous les quarts d'heure
+    if (new Date().getUTCMinutes() % 15 < 5) ctx.waitUntil(pollMail(env).catch(() => null))
   },
 }

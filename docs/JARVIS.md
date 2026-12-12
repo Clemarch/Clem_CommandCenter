@@ -2,6 +2,20 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## E-mails
+
+Depuis la V0.27, la boîte aux lettres peut relever ta messagerie et Jarvis trie chaque message utile : il comprend la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…) et crée la tâche calée sur tes horaires et ton agenda, l'événement, ou garde le message dans l'Inbox avec ⚠️ s'il a un doute.
+
+- **Lecture seule** (IMAP, `EXAMINE` + `BODY.PEEK`) : rien n'est marqué lu, déplacé ou supprimé. Relève tous les quarts d'heure, 10 messages au plus par passage ; le premier passage ne remonte que les 2 derniers jours.
+- **Tri local d'abord (0 €)** : les pubs et newsletters sans rien d'actionnable sont écartées avant toute IA. Les autres coûtent un appel Haiku chacun (environ 0,1 centime).
+- **Activer (une fois)** : Cloudflare › Workers › `cockpit-mailbox` › Settings › Variables and Secrets › ajoute trois **secrets** :
+  - `IMAP_HOST` : `imap.laposte.net` (La Poste), `imap.gmail.com` (Gmail), `imap.mail.me.com` (iCloud), `outlook.office365.com` (Outlook) ;
+  - `IMAP_USER` : ton adresse e-mail ;
+  - `IMAP_PASS` : un **mot de passe d'application** quand ton fournisseur en propose (Gmail et iCloud l'exigent), sinon ton mot de passe de messagerie.
+  `IMAP_PORT` est facultatif (993 par défaut).
+- **Suivi** : Réglages › Jarvis › E-mails montre la dernière relève, le nombre de messages lus et gardés, la dernière erreur (identifiants refusés, serveur muet), et **Relever maintenant**.
+- Pour arrêter : supprime le secret `IMAP_PASS`.
+
 ## 0. V0.26 : suivi des longs PDF, Calendrier de l'iPhone, Reels, tri de l'Inbox, captures, mémoire longue
 
 - **Commenter une proposition tirée d'un long PDF.** « mets plutôt des horaires », « enlève Pai » : le PDF de la conversation est relu en entier (jusqu'à 24 000 caractères) à chaque tour, la proposition en attente est envoyée telle quelle à l'IA, qui renvoie la proposition complète corrigée (jamais une tâche qui recopie ta remarque). L'ancienne proposition est close (« Remplacée par la version suivante »). Avant, le second tour ne voyait plus le document ni la proposition : d'où les pertes de contexte. Les heures données dans un document sont utilisées (plus de journées entières quand l'heure est connue).

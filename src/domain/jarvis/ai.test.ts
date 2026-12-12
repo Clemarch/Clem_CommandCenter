@@ -210,6 +210,20 @@ describe('Jarvis IA : dans l’app', () => {
     expect((await db.inbox.get(id))!.status).toBe('triaged')
   })
 
+  it('V0.27 e-mail relevé : la situation est confiée à l’IA (jamais une tâche « Trier cet e-mail »), une simple info sort de l’Inbox', async () => {
+    reply = { confidence: 0.9, actions: [{ type: 'pickup', what: 'le colis Zalando', place: 'Relais Tabac', hours: [{ days: [1, 2, 3, 4, 5, 6], open: '09:00', close: '19:00' }], until: '2026-12-20' }] }
+    await A.captureInbox({ kind: 'text', text: 'Jarvis trie cet e-mail\n---\nE-mail reçu\nDe : Mondial Relay\nObjet : Votre colis vous attend\n\nVotre colis est au Relais Tabac.' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.ok).toBe(true)
+    expect((await db.tasks.toArray()).map((t) => t.title)).toEqual(['Retirer le colis Zalando (Relais Tabac)'])
+    reply = { confidence: 0.9, actions: [], say: 'Ta commande est expédiée, rien à faire.' }
+    const id = await A.captureInbox({ kind: 'text', text: 'Jarvis trie cet e-mail\n---\nE-mail reçu\nObjet : Commande expédiée\n\nVotre commande est en route.' })
+    const [r2] = await runPendingJarvisInbox()
+    expect(r2.message).toBe('E-mail · Ta commande est expédiée, rien à faire.')
+    expect((await db.inbox.get(id))!.status).toBe('triaged')
+    expect(await db.notes.count()).toBe(0)
+  })
+
   it('briefing IA : mêmes faits → même texte ; faits changés → texte local (null) jusqu’au prochain appel, sans IA → null', async () => {
     reply = new Response(JSON.stringify({ content: '« Trois choses comptent, commence par les impôts. »' }), { status: 200 })
     const t1 = await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')
