@@ -99,6 +99,39 @@ export const CLAUDE_SMART = 'claude-sonnet-5-5'
 export const CLAUDE_FAST = 'claude-haiku-5-5'
 const JSON_RULE = '\n\nRéponds uniquement avec un objet JSON valide, sans texte avant ni après, sans bloc de code.'
 
+/** Prix Claude en dollars par million de jetons (entrée, sortie, lecture du cache), et la recherche web à l'unité. */
+const PRICES = { [CLAUDE_SMART]: [2, 10, 0.1], [CLAUDE_FAST]: [0.1, 0.5, 0.01] }
+const SEARCH_PRICE = 0.01
+
+/** Dépense Claude du mois en cours (UTC), d'après les compteurs de jetons. */
+export async function monthCost(db, now = new Date()) {
+  const month = now.toISOString().slice(0, 7)
+  const { results = [] } = await db.prepare('SELECT kind, SUM(n) AS n FROM ai_usage WHERE day >= ? GROUP BY kind').bind(`${month}-01`).all().catch(() => ({ results: [] }))
+  let usd = 0
+  for (const r of results) {
+    const [k, model] = String(r.kind).split(':')
+    if (k === 'web_search') usd += (r.n ?? 0) * SEARCH_PRICE
+    const p = PRICES[model]
+    if (!p) continue
+    usd += ((r.n ?? 0) / 1e6) * (k === 'in' ? p[0] : k === 'out' ? p[1] : k === 'cache' ? p[2] : 0)
+  }
+  return usd
+}
+
+/**
+ * V0.29 : plafond mensuel (secret facultatif AI_MONTHLY_CAP, en dollars, 10 par défaut).
+ * Au-delà, Claude n'est plus appelé jusqu'au 1er du mois : Jarvis local, le tri des e-mails et la synchro continuent.
+ */
+let capCache = { at: 0, over: false }
+async function overBudget(env) {
+  if (Date.now() - capCache.at < 60_000) return capCache.over
+  const cap = Number(env.AI_MONTHLY_CAP ?? 10)
+  const over = cap > 0 && (await monthCost(env.DB)) >= cap
+  capCache = { at: Date.now(), over }
+  return over
+}
+export const resetBudgetCache = () => { capCache = { at: 0, over: false } }
+
 async function addUsage(db, kind, n) {
   if (!n) return
   try {
@@ -139,6 +172,7 @@ async function callStats(db) {
 
 /** Un appel à Claude : du texte (JSON quand json est demandé), et l'usage pour le journal. */
 async function claudeCall(env, fetchImpl, { model, system, messages, maxTokens, effort, tools }) {
+  if (await overBudget(env)) throw Object.assign(new Error('plafond mensuel atteint'), { status: 402 })
   const client = new Anthropic({ apiKey: env.ANTHROPIC_KEY, fetch: fetchImpl, maxRetries: 1, timeout: 60_000 })
   const params = {
     model,
@@ -188,6 +222,7 @@ export async function claudeWithEscalation(env, fetchImpl, { model, feature, jso
     }
     await logCall(env.DB, { feature, model, ...out.usage, ms: Date.now() - t0, ok: false })
   } catch (e) {
+    if (e?.status === 402) throw e
     await logCall(env.DB, { feature, model, ...(e?.usage ?? {}), ms: Date.now() - t0, ok: false })
     if (model === CLAUDE_SMART) throw e
   }
@@ -250,7 +285,7 @@ async function handleAi(request, env, path, fetchImpl) {
     } catch (e) {
       await countUsage(env.DB, 'claude-erreur')
       const st = e && e.status
-      return reply(`IA (Claude) : ${st === 429 ? 'trop de demandes, réessaie dans une minute' : st === 401 ? 'clé ANTHROPIC_KEY refusée' : st === 400 && /credit/i.test(String(e?.message)) ? 'crédit épuisé (console Anthropic)' : st ? `erreur ${st}` : 'indisponible'}`, st === 429 ? 429 : 502)
+      return reply(`IA (Claude) : ${st === 402 ? `plafond mensuel de ${Number(env.AI_MONTHLY_CAP ?? 10)} $ atteint (il repart le 1er du mois ; secret AI_MONTHLY_CAP pour le changer)` : st === 429 ? 'trop de demandes, réessaie dans une minute' : st === 401 ? 'clé ANTHROPIC_KEY refusée' : st === 400 && /credit/i.test(String(e?.message)) ? 'crédit épuisé (console Anthropic)' : st ? `erreur ${st}` : 'indisponible'}`, st === 429 ? 429 : st === 402 ? 402 : 502)
     }
   }
   // V0.26 : capture d'écran ou photo jointe dans la discussion de Jarvis : retranscrite (Haiku), rien n'est gardé
@@ -331,12 +366,14 @@ async function readCapture(request) {
   const addFile = async (f) => {
     const buf = await f.arrayBuffer()
     if (!buf.byteLength) return
-    const t = isImageType(f.type) ? f.type : sniffImage(buf)
+    // Un .m4a (mémo vocal) commence par « ftyp » comme un HEIC : son type ou son extension audio passent d'abord
+    const audio = /^audio\/|^video\/mp4|m4a|opus|ogg/i.test(f.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(f.name || '')
+    const t = isImageType(f.type) ? f.type : audio ? null : sniffImage(buf)
     if (t) {
       if (/heic|heif/i.test(t)) out.skipped.push(`${f.name || 'image'} (HEIC : ajoute « Convertir l'image » en JPEG dans le raccourci)`)
       else if (buf.byteLength > MAX_IMAGE) out.skipped.push(`${f.name || 'image'} (trop lourde : ajoute « Redimensionner l'image »)`)
       else out.images.push({ type: t, buf })
-    } else if (/^audio\/|^video\/mp4|m4a|opus|ogg/i.test(f.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(f.name || '')) {
+    } else if (audio) {
       if (buf.byteLength > MAX_AUDIO) out.skipped.push(`${f.name || 'audio'} (trop long)`)
       else out.audios.push({ type: f.type || 'audio/mp4', buf, name: f.name || 'audio.m4a' })
     } else if (/pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || '') || new Uint8Array(buf.slice(0, 4)).every((b, i) => b === [0x25, 0x50, 0x44, 0x46][i])) {
@@ -352,8 +389,10 @@ async function readCapture(request) {
         if (/^(consigne|instruction|jarvis)$/i.test(k)) out.consigne = [out.consigne, v].filter(Boolean).join(' ')
         else if (v.trim()) out.texts.push(v)
       } else if (/^fichier$/i.test(k)) {
-        // V0.29 : champ « fichier » = l'entrée brute du raccourci ; seul l'audio y compte (les images arrivent déjà converties dans « image »)
-        if (/^audio\/|^video\/mp4|m4a|opus|ogg/i.test(v.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(v.name || '')) await addFile(v)
+        // V0.29 : champ « fichier » = l'entrée brute du raccourci ; une image y est ignorée (elle arrive déjà convertie dans « image »)
+        // (un .m4a commence comme un HEIC : le type ou l'extension audio passent d'abord)
+        const audio = /^audio\/|^video\/mp4|m4a|opus|ogg/i.test(v.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(v.name || '')
+        if (audio || (!isImageType(v.type) && !sniffImage(await v.slice(0, 16).arrayBuffer()))) await addFile(v)
       } else await addFile(v)
     }
   } else if (/json/i.test(type)) {

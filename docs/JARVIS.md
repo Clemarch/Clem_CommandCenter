@@ -21,6 +21,10 @@ Une liste (onglet Listes › « ＋ Liste », ou créée par Jarvis) peut tout c
 
 **Limite de Rappels** : un rappel ne transporte que du texte. Une photo envoyée par Rappels n'arrive que sous son nom (« IMG_3886 ») : partage-la avec « Vers Cockpit » ou joins-la dans Jarvis pour qu'elle soit lue.
 
+## Plafond de dépense (V0.29)
+
+La boîte aux lettres arrête d'appeler Claude quand la dépense du mois atteint **10 $** (compteurs de jetons, mois UTC). Jarvis local, le tri des e-mails, la synchro et le Calendrier continuent ; Claude repart le 1er du mois. Pour changer le plafond : secret `AI_MONTHLY_CAP` (en dollars, `0` = sans plafond). Le message « plafond mensuel atteint » s'affiche dans Jarvis.
+
 ## E-mails
 
 Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend chaque message utile : la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…), puis la tâche calée sur tes horaires et ton agenda, l'événement, ou l'Inbox avec ⚠️ s'il a un doute. Depuis la V0.29 : **plusieurs boîtes** (Gmail, La Poste, iCloud…), un **Courrier** et **tes règles de tri**.

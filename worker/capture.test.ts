@@ -92,7 +92,8 @@ describe('POST /capture (feuille de partage)', () => {
     expect(await res.text()).toMatch(/1 image lue/)
     expect((await box())[0]).not.toContain('HEIC')
     const voice = new FormData()
-    voice.append('fichier', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/ogg' }), 'PTT.opus')
+    // Un mémo .m4a commence par « ftyp » comme un HEIC : il passe quand même
+    voice.append('fichier', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'audio/x-m4a' }), 'Memo.m4a')
     expect(await (await post(voice)).text()).toMatch(/1 vocal transcrit/)
   })
   it('clé exigée, capture vide refusée', async () => {
