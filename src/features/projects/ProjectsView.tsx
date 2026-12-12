@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import type { ListItemKind } from '../../db/types'
+import { AttachmentView } from '../../ui/Attachment'
+import { KIND_ICON } from '../lists/kinds'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
@@ -26,7 +29,7 @@ export function projectDates(p: Project): string {
 
 export const STATUS_LABEL: Record<Project['status'], string> = { idea: 'Idée', active: 'En cours', paused: 'En pause', done: 'Terminé' }
 
-/** Onglet « Projets » : les projets en haut, puis les listes. */
+/** Onglet « Listes » (V0.29) : les listes thématiques d'abord, en cartes, puis les projets. */
 export function ProjectsView() {
   const { push } = useNav()
   const projects = useLiveQuery(async () => {
@@ -38,7 +41,14 @@ export function ProjectsView() {
   }, [], [])
   const lists = useLiveQuery(async () => {
     const ls = await db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray()
-    return Promise.all(ls.map(async (l) => ({ ...l, open: await db.listItems.where('listId').equals(l.id).filter((i) => !i.done && !i.deletedAt).count() })))
+    return Promise.all(ls.map(async (l) => {
+      const items = await db.listItems.where('listId').equals(l.id).filter((i) => !i.done && !i.deletedAt).toArray()
+      items.sort((a, b) => b.order - a.order)
+      // V0.29 : ce que contient la liste (📍 3 · 🔗 2…), le dernier ajout et la dernière photo
+      const kinds = new Map<ListItemKind, number>()
+      for (const i of items) if (i.kind && i.kind !== 'item') kinds.set(i.kind, (kinds.get(i.kind) ?? 0) + 1)
+      return { ...l, open: items.length, last: items[0]?.text, photo: items.find((i) => i.kind === 'photo' && i.attachmentId)?.attachmentId, kinds: [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 4) }
+    }))
   }, [], [])
   const [adding, setAdding] = useState<'project' | 'list' | null>(null)
   const [name, setName] = useState('')
@@ -63,8 +73,24 @@ export function ProjectsView() {
 
   return (
     <>
-      <Header title="Projets" kicker="Et tes listes" />
+      <Header title="Listes & projets" />
       <div className="px-4">
+        <SectionTitle count={lists.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => { setAdding('list'); setName('') }}>＋ Liste</Button>}>Listes</SectionTitle>
+        {addForm('list')}
+        <p className="px-1 text-[12.5px] text-ink-3">Une liste garde tout ce que tu veux retrouver : lieux, liens, photos, documents, notes vocales ou écrites. Jarvis y range ce que tu lui partages.</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {lists.map((l) => (
+            <button key={l.id} onClick={() => push({ kind: 'list', id: l.id })} className="card flex min-h-[112px] flex-col overflow-hidden p-3 text-left active:opacity-70">
+              <span className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 text-[16px] font-semibold leading-tight tracking-tight">{l.name}</span>
+                {l.photo && <AttachmentView id={l.photo} compact />}
+              </span>
+              <span className="num mt-1 text-[12.5px] text-ink-3">{l.open} élément{l.open > 1 ? 's' : ''}{l.kinds.length > 0 && ` · ${l.kinds.map(([k, n]) => `${KIND_ICON[k]}${n}`).join(' ')}`}</span>
+              {l.last && <span className="mt-auto line-clamp-2 pt-1 text-[13px] text-ink-2">{l.last}</span>}
+            </button>
+          ))}
+        </div>
+
         <SectionTitle count={live.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => { setAdding('project'); setName('') }}>＋ Projet</Button>}>Projets</SectionTitle>
         {addForm('project')}
         <div className="mt-2 space-y-2">
@@ -88,17 +114,6 @@ export function ProjectsView() {
           ))}
         </div>
 
-        <SectionTitle count={lists.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => { setAdding('list'); setName('') }}>＋ Liste</Button>}>Listes</SectionTitle>
-        {addForm('list')}
-        <div className="card mt-2 divide-y divide-line overflow-hidden">
-          {lists.map((l) => (
-            <button key={l.id} onClick={() => push({ kind: 'list', id: l.id })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-bg-3">
-              <span className="flex-1 text-[17px]">{l.name}</span>
-              <span className="num text-[15px] text-ink-3">{l.open}</span>
-              <IconChevron className="text-ink-3" />
-            </button>
-          ))}
-        </div>
       </div>
     </>
   )

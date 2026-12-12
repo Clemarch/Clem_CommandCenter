@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error module JS autonome, sans types
-import { handle, claudeModelFor, jsonOnly } from './mailbox.js'
+import { handle, claudeModelFor, jsonOnly, monthCost, resetBudgetCache } from './mailbox.js'
 
 function fakeD1() {
   const sql = new DatabaseSync(':memory:')
@@ -120,5 +120,26 @@ describe('Claude dans la boîte aux lettres (V0.23)', () => {
     expect(api.calls).toHaveLength(0)
     const box = await (await handle(req('/box/to-cockpit'), env, api.fetch)).text()
     expect(box).toMatch(/PDF « billet\.pdf » reçu mais pas lu/)
+  })
+})
+
+describe('V0.29 : plafond mensuel de dépense Claude', () => {
+  it('au-delà du plafond, Claude n’est plus appelé et la réponse le dit ; le mois suivant repart de zéro', async () => {
+    const env = { ...base, DB: fakeD1(), AI_MONTHLY_CAP: '5' }
+    resetBudgetCache()
+    const day = new Date().toISOString().slice(0, 10)
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS ai_usage (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind))').run()
+    // 400 000 jetons de sortie Sonnet (4 $) + 20 M d'entrée Haiku (2 $) = 6 $
+    await env.DB.prepare('INSERT INTO ai_usage (day, kind, n) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)').bind(day, 'out:claude-sonnet-5-5', 400000, day, 'in:claude-haiku-5-5', 20000000, '2000-01-01', 'out:claude-sonnet-5-5', 99000000).run()
+    expect(await monthCost(env.DB)).toBeCloseTo(6, 5)
+    const apis = fakeApis()
+    const res = await handle(req('/ai/chat', chat), env, apis.fetch)
+    expect(res.status).toBe(402)
+    expect(await res.text()).toMatch(/plafond mensuel de 5 \$ atteint/)
+    expect(apis.calls.filter((c) => c.url.includes('anthropic'))).toHaveLength(0)
+    resetBudgetCache()
+    const ok = await handle(req('/ai/chat', chat), { ...env, AI_MONTHLY_CAP: '50' }, apis.fetch)
+    expect(ok.status).toBe(200)
+    resetBudgetCache()
   })
 })

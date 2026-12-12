@@ -45,7 +45,7 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 
 Le raccourci contient ta clé : ne le partage pas.
 
-Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième champ au formulaire : Fichier, clé `image`, valeur *Entrée du raccourci*. Le serveur reconnaît seul l'audio et le transcrit.
+Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième champ au formulaire : Fichier, clé `fichier`, valeur *Entrée du raccourci* (V0.29). Le serveur y garde seulement l'audio et le transcrit : une image en double y est ignorée. Avec ce champ, un seul raccourci suffit pour tout (texte, liens, images, PDF, vocaux).
 
 ### Utilisation
 

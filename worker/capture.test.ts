@@ -84,6 +84,18 @@ describe('POST /capture (feuille de partage)', () => {
     expect(await res.text()).toMatch(/1 vocal transcrit/)
     expect((await box())[0]).toBe('Jarvis \n---\nVocal : Rappelle Paul pour le devis')
   })
+  it('V0.29 : champ « fichier » (entrée brute) : l’audio est transcrit, une image en double est ignorée', async () => {
+    const form = new FormData()
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'a.jpg')
+    form.append('fichier', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'image/heic' }), 'IMG_1.heic')
+    const res = await post(form)
+    expect(await res.text()).toMatch(/1 image lue/)
+    expect((await box())[0]).not.toContain('HEIC')
+    const voice = new FormData()
+    // Un mémo .m4a commence par « ftyp » comme un HEIC : il passe quand même
+    voice.append('fichier', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'audio/x-m4a' }), 'Memo.m4a')
+    expect(await (await post(voice)).text()).toMatch(/1 vocal transcrit/)
+  })
   it('clé exigée, capture vide refusée', async () => {
     expect((await handle(new Request('https://w.dev/capture', { method: 'POST', body: 'x' }), env)).status).toBe(401)
     expect((await post(new FormData())).status).toBe(400)

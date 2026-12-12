@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import type { ListItem, ListItemKind } from '../../db/types'
+import { LIST_ITEM_KINDS, type ListItem, type ListItemKind } from '../../db/types'
 import { Header, Button, Empty, SectionTitle } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
-import { AttachmentView } from '../../ui/Attachment'
+import { AttachmentView, useAttachmentUrl } from '../../ui/Attachment'
 import { IconArrowUp } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
@@ -12,9 +12,14 @@ import { Related } from '../../ui/Related'
 import { addListItem, clearDoneItems, deleteList, deleteListItem, promoteListItem, renameList, setListProject, toggleListItem, updateListItem } from '../../domain/actions'
 import { domainOf, extractUrl } from '../../lib/text'
 import { ProjectSelect } from '../../ui/ProjectSelect'
+import { addListFile, enrichListItem, sortItems, type ListSort } from '../../domain/lists/enrich'
+import { saveNote } from '../../domain/actions'
+import { KIND_ICON, KIND_NAME } from './kinds'
+import { startRecording, type Recording } from '../../lib/audio'
+import { AiError } from '../../domain/jarvis/ai'
 
 /** V0.28 : nature d'un élément de liste thématique. */
-const KIND_ICON: Record<ListItemKind, string> = { item: '•', link: '🔗', place: '📍', photo: '🖼️', note: '📝', idea: '💡', product: '🎁', video: '🎬', book: '📚', event: '📅', recipe: '🍲', contact: '👤' }
+const SORT_NAME: Record<ListSort, string> = { recent: 'Récents', kind: 'Par type', alpha: 'A → Z', place: 'Par lieu' }
 const infoLine = (it: ListItem) => [it.info?.where, it.info?.address, it.info?.hours, it.info?.price, it.info?.when, it.info?.author].filter(Boolean).join(' · ')
 const mapsOf = (it: ListItem) => (it.kind === 'place' ? `https://maps.apple.com/?q=${encodeURIComponent([it.text, it.info?.address ?? it.info?.where].filter(Boolean).join(', '))}` : undefined)
 
@@ -28,15 +33,54 @@ export function ListView({ id }: { id: string }) {
   const [menu, setMenu] = useState<ListItem | null>(null)
   const [edit, setEdit] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [accept, setAccept] = useState('image/*')
+  const [filter, setFilter] = useState<ListItemKind | 'all'>('all')
+  const [sort, setSort] = useState<ListSort>(() => (localStorage.getItem(`listSort:${id}`) as ListSort | null) ?? 'recent')
+  const [rec, setRec] = useState<Recording | null>(null)
+  const [reading, setReading] = useState<string[]>([])
 
-  const open = items.filter((i) => !i.done).sort((a, b) => b.order - a.order)
+  /** Fiche complétée par l'IA en arrière-plan (lien, photo, document, note vocale). */
+  const enrich = async (itemId: string) => {
+    setReading((r) => [...r, itemId])
+    try { await enrichListItem(itemId) } catch (e) { toast.show(e instanceof AiError ? e.message : 'Analyse impossible pour l’instant') } finally { setReading((r) => r.filter((x) => x !== itemId)) }
+  }
+  const pickFile = (acc: string) => { setAccept(acc); setTimeout(() => fileRef.current?.click(), 0) }
+  const onFiles = async (files: FileList | null) => {
+    for (const f of Array.from(files ?? []).slice(0, 10)) void enrich(await addListFile(id, f, f.name))
+    if (fileRef.current) fileRef.current.value = ''
+  }
+  const voice = async () => {
+    if (rec) {
+      setRec(null)
+      const { blob } = await rec.stop()
+      if (blob.size) void enrich(await addListFile(id, blob))
+      return
+    }
+    try { setRec(await startRecording()) } catch (e) { toast.show(e instanceof Error ? e.message : 'Micro indisponible') }
+  }
+  const writeNote = async () => {
+    const note = await saveNote({ title: `${list?.name ?? 'Liste'} · note`, body: '', ...(list?.projectId ? { projectId: list.projectId } : {}) })
+    await addListItem(id, 'Note', { kind: 'note', noteId: note.id })
+    push({ kind: 'note', id: note.id })
+  }
+  const noteTitles = useLiveQuery(async () => {
+    const ids = items.map((i) => i.noteId).filter((x): x is string => !!x)
+    return new Map((await db.notes.bulkGet(ids)).filter((n) => !!n).map((n) => [n!.id, n!.title]))
+  }, [items], new Map<string, string>())
+  const kindsHere = LIST_ITEM_KINDS.filter((k) => items.some((i) => !i.done && (i.kind ?? 'item') === k))
+
+  const open = sortItems(items.filter((i) => !i.done && (filter === 'all' || (i.kind ?? 'item') === filter)), sort)
   const done = items.filter((i) => i.done).sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''))
 
   const add = async () => {
     const t = text.trim()
     if (!t) return
-    await addListItem(id, t, { url: extractUrl(t) })
+    const url = extractUrl(t)
+    const itemId = await addListItem(id, t, url ? { url, kind: 'link' } : {})
     setText('')
+    // Un lien est lu et résumé tout de suite (nom, type, résumé, adresse, horaires…)
+    if (url) void enrich(itemId)
     inputRef.current?.focus() // garde le clavier ouvert pour enchaîner
   }
 
@@ -46,11 +90,12 @@ export function ListView({ id }: { id: string }) {
         <span className={`flex h-[22px] w-[22px] items-center justify-center rounded-md border-2 ${it.done ? 'border-ok bg-ok text-white' : 'border-ink-3'}`}>{it.done && '✓'}</span>
       </button>
       <button className="min-w-0 flex-1 py-3 text-left" onClick={() => { setMenu(it); setEdit(it.text) }}>
-        <span className={`block text-[16px] break-words ${it.done ? 'text-ink-3 line-through' : ''}`}>{it.kind && it.kind !== 'item' && <span aria-hidden className="mr-1.5">{KIND_ICON[it.kind]}</span>}{it.text}</span>
+        <span className={`block text-[16px] break-words ${it.done ? 'text-ink-3 line-through' : ''}`}>{it.kind && it.kind !== 'item' && <span aria-hidden className="mr-1.5">{KIND_ICON[it.kind]}</span>}{(it.noteId && it.text === 'Note' && noteTitles.get(it.noteId)) || it.text}</span>
         {it.summary && !it.done && <span className="mt-0.5 line-clamp-3 block text-[13.5px] leading-snug text-ink-2">{it.summary}</span>}
         {infoLine(it) && !it.done && <span className="mt-0.5 block text-[12.5px] text-ink-3">{infoLine(it)}</span>}
         {it.url && it.text !== it.url && <span className="block truncate text-[12.5px] text-urg">{domainOf(it.url)}</span>}
         {it.promotedTaskId && !it.done && <span className="text-[12px] text-accent">en tâche</span>}
+        {reading.includes(it.id) && <span className="text-[12px] text-ink-3">Jarvis lit…</span>}
       </button>
       {it.attachmentId && <div className="pr-2"><AttachmentView id={it.attachmentId} compact /></div>}
     </div>
@@ -65,7 +110,27 @@ export function ListView({ id }: { id: string }) {
           <input ref={inputRef} className="field" placeholder={`Ajouter à ${list.name}…`} value={text} onChange={(e) => setText(e.target.value)} enterKeyHint="enter" />
           <Button variant="primary" type="submit" aria-label="Ajouter" disabled={!text.trim()}><IconArrowUp /></Button>
         </form>
-        <div className="card mt-3 px-1">{open.length ? open.map(row) : <Empty>Liste vide.</Empty>}</div>
+        <input ref={fileRef} type="file" accept={accept} multiple hidden onChange={(e) => onFiles(e.target.files)} />
+        <div className="mt-2 grid grid-cols-4 gap-1.5 text-[13px]">
+          <Button className="!px-1" onClick={() => pickFile('image/*')}>🖼️ Photo</Button>
+          <Button className="!px-1" onClick={() => pickFile('application/pdf,image/*,.pdf,.doc,.docx,.txt')}>📄 Doc</Button>
+          <Button className={`!px-1 ${rec ? '!bg-imp !text-white' : ''}`} onClick={voice}>{rec ? '■ Stop' : '🎙️ Vocal'}</Button>
+          <Button className="!px-1" onClick={writeNote}>📝 Note</Button>
+        </div>
+        {items.length > 3 && (
+          <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1 text-[13px]">
+            <button className={`shrink-0 rounded-full px-3 py-1 ${filter === 'all' ? 'bg-accent text-accent-ink' : 'bg-bg-3'}`} onClick={() => setFilter('all')}>Tout</button>
+            {kindsHere.length > 1 && kindsHere.map((k) => (
+              <button key={k} className={`shrink-0 rounded-full px-3 py-1 ${filter === k ? 'bg-accent text-accent-ink' : 'bg-bg-3'}`} onClick={() => setFilter(filter === k ? 'all' : k)}>
+                {KIND_ICON[k]} {KIND_NAME[k]} {items.filter((i) => !i.done && (i.kind ?? 'item') === k).length}
+              </button>
+            ))}
+            <select className="ml-auto shrink-0 rounded-full bg-bg-3 px-2 py-1" value={sort} onChange={(e) => { const v = e.target.value as ListSort; setSort(v); localStorage.setItem(`listSort:${id}`, v) }} aria-label="Trier">
+              {(Object.keys(SORT_NAME) as ListSort[]).map((k) => <option key={k} value={k}>{SORT_NAME[k]}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="card mt-3 px-1">{open.length ? open.map(row) : <Empty>Liste vide. Ajoute un mot, un lien (Jarvis le lit et le résume), une photo, un document, une note vocale ou écrite.</Empty>}</div>
         {done.length > 0 && (
           <>
             <SectionTitle count={done.length} right={<button className="tap -my-3 text-[13px] text-ink-3" onClick={async () => toast.show('Cochés retirés', { undo: await clearDoneItems(id) })}>Vider</button>}>Cochés</SectionTitle>
@@ -86,12 +151,21 @@ export function ListView({ id }: { id: string }) {
         {menu && (
           <div className="space-y-2 pb-2">
             <input className="field" value={edit} onChange={(e) => setEdit(e.target.value)} onBlur={() => edit.trim() && edit !== menu.text && updateListItem(menu.id, edit)} />
+            <div className="flex gap-1.5 overflow-x-auto pb-1 text-[12.5px]">
+              {LIST_ITEM_KINDS.map((k) => (
+                <button key={k} className={`shrink-0 rounded-full px-2.5 py-1 ${(menu.kind ?? 'item') === k ? 'bg-accent text-accent-ink' : 'bg-bg-3'}`} onClick={async () => { await updateListItem(menu.id, menu.text, { kind: k }); setMenu({ ...menu, kind: k }) }}>{KIND_ICON[k]} {KIND_NAME[k]}</button>
+              ))}
+            </div>
             {menu.summary && <p className="px-1 text-[14px] text-ink-2">{menu.summary}</p>}
             {infoLine(menu) && <p className="px-1 text-[13px] text-ink-3">{infoLine(menu)}</p>}
             {menu.url && <a className="block truncate px-1 text-[14px] text-urg" href={menu.url} target="_blank" rel="noreferrer">{menu.url}</a>}
             {mapsOf(menu) && <a className="block px-1 text-[14px] text-urg" href={mapsOf(menu)} target="_blank" rel="noreferrer">Ouvrir dans Plans ›</a>}
             {menu.noteId && <Button className="w-full" onClick={() => { setMenu(null); push({ kind: 'note', id: menu.noteId! }) }}>Voir la note</Button>}
             {menu.attachmentId && <AttachmentView id={menu.attachmentId} />}
+            {menu.attachmentId && (menu.kind === 'document' || menu.kind === 'video') && <DocLink id={menu.attachmentId} />}
+            {(menu.url || menu.attachmentId || menu.text.length > 3) && (
+              <Button className="w-full" onClick={() => { const m = menu; setMenu(null); void enrich(m.id) }}>{menu.summary ? 'Relire et résumer à nouveau' : 'Analyser et résumer'}</Button>
+            )}
             {menu.promotedTaskId ? (
               <Button className="w-full" onClick={() => { setMenu(null); push({ kind: 'task', id: menu.promotedTaskId! }) }}>Voir la tâche</Button>
             ) : (
@@ -103,4 +177,10 @@ export function ListView({ id }: { id: string }) {
       </Sheet>
     </>
   )
+}
+
+/** Ouvre un document joint (PDF, Word…) dans le lecteur de l'iPhone. */
+function DocLink({ id }: { id: string }) {
+  const { url } = useAttachmentUrl(id)
+  return url ? <a className="block px-1 text-[14px] text-urg" href={url} target="_blank" rel="noreferrer">Ouvrir le document ›</a> : null
 }

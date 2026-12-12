@@ -42,7 +42,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
-import { fetchNew, mailEntry, parseMail, worthReading } from './mail.js'
+import { asideEntry, classify, fetchNew, hostFor, mailEntry, parseMail } from './mail.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -99,6 +99,39 @@ export const CLAUDE_SMART = 'claude-sonnet-5-5'
 export const CLAUDE_FAST = 'claude-haiku-5-5'
 const JSON_RULE = '\n\nRéponds uniquement avec un objet JSON valide, sans texte avant ni après, sans bloc de code.'
 
+/** Prix Claude en dollars par million de jetons (entrée, sortie, lecture du cache), et la recherche web à l'unité. */
+const PRICES = { [CLAUDE_SMART]: [2, 10, 0.1], [CLAUDE_FAST]: [0.1, 0.5, 0.01] }
+const SEARCH_PRICE = 0.01
+
+/** Dépense Claude du mois en cours (UTC), d'après les compteurs de jetons. */
+export async function monthCost(db, now = new Date()) {
+  const month = now.toISOString().slice(0, 7)
+  const { results = [] } = await db.prepare('SELECT kind, SUM(n) AS n FROM ai_usage WHERE day >= ? GROUP BY kind').bind(`${month}-01`).all().catch(() => ({ results: [] }))
+  let usd = 0
+  for (const r of results) {
+    const [k, model] = String(r.kind).split(':')
+    if (k === 'web_search') usd += (r.n ?? 0) * SEARCH_PRICE
+    const p = PRICES[model]
+    if (!p) continue
+    usd += ((r.n ?? 0) / 1e6) * (k === 'in' ? p[0] : k === 'out' ? p[1] : k === 'cache' ? p[2] : 0)
+  }
+  return usd
+}
+
+/**
+ * V0.29 : plafond mensuel (secret facultatif AI_MONTHLY_CAP, en dollars, 10 par défaut).
+ * Au-delà, Claude n'est plus appelé jusqu'au 1er du mois : Jarvis local, le tri des e-mails et la synchro continuent.
+ */
+let capCache = { at: 0, over: false }
+async function overBudget(env) {
+  if (Date.now() - capCache.at < 60_000) return capCache.over
+  const cap = Number(env.AI_MONTHLY_CAP ?? 10)
+  const over = cap > 0 && (await monthCost(env.DB)) >= cap
+  capCache = { at: Date.now(), over }
+  return over
+}
+export const resetBudgetCache = () => { capCache = { at: 0, over: false } }
+
 async function addUsage(db, kind, n) {
   if (!n) return
   try {
@@ -139,6 +172,7 @@ async function callStats(db) {
 
 /** Un appel à Claude : du texte (JSON quand json est demandé), et l'usage pour le journal. */
 async function claudeCall(env, fetchImpl, { model, system, messages, maxTokens, effort, tools }) {
+  if (await overBudget(env)) throw Object.assign(new Error('plafond mensuel atteint'), { status: 402 })
   const client = new Anthropic({ apiKey: env.ANTHROPIC_KEY, fetch: fetchImpl, maxRetries: 1, timeout: 60_000 })
   const params = {
     model,
@@ -188,6 +222,7 @@ export async function claudeWithEscalation(env, fetchImpl, { model, feature, jso
     }
     await logCall(env.DB, { feature, model, ...out.usage, ms: Date.now() - t0, ok: false })
   } catch (e) {
+    if (e?.status === 402) throw e
     await logCall(env.DB, { feature, model, ...(e?.usage ?? {}), ms: Date.now() - t0, ok: false })
     if (model === CLAUDE_SMART) throw e
   }
@@ -250,7 +285,7 @@ async function handleAi(request, env, path, fetchImpl) {
     } catch (e) {
       await countUsage(env.DB, 'claude-erreur')
       const st = e && e.status
-      return reply(`IA (Claude) : ${st === 429 ? 'trop de demandes, réessaie dans une minute' : st === 401 ? 'clé ANTHROPIC_KEY refusée' : st === 400 && /credit/i.test(String(e?.message)) ? 'crédit épuisé (console Anthropic)' : st ? `erreur ${st}` : 'indisponible'}`, st === 429 ? 429 : 502)
+      return reply(`IA (Claude) : ${st === 402 ? `plafond mensuel de ${Number(env.AI_MONTHLY_CAP ?? 10)} $ atteint (il repart le 1er du mois ; secret AI_MONTHLY_CAP pour le changer)` : st === 429 ? 'trop de demandes, réessaie dans une minute' : st === 401 ? 'clé ANTHROPIC_KEY refusée' : st === 400 && /credit/i.test(String(e?.message)) ? 'crédit épuisé (console Anthropic)' : st ? `erreur ${st}` : 'indisponible'}`, st === 429 ? 429 : st === 402 ? 402 : 502)
     }
   }
   // V0.26 : capture d'écran ou photo jointe dans la discussion de Jarvis : retranscrite (Haiku), rien n'est gardé
@@ -331,12 +366,14 @@ async function readCapture(request) {
   const addFile = async (f) => {
     const buf = await f.arrayBuffer()
     if (!buf.byteLength) return
-    const t = isImageType(f.type) ? f.type : sniffImage(buf)
+    // Un .m4a (mémo vocal) commence par « ftyp » comme un HEIC : son type ou son extension audio passent d'abord
+    const audio = /^audio\/|^video\/mp4|m4a|opus|ogg/i.test(f.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(f.name || '')
+    const t = isImageType(f.type) ? f.type : audio ? null : sniffImage(buf)
     if (t) {
       if (/heic|heif/i.test(t)) out.skipped.push(`${f.name || 'image'} (HEIC : ajoute « Convertir l'image » en JPEG dans le raccourci)`)
       else if (buf.byteLength > MAX_IMAGE) out.skipped.push(`${f.name || 'image'} (trop lourde : ajoute « Redimensionner l'image »)`)
       else out.images.push({ type: t, buf })
-    } else if (/^audio\/|^video\/mp4|m4a|opus|ogg/i.test(f.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(f.name || '')) {
+    } else if (audio) {
       if (buf.byteLength > MAX_AUDIO) out.skipped.push(`${f.name || 'audio'} (trop long)`)
       else out.audios.push({ type: f.type || 'audio/mp4', buf, name: f.name || 'audio.m4a' })
     } else if (/pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || '') || new Uint8Array(buf.slice(0, 4)).every((b, i) => b === [0x25, 0x50, 0x44, 0x46][i])) {
@@ -351,6 +388,11 @@ async function readCapture(request) {
       if (typeof v === 'string') {
         if (/^(consigne|instruction|jarvis)$/i.test(k)) out.consigne = [out.consigne, v].filter(Boolean).join(' ')
         else if (v.trim()) out.texts.push(v)
+      } else if (/^fichier$/i.test(k)) {
+        // V0.29 : champ « fichier » = l'entrée brute du raccourci ; une image y est ignorée (elle arrive déjà convertie dans « image »)
+        // (un .m4a commence comme un HEIC : le type ou l'extension audio passent d'abord)
+        const audio = /^audio\/|^video\/mp4|m4a|opus|ogg/i.test(v.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(v.name || '')
+        if (audio || (!isImageType(v.type) && !sniffImage(await v.slice(0, 16).arrayBuffer()))) await addFile(v)
       } else await addFile(v)
     }
   } else if (/json/i.test(type)) {
@@ -489,15 +531,38 @@ export async function handle(request, env, fetchImpl = fetch) {
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
   }
-  // V0.27 : état de la relève des e-mails (Réglages), et relève à la demande
-  if (url.pathname.replace(/\/$/, '') === '/mail/status') {
-    if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return reply(JSON.stringify({ configured: false }), 200, 'application/json; charset=utf-8')
-    const st = await mailState(env.DB)
-    return reply(JSON.stringify({ configured: true, at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, ...(st.error ? { error: st.error } : {}) }), 200, 'application/json; charset=utf-8')
+  // V0.27 : état de la relève des e-mails (Réglages), et relève à la demande ; V0.29 : plusieurs boîtes, tes règles de tri
+  const mailPath = url.pathname.replace(/\/$/, '')
+  if (mailPath === '/mail/status') {
+    const accounts = mailAccounts(env)
+    if (!accounts.length) return reply(JSON.stringify({ configured: false }), 200, 'application/json; charset=utf-8')
+    const boxes = []
+    let read = 0, kept = 0, aside = 0, at = ''
+    for (const acc of accounts) {
+      const st = await mailState(env.DB, acc.key)
+      read += st.read ?? 0; kept += st.kept ?? 0; aside += st.aside ?? 0
+      if ((st.at ?? '') > at) at = st.at
+      boxes.push({ box: acc.label, user: acc.user, ...(acc.host ? {} : { error: 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix }), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, ...(st.error ? { error: st.error } : {}) })
+    }
+    const error = boxes.find((x) => x.error)?.error
+    return reply(JSON.stringify({ configured: true, at, read, kept, aside, boxes, ...(error ? { error } : {}) }), 200, 'application/json; charset=utf-8')
   }
-  if (url.pathname.replace(/\/$/, '') === '/mail/check') {
+  if (mailPath === '/mail/check') {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)
     return reply(JSON.stringify(await pollMail(env)), 200, 'application/json; charset=utf-8')
+  }
+  if (mailPath === '/mail/rules') {
+    if (request.method === 'POST') {
+      let input
+      try { input = await request.json() } catch { return reply('JSON invalide', 400) }
+      const clean = (l) => (Array.isArray(l) ? l : []).map((x) => String(x || '').trim().slice(0, 120)).filter((x) => x.length >= 2).slice(0, 200)
+      const rules = { important: clean(input.important), aside: clean(input.aside), ignore: clean(input.ignore) }
+      await mailState(env.DB, 'rules')
+      await saveMailState(env.DB, 'rules', rules)
+      return reply(JSON.stringify(rules), 200, 'application/json; charset=utf-8')
+    }
+    const r = await mailState(env.DB, 'rules')
+    return reply(JSON.stringify({ important: r.important ?? [], aside: r.aside ?? [], ignore: r.ignore ?? [] }), 200, 'application/json; charset=utf-8')
   }
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
@@ -543,37 +608,69 @@ export async function handle(request, env, fetchImpl = fetch) {
 
 // ─── E-mails (V0.27) : relève IMAP, tri local, dépôt dans to-cockpit ─────────
 
-async function mailState(db) {
+async function mailState(db, k = 'imap') {
   await db.prepare('CREATE TABLE IF NOT EXISTS mail_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run()
-  const row = await db.prepare("SELECT v FROM mail_state WHERE k = 'imap'").first()
+  const row = await db.prepare('SELECT v FROM mail_state WHERE k = ?').bind(k).first()
   try { return row ? JSON.parse(row.v) : {} } catch { return {} }
 }
-const saveMailState = (db, st) => db.prepare("INSERT INTO mail_state (k, v) VALUES ('imap', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(st)).run()
+const saveMailState = (db, k, st) => db.prepare('INSERT INTO mail_state (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, JSON.stringify(st)).run()
 
-/** Relève la messagerie : renvoie le nombre de messages lus, gardés et l'erreur éventuelle (aussi gardée pour les Réglages). */
-export async function pollMail(env, connectImpl, now = new Date()) {
-  if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) return { configured: false }
-  await ensureSchema(env.DB)
-  const st = await mailState(env.DB)
-  try {
-    const connect = connectImpl ?? (await import('cloudflare:sockets')).connect
-    const socket = connect({ hostname: env.IMAP_HOST, port: Number(env.IMAP_PORT) || 993 }, { secureTransport: 'on', allowHalfOpen: false })
-    const { messages, state } = await fetchNew(socket, { user: env.IMAP_USER, pass: env.IMAP_PASS }, st.imap, now)
-    let kept = 0
-    for (const { raw } of messages) {
-      const m = parseMail(raw)
-      if (!worthReading(m)) continue
-      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), mailEntry(m)).run()
-      kept++
-    }
-    await saveMailState(env.DB, { imap: state, at: now.toISOString(), read: (st.read ?? 0) + messages.length, kept: (st.kept ?? 0) + kept })
-    if (messages.length) await countUsage(env.DB, 'mail', messages.length)
-    return { configured: true, read: messages.length, kept }
-  } catch (e) {
-    const error = String(e && e.message ? e.message : e).slice(0, 200)
-    await saveMailState(env.DB, { ...st, at: now.toISOString(), error })
-    return { configured: true, read: 0, kept: 0, error }
+/** Les boîtes configurées (V0.29) : IMAP_USER/IMAP_PASS, puis _2, _3, _4. */
+export function mailAccounts(env) {
+  const out = []
+  for (const suffix of ['', '_2', '_3', '_4']) {
+    const user = env[`IMAP_USER${suffix}`], pass = env[`IMAP_PASS${suffix}`]
+    if (!user || !pass) continue
+    const known = hostFor(user)
+    out.push({ suffix, key: `imap${suffix}`, user, pass, host: env[`IMAP_HOST${suffix}`] || known.host, port: Number(env[`IMAP_PORT${suffix}`]) || 993, label: known.label })
   }
+  return out
+}
+
+async function pollAccount(env, acc, rules, connect, now) {
+  const st = await mailState(env.DB, acc.key)
+  if (!acc.host) return { box: acc.label, read: 0, kept: 0, aside: 0, error: `Serveur inconnu : ajoute le secret IMAP_HOST${acc.suffix}` }
+  const open = () => connect({ hostname: acc.host, port: acc.port }, { secureTransport: 'on', allowHalfOpen: false })
+  try {
+    let got
+    // iCloud : l'identifiant est le nom avant « @icloud.com » ; l'adresse complète si le serveur la préfère
+    const icloud = /mail\.me\.com$/.test(acc.host) && acc.user.includes('@')
+    try { got = await fetchNew(open(), { user: icloud ? acc.user.split('@')[0] : acc.user, pass: acc.pass }, st.imap, now) } catch (e) {
+      if (!icloud || !/AUTH|LOGIN|NO /i.test(String(e?.message))) throw e
+      got = await fetchNew(open(), { user: acc.user, pass: acc.pass }, st.imap, now)
+    }
+    let kept = 0, aside = 0
+    for (const { uid, raw } of got.messages) {
+      const m = parseMail(raw)
+      const kind = classify(m, rules)
+      if (kind === 'drop') continue
+      const body = kind === 'jarvis' ? mailEntry(m, acc.label) : asideEntry(m, acc.label, `${acc.key}:${got.state.validity}:${uid}`)
+      await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), body).run()
+      if (kind === 'jarvis') kept++
+      else aside++
+    }
+    await saveMailState(env.DB, acc.key, { imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside })
+    if (got.messages.length) await countUsage(env.DB, 'mail', got.messages.length)
+    return { box: acc.label, read: got.messages.length, kept, aside }
+  } catch (e) {
+    const error = String(e && e.message ? e.message : e).replaceAll(acc.pass, '•••').slice(0, 200)
+    await saveMailState(env.DB, acc.key, { ...st, at: now.toISOString(), error })
+    return { box: acc.label, read: 0, kept: 0, aside: 0, error }
+  }
+}
+
+/** Relève chaque boîte : messages lus, gardés pour Jarvis, mis de côté, et l'erreur éventuelle (gardée pour les Réglages). */
+export async function pollMail(env, connectImpl, now = new Date()) {
+  const accounts = mailAccounts(env)
+  if (!accounts.length) return { configured: false }
+  await ensureSchema(env.DB)
+  const rules = await mailState(env.DB, 'rules')
+  const connect = connectImpl ?? (await import('cloudflare:sockets')).connect
+  const boxes = []
+  for (const acc of accounts) boxes.push(await pollAccount(env, acc, rules, connect, now))
+  const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
+  const error = boxes.find((b) => b.error)?.error
+  return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
 }
 
 export default {

@@ -12,7 +12,7 @@
  */
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
 import type { Command, Ctx, RichItem, TaskPatch } from './parse'
-import { LIST_ITEM_KINDS, type ListItemInfo } from '../../db/types'
+import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
 
@@ -124,7 +124,7 @@ const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu 
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
 - {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
-- {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact ; "NEW" = la liste créée par une action "list" plus haut)
+- {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact, document, voice ; "NEW" = la liste créée par une action "list" plus haut)
 - {"type":"list","name":"Recommandations Thaïlande","project":"P1"|"NEW"?}  (créer une liste thématique quand aucune liste listée ne correspond)
 - {"type":"listCheck","item":"I1"}
 - {"type":"complete","task":"T1"}
@@ -684,7 +684,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
@@ -699,6 +699,7 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
   const timer = setTimeout(() => ctrl.abort(), timeout)
   try {
     const res = await fetchImpl(ep.url + path, { method: 'POST', body, cache: 'no-store', signal: ctrl.signal, headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': type } })
+    if (res.status === 402) throw new AiError((await res.text().catch(() => '')).replace(/^IA \(Claude\) : /, 'Jarvis IA en pause : ') || 'Jarvis IA en pause : plafond mensuel atteint', 402)
     if (!res.ok) throw new AiError(res.status === 503 ? 'IA non configurée (clé Claude ANTHROPIC_KEY manquante dans le Worker)' : res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return res
   } catch (e) {
@@ -763,6 +764,24 @@ export async function transcribeAudio(ep: AiEndpoint, blob: Blob, fetchImpl: typ
   const res = await post(ep, '/ai/transcribe', blob, blob.type || 'audio/mp4', fetchImpl)
   const { text } = (await res.json()) as { text: string }
   return (text ?? '').trim()
+}
+
+/** V0.29 : fiche d'un élément de liste (lien, photo, document, note vocale) tirée de son contenu, en un appel Haiku. */
+export interface ItemCard { title?: string; kind?: ListItemKind; summary?: string; info: ListItemInfo }
+export async function describeForList(ep: AiEndpoint, content: string, listName: string, fetchImpl: typeof fetch = fetch): Promise<ItemCard> {
+  const messages = [
+    { role: 'system', content: `Tu ranges un élément dans la liste « ${listName} » de l'utilisateur. D'après son contenu, réponds en JSON seul : {"title": nom court et parlant (60 caractères max), "kind": un de ${LIST_ITEM_KINDS.filter((k) => k !== 'item').join(', ')}, "summary": 1 à 3 phrases en français qui disent ce que c'est et pourquoi c'est intéressant, "address", "hours", "price", "author", "when", "where" (seulement s'ils sont dans le contenu)}. N'invente rien : laisse vide ce que tu ne sais pas.` },
+    { role: 'user', content: content.slice(0, 12000) },
+  ]
+  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, json: true, maxTokens: 600, ...engineOf(ep, 'fast', 'liste') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
+  const { content: out } = (await res.json()) as { content: string }
+  let o: Record<string, unknown> = {}
+  try { o = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)) as Record<string, unknown> } catch { return { info: {} } }
+  const s = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined)
+  const info: ListItemInfo = {}
+  for (const k of ['address', 'hours', 'price', 'author', 'when', 'where'] as const) { const v = s(o[k], 160); if (v) info[k] = v }
+  const kind = LIST_ITEM_KINDS.find((k) => k === o.kind)
+  return { ...(s(o.title, 80) ? { title: s(o.title, 80) } : {}), ...(kind ? { kind } : {}), ...(s(o.summary, 600) ? { summary: s(o.summary, 600) } : {}), info }
 }
 
 /** V0.26 : capture d'écran ou photo jointe dans la discussion → texte retranscrit (dates, heures, lieux, références). */
