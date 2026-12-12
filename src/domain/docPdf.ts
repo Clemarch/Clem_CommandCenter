@@ -1,6 +1,7 @@
 /**
  * PDF joints aux notes (V0.23) : un PDF (facture, courrier, devis, billet…) s'insère dans une note et se lit
- * dans l'app. Il n'est jamais envoyé à l'IA. Capture › PDF crée une note ; dans une note, « Joindre un PDF » l'ajoute.
+ * dans l'app. Capture › PDF crée une note ; dans une note, « Joindre un PDF » l'ajoute.
+ * V0.25 : son texte, extrait sur l'iPhone, est gardé avec lui : Jarvis peut le lire (et en tirer événements et tâches).
  */
 import { currentDb, saveNote } from './actions'
 import { nowIso, uid } from '../lib/ids'
@@ -11,20 +12,20 @@ export const PDF_MAX = 30 * 1024 * 1024
 
 const nameOf = (name: string) => name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Document PDF'
 
-async function store(file: Blob, name: string, log: UndoLog): Promise<string> {
+async function store(file: Blob, name: string, log: UndoLog, text?: string): Promise<string> {
   if (file.size > PDF_MAX) throw new Error('PDF trop lourd (30 Mo au plus)')
   const db = currentDb()
   const id = uid()
-  await db.attachments.add({ id, blob: file, mime: file.type || 'application/pdf', bytes: file.size, name, createdAt: nowIso() })
+  await db.attachments.add({ id, blob: file, mime: file.type || 'application/pdf', bytes: file.size, name, createdAt: nowIso(), ...(text !== undefined ? { text } : {}) })
   log.created(db.attachments, id)
   return id
 }
 
 /** Nouvelle note au nom du fichier, PDF joint. */
-export async function importDocPdf(file: Blob, name: string): Promise<DocImport> {
+export async function importDocPdf(file: Blob, name: string, text?: string): Promise<DocImport> {
   const log = new UndoLog()
   const title = nameOf(name)
-  const id = await store(file, name, log)
+  const id = await store(file, name, log, text)
   const note = await saveNote({ title, body: '', attachmentIds: [id] }, log)
   return { ok: true, noteId: note.id, title, message: `Note « ${title} » créée, PDF joint`, undo: () => log.undo() }
 }

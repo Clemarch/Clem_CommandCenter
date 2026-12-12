@@ -87,7 +87,7 @@ export function CaptureSheet() {
   }
 
   // PDF (Fichiers → PDF) : un carnet de voyage devient projet, notes, tâches (lu sur l'iPhone) ;
-  // tout autre PDF (V0.23) devient une note avec le PDF joint, lisible dans l'app, jamais envoyé à l'IA
+  // tout autre PDF (V0.23) devient une note avec le PDF joint, lisible dans l'app (V0.25 : et par Jarvis)
   const onPdf = async (f?: File) => {
     if (!f) return
     setBusy(true)
@@ -104,7 +104,7 @@ export function CaptureSheet() {
         return
       }
       const { importDocPdf } = await import('../../domain/docPdf')
-      const r = await importDocPdf(f, f.name)
+      const r = await importDocPdf(f, f.name, text)
       close()
       setText('')
       showJarvis({ ok: true, message: r.message, undo: r.undo, screen: r.noteId ? { kind: 'note', id: r.noteId } : undefined })

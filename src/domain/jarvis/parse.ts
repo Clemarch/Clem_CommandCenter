@@ -17,7 +17,7 @@ export interface Ctx {
   resolutions: Array<{ id: string; name: string; slug: string; description: string; autoTrack?: string }>
   projects: Array<{ id: string; name: string }>
   tasks: Array<{ id: string; title: string; kind: 'task' | 'thread'; projectId?: string; dueAt?: string; importance?: number; urgency?: number }>
-  /** Titres des notes (V0.21 : les titres seuls sont envoyés à l'IA, pour qu'elle puisse les modifier ou les lier ; jamais le texte). */
+  /** Titres des notes (V0.21) ; le texte n'est envoyé que par le contexte total (V0.25), si le réglage le permet. */
   notes?: Array<{ id: string; title: string }>
   /** Ce que Jarvis vient de faire (moins de 30 min) : cible des corrections « non, je voulais… ». */
   last?: LastAction
@@ -39,6 +39,8 @@ export interface Ctx {
   history?: string
   /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
   events?: Array<{ id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string }>
+  /** V0.25 : contexte total choisi sur l'iPhone (objets liés, notes lues, fiches projets, voyage). */
+  total?: import('./context').TotalContext
 }
 
 /** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */
