@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { useToast } from '../../ui/Toast'
-import { addNow, confirmEvent, getCalendars, removeEvent, visibleDrafts, whenLabel, type CalDraft, type CalInfo } from '../../domain/calendar'
+import { confirmEvent, getCalendars, removeEvent, visibleDrafts, whenLabel, type CalDraft, type CalInfo } from '../../domain/calendar'
 import { EventSheet, STATUS_LABEL } from './EventSheet'
+import { sendNow } from './sendNow'
 
 /**
  * Accueil : les événements capturés qui vont vers le Calendrier de l'iPhone.
@@ -13,6 +14,7 @@ export function CalendarOutCard({ now }: { now: Date }) {
   const toast = useToast()
   const drafts = useLiveQuery(async () => ((await db.meta.get('calOut'))?.value as CalDraft[] | undefined) ?? [], [], [] as CalDraft[])
   const cals = useLiveQuery(getCalendars, [], [] as CalInfo[])
+  const pushError = useLiveQuery(async () => ((await db.meta.get('calPushError'))?.value as string | undefined) ?? '', [], '')
   const [open, setOpen] = useState<string | null>(null)
   const list = visibleDrafts(drafts, now)
   const waiting = list.filter((d) => d.status === 'pending').length
@@ -41,13 +43,14 @@ export function CalendarOutCard({ now }: { now: Date }) {
               {d.status === 'draft' && (
                 <div className="flex shrink-0 gap-1">
                   <button className="tap rounded-full px-2 text-[13.5px] text-ink-3" onClick={async () => { await removeEvent(d.id); toast.show('Événement écarté') }}>Non</button>
-                  <button className="tap rounded-full bg-accent/15 px-3 text-[13.5px] font-semibold text-accent" onClick={async () => { await confirmEvent(d.id); toast.show(`Ajouté${d.calendarTitle ? ` à ${d.calendarTitle}` : ''}`, { action: { label: 'Maintenant', run: () => void addNow() } }) }}>Ajouter</button>
+                  <button className="tap rounded-full bg-accent/15 px-3 text-[13.5px] font-semibold text-accent" onClick={async () => { await confirmEvent(d.id); toast.show(`Ajouté${d.calendarTitle ? ` à ${d.calendarTitle}` : ''}`, { action: { label: 'Maintenant', run: () => void sendNow((m) => toast.show(m)) } }) }}>Ajouter</button>
                 </div>
               )}
             </div>
           ))}
+          {pushError && <p className="px-4 py-2.5 text-[13px] text-imp">{pushError}</p>}
           {waiting > 0 && (
-            <button className="tap w-full px-4 py-2.5 text-left text-[14px] font-semibold text-accent" onClick={() => void addNow()}>
+            <button className="tap w-full px-4 py-2.5 text-left text-[14px] font-semibold text-accent" onClick={() => void sendNow((m) => toast.show(m))}>
               Ajouter maintenant ({waiting}) ›
               <span className="block text-[12px] font-normal text-ink-3">Ouvre Scriptable une seconde. Sinon, ça se fait au prochain passage de Cockpit Sync.</span>
             </button>

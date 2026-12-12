@@ -118,4 +118,27 @@ describe('V0.26 : longs PDF suivis, Calendrier, mémoire longue et recherche hyb
     expect(await getJournal()).toEqual([])
     expect((await getArchive()).some((p) => p.said === 'ajoute du pain 41')).toBe(true)
   })
+
+  it('lien « analyse et range » : contenu lu, projet créé au besoin et la note rangée dedans', async () => {
+    const page = { url: 'https://www.instagram.com/reel/ABC/', kind: 'instagram', title: 'Reel de @chef.bkk', text: "D'après le web : @chef.bkk, recette du pad kra pao, street food de Bangkok (Soi 38).", media: 'reel' }
+    const sent = fakeAi([() => ({ confidence: 0.9, say: 'C’est une recette de pad kra pao filmée à Bangkok : je la range dans un nouveau projet Cuisine thaïe.', actions: [
+      { type: 'project', name: 'Cuisine thaïe' },
+      { type: 'note', title: 'Pad kra pao — @chef.bkk', body: 'Quoi : recette\nSource : @chef.bkk', project: 'NEW' },
+    ] })], { 'https://www.instagram.com/reel/ABC/': page })
+    const r = await runJarvis('analyse et range https://www.instagram.com/reel/ABC/', { now: NOW, fallback: 'ask' })
+    expect(sent[1].all).toContain('pad kra pao')
+    expect(sent[1].all).toContain('"say" OBLIGATOIRE')
+    expect(r.ok).toBe(true)
+    expect(r.message).toMatch(/^C’est une recette de pad kra pao/)
+    const p = (await db.projects.toArray()).find((x) => x.name === 'Cuisine thaïe')!
+    const n = (await db.notes.toArray()).find((x) => x.title === 'Pad kra pao — @chef.bkk')!
+    expect(n.projectId).toBe(p.id)
+  })
+
+  it('lien illisible à analyser : l’IA est prévenue (« contenu non lu ») au lieu de deviner', async () => {
+    const sent = fakeAi([() => ({ confidence: 0.3, say: 'Instagram ne m’a pas laissé lire ce Reel. De quoi parle-t-il ?', actions: [] })])
+    const r = await runJarvis('analyse et range https://www.instagram.com/reel/XYZ/', { now: NOW, fallback: 'ask' })
+    expect(sent[1].all).toContain('contenu non lu')
+    expect(r.message).toContain('Instagram ne m’a pas laissé lire')
+  })
 })

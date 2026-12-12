@@ -4,9 +4,10 @@ import { format } from 'date-fns'
 import { db } from '../../db/schema'
 import { Sheet } from '../../ui/Sheet'
 import { Button } from '../../ui/primitives'
+import { sendNow } from './sendNow'
 import { useToast } from '../../ui/Toast'
 import {
-  addEvent, addNow, confirmEvent, defaultEnd, getCalendars, getCalSettings, pickCalendar, removeEvent, retryEvent, updateEvent, whenLabel,
+  addEvent, confirmEvent, defaultEnd, getCalendars, getCalSettings, pickCalendar, removeEvent, retryEvent, updateEvent, whenLabel,
   type CalDraft, type CalInfo,
 } from '../../domain/calendar'
 
@@ -93,7 +94,7 @@ export function EventSheet({ id, open, onClose }: { id?: string; open: boolean; 
     if (draft) {
       await updateEvent(draft.id, { ...fields, end: fields.end ?? defaultEnd(fields.start, allDay), ...(calId ? { calendarId: calId } : {}) })
       if (andConfirm) await confirmEvent(draft.id)
-      toast.show(draft.status === 'added' ? 'Modifié · le Calendrier suivra au prochain passage du script' : 'Enregistré', { action: { label: 'Ajouter maintenant', run: () => void addNow() } })
+      toast.show(draft.status === 'added' ? 'Modifié · le Calendrier suivra au prochain passage du script' : 'Enregistré', { action: { label: 'Ajouter maintenant', run: () => void sendNow((m) => toast.show(m)) } })
     } else {
       const r = await addEvent({ ...fields, calendarId: calId, confirm: false })
       toast.show(`Ajouté${r.draft.calendarTitle ? ` à ${r.draft.calendarTitle}` : ''} : ${r.draft.title} · ${whenLabel(r.draft)}${r.tasks.length ? ` · + ${r.tasks.length} tâche${r.tasks.length > 1 ? 's' : ''}` : ''}`, { undo: r.undo })

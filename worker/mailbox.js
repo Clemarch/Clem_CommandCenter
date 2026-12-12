@@ -41,7 +41,7 @@
 
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
-import { readPage } from './read.js'
+import { instagramCode, readPage, safeUrl } from './read.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -390,6 +390,21 @@ async function readImages(env, images, fetchImpl) {
   return parts.join('\n\n--- image suivante ---\n\n')
 }
 
+const WEB_PROMPT = `Tu décris une publication ou un Reel Instagram pour une app personnelle de notes. Lis l'adresse donnée (outil web_fetch) ; si elle est fermée, cherche-la sur le web (web_search : son adresse, son code).
+Réponds en français, en 3 à 8 lignes, seulement avec ce que tu as vraiment lu : auteur (@compte), sujet, lieu et adresse, prix, horaires, idées ou conseils donnés. Si tu ne trouves rien de fiable, réponds exactement « RIEN ».`
+
+/** Publication Instagram illisible depuis le Worker : Claude la lit ou la cherche avec ses outils web. */
+async function webDescribe(env, url, fetchImpl) {
+  const out = await claudeWithEscalation(env, fetchImpl, {
+    model: CLAUDE_FAST, feature: 'lecture-web', system: WEB_PROMPT, maxTokens: 900, effort: 'low',
+    messages: [{ role: 'user', content: `Publication : ${url}` }],
+    tools: [{ type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 2 }, { type: 'web_search_20260318', name: 'web_search', max_uses: 2 }],
+  })
+  await countUsage(env.DB, 'lecture-web')
+  const t = String(out.text || '').trim()
+  return !t || /^«?\s*RIEN\b/i.test(t) ? '' : t.slice(0, 2000)
+}
+
 /** Transcrit un vocal partagé (mémo, vocal WhatsApp…) avec Whisper. */
 async function readAudio(env, a, fetchImpl) {
   const form = new FormData()
@@ -461,7 +476,14 @@ export async function handle(request, env, fetchImpl = fetch) {
       ...(env.GROQ_KEY && input?.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
       ...(env.ANTHROPIC_KEY && input?.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
     }
-    const r = await readPage(input?.url, fetchImpl, tools)
+    let r = await readPage(input?.url, fetchImpl, tools)
+    // V0.26 : Instagram ferme souvent sa page aux serveurs. Publication illisible ou presque vide :
+    // Claude (Haiku) la cherche et la lit avec ses outils web, au plus 2 recherches (environ 2 centimes)
+    const u = safeUrl(input?.url)
+    if (env.ANTHROPIC_KEY && input?.web !== false && u && instagramCode(u) && (r.error || String(r.text || '').length < 80)) {
+      const found = await webDescribe(env, u.href, fetchImpl).catch(() => '')
+      if (found) r = { url: u.href, kind: 'instagram', title: r.title || (/\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram', text: [r.text, `D'après le web : ${found}`].filter(Boolean).join('\n'), media: /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'reel' : 'post', web: true }
+    }
     if (r.error) return reply(r.error, r.status ?? 422)
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
@@ -486,7 +508,7 @@ export async function handle(request, env, fetchImpl = fetch) {
   if (request.method === 'POST') {
     const body = (await request.text()).replace(/\r\n/g, '\n').trim()
     if (!body) return reply('Corps vide', 400)
-    if (body.length > (box === 'to-cockpit' || box === 'to-reminders' ? MAX_BIG : MAX_BODY)) return reply('Trop long', 413)
+    if (body.length > (box === 'to-cockpit' || box === 'to-reminders' || box === 'to-calendar' ? MAX_BIG : MAX_BODY)) return reply('Trop long', 413)
     const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString()
     await db.prepare('DELETE FROM entries WHERE at < ?').bind(cutoff).run()
     if (url.searchParams.get('replace') === '1') await db.prepare('DELETE FROM entries WHERE box = ?').bind(box).run()

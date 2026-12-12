@@ -275,9 +275,9 @@ export function JarvisChat() {
   const shown = q.trim() ? journal.filter((e) => norm(`${e.said} ${e.reply} ${e.focus?.map((f) => f.label).join(' ') ?? ''} ${e.attached?.label ?? ''}`).includes(norm(q.trim()))) : journal
   const last = journal[journal.length - 1]
   // V0.26 : événements validés pas encore dans le Calendrier de l'iPhone (le script Scriptable les crée)
-  const toIos = useLiveQuery(async () => (await import('../../domain/calendar')).getDrafts().then((ds) => ds.filter((d) => !d.taskId && !d.id.startsWith('deep:') && (d.status === 'pending' || d.status === 'remove')).length).catch(() => 0), [journal.length], 0)
+  const toIos = useLiveQuery(async () => (await import('../../domain/calendar')).getDrafts().then((ds) => ds.filter((d) => !d.taskId && !d.id.startsWith('deep:') && (d.status === 'pending' || d.status === 'remove' || d.status === 'draft' || d.status === 'error')).length).catch(() => 0), [journal.length], 0)
   const lastEvent = [...journal].reverse().find((e) => e.ok && !e.undoneAt && e.kinds?.includes('event'))?.id
-  const sendToIos = async () => { const C = await import('../../domain/calendar'); await C.addNow() }
+  const sendToIos = async () => { const { sendNow } = await import('../calendar/sendNow'); await sendNow((m) => toast.show(m), { confirmDrafts: true }) }
 
   return (
     <JarvisPanel open={snap.open} onClose={close} follow={`${journal.length}:${snap.pending.length}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} footer={

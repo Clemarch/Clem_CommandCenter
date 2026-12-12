@@ -244,3 +244,27 @@ describe('heure d’une tâche', () => {
     expect(C.taskSlot({})).toBeNull()
   })
 })
+
+describe('V0.26 : envoi vers le Calendrier de l’iPhone', () => {
+  const cfg = { url: 'https://box.example', token: 'k' }
+  it('un dépôt refusé n’est plus silencieux, les mêmes événements repartent après 10 min, « Envoyer » confirme les brouillons', async () => {
+    await A.setMeta('calAsk', true)
+    const { draft } = await C.addEvent({ title: 'Vol Bangkok → Chiang Mai', start: '2026-12-20T08:00', notes: 'x'.repeat(5000), noAutoTasks: true })
+    expect(draft.status).toBe('draft')
+    const bodies: string[] = []
+    let status = 413
+    const f = vi.fn(async (_u: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response('', { status }) }) as unknown as typeof fetch
+    // Brouillon : rien ne part tant qu'il n'est pas confirmé ; « Envoyer » le confirme
+    expect(C.opsOf(await C.getDrafts())).toHaveLength(0)
+    await C.confirmEvent(draft.id)
+    await expect(C.pushCalendarOut(cfg, f)).rejects.toThrow(/trop d’événements/)
+    expect(await A.getMeta('calPushError')).toMatch(/refusé/)
+    status = 200
+    expect(await C.pushCalendarOut(cfg, f)).toBe(true)
+    expect(await A.getMeta('calPushError')).toBe('')
+    expect(JSON.parse(bodies[1])[0].n.length).toBe(1200)
+    // Même contenu : pas de second dépôt tout de suite, mais 10 min plus tard (le casier a pu être vidé sans création)
+    expect(await C.pushCalendarOut(cfg, f)).toBe(false)
+    expect(await C.pushCalendarOut(cfg, f, { now: new Date(NOW.getTime() + 11 * 60_000) })).toBe(true)
+  })
+})
