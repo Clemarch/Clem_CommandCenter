@@ -79,14 +79,49 @@ export function SyncSection() {
 
 export const CAPTURE_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/CAPTURER_PARTOUT.md'
 
+/** Clé dédiée aux raccourcis (V0.30) : elle ne sait que déposer, et se révoque sans toucher à la synchro. */
+const SHORTCUT_KEY = 'shortcutToken'
+
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24))
+  return Array.from(bytes, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 40)
+}
+
+/** 'ok' : le Worker connaît la clé des raccourcis ; 'absent' : secret SHORTCUT_TOKEN pas encore posé. */
+async function checkShortcutKey(url: string, key: string): Promise<'ok' | 'absent' | 'erreur'> {
+  try {
+    // Lecture refusée (403) = clé reconnue comme clé de dépôt. Rien n'est écrit.
+    const r = await fetch(`${url}/box/to-cockpit`, { headers: { Authorization: `Bearer ${key}` } })
+    return r.status === 403 ? 'ok' : r.status === 401 ? 'absent' : 'erreur'
+  } catch { return 'erreur' }
+}
+
 /** Feuille de partage « Vers Cockpit » (V0.10) : de quoi remplir le raccourci sans rien retaper. */
 export function ShareSetup() {
   const toast = useToast()
+  const shortcutKey = useLiveQuery(async () => (await db.meta.get(SHORTCUT_KEY))?.value as string | undefined, [])
+  const [state, setState] = useState<'ok' | 'absent' | 'erreur' | null>(null)
+  const clip = async (text: string, done: string) => {
+    try { await navigator.clipboard.writeText(text); toast.show(done) } catch { toast.show(text) }
+  }
   const copy = async (what: 'url' | 'header') => {
     const cfg = await getSyncConfig()
     if (!cfg) return
-    const text = what === 'url' ? `${cfg.url}/capture` : `Bearer ${cfg.token}`
-    try { await navigator.clipboard.writeText(text); toast.show(what === 'url' ? 'Adresse copiée' : 'En-tête copié (garde-le secret)') } catch { toast.show(text) }
+    const text = what === 'url' ? `${cfg.url}/capture` : `Bearer ${shortcutKey ?? cfg.token}`
+    await clip(text, what === 'url' ? 'Adresse copiée' : `En-tête copié${shortcutKey ? ' (clé des raccourcis)' : ''} : garde-le secret`)
+  }
+  const create = async () => {
+    const key = newKey()
+    await db.meta.put({ key: SHORTCUT_KEY, value: key })
+    setState(null)
+    await clip(key, 'Clé copiée : colle-la dans Cloudflare (secret SHORTCUT_TOKEN)')
+  }
+  const check = async () => {
+    const cfg = await getSyncConfig()
+    if (!cfg || !shortcutKey) return
+    const s = await checkShortcutKey(cfg.url, shortcutKey)
+    setState(s)
+    toast.show(s === 'ok' ? 'Clé des raccourcis active ✓' : s === 'absent' ? 'Pas encore dans Cloudflare (secret SHORTCUT_TOKEN)' : 'Test impossible pour l’instant')
   }
   return (
     <div className="space-y-2">
@@ -95,6 +130,17 @@ export function ShareSetup() {
       <div className="grid grid-cols-2 gap-2">
         <Button onClick={() => copy('url')}>Copier l’adresse</Button>
         <Button onClick={() => copy('header')}>Copier l’en-tête</Button>
+      </div>
+      <div className="rounded-xl bg-bg-2 p-3 text-[12.5px] text-ink-3">
+        <p>
+          <span className="font-semibold text-ink-2">Clé des raccourcis</span> : une clé à part qui ne sait que déposer dans le Cockpit. Si un raccourci fuit, tu la changes sans toucher à la synchro.
+          {shortcutKey ? (state === 'ok' ? <span className="text-ok"> Active ✓</span> : state === 'absent' ? <span className="text-imp"> À coller dans Cloudflare (secret SHORTCUT_TOKEN).</span> : null) : null}
+        </p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Button onClick={create}>{shortcutKey ? 'Changer la clé' : 'Créer la clé'}</Button>
+          {shortcutKey && <Button onClick={() => void clip(shortcutKey, 'Clé copiée (pour Cloudflare)')}>Copier la clé</Button>}
+        </div>
+        {shortcutKey && <button className="tap mt-2 text-urg" onClick={() => void check()}>Vérifier qu’elle est active</button>}
       </div>
       <a className="block text-[13.5px] text-urg" href={CAPTURE_GUIDE} target="_blank" rel="noreferrer">Créer le raccourci « Vers Cockpit » →</a>
     </div>

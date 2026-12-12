@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.30 : recherche partout, listes partagées, clé des raccourcis
+
+- **Rechercher cherche partout** : tâches, projets, listes (le nom, et dans chaque élément son résumé, son adresse, ses horaires, son prix), notes, **texte des PDF** rangés (ouverts là où ils sont : note, tâche ou liste), et l'Inbox à ranger. Tous les mots tapés doivent apparaître, dans n'importe quel ordre, sans tenir compte des accents ; un extrait montre où. « #tag » et « Chercher avec Jarvis » restent là.
+- **Partager une liste en lecture seule** : en bas d'une liste › **Créer le lien**. Un lien de 24 caractères aléatoires, que tout le monde peut ouvrir sans compte et sans rien pouvoir changer (page simple, claire ou sombre). Texte, résumés, adresses (avec Plans) et liens seulement : ni photos, ni documents, ni vocaux, ni notes. Le lien suit tes modifications (mise à jour quelques secondes après un changement, quand la liste est ouverte). **Arrêter** coupe le lien pour de bon.
+- **Clé des raccourcis** (facultative) : Réglages › Synchro › Partager vers le Cockpit › Créer la clé, puis secret `SHORTCUT_TOKEN` dans Cloudflare. Elle ne sait que déposer dans le Cockpit : si un raccourci fuit, tu la changes sans toucher à la synchro. Voir [CAPTURER_PARTOUT.md](CAPTURER_PARTOUT.md#clé-des-raccourcis-recommandé-v030).
+- **Le Worker ne répond qu'à l'app** depuis un navigateur (github.io et le développement local). Les raccourcis et Scriptable ne sont pas concernés. Autre domaine : variable `ALLOWED_ORIGINS`.
+- **E-mails** : l'écran devient « Tri des e-mails » (Réglages › Jarvis › E-mails › Règles de tri) : l'état des boîtes, ce que Jarvis a tiré des derniers messages, tes règles, et les messages mis de côté. Plus d'écran de lecture : ton app Mail s'en charge.
+
 ## Listes thématiques (V0.28, V0.29)
 
 Les listes ont leur onglet **Listes** (en cartes : ce qu'elles contiennent, le dernier ajout, la dernière photo). Dans une liste : ajoute un mot, un lien (lu et résumé), une 🖼️ photo, un 📄 document, une 🎙️ note vocale (transcrite et résumée) ou une 📝 note écrite ; filtre par type et trie (récents, par type, A → Z, par lieu) ; change le type d'un élément ou fais-le relire.
@@ -27,20 +35,20 @@ La boîte aux lettres arrête d'appeler Claude quand la dépense du mois atteint
 
 ## E-mails
 
-Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend chaque message utile : la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…), puis la tâche calée sur tes horaires et ton agenda, l'événement, ou l'Inbox avec ⚠️ s'il a un doute. Depuis la V0.29 : **plusieurs boîtes** (Gmail, La Poste, iCloud…), un **Courrier** et **tes règles de tri**.
+Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend chaque message utile : la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…), puis la tâche calée sur tes horaires et ton agenda, l'événement, ou l'Inbox avec ⚠️ s'il a un doute. Depuis la V0.29 : **plusieurs boîtes** (Gmail, La Poste, iCloud…) et **tes règles de tri**. Le Cockpit n'est pas une messagerie : il ne sert pas à lire tes e-mails (ton app Mail le fait), seulement à en tirer des tâches, des événements, des notes ou des projets. Le guide pas à pas (La Poste, ESSEC par transfert, iCloud) est dans le document « Guide e-mails ».
 
 - **Lecture seule** (IMAP, `EXAMINE` + `BODY.PEEK`) : rien n'est marqué lu, déplacé ou supprimé. Relève tous les quarts d'heure, 10 messages au plus par boîte et par passage ; le premier passage ne remonte que les 2 derniers jours.
 - **Tri en trois, sans IA (0 €)** :
   - **Pour Jarvis** : colis, billets, réservations, rendez-vous, factures, échéances, et les messages de vraies personnes. Un appel Haiku chacun (environ 0,1 centime).
-  - **De côté** : newsletters, notifications (no-reply), pubs. Gardés dans le Courrier avec l'objet et un extrait, sans IA. « Analyser avec Jarvis » si l'un d'eux compte quand même.
+  - **De côté** : newsletters, notifications (no-reply), pubs. Gardés (objet et extrait, sans IA) dans Réglages › Jarvis › E-mails › Règles de tri › Mis de côté. « Analyser avec Jarvis » si l'un d'eux compte quand même.
   - **Ignoré** : les expéditeurs que tu as choisi d'ignorer.
-- **Tes règles** passent avant tout : Inbox › ✉️ Courrier (ou Réglages › Jarvis › E-mails › Courrier et règles). Sur un message, « Toujours pour Jarvis », « Toujours de côté » ou « Ignorer » crée la règle pour l'expéditeur (son adresse, ou le domaine d'un envoi automatique). Tu peux aussi ajouter un domaine (`amazon.fr`) ou un mot de l'objet.
+- **Tes règles** passent avant tout : Réglages › Jarvis › E-mails › **Règles de tri** (écran « Tri des e-mails »). Sur un message, « Toujours pour Jarvis », « Toujours de côté » ou « Ignorer » crée la règle pour l'expéditeur (son adresse, ou le domaine d'un envoi automatique). Tu peux aussi ajouter un domaine (`amazon.fr`) ou un mot de l'objet.
 - **Activer** : deux **secrets** par boîte dans Cloudflare › Workers › `cockpit-mailbox` › Settings › Variables and Secrets. Le serveur est trouvé d'après l'adresse (Gmail, La Poste, iCloud, Outlook, Yahoo, Orange, Free, SFR).
   - 1re boîte : `IMAP_USER` (ton adresse), `IMAP_PASS` (mot de passe d'application) ;
   - 2e boîte : `IMAP_USER_2`, `IMAP_PASS_2` ; 3e : `IMAP_USER_3`, `IMAP_PASS_3` ; 4e : `IMAP_USER_4`, `IMAP_PASS_4`.
   - Autre fournisseur : ajoute `IMAP_HOST` (ou `IMAP_HOST_2`…). `IMAP_PORT` est facultatif (993).
-  - Gmail : active la validation en deux étapes, puis crée un mot de passe d'application (myaccount.google.com › Sécurité › Mots de passe des applications). iCloud : account.apple.com › Connexion et sécurité › Mots de passe pour app. La Poste : active l'accès « logiciels de messagerie » (IMAP) dans les paramètres du webmail, puis ton mot de passe habituel.
-- **Suivi** : Réglages › Jarvis › E-mails et le Courrier montrent chaque boîte, sa dernière relève et sa dernière erreur (identifiants refusés, serveur muet), avec **Relever**.
+  - Gmail perso : active la validation en deux étapes, puis crée un mot de passe d'application (myaccount.google.com › Sécurité › Mots de passe des applications). Gmail d'école ou d'entreprise avec connexion unique (SSO, comme @essec.edu) : pas de mot de passe d'application possible, transfère plutôt les messages vers une boîte déjà branchée (Gmail › Paramètres › Transfert et POP/IMAP). iCloud : account.apple.com › Connexion et sécurité › Mots de passe pour app. La Poste : active l'accès « logiciels de messagerie » (IMAP) dans les paramètres du webmail, puis ton mot de passe habituel.
+- **Suivi** : Réglages › Jarvis › E-mails montre chaque boîte, sa dernière relève et sa dernière erreur (identifiants refusés, serveur muet). Le bouton **Relever maintenant** n'apparaît qu'une fois une boîte branchée (secrets posés et Worker redéployé) ; avant, il n'y a rien à relever. L'écran « Tri des e-mails » montre aussi ce que Jarvis a tiré des derniers messages.
 - Pour arrêter une boîte : supprime son secret `IMAP_PASS…`.
 
 ## 0. V0.26 : suivi des longs PDF, Calendrier de l'iPhone, Reels, tri de l'Inbox, captures, mémoire longue

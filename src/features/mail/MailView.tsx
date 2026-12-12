@@ -1,4 +1,7 @@
-/** Courrier (V0.29) : ce que Jarvis a compris de tes e-mails, ce qui est mis de côté sans IA, et tes règles de tri. */
+/**
+ * Tri des e-mails (V0.29.1) : pas une app de lecture (tu gardes Mail), seulement l'état des boîtes,
+ * ce que Jarvis a tiré des messages utiles, tes règles de tri, et le filet de sécurité des messages mis de côté.
+ */
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -18,12 +21,11 @@ const RULE_HINT: Record<RuleKind, string> = {
   aside: 'Gardés ici sans IA : tu les lis quand tu veux.',
   ignore: 'Jamais relevés dans le Cockpit.',
 }
-type Tab = 'jarvis' | 'aside'
 
 export function MailView() {
   const { pop, push } = useNav()
   const toast = useToast()
-  const [tab, setTab] = useState<Tab>('jarvis')
+  const [showAside, setShowAside] = useState(false)
   const [st, setSt] = useState<MailStatus | null>(null)
   const [rules, setRules] = useState<MailRules | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,7 +33,6 @@ export function MailView() {
   const [newRule, setNewRule] = useState<{ kind: RuleKind; text: string } | null>(null)
   const aside = useLiveQuery(async () => ((await db.meta.get('mailAside'))?.value as AsideMail[] | undefined) ?? [], [], [] as AsideMail[])
   const mails = useLiveQuery(() => db.inbox.filter((i) => (i.text ?? '').startsWith(MAIL_PREFIX)).reverse().sortBy('createdAt'), [], [] as InboxItem[])
-  const [q, setQ] = useState('')
 
   useEffect(() => {
     void mailStatus().then(setSt).catch(() => setSt(null))
@@ -62,18 +63,15 @@ export function MailView() {
     if (r) toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
   }
 
-  const match = (s: string) => !q.trim() || s.toLowerCase().includes(q.trim().toLowerCase())
-  const shownAside = aside.filter((m) => match(`${m.from} ${m.subject} ${m.snippet}`))
-  const shownMails = mails.filter((m) => match(m.text ?? ''))
   const boxes = st?.boxes ?? []
 
   return (
     <>
-      <Header title="Courrier" kicker={st?.configured ? `${boxes.length || 1} boîte${boxes.length > 1 ? 's' : ''} · relève toutes les 15 min` : 'E-mails'} onBack={pop}
+      <Header title="Tri des e-mails" kicker={st?.configured ? `${boxes.length || 1} boîte${boxes.length > 1 ? 's' : ''} · relève toutes les 15 min` : 'Aucune boîte connectée'} onBack={pop}
         right={st?.configured ? <Button variant="ghost" className="text-[14px]" disabled={busy} onClick={check}>{busy ? 'Relève…' : 'Relever'}</Button> : undefined} />
       <div className="px-4">
         {st && !st.configured && (
-          <div className="card p-4 text-[14px] text-ink-2">Aucune boîte connectée. Ajoute tes adresses (Gmail, La Poste, iCloud…) en suivant le guide « E-mails » de la doc Jarvis : deux secrets par boîte dans Cloudflare.</div>
+          <div className="card p-4 text-[14px] text-ink-2">Aucune boîte connectée. Ajoute tes adresses (La Poste, iCloud…) en suivant le guide e-mails : deux secrets par boîte dans Cloudflare. Le bouton Relever apparaît ici dès qu’une boîte est connectée.</div>
         )}
         {boxes.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -86,41 +84,19 @@ export function MailView() {
         )}
         {st?.error && <p className="mt-2 text-[13px] text-imp">Dernière erreur : {st.error}</p>}
 
-        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-bg-3 p-1 text-[14px]">
-          {(['jarvis', 'aside'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`rounded-lg py-1.5 font-semibold ${tab === t ? 'bg-bg-2 shadow-sm' : 'text-ink-3'}`}>
-              {t === 'jarvis' ? `Pour Jarvis (${mails.length})` : `De côté (${aside.length})`}
-            </button>
-          ))}
-        </div>
-        <input className="field mt-2" placeholder="Chercher un expéditeur, un objet…" value={q} onChange={(e) => setQ(e.target.value)} />
-
-        {tab === 'jarvis' ? (
-          <div className="card mt-3 px-1">
-            {shownMails.length === 0 && <Empty>Les e-mails importants arrivent ici, compris par Jarvis : colis, billets, rendez-vous, factures, messages de vraies personnes.</Empty>}
-            {shownMails.slice(0, 60).map((it) => {
-              const h = mailHead(it.text ?? '')!
-              return (
-                <button key={it.id} className="block w-full border-b border-line px-3 py-3 text-left last:border-0" onClick={() => setOpen({ from: h.from, subject: h.subject, item: it })}>
-                  <span className="flex items-baseline justify-between gap-2"><span className="truncate text-[13px] text-ink-3">{h.from}</span><span className="shrink-0 text-[12px] text-ink-3">{ago(it.createdAt)}</span></span>
-                  <span className="block truncate text-[15.5px] font-semibold">{h.subject || '(sans objet)'}</span>
-                  <span className={`text-[12.5px] ${it.status === 'new' ? 'text-urg' : 'text-ok'}`}>{it.status === 'new' ? (it.aiPlan ? 'Proposition à valider dans l’Inbox' : 'En attente dans l’Inbox') : 'Traité par Jarvis'}{h.box ? ` · ${h.box}` : ''}</span>
-                </button>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="card mt-3 px-1">
-            {shownAside.length === 0 && <Empty>Newsletters, notifications et pubs arrivent ici, sans IA. Rien ne se perd, rien ne coûte.</Empty>}
-            {shownAside.slice(0, 80).map((m) => (
-              <button key={m.id} className="block w-full border-b border-line px-3 py-3 text-left last:border-0" onClick={() => setOpen({ from: m.from, subject: m.subject, aside: m })}>
-                <span className="flex items-baseline justify-between gap-2"><span className="truncate text-[13px] text-ink-3">{m.from}</span><span className="shrink-0 text-[12px] text-ink-3">{ago(m.at)}</span></span>
-                <span className="block truncate text-[15.5px]">{m.subject || '(sans objet)'}</span>
-                <span className="line-clamp-2 text-[13px] text-ink-3">{m.snippet}</span>
+        <SectionTitle count={mails.length}>Ce que Jarvis en a tiré</SectionTitle>
+        <div className="card px-1">
+          {mails.length === 0 && <Empty>Les e-mails qui demandent quelque chose (colis, billet, rendez-vous, facture, message d’une personne) deviennent ici une tâche, un événement ou une note.</Empty>}
+          {mails.slice(0, 20).map((it) => {
+            const h = mailHead(it.text ?? '')!
+            return (
+              <button key={it.id} className="block w-full border-b border-line px-3 py-2.5 text-left last:border-0" onClick={() => (it.status === 'new' ? push({ kind: 'inbox' }) : setOpen({ from: h.from, subject: h.subject, item: it }))}>
+                <span className="block truncate text-[15px]">{h.subject || '(sans objet)'}</span>
+                <span className={`block truncate text-[12.5px] ${it.status === 'new' ? 'text-urg' : 'text-ink-3'}`}>{it.status === 'new' ? (it.aiPlan ? 'À valider dans l’Inbox' : 'En attente dans l’Inbox') : (it.aiPlan?.say ?? 'Traité')}{' · '}{ago(it.createdAt)}{h.box ? ` · ${h.box}` : ''}</span>
               </button>
-            ))}
-          </div>
-        )}
+            )
+          })}
+        </div>
 
         <SectionTitle>Tes règles de tri</SectionTitle>
         {!rules && <Empty>Règles indisponibles (boîte aux lettres injoignable ou pas encore à jour).</Empty>}
@@ -134,13 +110,24 @@ export function MailView() {
             </div>
           </div>
         ))}
+
+        <SectionTitle count={aside.length}>Mis de côté sans IA</SectionTitle>
+        <div className="card p-3">
+          <p className="text-[13px] text-ink-2">Newsletters, notifications et pubs : Cockpit ne les analyse pas. Si un message important a été mis de côté par erreur, fais-le analyser et crée une règle pour la suite.</p>
+          {aside.length > 0 && <button className="mt-2 text-[13.5px] text-accent" onClick={() => setShowAside((v) => !v)}>{showAside ? 'Masquer' : `Voir les ${Math.min(aside.length, 50)} derniers`}</button>}
+          {showAside && aside.slice(0, 50).map((m) => (
+            <button key={m.id} className="block w-full border-t border-line py-2 text-left" onClick={() => setOpen({ from: m.from, subject: m.subject, aside: m })}>
+              <span className="block truncate text-[14px]">{m.subject || '(sans objet)'}</span>
+              <span className="block truncate text-[12px] text-ink-3">{m.from} · {ago(m.at)}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       <Sheet open={!!open} onClose={() => setOpen(null)} title={open?.subject || 'E-mail'}>
         {open && (
           <div className="space-y-2 pb-2">
             <p className="px-1 text-[13px] text-ink-3">{open.from}</p>
-            {open.aside && <p className="px-1 text-[14px] text-ink-2">{open.aside.snippet}</p>}
             {open.item?.aiPlan?.say && <p className="px-1 text-[14px] text-ink-2">{open.item.aiPlan.say}</p>}
             {open.aside && <Button variant="primary" className="w-full" onClick={() => analyse(open.aside!)}>Analyser avec Jarvis</Button>}
             {open.item && open.item.status === 'new' && <Button variant="primary" className="w-full" onClick={() => { setOpen(null); push({ kind: 'inbox' }) }}>Voir dans l’Inbox</Button>}
@@ -150,7 +137,7 @@ export function MailView() {
               ))}
             </div>
             <p className="px-1 text-[12px] text-ink-3">La règle vaut pour « {senderKey(open.from)} », dès la prochaine relève.</p>
-            {open.aside && <Button variant="ghost" className="w-full" onClick={async () => { const m = open.aside!; setOpen(null); await removeAside(m.id); toast.show('Retiré du Courrier') }}>Retirer</Button>}
+            {open.aside && <Button variant="ghost" className="w-full" onClick={async () => { const m = open.aside!; setOpen(null); await removeAside(m.id); toast.show('Retiré') }}>Retirer de la liste</Button>}
           </div>
         )}
       </Sheet>

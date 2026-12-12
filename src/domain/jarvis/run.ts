@@ -19,12 +19,12 @@ import {
   addListItem, captureInbox, createList, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   createResolution, deleteProject, updateProject, deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, isJarvisText, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
+import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
-import { aiBriefing, askAi, looksMulti, summarize, transcribeAudio, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
+import { aiBriefing, askAi, looksMulti, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
-import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
+import { fillContent } from './capture'
 
 export interface JarvisResult {
   ok: boolean
@@ -91,7 +91,7 @@ async function lastAction(now: Date = new Date()): Promise<LastAction | undefine
   return l
 }
 
-async function rememberLast(text: string, r: JarvisResult, now: Date = new Date()) {
+export async function rememberLast(text: string, r: JarvisResult, now: Date = new Date()) {
   if (!r.ok || !r.touched) return
   const prev = await lastAction(now)
   const created = r.touched.created || (prev?.id === r.touched.id && prev.created)
@@ -646,7 +646,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
  * Entrées traitées hors de la barre (raccourci, partage, Rappels, rangement auto) : elles vont aussi dans
  * la conversation Jarvis (V0.21), pour les retrouver, les annuler ou corriger Jarvis depuis l'app.
  */
-async function journalOutside(said: string, source: JarvisSource, r: JarvisResult, snapshots?: Snapshot[]) {
+export async function journalOutside(said: string, source: JarvisSource, r: JarvisResult, snapshots?: Snapshot[]) {
   if (!said.trim()) return
   const id = uid()
   r.journalId = id
@@ -659,7 +659,7 @@ async function journalOutside(said: string, source: JarvisSource, r: JarvisResul
   if (u) r.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
 }
 
-async function logJarvis(text: string, source: string, result: JarvisResult) {
+export async function logJarvis(text: string, source: string, result: JarvisResult) {
   await currentDb().events.add({ id: uid(), at: nowIso(), type: result.ok ? 'jarvis.done' : 'jarvis.missed', entityType: 'jarvis', entityId: result.command?.kind ?? 'none', payload: { text, source, ...(result.ai ? { ai: true } : {}) } })
 }
 
@@ -673,7 +673,7 @@ export type Autonomy = 'suggest' | 'balanced' | 'auto'
 export async function getAutonomy(): Promise<Autonomy> {
   return ((await currentDb().meta.get('jarvisAutonomy'))?.value as Autonomy | undefined) ?? 'balanced'
 }
-const sureFor = (a: Autonomy) => (a === 'auto' ? 0.55 : a === 'suggest' ? 2 : SURE)
+export const sureFor = (a: Autonomy) => (a === 'auto' ? 0.55 : a === 'suggest' ? 2 : SURE)
 
 /** Réglage « Jarvis IA » (activé par défaut, effectif seulement si la boîte aux lettres est configurée). */
 export async function aiEnabled(): Promise<boolean> {
@@ -736,33 +736,6 @@ export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<Jarvi
   const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
   const touched = [...ok].reverse().find((r) => r.touched)?.touched
   return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched, kinds: ok.map((r) => r.command?.kind).filter((k): k is NonNullable<typeof k> => Boolean(k)), ...(ok.length > 1 ? { parts: ok.map((r) => r.message) } : {}) }
-}
-
-/** Applique la proposition IA gardée sur une capture de l'Inbox. */
-export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<JarvisResult> {
-  const db = currentDb()
-  const item = await db.inbox.get(itemId)
-  if (!item?.aiPlan) return { ok: false, message: 'Plus de proposition' }
-  const all = item.aiPlan.commands as Command[]
-  const r = await executePlan({ commands: validated(pick ? withDeps(all, pick) : all) })
-  if (!r.ok) return r
-  await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
-  const u = r.undo
-  r.undo = async () => { await u?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
-  await logJarvis(item.text ?? '', 'inbox', r)
-  return r
-}
-
-/** V0.28 : actions cochées + ce dont elles dépendent (liste ou projet « à créer » décochés par erreur). */
-export function withDeps(all: Command[], pick: number[]): Command[] {
-  const keep = new Set(pick)
-  const needList = all.some((c, i) => keep.has(i) && c.kind === 'listAdd' && c.newList && !c.listId)
-  const needProject = all.some((c, i) => keep.has(i) && (c.kind === 'note' || c.kind === 'task' || c.kind === 'list') && c.newProject && !c.projectId)
-  all.forEach((c, i) => {
-    if (needList && c.kind === 'list') keep.add(i)
-    if (needProject && c.kind === 'project') keep.add(i)
-  })
-  return all.filter((_, i) => keep.has(i))
 }
 
 /** Libellé d'un lien qu'on n'a pas pu lire. */
@@ -1232,6 +1205,15 @@ async function planBlock(b: BlockRequest, cited: Target[]): Promise<JarvisResult
   }
 }
 
+/** V0.26 : un doute ou une incohérence relevés par l'IA = jamais appliqué en silence, gardé dans l'Inbox avec l'alerte. */
+export const held = (plan: AiPlan): boolean => !!plan.warning || !!plan.doubts?.length
+export const heldText = (plan: AiPlan): string => [plan.warning ? `\n⚠️ ${plan.warning}` : '', ...(plan.doubts ?? []).map((d) => `\n– ${d}`)].join('')
+export const inboxPlan = (plan: AiPlan): NonNullable<InboxItem['aiPlan']> => ({
+  commands: plan.commands, summary: plan.summary, confidence: plan.confidence,
+  ...(plan.lines && plan.lines.length > 1 ? { lines: plan.lines } : {}), ...(plan.say ? { say: plan.say } : {}),
+  ...(plan.warning ? { warning: plan.warning } : {}), ...(plan.doubts?.length ? { doubts: plan.doubts } : {}),
+})
+
 /**
  * V0.26 : ce que tu as validé (revue cochée, « ok », bouton) ne repasse pas par « à confirmer » :
  * les événements partent directement vers le Calendrier de l'iPhone.
@@ -1315,7 +1297,7 @@ export function proposalText(plan: Pick<AiPlan, 'summary' | 'lines' | 'commands'
   return `${lead} ${lines.length} changements :\n${shown.map((l) => `• ${l}`).join('\n')}${lines.length > shown.length ? `\n… et ${lines.length - shown.length} autres` : ''}`
 }
 
-const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1).trim()}…` : s)
+export const short = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1).trim()}…` : s)
 
 // ─── V0.18 : Jarvis apprend de tes corrections ───────────────────────────────
 
@@ -1380,335 +1362,6 @@ export function takeAnnounced(): JarvisResult[] {
   const r = announced
   announced = []
   return r
-}
-
-/** Réglage « Ranger automatiquement les captures claires » (activé par défaut). */
-export async function autoFileEnabled(): Promise<boolean> {
-  return ((await currentDb().meta.get('autoFile'))?.value as boolean | undefined) !== false
-}
-
-/**
- * Rangement automatique de l'Inbox (une fois par capture) :
- * - « Jarvis … » (Siri, Rappels, capture) : toujours exécuté ;
- * - une capture claire (« mettre mes lentilles demain 8h30 », « courses : lait », « +1 sport ») :
- *   exécutée si le réglage est activé, avec Annuler qui la remet dans l'Inbox ;
- * - le reste attend dans l'Inbox, avec une suggestion.
- */
-let queue: Promise<unknown> = Promise.resolve()
-/** Un seul passage à la fois (ouverture, synchro et capture peuvent se croiser). */
-export function runPendingJarvisInbox(onlyId?: string): Promise<JarvisResult[]> {
-  const run = queue.then(() => working('Jarvis range tes entrées…', () => runPendingOnce(onlyId)))
-  queue = run.catch(() => {})
-  return run
-}
-
-async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
-  const db = currentDb()
-  const auto = await autoFileEnabled()
-  // Mémos vocaux : transcrits d'abord (si l'IA est là), puis traités comme du texte
-  await transcribePendingAudio(onlyId)
-  // V0.26 : photos et captures d'écran de l'Inbox lues (dates, heures, lieux, références), puis rangées comme un partage
-  if (auto) await readPendingPhotos(onlyId)
-  const { looksLikeTrip: isTrip } = await import('../trip')
-  // Un carnet de voyage déjà dans l'Inbox (arrivé avant la V0.12) est rangé lui aussi
-  const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text)) && (!onlyId || i.id === onlyId)).toArray()
-  const out: JarvisResult[] = []
-  // Un carnet de voyage rangé en tâche avant la V0.12 (texte géant dans le titre) : on le range en voyage
-  if (!onlyId) {
-    const skip = new Set((await getMeta<string[]>('tripRescueSkip')) ?? [])
-    const giant = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && (t.title?.length ?? 0) > 400 && !skip.has(t.id)).toArray()
-    for (const t of giant) {
-      if (!isTrip(t.title)) continue
-      const r = await runTripImport(t.id, [t.title, t.details].filter(Boolean).join('\n'), 'task')
-      if (r) out.push(r)
-    }
-  }
-  for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    UndoLog.recorder = null
-    const jarvis = isJarvisText(item.text)
-    // Feuille de partage : « Jarvis <consigne> --- <contenu> »
-    const shared = jarvis ? splitCapture(item.text) : item.kind === 'photo' && item.transcribeTried ? photoCapture(item.text!) : null
-    // Carnet de voyage (PDF d'itinéraire), par la feuille de partage ou par Rappels : rangé jour par jour
-    const tripText = shared ? shared.contenu : item.text
-    if (isTrip(tripText)) {
-      const r = await runTripImport(item.id, tripText!)
-      if (r) out.push(r)
-      continue
-    }
-    if (shared) {
-      // V0.28 : une photo, ou un partage sans consigne, devient une proposition à cocher (note, liste, tâche…)
-      const propose = item.kind === 'photo' || !shared.consigne.trim()
-      const r = await runCapture(item.id, shared, { propose, ...(item.kind === 'photo' && item.attachmentId ? { attachmentId: item.attachmentId } : {}) })
-      if (r) out.push(r)
-      continue
-    }
-    // V0.28 : un lien seul (Instagram, Google Maps, page web) arrivé par Rappels : lu, résumé, rangé sur proposition
-    const lone = item.url && !jarvis ? item.url : undefined
-    if (lone && auto && (item.text ?? '').replace(lone, '').trim().split(/\s+/).filter(Boolean).length <= 8) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) continue
-      const ep = await aiEndpoint()
-      if (!ep) { await db.inbox.update(item.id, { autoTried: true }); continue }
-      const page = await readLink(ep, lone)
-      const said = (item.text ?? '').replace(lone, '').trim()
-      const contenu = page && page.text.trim().length >= 60 ? pageAsContent(page) : `${page ? pageAsContent(page) : `[Lien : ${lone}]`}\n(contenu non lu : la page n’a pas pu être lue ; déduis ce que tu peux de l’adresse, sans inventer)`
-      const r = await runCapture(item.id, { consigne: said || 'range ce lien', contenu }, { propose: true, url: lone })
-      if (r) out.push(r)
-      continue
-    }
-    const clean = stripWake(item.text!)
-    const fileable = item.kind === 'text' || item.kind === 'audio'
-    if (!jarvis && (!auto || !fileable || item.url)) { await db.inbox.update(item.id, { autoTried: true }); continue }
-    // « Jarvis, j'ai quoi demain ? » dicté à Siri : la réponse s'affiche à l'ouverture de l'app
-    if (jarvis && clean) {
-      const { isQuestionFor } = await import('./answer')
-      if (await isQuestionFor(clean)) {
-        await db.inbox.update(item.id, { status: 'triaged', autoTried: true, text: clean, updatedAt: nowIso() })
-        const q: JarvisResult = { ok: true, message: `Question : ${clean}`, question: clean }
-        await logJarvis(clean, 'siri', q)
-        out.push(q)
-        continue
-      }
-    }
-    const ctx = await buildCtx()
-    const cmd = clean ? parseCommand(clean, ctx, new Date()) : null
-    // V0.21 : une consigne « Jarvis … » (raccourci, Siri, Rappels) passe par le même Jarvis que dans l'app :
-    // mêmes règles, même IA, et elle apparaît dans la conversation
-    if (jarvis && clean) {
-      // Hors ligne et rien de clair : on réessaiera au prochain passage
-      if (!cmd && typeof navigator !== 'undefined' && navigator.onLine === false) continue
-      const src: JarvisSource = item.source === 'app' ? 'capture' : 'shortcut'
-      const jr = await runJarvis(clean, { source: src, keepIfMissed: false, inboxId: item.id })
-      if (jr.ok) {
-        await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-        const u = jr.undo
-        if (u) jr.undo = async () => { await u(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
-      } else {
-        await db.inbox.update(item.id, { autoTried: true, text: clean, updatedAt: nowIso() })
-        if (!jr.apply) jr.message = `${jr.message} · « ${short(clean, 40)} » reste dans l’Inbox`
-        jr.screen = jr.screen ?? { kind: 'inbox' }
-      }
-      out.push(jr)
-      continue
-    }
-    let r: JarvisResult | null = null
-    UndoLog.recorder = []
-    if (clean && (!cmd || looksMulti(clean))) {
-      const ep = await aiEndpoint()
-      if (ep) {
-        let plan: AiPlan | null = null
-        try { plan = await askAi(ep, clean, ctx); await bumpAiCount() } catch (e) {
-          await noteAiError(e)
-          // Réseau coupé : on réessaiera au prochain passage, sans rien annoncer
-          if (!cmd && !(e instanceof AiError && e.status)) continue
-        }
-        if (plan?.commands.length && !held(plan) && plan.confidence >= sureFor(await getAutonomy()) && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
-        else if (plan?.commands.length && (!cmd || held(plan))) {
-          await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: inboxPlan(plan), updatedAt: nowIso() })
-          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}À valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(item.id) }
-          await logJarvis(clean, 'inbox', p)
-          out.push(p)
-          continue
-        }
-      }
-    }
-    if (!r && cmd) r = await execute(cmd)
-    if (!r) {
-      await db.inbox.update(item.id, { autoTried: true, text: jarvis ? clean || item.text : item.text, updatedAt: nowIso() })
-      if (jarvis) {
-        const m: JarvisResult = { ok: false, message: `Pas compris : « ${clean} » reste dans l’Inbox`, screen: { kind: 'inbox' } }
-        await logJarvis(clean, 'siri', m)
-        out.push(m)
-      }
-      continue
-    }
-    await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-    const undoCmd = r.undo
-    r.undo = async () => { await undoCmd?.(); await db.inbox.update(item.id, { status: 'new', text: clean, updatedAt: nowIso() }) }
-    if (!jarvis) r.message = r.ai ? r.message.replace('Jarvis IA · ', 'Rangé par l’IA · ') : `Rangé · ${r.message}`
-    else await rememberLast(clean, r)
-    const snaps = UndoLog.recorder ?? undefined
-    UndoLog.recorder = null
-    await journalOutside(clean, 'auto', r, snaps)
-    await logJarvis(clean, item.source === 'app' ? 'capture' : 'siri', r)
-    out.push(r)
-  }
-  UndoLog.recorder = null
-  return out
-}
-
-/** Carnet de voyage : un projet, une note par jour et par partie, des tâches datées ; mis à jour à chaque version. */
-async function runTripImport(itemId: string, text: string, from: 'inbox' | 'task' = 'inbox'): Promise<JarvisResult | null> {
-  const db = currentDb()
-  const { parseTrip } = await import('../trip')
-  const { importTrip } = await import('../tripImport')
-  const trip = parseTrip(text)
-  if (!trip) return null
-  const r = await importTrip(trip)
-  let undo: (() => Promise<void>) | undefined
-  if (from === 'task') {
-    // Le carnet était devenu une tâche géante (avant la V0.12) : on la retire, Annuler la remet
-    const { deleteTask } = await import('../actions')
-    const undoDelete = await deleteTask(itemId)
-    undo = async () => {
-      await r.undo?.(); await undoDelete()
-      // Annulé : on ne la reprend plus d'office
-      const skip = (await getMeta<string[]>('tripRescueSkip')) ?? []
-      await setMeta('tripRescueSkip', [...skip, itemId])
-    }
-  } else {
-    await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-    undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
-  }
-  const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
-  await journalOutside(`Carnet de voyage : ${trip.title}`, 'trip', res)
-  await logJarvis(trip.title, 'trip', res)
-  return res
-}
-
-/** V0.26 : un doute ou une incohérence relevés par l'IA = jamais appliqué en silence, gardé dans l'Inbox avec l'alerte. */
-const held = (plan: AiPlan): boolean => !!plan.warning || !!plan.doubts?.length
-const heldText = (plan: AiPlan): string => [plan.warning ? `\n⚠️ ${plan.warning}` : '', ...(plan.doubts ?? []).map((d) => `\n– ${d}`)].join('')
-const inboxPlan = (plan: AiPlan): NonNullable<InboxItem['aiPlan']> => ({
-  commands: plan.commands, summary: plan.summary, confidence: plan.confidence,
-  ...(plan.lines && plan.lines.length > 1 ? { lines: plan.lines } : {}), ...(plan.say ? { say: plan.say } : {}),
-  ...(plan.warning ? { warning: plan.warning } : {}), ...(plan.doubts?.length ? { doubts: plan.doubts } : {}),
-})
-
-/**
- * Capture partagée (photos lues, e-mail, lien…) avec sa consigne.
- * Consigne claire (« note ça pour la Thaïlande ») : faite sur place. Sinon l'IA lit le contenu
- * (tâches à extraire, rangement). Sans IA : le contenu devient une note, rien n'est perdu.
- * null : hors ligne, on réessaiera.
- */
-/** Ce que la capture apporte aux éléments de liste proposés : la photo elle-même, ou le lien d'origine. */
-function withSource(cmds: Command[], src: { attachmentId?: string; url?: string }): Command[] {
-  if (!src.attachmentId && !src.url) return cmds
-  return cmds.map((c) => {
-    if (c.kind !== 'listAdd') return c
-    const rich = c.items.map((_, i) => {
-      const r = c.rich?.[i] ?? {}
-      // Une seule source pour tous les éléments : la photo va à chacun, le lien seulement s'il n'y en a qu'un
-      return { ...r, ...(src.attachmentId && !r.attachmentId ? { attachmentId: src.attachmentId } : {}), ...(src.url && !r.url && c.items.length === 1 ? { url: src.url } : {}) }
-    })
-    return { ...c, rich }
-  })
-}
-
-async function runCapture(itemId: string, c: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string } = {}): Promise<JarvisResult | null> {
-  const db = currentDb()
-  const ctx = await buildCtx()
-  const label = c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
-  let r: JarvisResult | null = null
-  // V0.28 : une proposition (photo, lien seul) passe toujours par l'IA, qui lit et résume le contenu
-  const local = opts.propose ? null : localCapture(c, ctx)
-  if (local) r = await execute(local)
-  else {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
-    const ep = await aiEndpoint()
-    if (ep) {
-      let plan: AiPlan | null = null
-      try { plan = await askAi(ep, c.consigne, ctx, new Date(), fetch, c.contenu); await bumpAiCount() } catch (e) {
-        await noteAiError(e)
-        if (!(e instanceof AiError && e.status)) return null
-      }
-      if (plan?.commands.length) {
-        const commands = withSource(fillContent(plan.commands, c.contenu), opts)
-        plan = { ...plan, commands, lines: commands.map((x) => summarize([x], ctx)) }
-        // V0.28 : plusieurs actions tirées d'une photo ou d'un lien : à cocher ; une seule, sûre : faite directement
-        if (!(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
-        else {
-          await db.inbox.update(itemId, { autoTried: true, aiPlan: inboxPlan(plan), updatedAt: nowIso() })
-          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}${label} · à valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(itemId) }
-          await logJarvis(c.consigne, 'share', p)
-          return p
-        }
-      } else if (plan && c.consigne === MAIL_CONSIGNE && !plan.warning) {
-        // Simple information (expédition en cours, pub) : rien à faire, l'e-mail sort de l'Inbox
-        await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-        const info: JarvisResult = { ok: true, ai: true, message: `E-mail · ${plan.say ?? 'rien à faire'}` }
-        await logJarvis(c.consigne, 'share', info)
-        return info
-      }
-    }
-    // Un e-mail que l'IA n'a pas pu lire reste dans l'Inbox (pas une note par e-mail)
-    if (!r?.ok && (c.consigne === MAIL_CONSIGNE || opts.propose)) {
-      await db.inbox.update(itemId, { autoTried: true, updatedAt: nowIso() })
-      return { ok: false, message: `${c.consigne === MAIL_CONSIGNE ? 'E-mail' : label} gardé dans l’Inbox (IA indisponible)`, screen: { kind: 'inbox' } }
-    }
-    if (!r?.ok) r = await execute(fallbackNote(c, ctx))
-  }
-  if (!r.ok) {
-    await db.inbox.update(itemId, { autoTried: true, updatedAt: nowIso() })
-    return { ...r, message: `${label} : ${r.message} (gardé dans l’Inbox)`, screen: { kind: 'inbox' } }
-  }
-  await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-  const undoCmd = r.undo
-  r.undo = async () => { await undoCmd?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
-  r.message = `${label} · ${r.message.replace('Jarvis IA · ', '')}`
-  await rememberLast(c.consigne || 'partage', r)
-  await journalOutside(c.consigne || `Partage : ${c.contenu.slice(0, 80)}`, 'share', r)
-  await logJarvis(c.consigne, 'share', r)
-  return r
-}
-
-/** Transcrit les mémos vocaux de l'Inbox qui n'ont pas encore de texte. */
-export async function transcribePendingAudio(onlyId?: string): Promise<number> {
-  const db = currentDb()
-  const items = await db.inbox.filter((i) => i.status === 'new' && i.kind === 'audio' && !i.text && !!i.attachmentId && !i.transcribeTried && (!onlyId || i.id === onlyId)).toArray()
-  if (!items.length) return 0
-  const ep = await aiEndpoint()
-  if (!ep) return 0
-  let n = 0
-  for (const item of items) {
-    const att = await db.attachments.get(item.attachmentId!)
-    if (!att) { await db.inbox.update(item.id, { transcribeTried: true }); continue }
-    try {
-      const text = await transcribeAudio(ep, att.blob)
-      await db.inbox.update(item.id, { text: text || undefined, transcribeTried: true, updatedAt: nowIso() })
-      if (text) n++
-    } catch (e) {
-      await noteAiError(e)
-      if (e instanceof AiError && e.status && e.status !== 429 && e.status !== 503) await db.inbox.update(item.id, { transcribeTried: true })
-      break
-    }
-  }
-  return n
-}
-
-const PHOTO_SEP = '\n— lu sur l’image —\n'
-/** Texte d'une photo lue : « légende — lu sur l'image — texte lu » ; la légende sert de consigne. */
-function photoCapture(text: string): Capture {
-  const i = text.indexOf(PHOTO_SEP)
-  return i < 0 ? { consigne: '', contenu: text } : { consigne: text.slice(0, i).trim(), contenu: text.slice(i + PHOTO_SEP.length).trim() }
-}
-
-/** Lit les photos de l'Inbox (une seule fois chacune) : le texte lu s'ajoute sous la légende. */
-export async function readPendingPhotos(onlyId?: string): Promise<number> {
-  const db = currentDb()
-  // Seulement les photos récentes : celles d'avant la V0.26 restent comme elles sont
-  const since = new Date(Date.now() - 7 * 86400000).toISOString()
-  const items = await db.inbox.filter((i) => i.status === 'new' && i.kind === 'photo' && !!i.attachmentId && !i.transcribeTried && i.createdAt >= since && (!onlyId || i.id === onlyId)).toArray()
-  if (!items.length) return 0
-  const ep = await aiEndpoint()
-  if (!ep) return 0
-  const { readImage } = await import('./ai')
-  let n = 0
-  for (const item of items.slice(0, 5)) {
-    const att = await db.attachments.get(item.attachmentId!)
-    if (!att) { await db.inbox.update(item.id, { transcribeTried: true }); continue }
-    try {
-      const read = await readImage(ep, att.blob)
-      await bumpAiCount()
-      const text = read ? `${item.text?.trim() ?? ''}${PHOTO_SEP}${read}` : item.text
-      await db.inbox.update(item.id, { text, transcribeTried: true, autoTried: false, updatedAt: nowIso() })
-      if (read) n++
-    } catch (e) {
-      await noteAiError(e)
-      if (e instanceof AiError && e.status && e.status !== 429 && e.status !== 503) await db.inbox.update(item.id, { transcribeTried: true })
-      break
-    }
-  }
-  return n
 }
 
 /**
@@ -1885,3 +1538,7 @@ export async function briefingFor(eventId: string, now: Date = new Date()) {
   const [g, tasks, notes] = await Promise.all([loadGraph(now), db.tasks.toArray(), db.notes.toArray()])
   return B.buildBriefing(ev, g, { tasks, notes }, now)
 }
+
+// Inbox (rangement des captures, partages, photos, e-mails) : voir ./inbox
+export { applyInboxPlan, withDeps, autoFileEnabled, runPendingJarvisInbox, transcribePendingAudio, readPendingPhotos } from './inbox'
+import { applyInboxPlan, runPendingJarvisInbox } from './inbox'

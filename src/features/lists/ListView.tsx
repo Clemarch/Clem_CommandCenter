@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { LIST_ITEM_KINDS, type ListItem, type ListItemKind } from '../../db/types'
@@ -17,6 +17,8 @@ import { saveNote } from '../../domain/actions'
 import { KIND_ICON, KIND_NAME } from './kinds'
 import { startRecording, type Recording } from '../../lib/audio'
 import { AiError } from '../../domain/jarvis/ai'
+import { publishList, shareIsStale, shareUrl, unpublishList } from '../../domain/lists/share'
+import { getSyncConfig } from '../../bridge/mailbox'
 
 /** V0.28 : nature d'un élément de liste thématique. */
 const SORT_NAME: Record<ListSort, string> = { recent: 'Récents', kind: 'Par type', alpha: 'A → Z', place: 'Par lieu' }
@@ -68,6 +70,32 @@ export function ListView({ id }: { id: string }) {
     const ids = items.map((i) => i.noteId).filter((x): x is string => !!x)
     return new Map((await db.notes.bulkGet(ids)).filter((n) => !!n).map((n) => [n!.id, n!.title]))
   }, [items], new Map<string, string>())
+  // V0.30 : lien en lecture seule, remis à jour tout seul quelques secondes après un changement
+  const [sharing, setSharing] = useState(false)
+  const stale = list ? shareIsStale(list, items) : false
+  useEffect(() => {
+    if (!stale || !navigator.onLine) return
+    const t = setTimeout(() => void publishList(id).catch(() => {}), 4000)
+    return () => clearTimeout(t)
+  }, [stale, id, items])
+  const share = async () => {
+    setSharing(true)
+    try {
+      const url = await publishList(id)
+      if (navigator.share) await navigator.share({ title: list?.name, url }).catch(() => {})
+      else { await navigator.clipboard.writeText(url).catch(() => {}); toast.show('Lien copié : lecture seule') }
+    } catch (e) { toast.show(e instanceof Error ? e.message : 'Partage impossible') } finally { setSharing(false) }
+  }
+  const copyLink = async () => {
+    const cfg = await getSyncConfig()
+    if (!cfg || !list?.shareId) return
+    const url = shareUrl(cfg.url, list.shareId)
+    try { await navigator.clipboard.writeText(url); toast.show('Lien copié') } catch { toast.show(url) }
+  }
+  const stopSharing = async () => {
+    if (!window.confirm('Arrêter le partage ? Le lien ne marchera plus.')) return
+    try { await unpublishList(id); toast.show('Partage arrêté') } catch (e) { toast.show(e instanceof Error ? e.message : 'Retrait impossible') }
+  }
   const kindsHere = LIST_ITEM_KINDS.filter((k) => items.some((i) => !i.done && (i.kind ?? 'item') === k))
 
   const open = sortItems(items.filter((i) => !i.done && (filter === 'all' || (i.kind ?? 'item') === filter)), sort)
@@ -138,7 +166,20 @@ export function ListView({ id }: { id: string }) {
           </>
         )}
         <Related type="list" id={id} />
-        <label className="card mt-6 flex items-center gap-3 px-4 py-2.5">
+        <div className="card mt-6 space-y-2 px-4 py-3">
+          <p className="text-[14px] text-ink-2">
+            {list.shareId ? <>Partagée en lecture seule{stale ? ' · mise à jour en attente' : ' · à jour'}</> : 'Partager en lecture seule'}
+          </p>
+          <p className="text-[12.5px] text-ink-3">Un lien que tout le monde peut ouvrir, sans compte, sans rien pouvoir changer. Texte, résumés, adresses et liens seulement : ni photos, ni documents, ni vocaux. Il suit tes modifications.</p>
+          {list.shareId ? (
+            <div className="grid grid-cols-3 gap-2 text-[13.5px]">
+              <Button className="!px-1" disabled={sharing} onClick={share}>Envoyer</Button>
+              <Button className="!px-1" onClick={copyLink}>Copier</Button>
+              <Button className="!px-1 !text-imp" variant="ghost" onClick={stopSharing}>Arrêter</Button>
+            </div>
+          ) : <Button className="w-full" disabled={sharing} onClick={share}>{sharing ? 'Partage…' : 'Créer le lien'}</Button>}
+        </div>
+        <label className="card mt-3 flex items-center gap-3 px-4 py-2.5">
           <span className="shrink-0 text-[14px] text-ink-2">Projet</span>
           <ProjectSelect projects={projects} value={list.projectId} onChange={(pid) => setListProject(id, pid)} />
         </label>

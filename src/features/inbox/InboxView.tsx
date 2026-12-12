@@ -22,7 +22,6 @@ export function InboxView() {
   const items = useLiveQuery(() => db.inbox.where('status').equals('new').reverse().sortBy('createdAt'), [], [] as InboxItem[])
   const lists = useLiveQuery(() => db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray(), [], [])
   const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
-  const aside = useLiveQuery(async () => (((await db.meta.get('mailAside'))?.value as unknown[] | undefined) ?? []).length, [], 0)
   const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
 
   const triage = async (item: InboxItem, target: TriageTarget, refId?: string) => {
@@ -47,9 +46,6 @@ export function InboxView() {
         }}>Depuis Rappels</Button>}
       />
       <div className="space-y-3 px-4">
-        <button className="card flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => push({ kind: 'mail' })}>
-          <span className="text-[15px]">✉️ Courrier</span><span className="text-[13px] text-ink-3">{aside ? `${aside} de côté ›` : '›'}</span>
-        </button>
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
         {items.map((it) => (
           <article key={it.id} className="card p-4">

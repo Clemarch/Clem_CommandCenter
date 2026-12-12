@@ -37,12 +37,19 @@
  *
  *   /push/key, /push/subscribe, /push/schedule, /push/test   (V0.23) notifications iPhone : voir push.js.
  *                                        Elles partent grâce au déclencheur planifié (crons dans wrangler.toml).
+ *
+ *   POST /share, POST /share/<id>/delete, GET /s/<id>   (V0.30) listes partagées en lecture seule : voir share.js.
+ *                                        /s/<id> est le seul accès public (lien de 24 caractères aléatoires).
+ *
+ * V0.30 : secret facultatif SHORTCUT_TOKEN, une clé qui ne sait que déposer (/capture, POST /box/to-cockpit),
+ * pour les raccourcis ; variable facultative ALLOWED_ORIGINS (autres domaines de l'app que github.io).
  */
 
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
 import { asideEntry, classify, fetchNew, hostFor, mailEntry, parseMail } from './mail.js'
+import { handleShare, servePublicShare } from './share.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -51,12 +58,28 @@ const MAX_BIG = 1024 * 1024
 const MAX_PENDING = 500
 const KEEP_DAYS = 30
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
+// V0.30 : seule l'app (et le développement local) peut lire les réponses depuis un navigateur.
+// Les raccourcis iOS et Scriptable n'envoient pas d'origine : ils ne sont pas concernés.
+// Autre domaine (nom de domaine perso) : variable ALLOWED_ORIGINS, liste séparée par des virgules, « * » pour tout ouvrir.
+const DEFAULT_ORIGINS = ['https://clemarch.github.io']
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
+
+export function allowedOrigin(origin, env = {}) {
+  const extra = String(env.ALLOWED_ORIGINS || '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean)
+  if (extra.includes('*')) return '*'
+  if (!origin) return DEFAULT_ORIGINS[0]
+  if ([...DEFAULT_ORIGINS, ...extra].includes(origin) || LOCAL_ORIGIN.test(origin)) return origin
+  return 'null'
+}
+
+const CORS_BASE = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Max-Age': '86400',
+  Vary: 'Origin',
 }
+/** En-têtes CORS par défaut ; handle remplace l'origine autorisée selon la requête, sur chaque réponse. */
+const CORS = { ...CORS_BASE, 'Access-Control-Allow-Origin': DEFAULT_ORIGINS[0] }
 
 const ready = new WeakSet()
 async function ensureSchema(db) {
@@ -498,17 +521,37 @@ async function handleCapture(request, env, fetchImpl) {
 }
 
 export async function handle(request, env, fetchImpl = fetch) {
+  const res = await route(request, env, fetchImpl)
+  const origin = allowedOrigin(request.headers.get('Origin'), env)
+  try { res.headers.set('Access-Control-Allow-Origin', origin) } catch { /* en-têtes figés : on garde ceux d'origine */ }
+  return res
+}
+
+async function route(request, env, fetchImpl) {
   const url = new URL(request.url)
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (url.pathname === '/health') {
     const base = env.DB ? 'base OK' : 'base D1 manquante (liaison DB)'
     const cle = env.TOKEN ? 'clé OK' : 'clé manquante (secret TOKEN)'
-    return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}`)
+    const raccourci = env.SHORTCUT_TOKEN ? ' · clé raccourcis OK' : ''
+    return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}${raccourci}`)
   }
+  // V0.30 : liste partagée en lecture seule, le seul accès public (lien impossible à deviner)
+  const pub = url.pathname.match(/^\/s\/([^/]+)\/?$/)
+  if (pub && request.method === 'GET') return servePublicShare(env, pub[1])
   if (!env.TOKEN || !env.DB) return reply('Worker incomplet : ajoute la variable TOKEN et la liaison D1 « DB ».', 500)
-  if (!sameSecret(keyOf(request, url), env.TOKEN)) return reply('Clé refusée', 401)
+  const key = keyOf(request, url)
+  const path = url.pathname.replace(/\/$/, '')
+  // V0.30 : clé des raccourcis (secret SHORTCUT_TOKEN), révocable seule. Elle ne sait que déposer :
+  // /capture et l'écriture dans le casier to-cockpit. Elle ne lit rien et n'appelle pas l'IA directement.
+  if (env.SHORTCUT_TOKEN && sameSecret(key, env.SHORTCUT_TOKEN) && !sameSecret(key, env.TOKEN)) {
+    if (path === '/capture') return handleCapture(request, env, fetchImpl)
+    if (path === '/box/to-cockpit' && request.method === 'POST' && !url.searchParams.has('replace')) { /* dépôt simple : suite plus bas */ }
+    else return reply('Clé des raccourcis : dépôt seulement', 403)
+  } else if (!sameSecret(key, env.TOKEN)) return reply('Clé refusée', 401)
 
-  if (url.pathname.replace(/\/$/, '') === '/capture') return handleCapture(request, env, fetchImpl)
+  if (path === '/capture') return handleCapture(request, env, fetchImpl)
+  if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
   if (url.pathname.replace(/\/$/, '') === '/read') {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)

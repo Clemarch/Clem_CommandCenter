@@ -44,10 +44,11 @@ export function MailCard() {
           {st.error && <span className="block text-imp">Dernière erreur : {st.error}</span>}
         </p>
       )}
+      {!st?.configured && <Button className="mt-2 w-full" onClick={() => push({ kind: 'mail' })}>Règles de tri</Button>}
       {st?.configured && (
         <div className="mt-2 grid grid-cols-2 gap-2">
           <Button disabled={busy} onClick={check}>{busy ? 'Relève…' : 'Relever maintenant'}</Button>
-          <Button onClick={() => push({ kind: 'mail' })}>Courrier et règles</Button>
+          <Button onClick={() => push({ kind: 'mail' })}>Règles de tri</Button>
         </div>
       )}
       {msg && <p className="mt-1.5 text-[13px] text-ink-2">{msg}</p>}

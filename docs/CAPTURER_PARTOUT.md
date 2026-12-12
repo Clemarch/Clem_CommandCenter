@@ -45,6 +45,19 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 
 Le raccourci contient ta clé : ne le partage pas.
 
+### Clé des raccourcis (recommandé, V0.30)
+
+Plutôt que la clé principale (celle de la synchro, qui peut tout lire), donne aux raccourcis une clé à part qui ne sait que **déposer** dans le Cockpit (`/capture` et l'écriture dans le casier `to-cockpit`). Elle ne lit rien, n'appelle pas l'IA en direct et ne touche ni aux e-mails ni aux rappels. Si un raccourci fuit, tu la changes sans reconfigurer la synchro.
+
+1. Cockpit › **Réglages › Synchro › Partager vers le Cockpit** › **Créer la clé** (elle est copiée).
+2. Cloudflare › Workers › **cockpit-mailbox** › Settings › **Variables and Secrets** › Add › type **Secret**, nom `SHORTCUT_TOKEN`, valeur = la clé collée › Deploy.
+3. De retour dans le Cockpit : **Vérifier qu'elle est active** (« Active ✓»).
+4. **Copier l'en-tête** donne maintenant `Bearer ` + la clé des raccourcis : colle-le dans le champ `Authorization` de chaque raccourci (Vers Cockpit, Dicter à Jarvis…).
+
+Le raccourci Scriptable « Cockpit Sync » garde la clé principale : il lit les casiers.
+
+Le Worker ne répond plus qu'à l'app (`https://clemarch.github.io`) et au développement local quand la demande vient d'un navigateur. Les raccourcis et Scriptable ne sont pas concernés. Si tu sers l'app depuis un autre domaine, ajoute la variable `ALLOWED_ORIGINS` (domaines séparés par des virgules) dans Cloudflare.
+
 Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième champ au formulaire : Fichier, clé `fichier`, valeur *Entrée du raccourci* (V0.29). Le serveur y garde seulement l'audio et le transcrit : une image en double y est ignorée. Avec ce champ, un seul raccourci suffit pour tout (texte, liens, images, PDF, vocaux).
 
 ### Utilisation
@@ -152,6 +165,7 @@ Les noms comptent : les deux boutons du widget Scriptable (V0.23) lancent `Jarvi
 | Ce que tu vois | Que faire |
 | --- | --- |
 | « Clé refusée » | L'en-tête doit être `Bearer ` (avec l'espace) suivi de ta clé : recopie-le avec **Copier l'en-tête**. |
+| « Clé des raccourcis : dépôt seulement » | Normal : la clé des raccourcis ne sert qu'à envoyer. Pour la synchro (Scriptable, app), garde la clé principale. |
 | « image(s) non lue(s) » | Claude n'est pas branché sur le Worker : voir [Activer Claude](JARVIS.md#activer-claude-et-la-dictée-une-fois). La note est créée quand même, sans le texte des images. |
 | « HEIC » dans la note | Il manque l'action **Convertir** en JPEG (§1, étape 4.3). |
 | Une seule image lue sur plusieurs | Remplace l'étape 4.3 par **Répéter avec chaque** élément de *Images* (convertir, redimensionner), puis donne *Résultats de la répétition* au champ `image`. |

@@ -1,0 +1,49 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { db } from '../../db/schema'
+import { seed } from '../../db/seed'
+import * as A from '../../domain/actions'
+import { NavProvider } from '../../app/nav'
+import { ToastProvider } from '../../ui/Toast'
+import { ListView } from './ListView'
+
+describe('écran Liste (interface)', () => {
+  let id: string
+  beforeEach(async () => {
+    A.useDb(db)
+    await db.delete()
+    await db.open()
+    await seed(db)
+    id = await A.createList('Cadeaux')
+    await A.addListItem(id, 'Un livre', { kind: 'book', summary: 'Roman de 2026' })
+    await A.addListItem(id, 'https://example.com/sac', { kind: 'link', url: 'https://example.com/sac' })
+  })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  const ui = () => render(<NavProvider><ToastProvider><ListView id={id} /></ToastProvider></NavProvider>)
+
+  it('affiche les items riches et le résumé', async () => {
+    ui()
+    expect(await screen.findByText('Un livre')).toBeTruthy()
+    expect(screen.getByText('Roman de 2026')).toBeTruthy()
+    expect(screen.getByText('2 à faire')).toBeTruthy()
+  })
+
+  it('partage : sans boîte aux lettres, dit quoi faire', async () => {
+    ui()
+    fireEvent.click(await screen.findByText('Créer le lien'))
+    await waitFor(() => expect(screen.getByText(/branche d’abord la boîte aux lettres/)).toBeTruthy())
+  })
+
+  it('partage : crée le lien puis propose de l’arrêter', async () => {
+    await A.setMeta('syncUrl', 'https://box.example')
+    await A.setMeta('syncToken', 'k')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"id":"AbCdEfGhIjKlMnOpQrStUvWx"}')))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => {}) }, configurable: true })
+    ui()
+    fireEvent.click(await screen.findByText('Créer le lien'))
+    expect(await screen.findByText('Arrêter')).toBeTruthy()
+    expect(screen.getByText(/Partagée en lecture seule/)).toBeTruthy()
+    expect((await db.lists.get(id))!.shareId).toBe('AbCdEfGhIjKlMnOpQrStUvWx')
+  })
+})
