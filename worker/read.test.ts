@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error module JS autonome, sans types
 import { handle } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { decode, htmlText, instagramCaption, readPage, safeUrl } from './read.js'
+import { decode, htmlText, instagramCaption, instagramVideo, readPage, safeUrl } from './read.js'
 
 function fakeD1() {
   const sql = new DatabaseSync(':memory:')
@@ -79,6 +79,30 @@ describe('V0.25 : lecteur de liens (page web, Instagram)', () => {
     expect(seen[1].ua).toMatch(/facebookexternalhit/)
     const none = await readPage('https://instagram.com/p/Zzzzz9/', fetchFor({}).f)
     expect(none.status).toBe(422)
+  })
+
+  it('Reel : l’audio de la vidéo est transcrit, l’image décrite quand il y a peu de texte (V0.26)', async () => {
+    const embed = `<div class="Caption"><a class="CaptionUsername">chef.bkk</a> Recette 👇</div><img class="EmbeddedMediaImage" src="https://cdn.example/p.jpg"><script>{"video_url":"https:\\/\\/cdn.example\\/r.mp4?a=1\\u0026b=2"}</script>`
+    expect(instagramVideo(embed, '')).toBe('https://cdn.example/r.mp4?a=1&b=2')
+    const { f, seen } = fetchFor({ '/embed/captioned/': { body: embed }, 'cdn.example/r.mp4': { body: 'video', type: 'video/mp4' }, 'cdn.example/p.jpg': { body: 'jpg', type: 'image/jpeg' } })
+    const heard: string[] = []
+    const r = await readPage('https://www.instagram.com/reel/AbC123x/', f, {
+      transcribe: async (_b: ArrayBuffer, type: string) => { heard.push(type); return 'Faites revenir l’ail, puis le basilic thaï.' },
+      describe: async () => 'Un wok de pad kra pao.',
+    })
+    expect(heard).toEqual(['video/mp4'])
+    expect(r.media).toBe('reel')
+    expect(r.transcribed).toBe(true)
+    expect(r.title).toBe('Reel de @chef.bkk')
+    expect(r.text).toContain('Légende : Recette 👇')
+    expect(r.text).toContain('Transcription de l’audio du Reel : Faites revenir l’ail'.replace('’', "'"))
+    expect(r.text).toContain('Ce que montre l’image : Un wok'.replace('’', "'"))
+    expect(seen.some((x) => x.url.includes('r.mp4'))).toBe(true)
+    // Sans outils (pas de clé) : la page seule, sans téléchargement
+    const { f: f2, seen: s2 } = fetchFor({ '/embed/captioned/': { body: embed } })
+    const plain = await readPage('https://www.instagram.com/reel/AbC123x/', f2)
+    expect(plain.transcribed).toBeUndefined()
+    expect(s2.some((x) => x.url.includes('r.mp4'))).toBe(false)
   })
 
   it('outils : entités HTML, légende, texte', () => {

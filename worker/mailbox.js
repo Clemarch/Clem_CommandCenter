@@ -252,6 +252,18 @@ async function handleAi(request, env, path, fetchImpl) {
       return reply(`IA (Claude) : ${st === 429 ? 'trop de demandes, réessaie dans une minute' : st === 401 ? 'clé ANTHROPIC_KEY refusée' : st === 400 && /credit/i.test(String(e?.message)) ? 'crédit épuisé (console Anthropic)' : st ? `erreur ${st}` : 'indisponible'}`, st === 429 ? 429 : 502)
     }
   }
+  // V0.26 : capture d'écran ou photo jointe dans la discussion de Jarvis : retranscrite (Haiku), rien n'est gardé
+  if (path === '/ai/read-image') {
+    if (!env.ANTHROPIC_KEY) return reply('Lecture des images non configurée : ajoute le secret ANTHROPIC_KEY', 503)
+    const buf = await request.arrayBuffer()
+    if (!buf.byteLength) return reply('Image vide', 400)
+    if (buf.byteLength > MAX_IMAGE) return reply('Image trop lourde', 413)
+    const type = sniffImage(buf)
+    if (!type || /heic/.test(type)) return reply('Format d’image non lu (JPEG, PNG, WebP ou GIF)', 415)
+    const text = await readImages(env, [{ buf, type }], fetchImpl)
+    if (/^\[1 image\(s\) non lue/.test(text)) return reply(text.replace(/^\[|\]$/g, ''), 502)
+    return reply(JSON.stringify({ text }), 200, 'application/json; charset=utf-8')
+  }
   // Dictée : Whisper (Groq, gratuit) reste le seul usage de Groq
   if (!env.GROQ_KEY) return reply('Dictée non configurée : ajoute le secret GROQ_KEY (Whisper, gratuit)', 503)
   const auth = { Authorization: `Bearer ${env.GROQ_KEY}` }
@@ -289,6 +301,7 @@ const MAX_IMAGE = 8 * 1024 * 1024
 const VISION_PROMPT = `Tu lis des photos ou des captures d'écran envoyées à une app personnelle de tâches et de notes.
 Retranscris en français, fidèlement et sans rien inventer, toutes les informations utiles : textes, prix, tarifs, horaires, dates, adresses, numéros, noms, conditions.
 Garde les tableaux et grilles tarifaires sous forme de tableau Markdown. Garde la langue d'origine des noms propres.
+Capture d'écran (e-mail, SMS, appli, billet, réservation, suivi de colis, confirmation) : termine par une section « ## Repères » qui liste, une ligne chacun et seulement s'ils sont visibles : dates (avec l'année si elle apparaît, le jour de la semaine sinon), heures, lieux et adresses, horaires d'ouverture, références (n° de commande, de réservation, de suivi, code de retrait), montants, expéditeur, échéance ou date limite.
 Si une image n'a pas de texte, décris-la en une ou deux phrases. Sépare les images par une ligne « --- image suivante --- ».
 Commence par une ligne « # Titre » de 3 à 7 mots qui dit ce que c'est (ex. « # Tarifs ferry Koh Tao 2026 »), puis le contenu, sans introduction ni commentaire.`
 
@@ -443,7 +456,12 @@ export async function handle(request, env, fetchImpl = fetch) {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)
     let input
     try { input = await request.json() } catch { return reply('JSON invalide', 400) }
-    const r = await readPage(input?.url, fetchImpl)
+    // V0.26 : Reel → audio transcrit (Whisper, gratuit) ; publication sans texte → image décrite (Haiku)
+    const tools = {
+      ...(env.GROQ_KEY && input?.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
+      ...(env.ANTHROPIC_KEY && input?.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
+    }
+    const r = await readPage(input?.url, fetchImpl, tools)
     if (r.error) return reply(r.error, r.status ?? 422)
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')

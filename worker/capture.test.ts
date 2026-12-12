@@ -89,3 +89,19 @@ describe('POST /capture (feuille de partage)', () => {
     expect((await post(new FormData())).status).toBe(400)
   })
 })
+
+describe('POST /ai/read-image (V0.26, capture jointe dans la discussion)', () => {
+  const read = (body: BodyInit) => handle(new Request('https://w.dev/ai/read-image', { method: 'POST', body, headers: { Authorization: 'Bearer k', 'Content-Type': 'image/jpeg' } }), env, groq)
+  it('retranscrit l’image (Haiku) et demande les repères (dates, heures, lieux, références)', async () => {
+    const res = await read(new Blob([JPEG]))
+    expect(res.status).toBe(200)
+    expect((await res.json()).text).toBe('# Tarifs ferry\n1 image(s) lue(s)')
+    expect(calls[0].body.model).toBe('claude-haiku-5-5')
+    expect(JSON.stringify(calls[0].body)).toContain('Repères')
+  })
+  it('format inconnu ou clé absente : refus clair', async () => {
+    expect((await read(new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])]))).status).toBe(415)
+    env.ANTHROPIC_KEY = undefined
+    expect((await read(new Blob([JPEG]))).status).toBe(503)
+  })
+})

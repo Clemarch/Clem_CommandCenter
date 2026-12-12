@@ -13,6 +13,9 @@ export interface PageRead {
   site?: string
   description?: string
   text: string
+  /** V0.26 : Reel (vidéo) ou publication ; audio transcrit. */
+  media?: 'reel' | 'post'
+  transcribed?: boolean
 }
 
 /** Le premier lien http(s) d'une phrase, sans la ponctuation qui le suit. */
@@ -26,7 +29,8 @@ export const isInstagram = (url: string) => /(?:^|\.)instagram\.com$|(?:^|\.)ins
 /** Demande au Worker de lire la page. null : pas de boîte aux lettres, hors ligne, ou page illisible. */
 export async function readLink(ep: AiEndpoint, url: string, fetchImpl: typeof fetch = fetch): Promise<PageRead | null> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 20000)
+  // Un Reel est téléchargé puis transcrit par le Worker : jusqu'à 45 s
+  const timer = setTimeout(() => ctrl.abort(), 45000)
   try {
     const res = await fetchImpl(`${ep.url}/read`, {
       method: 'POST', cache: 'no-store', signal: ctrl.signal,
@@ -36,7 +40,7 @@ export async function readLink(ep: AiEndpoint, url: string, fetchImpl: typeof fe
     if (!res.ok) return null
     const p = (await res.json()) as Partial<PageRead>
     if (!p || typeof p.text !== 'string' || (!p.text.trim() && !p.title)) return null
-    return { url: p.url ?? url, kind: p.kind === 'instagram' ? 'instagram' : 'web', title: String(p.title ?? '').slice(0, 200), ...(p.site ? { site: String(p.site).slice(0, 80) } : {}), ...(p.description ? { description: String(p.description).slice(0, 600) } : {}), text: p.text.slice(0, 9000) }
+    return { url: p.url ?? url, kind: p.kind === 'instagram' ? 'instagram' : 'web', title: String(p.title ?? '').slice(0, 200), ...(p.site ? { site: String(p.site).slice(0, 80) } : {}), ...(p.description ? { description: String(p.description).slice(0, 600) } : {}), text: p.text.slice(0, 9000), ...(p.media === 'reel' || p.media === 'post' ? { media: p.media } : {}), ...(p.transcribed ? { transcribed: true } : {}) }
   } catch {
     return null
   } finally { clearTimeout(timer) }
@@ -45,7 +49,7 @@ export async function readLink(ep: AiEndpoint, url: string, fetchImpl: typeof fe
 /** La page, mise en forme de contenu partagé pour Jarvis. */
 export function pageAsContent(p: PageRead): string {
   return [
-    `[${p.kind === 'instagram' ? 'Publication Instagram' : 'Page web'} : ${p.url}]`,
+    `[${p.kind === 'instagram' ? (p.media === 'reel' ? 'Reel Instagram' : 'Publication Instagram') : 'Page web'} : ${p.url}]`,
     p.title ? `Titre : ${p.title}` : '',
     p.site ? `Site : ${p.site}` : '',
     p.description && !p.text.includes(p.description.slice(0, 60)) ? `Description : ${p.description}` : '',
@@ -54,4 +58,4 @@ export function pageAsContent(p: PageRead): string {
 }
 
 /** Libellé court d'une page lue, pour la conversation. */
-export const pageLabel = (p: PageRead) => `${p.kind === 'instagram' ? 'Instagram' : p.site || (() => { try { return new URL(p.url).hostname.replace(/^www\./, '') } catch { return 'Page web' } })()}${p.title ? ` · ${p.title.slice(0, 60)}` : ''}`
+export const pageLabel = (p: PageRead) => `${p.kind === 'instagram' ? (p.media === 'reel' ? `Reel Instagram${p.transcribed ? ' (écouté)' : ''}` : 'Instagram') : p.site || (() => { try { return new URL(p.url).hostname.replace(/^www\./, '') } catch { return 'Page web' } })()}${p.title ? ` · ${p.title.slice(0, 60)}` : ''}`

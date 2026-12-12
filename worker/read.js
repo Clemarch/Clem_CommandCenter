@@ -3,8 +3,10 @@
  *
  * Le Cockpit ne peut pas lire une page d'un autre site (le navigateur l'en empêche) : le Worker la lit pour lui,
  * en garde le texte utile (titre, description, données structurées d'un événement ou d'un lieu, texte principal)
- * et le renvoie. Instagram : la légende de la publication (page « embed » publique), sinon les balises de partage.
- * Pas d'IA ici : la lecture ne coûte rien. Rien n'est gardé.
+ * et le renvoie. Instagram : la légende de la publication (page « embed » publique) et les balises de partage
+ * (auteur, date, mentions j'aime). V0.26 : pour un Reel dont la vidéo est accessible, l'audio est transcrit
+ * (Whisper, gratuit) ; pour une publication sans texte utile, l'image est décrite (Haiku, environ 0,2 centime).
+ * Rien n'est gardé.
  */
 
 const MAX_HTML = 1_500_000
@@ -115,20 +117,85 @@ export function instagramCaption(html) {
   return { user, caption: htmlText(part).trim() }
 }
 
-export async function readPage(raw, fetchImpl = fetch) {
+/** Adresse de la vidéo d'un Reel dans la page embed ou les balises de partage. */
+export function instagramVideo(embedHtml, pageHtml) {
+  const fromJson = embedHtml.match(/"video_url"\s*:\s*"([^"]+)"/)?.[1]
+  if (fromJson) return decode(fromJson.replace(/\\u0026/g, '&').replace(/\\\//g, '/'))
+  const tag = embedHtml.match(/<video[^>]+src="([^"]+)"/i)?.[1]
+  if (tag) return decode(tag)
+  return meta(pageHtml, 'og:video:secure_url') || meta(pageHtml, 'og:video') || ''
+}
+
+/** Image d'une publication (embed, sinon balises de partage). */
+export function instagramImage(embedHtml, pageHtml) {
+  const tag = embedHtml.match(/<img[^>]+EmbeddedMediaImage[^>]*>/i)?.[0]
+  const src = tag?.match(/src="([^"]+)"/)?.[1]
+  return src ? decode(src) : meta(pageHtml, 'og:image')
+}
+
+async function getBytes(url, fetchImpl, max) {
+  const u = safeUrl(url)
+  if (!u) return null
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 15_000)
+  try {
+    const r = await fetchImpl(u.href, { signal: ctrl.signal, headers: { 'User-Agent': BROWSER_UA } })
+    if (!r.ok) return null
+    const len = Number(r.headers.get('content-length') || 0)
+    if (len && len > max) return null
+    const buf = await r.arrayBuffer()
+    return buf.byteLength && buf.byteLength <= max ? { buf, type: (r.headers.get('content-type') || '').split(';')[0] } : null
+  } catch {
+    return null
+  } finally { clearTimeout(timer) }
+}
+
+const MAX_VIDEO = 20 * 1024 * 1024
+const MAX_IMAGE = 6 * 1024 * 1024
+
+/**
+ * Lit une page. `tools` (facultatif, fourni par le Worker) : transcribe(buf, type) → texte d'un audio ou d'une
+ * vidéo ; describe(buf, type) → description d'une image. Sans eux, seule la page est lue.
+ */
+export async function readPage(raw, fetchImpl = fetch, tools = {}) {
   const u = safeUrl(raw)
   if (!u) return { error: 'Adresse refusée', status: 400 }
   const code = instagramCode(u)
   if (code) {
-    const embed = await getHtml(`https://www.instagram.com/p/${code}/embed/captioned/`, fetchImpl, BROWSER_UA)
-    const { user, caption } = embed.html ? instagramCaption(embed.html) : { user: '', caption: '' }
-    // Secours : les balises de partage (lues par les aperçus de liens)
-    const page = caption ? null : await getHtml(u.href, fetchImpl, PREVIEW_UA)
-    const desc = page?.html ? meta(page.html, 'og:description') || meta(page.html, 'description') : ''
-    const title = page?.html ? meta(page.html, 'og:title') : ''
-    const text = (caption || desc).slice(0, MAX_TEXT)
+    const reel = /\/(?:reel|reels|tv)\//.test(u.pathname)
+    // La page embed (légende) et les balises de partage (auteur, date, vidéo, image), en même temps
+    const [embed, page] = await Promise.all([
+      getHtml(`https://www.instagram.com/p/${code}/embed/captioned/`, fetchImpl, BROWSER_UA),
+      getHtml(u.href, fetchImpl, PREVIEW_UA),
+    ])
+    const eh = embed.html || ''
+    const ph = page.html || ''
+    const { user, caption } = eh ? instagramCaption(eh) : { user: '', caption: '' }
+    const desc = ph ? meta(ph, 'og:description') || meta(ph, 'description') : ''
+    const title = ph ? meta(ph, 'og:title') : ''
+    const parts = []
+    if (caption) parts.push(`Légende : ${caption}`)
+    if (desc && (!caption || !desc.includes(caption.slice(0, 40)))) parts.push(caption ? `Aperçu : ${desc}` : desc)
+    // Reel : l'audio (voix off, explications) est souvent l'essentiel
+    const video = instagramVideo(eh, ph)
+    let heard = ''
+    if (video && tools.transcribe) {
+      const v = await getBytes(video, fetchImpl, MAX_VIDEO)
+      if (v) { try { heard = String((await tools.transcribe(v.buf, v.type || 'video/mp4')) || '').trim() } catch { heard = '' } }
+      if (heard) parts.push(`Transcription de l'audio du Reel : ${heard}`)
+    }
+    // Peu de texte : on décrit l'image (affiche, menu, panneau…)
+    const image = instagramImage(eh, ph)
+    if (image && tools.describe && caption.length + heard.length < 120) {
+      const im = await getBytes(image, fetchImpl, MAX_IMAGE)
+      if (im) { try { const d = String((await tools.describe(im.buf, im.type || 'image/jpeg')) || '').trim(); if (d) parts.push(`Ce que montre l'image : ${d}`) } catch { /* sans description */ } }
+    }
+    const text = parts.join('\n').slice(0, MAX_TEXT)
     if (!text && !title) return { error: 'Publication illisible (privée ou supprimée ?)', status: 422 }
-    return { url: u.href, kind: 'instagram', title: title || (user ? `Publication de @${user}` : 'Publication Instagram'), site: 'Instagram', ...(user ? { description: `@${user}` } : {}), text }
+    return {
+      url: u.href, kind: 'instagram', title: title || (user ? `${reel ? 'Reel' : 'Publication'} de @${user}` : reel ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram',
+      ...(user ? { description: `@${user}` } : {}), text, media: reel || video ? 'reel' : 'post', ...(heard ? { transcribed: true } : {}),
+    }
   }
   const page = await getHtml(u.href, fetchImpl, BROWSER_UA)
   if (!page.html) return { error: page.status === 415 ? 'Ce lien n’est pas une page web' : `Page illisible (${page.status})`, status: 422 }

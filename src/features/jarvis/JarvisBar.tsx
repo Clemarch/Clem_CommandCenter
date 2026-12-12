@@ -131,7 +131,7 @@ export function useJarvisSubmit() {
 export const DOC_DEFAULT = 'Lis ce document : crée les événements et les tâches utiles, et dis-moi ce qui manque ou cloche'
 
 /** Un PDF choisi dans la conversation, lu sur l'iPhone, en attente d'envoi. */
-interface PickedDoc { file: File; name: string; text: string; pages: number }
+interface PickedDoc { kind: 'pdf' | 'image'; file: File; name: string; text: string; pages: number }
 
 /** Sur iPhone et iPad, la touche Retour va à la ligne ; on envoie avec le bouton. */
 const touchFirst = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true
@@ -218,7 +218,8 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
     setDoc(null)
     try {
       let attached: AttachedContent | undefined
-      if (keep.doc) {
+      if (keep.doc?.kind === 'image') attached = { kind: 'image', label: `Capture « ${keep.doc.name} »`, text: keep.doc.text }
+      else if (keep.doc) {
         // Le PDF est gardé dans une note (comme Capture › PDF), puis son texte part avec la demande
         const { importDocPdf } = await import('../../domain/docPdf')
         const r = await importDocPdf(keep.doc.file, keep.doc.name, keep.doc.text)
@@ -237,6 +238,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
     if (fileRef.current) fileRef.current.value = ''
     if (!f) return
     setReading(true)
+    if (/^image\//.test(f.type)) { await onImage(f); return }
     try {
       const { PDF_MAX } = await import('../../domain/docPdf')
       if (f.size > PDF_MAX) throw new Error('PDF trop lourd (30 Mo au plus)')
@@ -244,10 +246,28 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
       const raw = await pdfToText(f)
       const t = raw.replace(/\f/g, '\n').trim()
       if (!t) { toast.show('Ce PDF n’a pas de texte lisible (scan ?) : je ne peux pas le lire'); return }
-      setDoc({ file: f, name: f.name.replace(/\.pdf$/i, ''), text: t, pages: raw.split('\f').length })
+      setDoc({ kind: 'pdf', file: f, name: f.name.replace(/\.pdf$/i, ''), text: t, pages: raw.split('\f').length })
       focusField()
     } catch (e) {
       toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
+    } finally { setReading(false) }
+  }
+
+  // V0.26 : capture d'écran ou photo : réduite sur l'iPhone, lue par l'IA (dates, heures, lieux, références), puis exploitée comme un PDF
+  const onImage = async (f: File) => {
+    try {
+      const ep = await aiEndpoint()
+      if (!ep) throw new Error('il faut l’IA (Réglages › Jarvis) et le réseau')
+      const { compressImage } = await import('../../lib/image')
+      const { blob } = await compressImage(f, 2000, 0.85)
+      const { readImage } = await import('../../domain/jarvis/ai')
+      const t = await readImage(ep, blob)
+      if (!t) { toast.show('Je n’ai rien pu lire sur cette image'); return }
+      const name = t.match(/^#\s+(.+)$/m)?.[1]?.trim().slice(0, 60) || f.name.replace(/\.\w+$/, '') || 'Capture'
+      setDoc({ kind: 'image', file: f, name, text: t, pages: 1 })
+      focusField()
+    } catch (e) {
+      toast.show(e instanceof Error ? `Image illisible : ${e.message}` : 'Image illisible')
     } finally { setReading(false) }
   }
 
@@ -332,8 +352,8 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
 
   const multiline = Boolean(chat) && touchFirst()
   const hasContent = Boolean(text.trim() || doc)
-  const placeholder = take ? 'Je t’écoute… (touche ■ quand tu as fini)' : hearing ? hearing : listening ? 'Je t’écoute…' : reading ? 'Je lis le PDF…'
-    : doc ? 'Que faire de ce PDF ? (ou envoie tel quel)'
+  const placeholder = take ? 'Je t’écoute… (touche ■ quand tu as fini)' : hearing ? hearing : listening ? 'Je t’écoute…' : reading ? 'Je lis la pièce jointe…'
+    : doc ? `Que faire de ${doc.kind === 'image' ? 'cette capture' : 'ce PDF'} ? (ou envoie tel quel)`
     : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…')
     : chat ? 'Écris à Jarvis…' : 'Tâche, commande, question…'
 
@@ -341,17 +361,17 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
     <>
       {doc && (
         <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-line bg-bg-2 px-3 py-2 text-[13.5px]">
-          <span aria-hidden>📄</span>
+          <span aria-hidden>{doc.kind === 'image' ? '🖼️' : '📄'}</span>
           <span className="min-w-0 flex-1 truncate font-semibold">{doc.name}</span>
-          <span className="shrink-0 text-ink-3">{doc.pages} p. · lu</span>
-          <button type="button" aria-label="Retirer le PDF" onClick={() => setDoc(null)} className="-my-2 -mr-2 flex h-9 w-9 items-center justify-center text-[17px] text-ink-3">×</button>
+          <span className="shrink-0 text-ink-3">{doc.kind === 'image' ? 'image lue' : `${doc.pages} p. · lu`}</span>
+          <button type="button" aria-label="Retirer la pièce jointe" onClick={() => setDoc(null)} className="-my-2 -mr-2 flex h-9 w-9 items-center justify-center text-[17px] text-ink-3">×</button>
         </div>
       )}
       <form className="relative flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
         {chat && (
           <>
-            <input ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => void onPdf(e.target.files?.[0])} />
-            <button type="button" disabled={reading || busy} onClick={() => fileRef.current?.click()} aria-label="Joindre un PDF" className="flex h-[46px] w-10 shrink-0 items-center justify-center rounded-xl bg-bg-3 text-[18px] text-ink-2 disabled:opacity-50">
+            <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/*" className="hidden" onChange={(e) => void onPdf(e.target.files?.[0])} />
+            <button type="button" disabled={reading || busy} onClick={() => fileRef.current?.click()} aria-label="Joindre un PDF ou une capture d’écran" className="flex h-[46px] w-10 shrink-0 items-center justify-center rounded-xl bg-bg-3 text-[18px] text-ink-2 disabled:opacity-50">
               {reading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <span aria-hidden>📎</span>}
             </button>
           </>

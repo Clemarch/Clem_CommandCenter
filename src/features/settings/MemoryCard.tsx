@@ -3,9 +3,11 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { addFact, removeFact, updateFact, type Fact } from '../../domain/jarvis/memory'
+import { forgetArchive, type PastExchange } from '../../domain/jarvis/recall'
 
 export function MemoryCard() {
   const facts = useLiveQuery(async () => ((await db.meta.get('jarvisMemory'))?.value as Fact[] | undefined) ?? [], [], [] as Fact[])
+  const past = useLiveQuery(async () => ((await db.meta.get('jarvisArchive'))?.value as PastExchange[] | undefined)?.length ?? 0, [], 0)
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -36,6 +38,10 @@ export function MemoryCard() {
         <input className="field flex-1 !py-1.5 text-[14px]" placeholder="Ex. : mes projets de voyage commencent par un emoji drapeau" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
         <button className="text-[14px] font-semibold text-accent disabled:opacity-40" disabled={draft.trim().length < 3} onClick={() => void add()}>Ajouter</button>
       </div>
+      <p className="mt-3 text-[12.5px] text-ink-3">
+        Mémoire longue : {past ? `${past} ancien${past > 1 ? 's' : ''} échange${past > 1 ? 's' : ''} gardé${past > 1 ? 's' : ''} sur l’iPhone` : 'vide'}. Jarvis y retrouve les échanges liés à ta demande (recherche locale, gratuite) pour rester cohérent.
+        {past > 0 && <button className="ml-1 font-semibold text-accent" onClick={() => void forgetArchive()}>Tout oublier</button>}
+      </p>
     </div>
   )
 }

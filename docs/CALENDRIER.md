@@ -65,7 +65,7 @@ Si un jour ça manque vraiment, la bonne solution sera une **adresse de transfer
 | --- | --- |
 | « Tes calendriers apparaîtront ici… » | Le script n'est pas en V0.13, ou n'a pas encore tourné : recolle-le et lance-le une fois. |
 | « Événements du Cockpit : erreur (… 404 …) » dans la fenêtre du script | La boîte aux lettres n'est pas à jour : elle se redéploie seule depuis GitHub après la fusion, attends quelques minutes. |
-| L'événement reste « En route vers le Calendrier » | Touche **Ajouter maintenant**, ou lance Cockpit Sync. Vérifie que Scriptable a l'**accès complet** au Calendrier (Réglages › Apps › Scriptable › Calendriers). |
+| L'événement reste « En route vers le Calendrier » | Touche **Ajouter maintenant** (ou, dans la discussion de Jarvis, **📅 Envoyer au Calendrier de l'iPhone maintenant**), ou lance Cockpit Sync. Depuis la V0.26, un événement validé dans la discussion n'attend plus de second accord, même avec « Demander avant d'ajouter ». Vérifie que Scriptable a l'**accès complet** au Calendrier (Réglages › Apps › Scriptable › Calendriers). |
 | Il est dans le mauvais calendrier | Touche-le sur l'accueil, choisis la bonne pastille, **Enregistrer** : il est déplacé au passage suivant. |
 
 
