@@ -35,7 +35,7 @@ export interface InboxItem extends Base {
   /** Mémo vocal transcrit, ou photo lue (V0.26) : lecture déjà tentée. */
   transcribeTried?: boolean
   /** Proposition de Jarvis IA quand elle n'était pas assez sûre pour agir seule (commandes Jarvis). */
-  aiPlan?: { commands: unknown[]; summary: string; confidence: number; warning?: string; doubts?: string[] }
+  aiPlan?: { commands: unknown[]; summary: string; confidence: number; warning?: string; doubts?: string[]; /** V0.28 : une ligne par action, à cocher. */ lines?: string[]; /** ce que Jarvis en dit (résumé du contenu) */ say?: string }
 }
 
 export type Recurrence =
@@ -109,11 +109,23 @@ export interface List extends Base {
   mirrorToReminders: boolean
 }
 
+/** V0.28 : nature d'un élément de liste thématique (« Recommandations Thaïlande », « Cadeaux »…). */
+export type ListItemKind = 'item' | 'link' | 'place' | 'photo' | 'note' | 'idea' | 'product' | 'video' | 'book' | 'event' | 'recipe' | 'contact'
+export const LIST_ITEM_KINDS: readonly ListItemKind[] = ['item', 'link', 'place', 'photo', 'note', 'idea', 'product', 'video', 'book', 'event', 'recipe', 'contact']
+/** Infos pratiques d'un élément (lieu, prix, horaires…), tirées du contenu par Jarvis. */
+export interface ListItemInfo { address?: string; hours?: string; price?: string; author?: string; when?: string; where?: string }
+
 export interface ListItem extends Base {
   listId: ID
   text: string
   url?: string
   attachmentId?: ID
+  kind?: ListItemKind
+  /** Résumé en 1 à 3 phrases (ce que c'est, pourquoi c'est là). */
+  summary?: string
+  info?: ListItemInfo
+  /** Note détaillée liée. */
+  noteId?: ID
   done: boolean
   doneAt?: ISO
   promotedTaskId?: ID

@@ -5,6 +5,7 @@
  */
 import { applyWordRules, DEFAULT_WORD_RULES, intensities, type WordRule } from './wordRules'
 import type { Level, SnoozeKindOrDate } from './types'
+import type { ListItem } from '../../db/types'
 import { findDate } from './dates'
 import { hashtagsIn } from '../rules/tags'
 import { normalizePhrase, stem, stripAccents, tokenize } from '../../lib/text'
@@ -52,7 +53,7 @@ export interface Lesson { said: string; wrong: string; right: string; at: string
 export interface LastAction {
   at: string
   text: string
-  type: 'task' | 'note' | 'listItem' | 'project' | 'event'
+  type: 'task' | 'note' | 'listItem' | 'project' | 'event' | 'list'
   id: string
   /** Vrai si Jarvis l'a créée (une correction peut alors la transformer ou la supprimer). */
   created: boolean
@@ -70,8 +71,12 @@ export interface LangRule {
   at: string
 }
 
+/** Élément riche d'une liste thématique (V0.28). */
+export type RichItem = Partial<Pick<ListItem, 'kind' | 'summary' | 'url' | 'info' | 'attachmentId'>>
+
 export type Command =
-  | { kind: 'listAdd'; listId: string; items: string[] }
+  | { kind: 'listAdd'; listId: string; items: string[]; /** V0.28 : éléments riches, alignés sur items. */ rich?: RichItem[]; /** rangés dans la liste créée par la même proposition */ newList?: boolean }
+  | { kind: 'list'; name: string; projectId?: string; newProject?: boolean }
   | { kind: 'listCheck'; itemId: string }
   | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean }
   | { kind: 'complete'; taskId: string }

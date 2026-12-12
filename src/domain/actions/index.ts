@@ -664,7 +664,7 @@ export async function renameList(id: string, name: string): Promise<void> {
   await DB.lists.update(id, { name: name.trim(), updatedAt: nowIso() })
 }
 
-export async function addListItem(listId: string, text: string, extra: Partial<Pick<ListItem, 'url' | 'attachmentId' | 'externalId'>> = {}, log?: UndoLog): Promise<string> {
+export async function addListItem(listId: string, text: string, extra: Partial<Pick<ListItem, 'url' | 'attachmentId' | 'externalId' | 'kind' | 'summary' | 'info' | 'noteId'>> = {}, log?: UndoLog): Promise<string> {
   const now = nowIso()
   const id = uid()
   const order = Date.now()

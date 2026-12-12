@@ -9,7 +9,7 @@ import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { dismissInbox, triageInbox } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
-import { applyInboxPlan } from '../../domain/jarvis/run'
+import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
@@ -64,13 +64,9 @@ export function InboxView() {
             {!!it.aiPlan?.doubts?.length && (
               <ul className="mt-2 space-y-0.5 text-[13px] text-ink-2">{it.aiPlan.doubts.map((d) => <li key={d}>– {d}</li>)}</ul>
             )}
-            {it.aiPlan && (
-              <Button variant="primary" className="mt-3 w-full !justify-start text-left" onClick={async () => {
-                const r = await applyInboxPlan(it.id)
-                toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
-              }}>
-                <span className="min-w-0"><span className="block text-[12px] font-normal opacity-80">Jarvis propose</span>{it.aiPlan.summary}</span>
-              </Button>
+            {it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
+            {it.source !== 'app' && /^IMG_\d+/i.test(it.text ?? '') && (
+              <p className="mt-2 text-[12px] text-ink-3">Rappels ne transmet que le nom de la photo. Pour que Jarvis la lise, partage-la avec « Vers Cockpit » ou joins-la dans Jarvis (📎).</p>
             )}
             {!it.aiPlan && it.suggestion && (
               <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, it.suggestion!.target, it.suggestion!.refId)}>
@@ -95,5 +91,37 @@ export function InboxView() {
         </div>
       </Sheet>
     </>
+  )
+}
+
+/** V0.28 : ce que Jarvis a compris + plusieurs actions cochées d'avance, à décocher au besoin. */
+function Proposal({ item, onDone }: { item: InboxItem; onDone: (r: JarvisResult) => void }) {
+  const plan = item.aiPlan!
+  const lines = plan.lines && plan.lines.length === plan.commands.length ? plan.lines : null
+  const [off, setOff] = useState<number[]>([])
+  const pick = lines ? lines.map((_, i) => i).filter((i) => !off.includes(i)) : undefined
+  const apply = async () => onDone(await applyInboxPlan(item.id, pick))
+  return (
+    <div className="mt-3">
+      {plan.say && <p className="mb-2 text-[14px] leading-snug text-ink-2">{plan.say}</p>}
+      {lines ? (
+        <div className="rounded-xl bg-urg/5 p-2">
+          <p className="px-1 pb-1 text-[12px] text-ink-3">Jarvis propose</p>
+          {lines.map((l, i) => (
+            <label key={i} className="flex items-start gap-2 px-1 py-1 text-[14px]">
+              <input type="checkbox" className="mt-1" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />
+              <span className="min-w-0">{l}</span>
+            </label>
+          ))}
+          <Button variant="primary" className="mt-1 w-full" disabled={!pick?.length} onClick={apply}>
+            {pick?.length === lines.length ? 'Tout faire' : `Faire ${pick?.length ?? 0} sur ${lines.length}`}
+          </Button>
+        </div>
+      ) : (
+        <Button variant="primary" className="w-full !justify-start text-left" onClick={apply}>
+          <span className="min-w-0"><span className="block text-[12px] font-normal opacity-80">Jarvis propose</span>{plan.summary}</span>
+        </Button>
+      )}
+    </div>
   )
 }
