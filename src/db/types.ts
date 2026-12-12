@@ -107,6 +107,9 @@ export interface List extends Base {
   order: number
   builtIn: boolean
   mirrorToReminders: boolean
+  /** V0.30 : lien de partage en lecture seule (identifiant chez le Worker) et date de la dernière photo envoyée. */
+  shareId?: string
+  sharedAt?: ISO
 }
 
 /** V0.28 : nature d'un élément de liste thématique (« Recommandations Thaïlande », « Cadeaux »…). */
