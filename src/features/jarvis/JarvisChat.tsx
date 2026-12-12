@@ -258,7 +258,8 @@ export function JarvisChat() {
     if (!t) return
     close()
     if (t.type === 'task' || t.type === 'note' || t.type === 'project') push({ kind: t.type, id: t.id } as Screen)
-    else if (t.type === 'listItem') push({ kind: 'inbox' })
+    else if (t.type === 'list') push({ kind: 'list', id: t.id })
+    else if (t.type === 'listItem') void db.listItems.get(t.id).then((it) => push(it ? { kind: 'list', id: it.listId } : { kind: 'inbox' }))
   }
   const openAttached = (a: Attached) => {
     if (a.kind === 'pdf' && a.noteId) { close(); push({ kind: 'note', id: a.noteId }); return }

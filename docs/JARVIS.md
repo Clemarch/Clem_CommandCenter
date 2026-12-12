@@ -2,6 +2,22 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## Listes thématiques (V0.28)
+
+Une liste (Projets › « ＋ Liste », ou créée par Jarvis) peut tout contenir : « Recommandations Thaïlande », « Liste cadeaux »… Chaque élément a un type, un résumé et des infos utiles :
+
+| Type | Exemple | Infos gardées |
+|---|---|---|
+| 📍 lieu | resto, visite, boutique (lien Google Maps, capture Plans) | adresse, horaires, prix, « Ouvrir dans Plans » |
+| 🔗 lien | Reel ou post Instagram, article | résumé de ce que montre la page |
+| 🖼️ photo | capture d'écran, photo | la photo jointe + ce qu'on y lit |
+| 📝 note | une idée écrite, avec la note liée si elle est longue | — |
+| 💡 idée, 🎁 produit, 🎬 vidéo, 📚 livre, 📅 événement, 🍳 recette, 👤 contact | | auteur, prix, quand, où |
+
+**Ce que fait Jarvis d'une photo ou d'un lien** (feuille de partage « Vers Cockpit », 📎 dans Jarvis, ou lien seul arrivé par Rappels) : il lit l'image ou la page, en fait un résumé, puis propose **plusieurs actions cochées d'avance** dans l'Inbox : l'ajouter à la bonne liste (ou créer la liste si aucune ne correspond), une note si le contenu est riche, une tâche s'il y a quelque chose à faire, un événement s'il y a une date. Tu décoches ce que tu ne veux pas, puis « Tout faire ». S'il n'y a qu'une action sûre, elle est faite directement (avec Annuler).
+
+**Limite de Rappels** : un rappel ne transporte que du texte. Une photo envoyée par Rappels n'arrive que sous son nom (« IMG_3886 ») : partage-la avec « Vers Cockpit » ou joins-la dans Jarvis pour qu'elle soit lue.
+
 ## E-mails
 
 Depuis la V0.27, la boîte aux lettres peut relever ta messagerie et Jarvis trie chaque message utile : il comprend la situation (colis en point relais, billets, rendez-vous, facture, vol décalé…) et crée la tâche calée sur tes horaires et ton agenda, l'événement, ou garde le message dans l'Inbox avec ⚠️ s'il a un doute.

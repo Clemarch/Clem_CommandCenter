@@ -11,7 +11,8 @@
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
-import type { Command, Ctx, TaskPatch } from './parse'
+import type { Command, Ctx, RichItem, TaskPatch } from './parse'
+import { LIST_ITEM_KINDS, type ListItemInfo } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
 
@@ -123,7 +124,8 @@ const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu 
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
 - {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
-- {"type":"listAdd","list":"L1","items":["lait","œufs"]}
+- {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact ; "NEW" = la liste créée par une action "list" plus haut)
+- {"type":"list","name":"Recommandations Thaïlande","project":"P1"|"NEW"?}  (créer une liste thématique quand aucune liste listée ne correspond)
 - {"type":"listCheck","item":"I1"}
 - {"type":"complete","task":"T1"}
 - {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"}
@@ -170,9 +172,13 @@ Règles :
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
 - AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
 - HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start"/"end" à l'heure, pas "allDay") ; une journée entière seulement pour un séjour sans heure.
+- À RANGER (photo, capture d'écran, lien web ou Instagram, lien Google Maps, idée) : propose PLUSIEURS actions utiles, pas une seule :
+  • un élément riche dans la LISTE THÉMATIQUE qui correspond (Recommandations <pays>, Restos, À visiter, Cadeaux, Idées, Livres, Recettes…) : "text" = le nom (lieu, objet, titre), "kind" juste, "summary" = ce que c'est en 1 à 2 phrases, et les infos pratiques (adresse, horaires, prix, auteur, url). Une ligne par lieu ou objet distinct (2 restos sur une capture = 2 éléments). Aucune liste ne correspond : {"type":"list"} (nom thématique, rattachée au projet qui correspond) puis "listAdd" avec "list":"NEW".
+  • une note résumée seulement si le contenu a plus que ce qui tient dans l'élément (recette, itinéraire, conseils détaillés).
+  • une tâche si une action en découle (réserver, acheter, y aller pendant le voyage) ; un événement si c'est daté.
 - LIEN (page web, publication ou Reel Instagram), avec « analyse », « range », « garde » ou sans consigne :
   • "say" OBLIGATOIRE : 2 à 4 phrases qui disent ce que c'est (sujet, lieu, auteur, ce qu'on y apprend) et où tu le ranges. Jamais « je ne sais pas quoi en faire ».
-  • une note au titre parlant tiré du contenu (jamais « Lien Instagram ») ; "body" = un résumé structuré (Quoi, Où avec l'adresse, Prix, Horaires, Infos utiles, Source : @auteur + le lien), rien d'inventé.
+  • l'élément de liste thématique (voir À RANGER) et, si le contenu est riche, une note au titre parlant tiré du contenu (jamais « Lien Instagram ») ; "body" = un résumé structuré (Quoi, Où avec l'adresse, Prix, Horaires, Infos utiles, Source : @auteur + le lien), rien d'inventé.
   • rattachement : le "project" listé qui correspond (voyage, ville, thème). Aucun ne correspond mais le sujet en mérite un (voyage, travaux, achat important, événement) : {"type":"project","name":"…"} puis la note avec "project":"NEW" (le projet créé juste avant). Hésitation entre plusieurs projets : "ask" avec leurs noms et « Nouveau projet : … » en réponses.
   • ou un élément d'une liste qui correspond (restos, à voir, à acheter, idées) si une telle liste existe. Une date d'événement = "event" en plus.
   • page non lue (« contenu non lu ») : ne fais pas semblant. "say" = ce que tu sais vraiment (type de lien, auteur s'il est dans l'adresse) et demande en une phrase de quoi il s'agit ou de partager une capture ; "ask" avec les projets les plus probables si un rangement reste possible.
@@ -295,10 +301,32 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
         projectId: ref(refs, 'P', a.project), tags: ['colis'], durationMin: 20,
       }
     }
+    case 'list': {
+      const name = str(a.name, 60)
+      if (!name) return null
+      return { kind: 'list', name: name[0].toUpperCase() + name.slice(1), projectId: ref(refs, 'P', a.project), ...(a.project === 'NEW' ? { newProject: true } : {}) }
+    }
     case 'listAdd': {
-      const listId = ref(refs, 'L', a.list)
-      const items = Array.isArray(a.items) ? a.items.map((i) => str(i, 80)).filter((i): i is string => !!i).slice(0, 20) : []
-      return listId && items.length ? { kind: 'listAdd', listId, items } : null
+      const newList = a.list === 'NEW'
+      const listId = newList ? '' : ref(refs, 'L', a.list)
+      // Un élément : du texte, ou (V0.28) un objet riche {text, kind, summary, url, address, hours, price, author, when, where}
+      const items: string[] = []
+      const rich: RichItem[] = []
+      for (const i of Array.isArray(a.items) ? a.items.slice(0, 20) : []) {
+        if (typeof i === 'string') { const t = str(i, 80); if (t) { items.push(t); rich.push({}) } continue }
+        if (!i || typeof i !== 'object') continue
+        const o = i as Record<string, unknown>
+        const t = str(o.text, 100)
+        if (!t) continue
+        const kind = LIST_ITEM_KINDS.find((k) => k === o.kind)
+        const info: ListItemInfo = {}
+        for (const k of ['address', 'hours', 'price', 'author', 'when', 'where'] as const) { const v = str(o[k], 160); if (v) info[k] = v }
+        const url = str(o.url, 600)
+        items.push(t)
+        rich.push({ ...(kind ? { kind } : {}), ...(str(o.summary, 600) ? { summary: str(o.summary, 600) } : {}), ...(url && /^https?:\/\//.test(url) ? { url } : {}), ...(Object.keys(info).length ? { info } : {}) })
+      }
+      if ((!listId && !newList) || !items.length) return null
+      return { kind: 'listAdd', listId: listId ?? '', items, ...(rich.some((r) => Object.keys(r).length) ? { rich } : {}), ...(newList ? { newList: true } : {}) }
     }
     case 'listCheck': {
       const itemId = ref(refs, 'I', a.item)
@@ -601,7 +629,8 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
   return cmds.map((c) => {
     switch (c.kind) {
       case 'task': return `${c.thread ? 'Fil' : 'Tâche'} : ${c.title}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
-      case 'listAdd': return `${name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
+      case 'listAdd': return `${c.newList ? 'Dans la nouvelle liste' : name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
+      case 'list': return `Créer la liste « ${c.name} »`
       case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`
       case 'complete': return `Fait : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'snooze': return `Reporter : ${name(ctx?.tasks, c.taskId, 'title')}`
