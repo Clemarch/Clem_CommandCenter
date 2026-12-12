@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+// @ts-expect-error module JS autonome, sans types
+import { handle } from './mailbox.js'
+// @ts-expect-error module JS autonome, sans types
+import { decode, htmlText, instagramCaption, readPage, safeUrl } from './read.js'
+
+function fakeD1() {
+  const sql = new DatabaseSync(':memory:')
+  return {
+    prepare(q: string) {
+      let args: unknown[] = []
+      const stmt = {
+        bind(...a: unknown[]) { args = a; return stmt },
+        async run() { const r = sql.prepare(q).run(...(args as never[])); return { meta: { changes: Number(r.changes) } } },
+        async all() { return { results: sql.prepare(q).all(...(args as never[])) } },
+        async first() { return sql.prepare(q).get(...(args as never[])) ?? null },
+      }
+      return stmt
+    },
+  }
+}
+
+const PAGE = `<!doctype html><html><head><title>Festival Yi Peng 2027 – Chiang Mai</title>
+<meta property="og:site_name" content="Thailand Tourism">
+<meta name="description" content="Lâcher de lanternes &amp; programme complet">
+<script type="application/ld+json">{"@type":"Event","name":"Yi Peng","startDate":"2027-11-14","location":{"name":"Mae Jo","address":{"addressLocality":"Chiang Mai","addressCountry":"TH"}},"offers":{"price":"4500","priceCurrency":"THB"}}</script>
+<script>var tracking = 1</script><style>p{}</style></head>
+<body><nav>Menu Accueil</nav><main><h1>Yi Peng</h1><p>Billets en vente jusqu’au 1er novembre.</p><p>Navette depuis la vieille ville à 16&nbsp;h.</p></main><footer>Mentions</footer></body></html>`
+
+const EMBED = `<div class="EmbedCaption"><div class="Caption"><a class="CaptionUsername" href="#">voyage.th</a> Meilleur khao soi de Chiang Mai 🍜 Khao Soi Mae Sai, ouvert 8h–15h, fermé le lundi.<br>#chiangmai</div><div class="CaptionComments">12 commentaires</div></div>`
+
+const fetchFor = (routes: Record<string, { body: string; type?: string; status?: number }>) => {
+  const seen: Array<{ url: string; ua: string }> = []
+  const f = async (url: string, init: RequestInit) => {
+    seen.push({ url, ua: String((init.headers as Record<string, string>)['User-Agent']) })
+    const hit = Object.entries(routes).find(([k]) => url.includes(k))
+    if (!hit) return new Response('introuvable', { status: 404 })
+    return new Response(hit[1].body, { status: hit[1].status ?? 200, headers: { 'content-type': hit[1].type ?? 'text/html; charset=utf-8' } })
+  }
+  return { f, seen }
+}
+
+describe('V0.25 : lecteur de liens (page web, Instagram)', () => {
+  it('refuse les adresses locales, privées et les autres protocoles', () => {
+    for (const u of ['file:///etc/passwd', 'http://localhost:8080', 'http://192.168.1.1/admin', 'http://10.0.0.2', 'http://127.0.0.1', 'javascript:alert(1)', 'https://user:pw@site.fr', 'http://intranet', 'http://[::1]/']) expect(safeUrl(u), u).toBeNull()
+    expect(safeUrl('https://www.instagram.com/p/C1abcDEF/')?.hostname).toBe('www.instagram.com')
+  })
+
+  it('page web : titre, site, description, données d’événement et texte principal, sans menus ni scripts', async () => {
+    const { f } = fetchFor({ 'tourism.example': { body: PAGE } })
+    const r = await readPage('https://tourism.example/yi-peng', f)
+    expect(r.kind).toBe('web')
+    expect(r.title).toBe('Festival Yi Peng 2027 – Chiang Mai')
+    expect(r.site).toBe('Thailand Tourism')
+    expect(r.description).toBe('Lâcher de lanternes & programme complet')
+    expect(r.text).toContain('Event : Yi Peng · début 2027-11-14 · lieu Mae Jo, Chiang Mai, TH · prix 4500 THB')
+    expect(r.text).toContain('Billets en vente jusqu’au 1er novembre.')
+    expect(r.text).toContain('Navette depuis la vieille ville à 16 h.')
+    expect(r.text).not.toMatch(/tracking|Menu Accueil|Mentions/)
+  })
+
+  it('Instagram : la légende de la publication (page embed), avec son auteur', async () => {
+    const { f, seen } = fetchFor({ '/embed/captioned/': { body: EMBED } })
+    const r = await readPage('https://www.instagram.com/reel/C9xYz_12/?igsh=abc', f)
+    expect(seen[0].url).toBe('https://www.instagram.com/p/C9xYz_12/embed/captioned/')
+    expect(r.kind).toBe('instagram')
+    expect(r.description).toBe('@voyage.th')
+    expect(r.text).toContain('Khao Soi Mae Sai, ouvert 8h–15h, fermé le lundi.')
+    expect(r.text).not.toContain('commentaires')
+  })
+
+  it('Instagram sans légende lisible : les balises de partage, sinon une erreur claire', async () => {
+    const og = '<meta property="og:title" content="Chez Mae Sai"><meta property="og:description" content="1 200 j’aime – « Le meilleur khao soi »">'
+    const { f, seen } = fetchFor({ '/embed/': { body: '<div>Rien</div>' }, 'instagram.com/p/AbCdE1/': { body: og } })
+    const r = await readPage('https://instagram.com/p/AbCdE1/', f)
+    expect(r.text).toBe('1 200 j’aime – « Le meilleur khao soi »')
+    expect(r.title).toBe('Chez Mae Sai')
+    expect(seen[1].ua).toMatch(/facebookexternalhit/)
+    const none = await readPage('https://instagram.com/p/Zzzzz9/', fetchFor({}).f)
+    expect(none.status).toBe(422)
+  })
+
+  it('outils : entités HTML, légende, texte', () => {
+    expect(decode('L&#39;&eacute;t&eacute; &#x1F334; &amp; co')).toBe('L\'été 🌴 & co')
+    expect(instagramCaption(EMBED).user).toBe('voyage.th')
+    expect(htmlText('<ul><li>Un</li><li>Deux</li></ul>')).toBe('• Un\n• Deux')
+  })
+
+  it('route /read : clé exigée, JSON en entrée, lecture comptée', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1() }
+    const { f } = fetchFor({ 'tourism.example': { body: PAGE } })
+    const post = (body: string, auth = 'Bearer k') => new Request('https://box.example/read', { method: 'POST', body, headers: { Authorization: auth, 'Content-Type': 'application/json' } })
+    expect((await handle(post('{"url":"https://tourism.example/x"}', 'Bearer non'), env, f)).status).toBe(401)
+    expect((await handle(post('pas du json'), env, f)).status).toBe(400)
+    expect((await handle(post('{"url":"http://127.0.0.1/"}'), env, f)).status).toBe(400)
+    const ok = await handle(post('{"url":"https://tourism.example/x"}'), env, f)
+    expect(ok.status).toBe(200)
+    expect((await ok.json()).title).toContain('Yi Peng')
+    const n = await env.DB.prepare("SELECT n FROM ai_usage WHERE kind = 'lecture-lien'").first() as { n: number }
+    expect(n.n).toBe(1)
+  })
+})

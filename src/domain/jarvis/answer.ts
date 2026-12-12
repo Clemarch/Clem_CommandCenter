@@ -22,7 +22,10 @@ import { keyOf, neighbors, retrieve, TYPE_LABEL, type GraphNode, type NodeType }
 import { loadGraph } from '../network'
 import { findDate, LATE_NIGHT_HOUR } from './dates'
 import { bestMatch, findResolution, stripWake, type Command } from './parse'
-import { buildContext, localIso, summarize, toCommand, AiError, aiTimeout, engineOf, HEAVY_WORDS, type AiEndpoint } from './ai'
+import { buildContext, localIso, summarize, toCommand, AiError, aiTimeout, engineOf, ATTACHED_MAX, HEAVY_WORDS, type AiEndpoint } from './ai'
+import { gatherContext } from './context'
+import { getJournal, type JournalEntry } from './journal'
+import { findLink, pageAsContent, readLink } from './link'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
 import { normalizePhrase, stripAccents } from '../../lib/text'
 
@@ -30,6 +33,8 @@ export interface AnswerItem { type: NodeType; id: string; label: string; detail?
 export interface AnswerAction { label: string; run: () => Promise<JarvisResult> }
 export interface Answer {
   text: string
+  /** V0.25 : incohérence relevée (affichée en évidence). */
+  warning?: string
   items: AnswerItem[]
   actions: AnswerAction[]
   ai?: boolean
@@ -56,7 +61,7 @@ export function isQuestion(text: string): boolean {
   const t = s(stripWake(text))
   if (!t) return false
   if (t.endsWith('?')) return true
-  return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
+  return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|lis|relis|que dit|qu'y a|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
     || /\b(j'ai quoi|au programme|en retard|on en est|j'en suis)\b/.test(t)
 }
 
@@ -300,14 +305,18 @@ export interface Turn { role: 'user' | 'assistant'; content: string }
 
 const ANSWER_SYSTEM = `Tu es Jarvis, l'assistant personnel de l'utilisateur dans son app d'organisation (tâches, fils continus, notes, suivis d'habitudes, projets, listes). Tu réponds en français, en le tutoyant, de façon concrète et brève (5 phrases au plus, listes courtes permises).
 Tu reçois : la date, son agenda, ses priorités, et les objets de son app les plus liés à la question (trouvés par un réseau de liens pondérés), avec des identifiants courts (T1 tâche, N1 note, R1 suivi, P1 projet, L1 liste, I1 élément de liste).
-Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"actions":[...]}
+Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"actions":[...],"warning":"…"?}
 - answer : ta réponse. Appuie-toi seulement sur les données fournies ; si l'info manque, dis-le. Fais des liens entre les objets quand c'est utile (« ta note X parle de Y, ça touche la tâche Z »).
+- L'utilisateur ne cite pas ses objets avec « @ » : retrouve toi-même de quoi il parle (objets liés, fil de la conversation marqué ★ : « elle », « ça » = le plus récent). Le texte des notes et PDF « lue en entier » est leur vrai contenu : lis-le pour répondre (dates, lieux, horaires, prix).
+- Esprit critique : si la question ou la demande contredit les fiches projets, le voyage, les notes ou l'agenda (lieu hors de l'itinéraire, date hors du séjour, doublon, chevauchement), dis-le d'abord, factuellement, et propose la correction dans "actions". Mets alors aussi "warning":"ce qui cloche, en une phrase".
+- Contenu partagé (page web, Instagram, PDF) : résume ce qui est utile, relie-le au bon projet, et propose les actions qui en découlent.
 - refs : les objets que tu cites (6 au plus).
 - actions : seulement si l'utilisateur demande d'agir ou si une action évidente l'aide (créer, reporter, cocher, regrouper dans un projet…). Elles seront proposées, jamais appliquées sans son accord. Même format que d'habitude :
   {"type":"task","title":"…","due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":[]?}
   {"type":"listAdd","list":"L1","items":["…"]} {"type":"listCheck","item":"I1"} {"type":"complete","task":"T1"}
   {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"} {"type":"increment","resolution":"R1","n":1}
-  {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?}
+  {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?,"project":"P1"?,"addDetails":"…"?}
+  {"type":"event","title":"…","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?,"notes":"…"?} {"type":"noteEdit","note":"N1","append":"…"?,"project":"P1"?}
 N'invente jamais d'identifiant. Sans action utile : "actions":[].`
 
 export interface AnswerContext { text: string; refs: ReturnType<typeof buildContext>['refs'] & { N: string[] }; nodes: Map<string, AnswerItem> }
@@ -315,11 +324,14 @@ export interface AnswerContext { text: string; refs: ReturnType<typeof buildCont
 /** Contexte d'une question : agenda, priorités, puis les objets les plus liés (réseau pondéré). */
 export interface Mention { type: NodeType; id: string; label: string; /** Cité d'office (page ouverte), pas par « @ » : une demande sans rapport reste possible. */ auto?: boolean }
 
-export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date(), focus: Mention[] = []): Promise<AnswerContext> {
+export async function buildAnswerContext(question: string, history: Turn[], now: Date = new Date(), focus: Mention[] = [], journal?: JournalEntry[]): Promise<AnswerContext> {
   const d = await load()
   const g = await loadGraph(now)
   const readNotes = await aiReadsNotes()
   const ctx = await buildCtx()
+  // V0.25 : contexte total (fil de la conversation, objets liés dans toute l'app, notes et PDF lus, fiches projets)
+  const total = await gatherContext(question, { journal: journal ?? await getJournal(), pinned: focus, now, read: readNotes, budget: 6000 }).catch(() => null)
+  if (total) ctx.total = total
   // Les objets liés à la question (et à l'échange en cours) passent en tête du contexte
   const q = [question, ...history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content)].join(' ')
   // Objets mentionnés avec @ (V0.17) : en tête, puis leurs voisins, puis ce que la question évoque
@@ -332,7 +344,7 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
   const foundTasks = new Set(found.filter((f) => f.node.type === 'task').map((f) => f.node.id))
   ctx.tasks.sort((a, b) => Number(foundTasks.has(b.id)) - Number(foundTasks.has(a.id)))
   const base = buildContext(ctx)
-  const refs = { ...base.refs, N: [] as string[] }
+  const refs = base.refs
   const nodes = new Map<string, AnswerItem>()
   const refOf = (type: NodeType, id: string): string | undefined => {
     const k = type === 'task' ? 'T' : type === 'resolution' ? 'R' : type === 'project' ? 'P' : type === 'list' ? 'L' : 'N'
@@ -343,7 +355,7 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
   }
   for (const [k, arr] of Object.entries(refs) as Array<[string, string[]]>) {
     arr.forEach((id, i) => {
-      const type: NodeType | undefined = k === 'T' ? 'task' : k === 'R' ? 'resolution' : k === 'P' ? 'project' : k === 'L' ? 'list' : undefined
+      const type: NodeType | undefined = k === 'T' ? 'task' : k === 'R' ? 'resolution' : k === 'P' ? 'project' : k === 'L' ? 'list' : k === 'N' ? 'note' : undefined
       const n = type ? g.nodes.get(keyOf(type, id)) : undefined
       if (n) nodes.set(`${k}${i + 1}`, { type: n.type, id, label: n.label })
     })
@@ -370,6 +382,7 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
     if (!ref) continue
     nodes.set(ref, { type: node.type, id: node.id, label: node.label })
     if (node.type === 'note') {
+      if (ctx.total?.related.some((o) => o.id === node.id)) continue
       const n = d.notes.find((x) => x.id === node.id)
       if (n) detail.push(`${ref} note « ${n.title || 'sans titre'} » (${format(new Date(n.updatedAt), 'd MMM', { locale: fr })}) : ${n.body.replace(/\s+/g, ' ').slice(0, 450)}`)
     } else if (node.type === 'task') {
@@ -389,12 +402,12 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
   if (pinned.length) lines.push(`L'utilisateur a mentionné : ${pinned.map((n) => `${refOf(n.type, n.id) ?? ''} « ${n.label} »`).join(', ')}. Sa demande porte d'abord sur ${pinned.length > 1 ? 'eux' : 'cet objet'}.`)
   if (detail.length) lines.push('Objets liés à la question :\n' + detail.join('\n'))
   if (!readNotes) lines.push('(Les notes ne sont pas partagées avec toi.)')
-  return { text: lines.join('\n').slice(0, 9000), refs, nodes }
+  return { text: lines.join('\n').slice(0, 16000), refs, nodes }
 }
 
 /** Lit la réponse JSON de l'IA : texte, objets cités, actions proposées (validées comme les commandes). */
-export function parseAnswerReply(content: string, actx: AnswerContext, now: Date): { text: string; items: AnswerItem[]; commands: Command[] } {
-  let data: { answer?: unknown; refs?: unknown; actions?: unknown } = {}
+export function parseAnswerReply(content: string, actx: AnswerContext, now: Date): { text: string; items: AnswerItem[]; commands: Command[]; warning?: string } {
+  let data: { answer?: unknown; refs?: unknown; actions?: unknown; warning?: unknown } = {}
   try { data = JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)) } catch {
     return { text: content.trim().slice(0, 1200), items: [], commands: [] }
   }
@@ -411,24 +424,26 @@ export function parseAnswerReply(content: string, actx: AnswerContext, now: Date
     if (!items.some((x) => x.id === it.id)) items.push(it)
     return `« ${it.label} »`
   }).replace(/« « (.+?) » »/g, '« $1 »')
-  const commands = (Array.isArray(data.actions) ? data.actions.slice(0, 6) : [])
+  const commands = (Array.isArray(data.actions) ? data.actions.slice(0, 20) : [])
     .map((a) => (a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, actx.refs, now) : null))
     .filter((c): c is Command => Boolean(c))
-  return { text: clean, items: items.slice(0, 8), commands }
+  const warning = typeof data.warning === 'string' && data.warning.trim() ? data.warning.trim().slice(0, 400) : undefined
+  return { text: clean, items: items.slice(0, 8), commands, ...(warning ? { warning } : {}) }
 }
 
-async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch): Promise<string> {
+async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string): Promise<string> {
+  const shared = attached ? `\n\nContenu partagé :\n\"\"\"\n${attached.slice(0, ATTACHED_MAX)}\n\"\"\"` : ''
   const messages = [
     { role: 'system', content: ANSWER_SYSTEM },
     { role: 'user', content: `Données de l'app :\n${actx.text}` },
     { role: 'assistant', content: '{"answer":"Compris, j\'ai les données.","refs":[],"actions":[]}' },
-    ...history.slice(-6).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
-    { role: 'user', content: question.slice(0, 800) },
+    ...history.slice(-8).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
+    { role: 'user', content: `${question.slice(0, 1500)}${shared}` },
   ]
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, 'fast'))
   try {
-    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, ...engineOf(ep, HEAVY_WORDS.test(question) || question.length > 200 ? 'heavy' : 'fast', 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
+    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, HEAVY_WORDS.test(question) || question.length > 200 ? 'heavy' : 'fast', 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
     if (!res.ok) throw new AiError(res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return ((await res.json()) as { content?: string }).content ?? ''
   } catch (e) {
@@ -442,26 +457,33 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
  * sinon avec l'IA, sinon avec ce que le réseau trouve.
  * `history` : l'échange en cours (pour les questions de suite, « et demain ? »).
  */
-export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean; focus?: Mention[] } = {}): Promise<Answer> {
+export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean; focus?: Mention[]; attached?: string; journal?: JournalEntry[] } = {}): Promise<Answer> {
   const now = opts.now ?? new Date()
   const history = opts.history ?? []
   const q = stripWake(question)
   const focus = opts.focus ?? []
-  if (!opts.preferAi && !focus.length) {
+  const ep = await aiEndpoint()
+  // V0.25 : un lien dans la question est lu (page web, Instagram) avant de répondre
+  let attached = opts.attached
+  const link = !attached ? findLink(q) : undefined
+  if (link && ep) {
+    const page = await readLink(ep, link, opts.fetchImpl)
+    if (page) attached = pageAsContent(page)
+  }
+  if (!opts.preferAi && !focus.length && !attached) {
     const local = await answerLocally(q, now)
     if (local) return local
   }
-  const ep = await aiEndpoint()
   if (ep) {
     try {
-      const actx = await buildAnswerContext(q, history, now, focus)
-      const content = await askAnswer(ep, q, history, actx, opts.fetchImpl)
+      const actx = await buildAnswerContext(q, history, now, focus, opts.journal)
+      const content = await askAnswer(ep, q, history, actx, opts.fetchImpl, attached)
       await bumpAiCount()
       const r = parseAnswerReply(content, actx, now)
       if (r.text || r.commands.length) {
         const ctx = await buildCtx()
         const actions: AnswerAction[] = r.commands.length ? [{ label: r.commands.length === 1 ? `Appliquer : ${summarize(r.commands, ctx)}` : `Appliquer les ${r.commands.length} actions`, run: () => executePlan({ commands: r.commands }) }] : []
-        return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions }
+        return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions, ...(r.warning ? { warning: r.warning } : {}) }
       }
     } catch (e) { await noteAiError(e) }
   }

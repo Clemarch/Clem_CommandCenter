@@ -18,6 +18,8 @@
  *   POST /ai/chat                        JSON { messages, json?, search?, tier?, engine?, feature? } → réponse de Claude
  *                                        (Haiku 5.5 par défaut, Sonnet 5.5 si tier « heavy » ou si Haiku échoue ; search : recherche web)
  *   POST /ai/transcribe                  corps = audio → { text } (Whisper de Groq, gratuit : le seul usage de Groq)
+ *   POST /read                           (V0.25) JSON { url } → { url, kind, title, site, description, text } :
+ *                                        lit une page web ou une publication Instagram pour Jarvis (sans IA, gratuit)
  *
  *   POST /capture                        (V0.10) feuille de partage « Vers Cockpit » : photos, captures d'écran,
  *                                        texte, e-mail, lien + une consigne (« note ça pour la Thaïlande »).
@@ -39,6 +41,7 @@
 
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
+import { readPage } from './read.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -436,6 +439,15 @@ export async function handle(request, env, fetchImpl = fetch) {
 
   if (url.pathname.replace(/\/$/, '') === '/capture') return handleCapture(request, env, fetchImpl)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
+  if (url.pathname.replace(/\/$/, '') === '/read') {
+    if (request.method !== 'POST') return reply('Méthode refusée', 405)
+    let input
+    try { input = await request.json() } catch { return reply('JSON invalide', 400) }
+    const r = await readPage(input?.url, fetchImpl)
+    if (r.error) return reply(r.error, r.status ?? 422)
+    await countUsage(env.DB, 'lecture-lien')
+    return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
+  }
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
   const m = url.pathname.match(/^\/box\/([a-z-]+)(\/ack)?\/?$/)

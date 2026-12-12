@@ -11,7 +11,9 @@ import { working } from '../../lib/busy'
 import { parseBlockRequest, type BlockRequest } from './block'
 import { essentialTitle } from '../rules/title'
 import { UndoLog, type Snapshot, type Undo } from '../actions/undo'
-import { addJournal, captureAfter, getJournal, journalForAi, patchJournal, type JournalEntry } from './journal'
+import { addJournal, captureAfter, getJournal, journalForAi, patchJournal, type Attached, type JournalEntry } from './journal'
+import { gatherContext } from './context'
+import { findLink, pageAsContent, pageLabel, readLink } from './link'
 import {
   addListItem, captureInbox, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   createResolution, deleteProject, updateProject, deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
@@ -56,6 +58,10 @@ export interface JarvisResult {
   kinds?: string[]
   /** V0.23 : texte de chaque action d'un lot, pour n'en annuler qu'une. */
   parts?: string[]
+  /** V0.25 : incohérence relevée par Jarvis (la demande n'a pas été appliquée telle quelle). */
+  warning?: string
+  /** V0.25 : pièce jointe lue avec la demande (PDF, page web, Instagram). */
+  attached?: Attached
 }
 
 /** Une correction vaut pendant 30 minutes après l'action. */
@@ -566,7 +572,9 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (!n) break
       const { synthesize, withSection } = await import('./notesAi')
       const ep = await aiEndpoint()
-      const r = await synthesize(ep, n.title, n.body, cmd.mode)
+      // V0.25 : le texte des PDF joints compte (une note créée depuis un PDF a un corps vide)
+      const { noteContent } = await import('./noteText')
+      const r = await synthesize(ep, n.title, await noteContent(n, 9000), cmd.mode)
       if (ep) await bumpAiCount()
       if (!r.md) return { ok: false, message: cmd.mode === 'plan' ? 'Pas d’action repérée dans cette note (l’IA aiderait : hors ligne ?)' : 'Rien à résumer', command: cmd }
       const heading = cmd.mode === 'plan' ? 'Plan d’action (Jarvis)' : 'Résumé (Jarvis)'
@@ -580,7 +588,8 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (ep) {
         try {
           const ctx = await buildCtx()
-          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, n.body)
+          const { noteContent } = await import('./noteText')
+          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, await noteContent(n, 12000))
           await bumpAiCount()
           const tasks = plan.commands.filter((c) => c.kind === 'task')
           if (tasks.length) {
@@ -727,14 +736,19 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
 }
 
 /** Demande à l'IA ; null si pas d'IA, échec réseau ou rien d'actionnable. */
-async function tryAi(text: string, ctx: Ctx, now?: Date): Promise<AiPlan | null> {
+async function tryAi(text: string, ctx: Ctx, now?: Date, attached?: string): Promise<AiPlan | null> {
   aiUnreachable = false
   const ep = await aiEndpoint()
   if (!ep) { aiUnreachable = await offlineWithAi(); return null }
   try {
-    const plan = await askAi(ep, text, ctx, now)
+    // V0.25 : contexte total (objets liés, notes lues, fil de la conversation, fiches projets), choisi sur l'iPhone
+    if (!ctx.total) {
+      const total = await gatherContext(text, { journal: await getJournal(), pinned: ctx.focus, now, ...(attached ? { budget: 3000 } : {}) }).catch(() => null)
+      if (total) ctx.total = total
+    }
+    const plan = await askAi(ep, text || 'exploite ce contenu', ctx, now, fetch, attached)
     await bumpAiCount()
-    return plan.commands.length ? plan : null
+    return plan.commands.length || plan.warning || plan.say ? plan : null
   } catch (e) {
     await noteAiError(e)
     aiUnreachable = !(e instanceof AiError && e.status)
@@ -791,7 +805,9 @@ export async function bumpAiCount() {
  * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
  */
 export type JarvisSource = 'app' | 'siri' | 'shortcut' | 'share' | 'capture' | 'trip' | 'auto'
-type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task' | 'ask'; now?: Date; focus?: Target[]; inboxId?: string; answer?: string; /** V0.23 : actions cochées dans l'écran de revue (indices). */ pick?: number[] }
+type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task' | 'ask'; now?: Date; focus?: Target[]; inboxId?: string; answer?: string; /** V0.23 : actions cochées dans l'écran de revue (indices). */ pick?: number[]; /** V0.25 : contenu joint (PDF lu, page lue). */ attached?: AttachedContent }
+/** Contenu joint à une demande : son texte (envoyé à l'IA) et sa trace dans la conversation. */
+export interface AttachedContent extends Attached { text: string }
 export function runJarvis(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   // « Jarvis, contrôle des données » : le bilan de santé, à la demande
   if (DATA_CHECK_ASK.test(stripWake(text))) return working('Jarvis contrôle tes données…', () => runDataCheck(text))
@@ -949,9 +965,17 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   if (focus.length) ctx.focus = focus
   const objects = focus.filter((f) => f.type !== 'project')
   let result: JarvisResult | null = null
+  // V0.25 : un lien dans la phrase est lu (page web, Instagram) ; un PDF joint arrive déjà lu sur l'iPhone
+  let attached = opts.attached
+  const link = !attached && clean ? findLink(clean) : undefined
+  if (link) {
+    const ep = await aiEndpoint()
+    const page = ep ? await readLink(ep, link) : null
+    if (page) attached = { kind: 'url', label: pageLabel(page), url: link, text: pageAsContent(page) }
+  }
   // Objet ouvert à l'écran (cité d'office) : une action claire s'applique à lui, sinon la phrase suit le chemin normal
   const soft = objects.length > 0 && objects.every((o) => o.auto)
-  const softCmd = soft && clean ? parseFocused(clean, objects, ctx, opts.now) : null
+  const softCmd = soft && clean && !attached ? parseFocused(clean, objects, ctx, opts.now) : null
 
   // « Une seule tâche pour cet après-midi, afin de… » : un bloc de temps, sur la tâche citée ou une nouvelle
   const block = clean ? parseBlockRequest(clean, opts.now ?? new Date()) : null
@@ -962,7 +986,17 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   const { noteIntent } = await import('./notesAi')
   const noteFor = clean ? objects.find((o) => o.type === 'note') : undefined
   const ni = noteFor ? noteIntent(clean) : null
-  if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
+  if (attached) {
+    // Un contenu à exploiter (itinéraire, billet, page, publication) : c'est l'IA qui le lit et propose
+    const plan = await tryAi(clean, ctx, opts.now, `${attached.label}\n${attached.text}`)
+    result = plan ? aiOutcome(plan) ?? (plan.commands.length >= 3 || plan.commands.some((c) => c.kind === 'event' || c.kind === 'delete') && plan.commands.length > 1 || autonomy === 'suggest' || plan.confidence < sureFor(autonomy)
+      ? { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'D’après ce contenu, je propose'), plan) }
+      : withPlanText(await executePlan(plan), plan))
+      : aiUnreachable ? await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
+      : { ok: false, ai: true, message: (await aiEndpoint()) ? `Je n’ai rien trouvé d’utile à faire avec « ${short(attached.label, 60)} ». Dis-moi ce que tu veux en tirer (événements, tâches, note…).` : 'Il me faut l’IA pour exploiter ce contenu (Réglages › Jarvis)' }
+    result.attached = { kind: attached.kind, label: attached.label, ...(attached.url ? { url: attached.url } : {}), ...(attached.noteId ? { noteId: attached.noteId } : {}) }
+  }
+  else if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
   else if (siteFor) result = await findSiteForTask(siteFor)
   else if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
   else if (softCmd) result = await execute(softCmd)
@@ -973,7 +1007,9 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     else {
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
-      if (plan && plan.confidence >= sureFor(autonomy)) result = await executePlan(plan)
+      const early = plan ? aiOutcome(plan) : null
+      if (early) result = early
+      else if (plan && plan.confidence >= sureFor(autonomy) && (autonomy === 'auto' || plan.commands.length < BIG_PLAN)) result = withPlanText(await executePlan(plan), plan)
       else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
       else {
@@ -987,6 +1023,11 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     const { parseRemember } = await import('./memory')
     const fact = clean ? parseRemember(clean) : null
     let cmd: Command | null = fact ? { kind: 'remember', fact } : clean ? parseCommand(clean, ctx, opts.now) : null
+    // Un lien n'a rien à faire dans un titre (lu ou non) : il va dans les détails de la tâche
+    if (cmd?.kind === 'task' && link && cmd.title.includes(link)) {
+      const title = cmd.title.split(link).join(' ').replace(/\s+/g, ' ').replace(/[\s:,–-]+$/, '').trim()
+      cmd = { ...cmd, title: title || 'Ouvrir le lien', details: [cmd.details, link].filter(Boolean).join('\n') }
+    }
     // V0.22 : « protège mes matinées de 9h à 11h30 » (deep work), « replanifie », « organise ma journée »
     if (!cmd && clean) {
       const { parseDeepWork } = await import('./deepwork')
@@ -1021,8 +1062,13 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const plan = await tryAi(clean, ctx, opts.now)
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
       const risky = plan && autonomy !== 'auto' ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
-      if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: proposalText(plan, 'À confirmer, avant de supprimer') }
-      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi)) result = await executePlan(plan)
+      const early = plan ? aiOutcome(plan) : null
+      // V0.25 : un gros lot (itinéraire → événements et billets, rangement) se relit d'abord, case par case
+      const big = plan && autonomy !== 'auto' && plan.commands.length >= BIG_PLAN
+      if (early) result = early
+      else if (plan && big) result = { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'Je propose'), plan) }
+      else if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: proposalText(plan, 'À confirmer, avant de supprimer') }
+      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi)) result = withPlanText(await executePlan(plan), plan)
       else if (plan && autonomy === 'suggest' && !cmd) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !cmd) {
@@ -1039,7 +1085,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
-      result = { ok: false, keepText: true, message: 'Je ne vois pas de quelle tâche tu parles : cite-la avec @ (ex. « @Réserver… supprime »)' }
+      result = { ok: false, keepText: true, message: 'Je ne vois pas de quoi tu parles : donne-moi un mot de son titre (ex. « supprime la tâche bateau »)' }
     } else if (clean && opts.fallback === 'ask' && stripTaskOrder(clean) !== clean.trim()) {
       // V0.24 : « crée une tâche … » dit clairement ce qu'il faut faire, même sans IA
       result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: stripTaskOrder(clean), tags: [] })
@@ -1070,6 +1116,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       ...(result.ok && (result.kinds?.length || result.command) ? { kinds: result.kinds?.length ? result.kinds : [result.command!.kind] } : {}),
       ...(result.ok && result.parts ? { parts: result.parts } : {}),
       ...(result.pending?.length ? { pending: result.pending } : {}),
+      ...(result.attached ? { attached: result.attached } : {}),
+      ...(result.warning ? { warning: result.warning } : {}),
     })
     // Proposition en attente : « ok » ou un bouton l'appliquera (une seule à la fois, la plus récente)
     if (result.pending?.length) {
@@ -1130,6 +1178,50 @@ async function planBlock(b: BlockRequest, cited: Target[]): Promise<JarvisResult
     ok: true, message: `Compris : une tâche ${when}, « ${title} ». C’est calé.`,
     undo: () => log.undo(), screen: { kind: 'task', id }, touched: { type: 'task', id, title, created: true },
   }
+}
+
+/** À partir de 4 actions d'un coup, Jarvis montre la liste à cocher avant d'agir (sauf en mode Autonome). */
+const BIG_PLAN = 4
+export const OPT_FIX = 'Corriger comme proposé'
+export const OPT_KEEP = 'Garder ma demande'
+
+/** « À vérifier : … » : les doutes de l'IA, à la suite du message. */
+function withExtras(message: string, plan: Pick<AiPlan, 'doubts'>): string {
+  return plan.doubts?.length ? `${message}\nÀ vérifier :\n${plan.doubts.map((d) => `– ${d}`).join('\n')}` : message
+}
+
+/** Une action appliquée : la réponse de Jarvis (s'il en a une) d'abord, ses doutes ensuite. */
+function withPlanText(r: JarvisResult, plan: AiPlan): JarvisResult {
+  if (!r.ok) return r
+  const msg = r.message.replace(/^Jarvis IA · /, '')
+  return { ...r, message: withExtras(plan.say ? `${plan.say}\n${msg}` : r.message, plan) }
+}
+
+/**
+ * V0.25 : ce que Jarvis répond avant toute action.
+ * - une incohérence relevée : rien n'est appliqué, la correction et la demande telle quelle sont proposées ;
+ * - une simple réponse (question, information) : elle s'affiche, sans rien créer.
+ * null : un plan ordinaire, à appliquer ou proposer comme avant.
+ */
+export function aiOutcome(plan: AiPlan): JarvisResult | null {
+  if (plan.warning) {
+    const lead = `⚠️ ${plan.warning}`
+    if (!plan.commands.length) return { ok: true, ai: true, warning: plan.warning, message: withExtras(plan.say ? `${lead}\n${plan.say}` : lead, plan) }
+    const alt = plan.alt
+    if (alt?.commands.length) {
+      const pend = (p: AiPlan): PendingPlan => ({ summary: p.summary, commands: p.commands })
+      return {
+        ok: false, ai: true, keepText: false, warning: plan.warning,
+        message: withExtras(`${lead}\n\n${proposalText(plan, 'Je propose plutôt')}\nOu, telle quelle : ${alt.summary}.`, plan),
+        apply: () => executePlan(plan),
+        choices: [{ label: OPT_FIX, apply: () => executePlan(plan) }, { label: OPT_KEEP, apply: () => executePlan(alt) }],
+        clarify: { question: 'Je fais quoi ?', options: [OPT_FIX, OPT_KEEP, 'Aucune'] }, pending: [pend(plan), pend(alt)],
+      }
+    }
+    return { ok: false, ai: true, keepText: false, warning: plan.warning, ...pickOne(plan), message: withExtras(`${lead}\n\n${proposalText(plan, 'Je propose')}`, plan) }
+  }
+  if (!plan.commands.length) return { ok: true, ai: true, message: withExtras(plan.say ?? 'Rien à faire', plan) }
+  return null
 }
 
 /** Une proposition, ou deux lectures au choix quand l'IA en donne une seconde : une action par ligne, puis la question. */

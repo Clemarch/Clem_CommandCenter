@@ -215,6 +215,8 @@ export interface Attachment {
   durationMs?: number
   /** Nom du fichier (PDF joint à une note, V0.23). */
   name?: string
+  /** Texte d'un PDF, extrait une fois sur l'iPhone (V0.25) : Jarvis lit le PDF sans le rouvrir. */
+  text?: string
   createdAt: ISO
 }
 

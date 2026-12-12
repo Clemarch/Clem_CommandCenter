@@ -1,0 +1,49 @@
+/**
+ * Lecture complète d'une note (V0.25) : son texte et celui de ses PDF joints.
+ *
+ * Avant, Jarvis ne voyait que les titres (commandes) ou 450 caractères (questions), et jamais un PDF :
+ * une note créée depuis un PDF a un corps vide, tout est dans la pièce jointe. Le texte d'un PDF est
+ * extrait une seule fois, sur l'iPhone (pdf.js, hors ligne, 0 €), puis gardé avec la pièce jointe.
+ */
+import type { Note } from '../../db/types'
+import { currentDb } from '../actions'
+
+export type PdfReader = (blob: Blob) => Promise<string>
+let reader: PdfReader | null = null
+/** Tests : remplace pdf.js (indisponible sous Node). */
+export function setPdfReader(r: PdfReader | null): void { reader = r }
+const readPdf: PdfReader = async (blob) => (reader ?? (await import('../../lib/pdf')).pdfToText)(blob)
+
+/** Texte d'une pièce jointe PDF, extrait au besoin et gardé pour la prochaine fois. '' si illisible. */
+export async function attachmentText(id: string): Promise<{ name: string; text: string } | null> {
+  const db = currentDb()
+  const a = await db.attachments.get(id)
+  if (!a || !/pdf/i.test(a.mime)) return null
+  const name = a.name ?? 'document.pdf'
+  if (typeof a.text === 'string') return { name, text: a.text }
+  let text = ''
+  try { text = (await readPdf(a.blob)).replace(/\f/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() } catch { text = '' }
+  // Gardé même vide : un PDF scanné (images seules) n'est pas relu à chaque demande
+  await db.attachments.update(id, { text })
+  return { name, text }
+}
+
+/** Le contenu complet d'une note, PDF compris, coupé à `max` caractères. */
+export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>, max = 8000): Promise<string> {
+  const parts: string[] = []
+  if (n.body.trim()) parts.push(n.body.trim())
+  for (const id of n.attachmentIds ?? []) {
+    const t = await attachmentText(id)
+    if (!t) continue
+    parts.push(t.text ? `[PDF joint « ${t.name} »]\n${t.text}` : `[PDF joint « ${t.name} » : sans texte lisible (scan ?)]`)
+  }
+  const all = parts.join('\n\n')
+  return all.length > max ? `${all.slice(0, max)}\n[…coupé]` : all
+}
+
+/** A-t-elle un PDF ? (pour dire « je lis le PDF » plutôt que « la note est vide »). */
+export const hasPdf = async (n: Pick<Note, 'attachmentIds'>): Promise<boolean> => {
+  if (!n.attachmentIds?.length) return false
+  const all = await currentDb().attachments.bulkGet(n.attachmentIds)
+  return all.some((a) => a && /pdf/i.test(a.mime))
+}

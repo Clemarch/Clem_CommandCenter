@@ -2,7 +2,10 @@
  * Jarvis IA (V0.4) : pour les phrases floues ou à plusieurs actions.
  *
  * - L'app envoie à la boîte aux lettres (Worker) la phrase + un contexte court
- *   (noms des listes, suivis, projets, titres des tâches en cours). Jamais les notes.
+ *   (noms des listes, suivis, projets, titres des tâches en cours, titres des notes).
+ * - V0.25 : plus le contexte total choisi sur l'iPhone (voir context.ts) : objets liés à la phrase, fil de la
+ *   conversation, fiches projets, voyage, et le texte des notes (PDF compris) quand la demande s'appuie dessus
+ *   (sauf si « l'IA peut lire mes notes » est coupé).
  * - Le Worker relaie vers Groq (gratuit) avec sa clé cachée, et renvoie du JSON.
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
@@ -22,9 +25,17 @@ export interface AiPlan {
   alt?: AiPlan
   /** Une ligne lisible par action (V0.23), pour montrer clairement ce qui va changer. */
   lines?: string[]
+  /** V0.25 : la demande contredit les données (projet, voyage, agenda, note) : jamais appliquée sans accord. */
+  warning?: string
+  /** V0.25 : infos manquantes ou douteuses (date sans année, nuit non couverte…). */
+  doubts?: string[]
+  /** V0.25 : une réponse courte à l'utilisateur, en plus (ou à la place) des actions. */
+  say?: string
 }
 
 export const SURE = 0.75
+/** Un itinéraire de 10 étapes donne 10 événements et leurs billets : on en accepte 30 au plus. */
+export const MAX_ACTIONS = 30
 const MAX_TASKS = 60
 const MAX_ITEMS = 80
 
@@ -65,6 +76,20 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (evs.length) lines.push('Événements à venir (Calendrier) : ' + evs.map((e) => `${add('E', e.id)}=${e.title} (${e.allDay ? localIso(new Date(e.start)).slice(0, 10) : `${localIso(new Date(e.start))}–${localIso(new Date(e.end)).slice(11)}`}${e.calendar ? `, ${e.calendar}` : ''})`).join(' ; '))
   if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
+  const total = ctx.total
+  if (total?.projects.length) lines.push('Fiches des projets en cours (pour vérifier la cohérence) :\n' + total.projects.map((p) => `- ${p}`).join('\n'))
+  if (total?.trip) lines.push(total.trip)
+  if (total?.related.length) {
+    const K: Record<string, keyof Refs> = { task: 'T', note: 'N', project: 'P', resolution: 'R', list: 'L' }
+    const TYPE: Record<string, string> = { task: 'tâche', note: 'note', project: 'projet', resolution: 'suivi', list: 'liste' }
+    const out = total.related.map((o) => {
+      const k = K[o.type]
+      const i = refs[k].indexOf(o.id)
+      const ref = i >= 0 ? `${k}${i + 1}` : add(k, o.id)
+      return `${o.thread ? '★ ' : ''}${ref} ${TYPE[o.type]} « ${o.label.slice(0, 80)} » (${o.detail})${o.content ? ` :\n${o.content}` : ''}`
+    })
+    lines.push(`Objets liés à la demande, trouvés dans toute l'app (★ = évoqué dans la conversation récente, le plus récent d'abord) :\n${out.join('\n')}`)
+  }
   const focus = ctx.focus ?? []
   if (focus.length) {
     const named = focus.map((f) => {
@@ -92,7 +117,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 }
 
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
-Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0}
+Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
 - {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
 - {"type":"listAdd","list":"L1","items":["lait","œufs"]}
@@ -134,6 +159,13 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"mergeNotes","notes":["N1","N2"]?,"query":"Thaïlande"?,"title":"titre de la note réunie","project":"P1"?}  (fusionner / assembler / regrouper plusieurs notes en une seule : les notes listées, et toutes celles dont le titre, le texte ou les tags parlent de "query" ; l'app recopie leur contenu complet, garde les originales dans l'archive, annulable)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
+- CONTEXTE TOTAL : l'utilisateur ne cite plus ses objets avec « @ ». Retrouve toi-même ce dont il parle dans tout le contexte (listes, tâches, notes, projets, événements, « Objets liés à la demande »). « la », « ça », « celle-ci », « la même » = l'objet ★ le plus récent. Si deux objets différents correspondent vraiment et qu'une erreur coûterait, "ask" avec leurs noms en réponses.
+- LECTURE : le texte des notes et des PDF fourni (« lue en entier ») est leur vrai contenu : appuie-toi dessus (dates, villes, horaires, prix, adresses) et n'invente rien qui n'y est pas.
+- ESPRIT CRITIQUE : confronte chaque demande aux fiches des projets, au voyage, aux notes et à l'agenda. Si elle les contredit (lieu hors du pays ou de l'itinéraire du projet, date hors du séjour ou déjà passée, doublon d'une tâche ou d'un événement existant, chevauchement avec un rendez-vous, projet terminé, horaire ou montant différent de la note), n'exécute pas aveuglément : "warning" = ce qui cloche en une ou deux phrases factuelles (et d'où vient l'info), "actions" = la version corrigée la plus probable, "alt" = la demande telle quelle, "confidence" 0.6 au plus. Pas de "warning" pour une simple préférence ou un détail sans conséquence.
+  Ex. voyage en Thaïlande (Chiang Mai du 12 au 15/01) + « réserve un train pour Shanghai le 13 » → {"warning":"Le 13, tu es à Chiang Mai (voyage Thaïlande) : Shanghai est en Chine, hors de l'itinéraire. Tu pensais au train Chiang Mai → Bangkok ?","actions":[{"type":"task","title":"Réserver le train Chiang Mai → Bangkok","deadline":"<12/01>T12:00","project":"P1","importance":2,"urgency":2}],"alt":{"actions":[{"type":"task","title":"Réserver un train pour Shanghai","due":"<13/01>T09:00"}],"confidence":0.3},"confidence":0.55}
+- ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
+- DOUTES : "doubts" = une phrase courte par info manquante ou douteuse (date sans année, nuit non couverte, heure absente, ville ambiguë). Pas de doute inventé.
+- "say" : seulement si l'utilisateur pose une question ou s'il faut lui dire quelque chose d'utile en plus des actions (1 à 3 phrases, en le tutoyant). Une question sans action à faire = "actions":[] et la réponse dans "say".
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
 - « supprime », « efface », « tu peux supprimer », « pas nécessaire », « plus besoin », « laisse tomber », « on oublie » = delete. Mais « pas nécessaire pour l'instant », « pas maintenant », « plus tard » sans verbe de suppression = snooze "later".
 - « c'est fait », « j'ai réservé », « c'est bon » sur une tâche existante = complete.
@@ -178,7 +210,7 @@ Exemples :
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
 /** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
-export const ATTACHED_MAX = 7000
+export const ATTACHED_MAX = 12000
 
 export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
@@ -448,7 +480,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
     data = JSON.parse(s)
   } catch { return { commands: [], confidence: 0, summary: '', dropped: 1 } }
   const obj = (data ?? {}) as { actions?: unknown; confidence?: unknown }
-  const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, 12) : []
+  const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, MAX_ACTIONS) : []
   const commands: Command[] = []
   let dropped = 0
   for (const a of raw) {
@@ -462,10 +494,18 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   }
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
-  const plan: AiPlan = { commands, confidence, summary: summarize(commands, ctx), dropped, lines: commands.map((c) => summarize([c], ctx)) }
+  const extra = obj as { warning?: unknown; doubts?: unknown; say?: unknown }
+  const warning = typeof extra.warning === 'string' && extra.warning.trim() ? extra.warning.trim().slice(0, 400) : undefined
+  const doubts = Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => d.trim().slice(0, 200)).slice(0, 8) : []
+  const say = typeof extra.say === 'string' && extra.say.trim() ? extra.say.trim().slice(0, 1200) : undefined
+  if (warning) confidence = Math.min(confidence, 0.6)
+  const plan: AiPlan = {
+    commands, confidence, summary: summarize(commands, ctx), dropped, lines: commands.map((c) => summarize([c], ctx)),
+    ...(warning ? { warning } : {}), ...(doubts.length ? { doubts } : {}), ...(say ? { say } : {}),
+  }
   // L'IA hésite : sa seconde lecture, proposée à côté de la première
   const alt = (obj as { alt?: unknown }).alt
-  if (confidence < SURE && alt && typeof alt === 'object' && !('alt' in (alt as object) && (alt as { alt?: unknown }).alt)) {
+  if ((confidence < SURE || warning) && alt && typeof alt === 'object' && !('alt' in (alt as object) && (alt as { alt?: unknown }).alt)) {
     const a = parseAiReply(JSON.stringify(alt), refs, now, ctx)
     if (a.commands.length) plan.alt = a
   }
@@ -529,7 +569,12 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'focusProfile': return c.remove ? `Supprimer le profil de focus ${c.name}` : `Profil de focus : ${c.name}${c.minutes ? ` (${c.minutes} min)` : ''}`
       case 'focusStart': return `Focus${c.profile ? ` ${c.profile}` : ''}${c.minutes ? ` ${c.minutes} min` : ''}${c.taskId ? ` : ${name(ctx?.tasks, c.taskId, 'title')}` : c.title ? ` : ${c.title}` : ''}`
       case 'focusStop': return 'Arrêter le focus'
-      case 'event': return `Agenda : ${c.title}${fmt(c.start)}`
+      case 'event': {
+        // Journée entière : les dates seules (« 12/01 → 14/01 »), sans un « 00h00 » trompeur
+        const day = (iso: string) => { const d = new Date(iso); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}` }
+        if (c.allDay) return `Agenda : ${c.title} (${day(c.start)}${c.end && day(c.end) !== day(c.start) ? ` → ${day(c.end)}` : ''})`
+        return `Agenda : ${c.title}${fmt(c.start)}`
+      }
       case 'focusExtend': return `Prolonger le focus de ${c.minutes} min`
       case 'resolution': return `Suivi : ${c.name}`
       case 'noteEdit': return `Modifier la note : ${name(ctx?.notes, c.noteId, 'title')}`
@@ -591,12 +636,14 @@ export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
 export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy'): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
   const tier = forceTier ?? tierOf(text, attached)
-  const body = () => JSON.stringify({ messages, json: true, maxTokens: 3000, ...engineOf(ep, tier, attached ? 'taches-note' : 'commande') })
+  const body = () => JSON.stringify({ messages, json: true, maxTokens: attached ? 6000 : 3000, ...engineOf(ep, tier, attached ? 'taches-note' : 'commande') })
   const res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
   const { content } = (await res.json()) as { content: string }
   const plan = sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
-  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && (!plan.commands.length || plan.confidence < SURE)) {
+  // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
+  const settled = plan.warning || (plan.say && !plan.commands.length)
+  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && (!plan.commands.length || plan.confidence < SURE)) {
     return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy')
   }
   return plan

@@ -33,7 +33,13 @@ export interface JournalEntry {
   partsUndone?: number[]
   /** V0.23 : plans proposés, en attente de « ok » ou d'un bouton (gardés avec le message). */
   pending?: Array<{ summary: string; commands: unknown[]; inboxId?: string }>
+  /** V0.25 : pièce jointe au message (PDF lu sur l'iPhone, page web ou Instagram lue par le Worker). */
+  attached?: Attached
+  /** V0.25 : Jarvis a relevé une incohérence (affichée à part, en évidence). */
+  warning?: string
 }
+
+export interface Attached { kind: 'pdf' | 'url'; label: string; url?: string; noteId?: string }
 
 export const JOURNAL_MAX = 40
 /** Au-delà, l'état d'avant n'est pas gardé (mise en forme de longues notes, par exemple). */

@@ -1,6 +1,19 @@
-# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond, V0.8 se corrige, V0.23 Claude)
+# Jarvis : l'assistant du Cockpit (V0.3 local, V0.4 IA, V0.6 répond, V0.8 se corrige, V0.23 Claude, V0.25 contexte total)
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
+
+## 0. V0.25 : Jarvis lit tout, se souvient, et te contredit quand il le faut
+
+- **Plus besoin de « @ ».** Écris comme tu parles (« mets le bateau en urgent », « et pour la suivante ? »). Pour chaque demande, l'iPhone choisit lui-même, sans IA, ce que Jarvis doit voir : les objets évoqués dans les derniers échanges (marqués ★ pour l'IA : « la », « ça » = le plus récent), les tâches, notes, projets, suivis et listes liés à ta phrase dans toute l'app (faites comprises), la fiche des projets en cours (dates, étapes, description) et le voyage. « @ » marche encore, il n'est plus nécessaire.
+- **Il lit vraiment tes notes.** Avant, l'IA ne voyait que les titres (ou 450 caractères pour une question), et jamais un PDF : une note créée depuis un PDF a un corps vide. Maintenant, quand ta demande s'appuie sur une note (« d'après mon itinéraire », « crée les événements », « que dit… », « lis… »), son texte complet, PDF compris, est envoyé (quelques milliers de caractères au plus). Le texte d'un PDF est extrait une fois sur l'iPhone puis gardé. Résumer, faire un plan ou extraire les tâches d'une note lisent aussi ses PDF.
+- **PDF → calendrier + tâches.** « crée les événements et les tâches de mon itinéraire Thaïlande » : un événement par étape (séjour = journée entière de l'arrivée au départ, trajet = à l'heure), puis une tâche par billet ou réservation à faire, avec une date limite avant le trajet et le projet du voyage. Jarvis liste ce qui manque ou paraît douteux (« À vérifier : … »). Dès 4 actions, tu coches avant d'appliquer (sauf en mode Autonome) ; chaque action garde son Annuler.
+- **Joindre un PDF dans la conversation** : 📎 à gauche du champ. Le PDF est lu sur l'iPhone, gardé dans une note (comme Capture › PDF), et son texte part avec ta demande. Envoyé sans texte : « lis ce document, crée les événements et les tâches utiles, dis-moi ce qui manque ».
+- **Lecteur de liens (web, Instagram).** Colle un lien dans ta phrase (« garde ça pour la Thaïlande https://instagram.com/p/… ») : la boîte aux lettres lit la page (titre, description, date et lieu d'un événement, texte principal ; pour Instagram, la légende de la publication) sans IA, puis Jarvis en fait une note, des tâches ou des événements reliés au bon projet. Le lien lu apparaît au-dessus de ton message ; touche-le pour l'ouvrir. Une page illisible (privée, hors ligne) n'empêche rien : la phrase est traitée sans elle, et le lien va dans les détails de la tâche, jamais dans son titre.
+- **Esprit critique.** Chaque demande est confrontée aux projets, au voyage, aux notes et à l'agenda. Un train pour Shanghai le 16 alors que tu es à Chiang Mai ce jour-là, une date hors du séjour, un doublon, un chevauchement : Jarvis n'applique rien, affiche « ⚠️ Ça ne colle pas » avec l'explication, et propose **Corriger comme proposé**, **Garder ma demande** ou **Aucune** (« ok » = corriger).
+- **Réponses directes.** Une question glissée dans une commande reçoit une réponse, sans rien créer. Les questions (« qu'est-ce que je fais à Chiang Mai ? ») lisent aussi les notes et PDF utiles.
+- **Champ de saisie refait.** Le champ grandit avec le texte (retours à la ligne, long collage) jusqu'à environ 6 lignes puis défile ; le curseur se place et se déplace normalement (un toucher sur la marge du champ ne le ramène plus en arrière). Sur iPhone, Retour va à la ligne et la flèche bleue envoie ; sur ordinateur, Entrée envoie et Maj+Entrée va à la ligne. La barre du Cockpit garde Retour = envoyer.
+- **Conversation plus fiable.** Le fil reste collé au dernier message (clavier ouvert, champ qui grandit) mais ne saute plus quand tu relis plus haut : « ↓ Nouveau message » te ramène en bas. Les longs liens ne débordent plus. Jarvis montre qu'il travaille (« Je lis le PDF… », « Je lis la page… »). Une question qui a échoué propose **↻ Réessayer**. **Annuler** est un vrai bouton sous chaque action (« Tout annuler » pour un lot, Annuler ligne par ligne au-dessus). Quand la conversation est ouverte, plus de bandeau en double par-dessus.
+- **Coût.** La lecture des liens et le choix du contexte se font sans IA (0 €). Le contexte envoyé reste court (fiches projets, objets liés, une ou deux notes lues en entier seulement quand la demande s'y appuie). Haiku reste le modèle par défaut ; un contenu joint (PDF, page) passe à Sonnet. Une réponse simple ou une incohérence relevée ne déclenche plus de second avis payant.
 
 ## 0. V0.24 : titres propres, mots-règles, lots, conversation stable
 
@@ -60,7 +73,7 @@ Les clés restent dans Cloudflare : jamais dans l'app ni sur l'iPhone.
 
 ### Les PDF
 
-L'IA ne lit pas les PDF. Capture › **PDF** : un carnet de voyage devient toujours projet, notes et tâches (lu sur l'iPhone, sans IA). **Tout autre PDF** crée une note à son nom avec le PDF joint, lisible hors ligne : tu y écris ce qu'il faut en retenir. Dans une note, **Joindre un PDF** en ajoute un ; **Retirer** l'enlève (annulable).
+V0.25 : Jarvis lit le texte des PDF (voir plus haut). Capture › **PDF** : un carnet de voyage devient toujours projet, notes et tâches (lu sur l'iPhone, sans IA). **Tout autre PDF** crée une note à son nom avec le PDF joint, lisible hors ligne : tu y écris ce qu'il faut en retenir. Dans une note, **Joindre un PDF** en ajoute un ; **Retirer** l'enlève (annulable).
 
 ### Les notifications iPhone
 
