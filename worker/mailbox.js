@@ -351,6 +351,9 @@ async function readCapture(request) {
       if (typeof v === 'string') {
         if (/^(consigne|instruction|jarvis)$/i.test(k)) out.consigne = [out.consigne, v].filter(Boolean).join(' ')
         else if (v.trim()) out.texts.push(v)
+      } else if (/^fichier$/i.test(k)) {
+        // V0.29 : champ « fichier » = l'entrée brute du raccourci ; seul l'audio y compte (les images arrivent déjà converties dans « image »)
+        if (/^audio\/|^video\/mp4|m4a|opus|ogg/i.test(v.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(v.name || '')) await addFile(v)
       } else await addFile(v)
     }
   } else if (/json/i.test(type)) {
