@@ -51,7 +51,7 @@ export function InboxView() {
           <article key={it.id} className="card p-4">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                {it.text && it.text !== it.url && <p className={`text-[16px] leading-snug whitespace-pre-wrap break-words ${it.kind === 'photo' ? 'line-clamp-6' : ''}`}>{it.text.replace('\n— lu sur l’image —\n', '\n')}</p>}
+                {it.text && it.text !== it.url && <p className={`text-[16px] leading-snug whitespace-pre-wrap break-words ${it.kind === 'photo' || it.text.startsWith('Jarvis ') ? 'line-clamp-6' : ''}`}>{it.text.replace('\n— lu sur l’image —\n', '\n').replace(/^Jarvis [^\n]*\n---\n/, '')}</p>}
                 {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[14px] text-urg">{domainOf(it.url)}</a>}
                 {!it.text && !it.url && <p className="text-ink-2">{it.kind === 'photo' ? 'Photo' : 'Mémo vocal'}</p>}
                 {it.kind === 'audio' && it.text && <p className="mt-0.5 text-[12px] text-ink-3">Transcription du mémo</p>}

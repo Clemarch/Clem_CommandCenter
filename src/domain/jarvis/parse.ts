@@ -73,12 +73,12 @@ export interface LangRule {
 export type Command =
   | { kind: 'listAdd'; listId: string; items: string[] }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number }
+  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
   | { kind: 'session'; taskId: string; note?: string }
-  | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[] }
+  | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[]; newProject?: boolean }
   | { kind: 'project'; name: string; startDate?: string }
   | { kind: 'edit'; taskId: string; patch: TaskPatch }
   | { kind: 'tidy' }

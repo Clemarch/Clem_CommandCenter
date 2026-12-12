@@ -268,6 +268,9 @@ export function draftsAsEvents(list: CalDraft[]): CalEvent[] {
 export interface CalOp { id: string; op: 'save' | 'remove'; t?: string; s?: string; e?: string; a?: number; l?: string; n?: string; cal?: string; calId?: string; ios?: string; k?: 1 }
 
 /** Les opérations que le script doit faire. */
+/** Notes envoyées au Calendrier : assez pour l'essentiel, sans faire déborder le casier (long itinéraire). */
+const NOTES_OUT = 1200
+
 export function opsOf(list: CalDraft[]): CalOp[] {
   const out: CalOp[] = []
   for (const d of list) {
@@ -277,7 +280,7 @@ export function opsOf(list: CalDraft[]): CalOp[] {
     } else if (d.status === 'pending') {
       out.push({
         id: d.id, op: 'save', t: d.title, s: d.start, e: d.end, a: d.allDay ? 1 : 0,
-        ...(d.location ? { l: d.location } : {}), ...(d.notes ? { n: d.notes } : {}),
+        ...(d.location ? { l: d.location } : {}), ...(d.notes ? { n: d.notes.slice(0, NOTES_OUT) } : {}),
         ...(d.calendarTitle ? { cal: d.calendarTitle } : {}), ...(d.calendarId ? { calId: d.calendarId } : {}), ...(d.iosId ? { ios: d.iosId } : {}),
       })
     } else if (d.status === 'remove') out.push({ id: d.id, op: 'remove', ...(d.iosId ? { ios: d.iosId } : {}), s: d.start })
@@ -287,8 +290,11 @@ export function opsOf(list: CalDraft[]): CalOp[] {
 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0) }
 
-/** Dépose les opérations en attente (si elles ont changé). true si un dépôt a eu lieu. */
-export async function pushCalendarOut(cfg?: { url: string; token: string } | null, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+/** Dépose les opérations en attente (si elles ont changé). true si un dépôt a eu lieu.
+ * V0.26 : un dépôt refusé n'est plus silencieux (calPushError, affiché à l'accueil et dans Jarvis),
+ * et les mêmes opérations sont redéposées après 10 min tant qu'elles attendent (le script a pu
+ * vider le casier sans les créer) : le script reconnaît un événement déjà créé, pas de doublon. */
+export async function pushCalendarOut(cfg?: { url: string; token: string } | null, fetchImpl: typeof fetch = fetch, opts: { force?: boolean; now?: Date } = {}): Promise<boolean> {
   const conf = cfg === undefined ? await (await import('../bridge/mailbox')).getSyncConfig() : cfg
   if (!conf) return false
   await syncTaskEvents().catch(() => 0)
@@ -296,27 +302,52 @@ export async function pushCalendarOut(cfg?: { url: string; token: string } | nul
   const ops = opsOf(await getDrafts())
   const body = JSON.stringify(ops)
   const fp = ops.length ? hash(body) : ''
-  if (fp === ((await getMeta<string>('calPushHash')) ?? '')) return false
+  const now = (opts.now ?? new Date()).getTime()
+  const at = Date.parse((await getMeta<string>('calPushAt')) ?? '') || 0
+  if (!opts.force && fp === ((await getMeta<string>('calPushHash')) ?? '') && (!ops.length || now - at < 10 * 60_000)) return false
   if (ops.length) {
-    const res = await fetchImpl(`${conf.url}/box/to-calendar?replace=1`, { method: 'POST', cache: 'no-store', body, headers: { Authorization: `Bearer ${conf.token}`, 'Content-Type': 'text/plain; charset=utf-8' } })
-    if (!res.ok) throw new Error(`Boîte aux lettres : erreur ${res.status}`)
+    let res: Response
+    try {
+      res = await fetchImpl(`${conf.url}/box/to-calendar?replace=1`, { method: 'POST', cache: 'no-store', body, headers: { Authorization: `Bearer ${conf.token}`, 'Content-Type': 'text/plain; charset=utf-8' } })
+    } catch {
+      throw new Error('Boîte aux lettres injoignable (hors ligne ?)')
+    }
+    if (!res.ok) {
+      const msg = res.status === 413 ? `trop d’événements d’un coup (${Math.round(body.length / 1024)} ko) : la boîte aux lettres doit être mise à jour` : `erreur ${res.status}`
+      await setMeta('calPushError', `Envoi vers le Calendrier refusé : ${msg}`)
+      throw new Error(`Boîte aux lettres : ${msg}`)
+    }
   }
   await setMeta('calPushHash', fp)
+  await setMeta('calPushAt', new Date(now).toISOString())
+  if (await getMeta<string>('calPushError')) await setMeta('calPushError', '')
   return ops.length > 0
 }
 
 let soon: Promise<unknown> | null = null
-/** Dépôt rapide après un changement (silencieux hors ligne : la synchro suivante réessaie). */
+/** Dépôt rapide après un changement (hors ligne : la synchro suivante réessaie ; une erreur reste notée). */
 export function pushCalendarSoon(): Promise<unknown> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve()
   soon = (soon ?? Promise.resolve()).then(() => pushCalendarOut().catch(() => false))
   return soon
 }
 
-/** Dépose puis lance le script (bouton « Ajouter maintenant ») : l'événement arrive dans la seconde. */
-export async function addNow(): Promise<void> {
-  await pushCalendarOut().catch(() => false)
-  if (typeof window !== 'undefined') window.location.href = SCRIPTABLE_RUN
+/**
+ * Dépose puis lance le script (bouton « Ajouter maintenant ») : l'événement arrive dans la seconde.
+ * `confirmDrafts` : les brouillons « à confirmer » partent aussi (bouton de Jarvis : la demande vaut accord).
+ * Si le dépôt échoue, Scriptable n'est pas ouvert pour rien : l'erreur remonte, avec sa raison.
+ */
+export async function addNow(opts: { confirmDrafts?: boolean; open?: boolean } = {}): Promise<number> {
+  if (opts.confirmDrafts) {
+    const list = await getDrafts()
+    // Brouillons à confirmer, et ceux que le script avait refusés : ils repartent
+    const drafts = list.filter((d) => (d.status === 'draft' || d.status === 'error') && !d.taskId && !d.id.startsWith('deep:'))
+    if (drafts.length) await saveDrafts(list.map((d) => (drafts.includes(d) ? { ...d, status: 'pending' as const, error: undefined, updatedAt: nowIso() } : d)))
+  }
+  await pushCalendarOut(undefined, fetch, { force: true })
+  const waiting = opsOf(await getDrafts()).length
+  if (opts.open !== false && typeof window !== 'undefined') window.location.href = SCRIPTABLE_RUN
+  return waiting
 }
 
 interface CalsPacket { v?: unknown; cals?: Array<{ id?: unknown; t?: unknown; c?: unknown; d?: unknown }>; done?: Array<{ id?: unknown; op?: unknown; ok?: unknown; ios?: unknown; err?: unknown }> }

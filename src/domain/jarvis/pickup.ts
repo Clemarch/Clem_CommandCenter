@@ -1,7 +1,8 @@
 /**
- * Colis à retirer (point relais, consigne, bureau de poste, magasin) : l'e-mail donne les horaires
- * d'ouverture et la date limite ; on en tire UNE tâche de retrait calée sur un créneau où le point
- * est ouvert (en semaine après le travail si possible, le week-end en fin de matinée), avant la limite.
+ * Passage dans un lieu à horaires (colis en point relais, retrait en magasin, pressing, mairie, garage…) :
+ * le message donne les horaires et la date limite ; on en tire UNE tâche calée sur un créneau où le lieu
+ * est ouvert ET où l'agenda est libre (en semaine après le travail si possible, le week-end en fin de
+ * matinée), avant la limite.
  */
 export interface Opening { days: number[]; open: string; close: string }
 export interface Pickup { what: string; place: string; address?: string; hours: Opening[]; from?: Date; until?: Date; code?: string }
@@ -27,7 +28,23 @@ export function openingsOf(v: unknown): Opening[] {
 }
 
 /** Prochain moment où passer : ≥ maintenant + 30 min, dans un créneau ouvert, avant la limite. */
-export function nextOpening(hours: Opening[], now: Date, from?: Date, until?: Date): Date | null {
+export interface Busy { start: number; end: number }
+
+/** Créneau libre de 30 min à partir de `d` (sinon le plus tôt après la fin du rendez-vous qui gêne, même jour). */
+function freeFrom(d: Date, busy: Busy[], closeMin: number): Date | null {
+  let t = d.getTime()
+  for (let i = 0; i < 6; i++) {
+    const hit = busy.find((b) => b.start < t + 30 * 60000 && b.end > t)
+    if (!hit) return new Date(t)
+    t = Math.ceil(hit.end / 300000) * 300000
+    const end = new Date(t)
+    if (end.getDate() !== d.getDate() || end.getHours() * 60 + end.getMinutes() > closeMin) return null
+  }
+  return null
+}
+
+/** Prochain moment où passer : ≥ maintenant + 30 min, dans un créneau ouvert, libre dans l'agenda (`busy`), avant la limite. */
+export function nextOpening(hours: Opening[], now: Date, from?: Date, until?: Date, busy: Busy[] = []): Date | null {
   if (!hours.length) return null
   const start = new Date(Math.max(now.getTime() + 30 * 60000, from?.getTime() ?? 0))
   for (let i = 0; i < 14; i++) {
@@ -36,17 +53,19 @@ export function nextOpening(hours: Opening[], now: Date, from?: Date, until?: Da
     // créneau préféré : 17:30 en semaine (après le travail), 10:00 le week-end ; sinon le plus proche
     const want = wd >= 6 ? 10 * 60 : 17 * 60 + 30
     let m = -1
+    let close = 0
     for (const h of hours) {
       if (!h.days.includes(wd)) continue
       const lo = i === 0 ? Math.max(minutes(h.open), start.getHours() * 60 + start.getMinutes()) : minutes(h.open)
       const hi = minutes(h.close) - 15
       if (lo > hi) continue
       const c = Math.min(Math.max(want, lo), hi)
-      if (m < 0 || Math.abs(c - want) < Math.abs(m - want)) m = c
+      if (m < 0 || Math.abs(c - want) < Math.abs(m - want)) { m = c; close = hi }
     }
     if (m < 0) continue
     m = Math.ceil(m / 5) * 5
-    const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60)
+    const d = freeFrom(new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60), busy, close)
+    if (!d) continue
     return until && d.getTime() > until.getTime() ? null : d
   }
   return null

@@ -24,7 +24,7 @@ import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target }
 import { aiBriefing, askAi, looksMulti, transcribeAudio, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
-import { fallbackNote, fillContent, localCapture, splitCapture, type Capture } from './capture'
+import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
 
 export interface JarvisResult {
   ok: boolean
@@ -706,9 +706,13 @@ export async function noteAiError(e: unknown) {
 export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
   const results: JarvisResult[] = []
   const rec = UndoLog.recorder
-  for (const c of plan.commands) {
+  let created: string | undefined
+  for (const c0 of plan.commands) {
+    // « project: NEW » : rangé dans le projet créé plus haut dans la même proposition
+    const c: Command = (c0.kind === 'note' || c0.kind === 'task') && c0.newProject && !c0.projectId && created ? { ...c0, projectId: created } : c0
     const from = rec?.length ?? 0
     const r = await execute(c)
+    if (r.ok && c.kind === 'project' && r.touched?.type === 'project') created = r.touched.id
     // Chaque état d'avant garde le numéro de son action : on pourra n'annuler qu'elle (V0.23)
     if (rec && r.ok) { const part = results.filter((x) => x.ok).length; for (const s of rec.slice(from)) s.part = part }
     results.push(r)
@@ -734,6 +738,15 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   r.undo = async () => { await u?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
   await logJarvis(item.text ?? '', 'inbox', r)
   return r
+}
+
+/** Libellé d'un lien qu'on n'a pas pu lire. */
+function unreadLabel(url: string): string {
+  try {
+    const u = new URL(url)
+    if (/instagram\.com$/.test(u.hostname.replace(/^www\./, ''))) return /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram (non lu)' : 'Instagram (non lu)'
+    return `${u.hostname.replace(/^www\./, '')} (non lu)`
+  } catch { return 'Lien (non lu)' }
 }
 
 /** Demande à l'IA ; null si pas d'IA, échec réseau ou rien d'actionnable. */
@@ -974,7 +987,11 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   if (link) {
     const ep = await aiEndpoint()
     const page = ep ? await readLink(ep, link) : null
-    if (page) attached = { kind: 'url', label: pageLabel(page), url: link, text: pageAsContent(page) }
+    if (page && page.text.trim().length >= 60) attached = { kind: 'url', label: pageLabel(page), url: link, text: pageAsContent(page) }
+    // V0.26 : lien à analyser ou ranger, mais illisible (Instagram fermé, page privée) : l'IA le sait, elle ne fait pas semblant
+    else if (ep && clean.replace(link, '').trim().split(/\s+/).filter(Boolean).length <= 6) {
+      attached = { kind: 'url', label: page ? pageLabel(page) : unreadLabel(link), url: link, text: `${page ? pageAsContent(page) : `[Lien : ${link}]`}\n(contenu non lu : ${page ? 'la page ne donne presque rien sans connexion' : 'la page n’a pas pu être lue (privée, bloquée ou hors ligne)'})` }
+    }
   }
   // Objet ouvert à l'écran (cité d'office) : une action claire s'applique à lui, sinon la phrase suit le chemin normal
   const soft = objects.length > 0 && objects.every((o) => o.auto)
@@ -1547,7 +1564,18 @@ async function runCapture(itemId: string, c: Capture): Promise<JarvisResult | nu
           await logJarvis(c.consigne, 'share', p)
           return p
         }
+      } else if (plan && c.consigne === MAIL_CONSIGNE && !plan.warning) {
+        // Simple information (expédition en cours, pub) : rien à faire, l'e-mail sort de l'Inbox
+        await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+        const info: JarvisResult = { ok: true, ai: true, message: `E-mail · ${plan.say ?? 'rien à faire'}` }
+        await logJarvis(c.consigne, 'share', info)
+        return info
       }
+    }
+    // Un e-mail que l'IA n'a pas pu lire reste dans l'Inbox (pas une note par e-mail)
+    if (!r?.ok && c.consigne === MAIL_CONSIGNE) {
+      await db.inbox.update(itemId, { autoTried: true, updatedAt: nowIso() })
+      return { ok: false, message: 'E-mail gardé dans l’Inbox (IA indisponible)', screen: { kind: 'inbox' } }
     }
     if (!r?.ok) r = await execute(fallbackNote(c, ctx))
   }

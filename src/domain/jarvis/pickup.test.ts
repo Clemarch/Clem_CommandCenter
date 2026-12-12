@@ -23,6 +23,14 @@ describe('colis à retirer (V0.26)', () => {
     expect([am.getDay(), am.getHours(), am.getMinutes()]).toEqual([1, 10, 45])
   })
 
+  it('l’agenda compte : un rendez-vous sur le créneau le décale, sinon le jour suivant', () => {
+    const sat = (h: number, m = 0) => new Date(2026, 11, 12, h, m).getTime()
+    const d = nextOpening(relais, now, undefined, undefined, [{ start: sat(9, 30), end: sat(11) }])!
+    expect([d.getDay(), d.getHours(), d.getMinutes()]).toEqual([6, 11, 0])
+    const full = nextOpening(relais, now, undefined, undefined, [{ start: sat(8), end: sat(13) }])!
+    expect([full.getDay(), full.getHours(), full.getMinutes()]).toEqual([1, 17, 30])
+  })
+
   it('aucun créneau avant la date limite = null', () => {
     expect(nextOpening([relais[0], relais[1]], now, undefined, new Date(2026, 11, 13, 23, 59))).toBeNull()
   })

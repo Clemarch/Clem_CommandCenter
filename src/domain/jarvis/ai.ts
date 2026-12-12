@@ -10,7 +10,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
-import { nextOpening, openingsOf, pickupDetails, type Pickup } from './pickup'
+import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
 import type { Command, Ctx, TaskPatch } from './parse'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
@@ -129,7 +129,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"}
 - {"type":"increment","resolution":"R1","n":1,"comment":"texte"?}
 - {"type":"session","task":"T1","note":"texte"?}
-- {"type":"note","title":"titre","body":"texte","project":"P1"?,"tags":[]?}
+- {"type":"note","title":"titre","body":"texte","project":"P1"|"NEW"?,"tags":[]?}  ("NEW" = le projet créé par une action "project" plus haut dans la même réponse)
 - {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
 - {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?,"deadline":"AAAA-MM-JJTHH:MM"|null?,"addDetails":"texte à ajouter aux détails"?,"durationMin":90?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
 - {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"} ou {"type":"delete","note":"N1"}  (supprimer)
@@ -160,7 +160,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
 - {"type":"remember","fact":"phrase courte"}  (une préférence ou un fait durable que l'utilisateur te demande de retenir : « retiens que… », « à partir de maintenant… », « je préfère… » ; jamais pour une tâche)
 - {"type":"mergeNotes","notes":["N1","N2"]?,"query":"Thaïlande"?,"title":"titre de la note réunie","project":"P1"?}  (fusionner / assembler / regrouper plusieurs notes en une seule : les notes listées, et toutes celles dont le titre, le texte ou les tags parlent de "query" ; l'app recopie leur contenu complet, garde les originales dans l'archive, annulable)
-- {"type":"pickup","what":"le colis Zalando","place":"Relais Tabac du Centre","address":"12 rue …"?,"hours":[{"days":[1,2,3,4,5],"open":"09:00","close":"19:00"}]?,"from":"AAAA-MM-JJ"?,"until":"AAAA-MM-JJT23:59"?,"code":"123456"?,"project":"P1"?}  (colis ou commande à retirer : l'app crée la tâche de retrait calée sur un créneau où le point est ouvert, avant la date limite ; recopie TOUS les horaires du message, une entrée par plage, days 1 = lundi … 7 = dimanche)
+- {"type":"pickup","what":"le colis Zalando","place":"Relais Tabac du Centre","address":"12 rue …"?,"hours":[{"days":[1,2,3,4,5],"open":"09:00","close":"19:00"}]?,"from":"AAAA-MM-JJ"?,"until":"AAAA-MM-JJT23:59"?,"code":"123456"?,"project":"P1"?}  (tout passage dans un lieu à horaires d'ouverture : colis en point relais ou consigne, retrait en magasin, pressing, réparation prête, document en mairie… ; "what" = ce qu'il y a à retirer ou faire ; l'app crée la tâche calée sur un créneau où le lieu est ouvert ET où l'agenda est libre, avant la date limite ; recopie TOUS les horaires, une entrée par plage, days 1 = lundi … 7 = dimanche)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - CONTEXTE TOTAL : l'utilisateur ne cite plus ses objets avec « @ ». Retrouve toi-même ce dont il parle dans tout le contexte (listes, tâches, notes, projets, événements, « Objets liés à la demande »). « la », « ça », « celle-ci », « la même » = l'objet ★ le plus récent. Si deux objets différents correspondent vraiment et qu'une erreur coûterait, "ask" avec leurs noms en réponses.
@@ -170,12 +170,19 @@ Règles :
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
 - AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
 - HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start"/"end" à l'heure, pas "allDay") ; une journée entière seulement pour un séjour sans heure.
-- LIEN SANS CONSIGNE (page web, publication ou Reel Instagram) : range-le. Une note au titre parlant, dans le projet qui correspond, avec l'essentiel (lieu, adresse, prix, horaires, auteur, lien) ; ou un élément d'une liste qui correspond (restos, à voir, à acheter, idées) si une telle liste existe. Une date d'événement = "event" en plus.
-- TRI INBOX (e-mails, notifications, captures) :
-  • colis disponible en point relais, consigne, bureau de poste, magasin (« votre colis vous attend », « disponible au retrait ») = "pickup" (jamais une tâche à la main) ; commande confirmée ou expédiée sans retrait à faire = rien, ou une note courte si un suivi est utile ; livraison à domicile prévue un jour donné = "event" court (« 📦 Livraison X ») seulement si un créneau est donné.
-  • billet de concert, spectacle, match, musée = "event" à l'heure (lieu, n° de commande, placement dans "notes") + une "task" « Télécharger les billets » si le message dit qu'ils seront envoyés ou à imprimer plus tard ; ouverture des portes = "start" si l'heure du début manque.
-  • facture, échéance, résiliation = "task" avec "deadline". Pub, newsletter, notification sans action = "actions":[] et "say" d'une phrase.
-  • mets "warning" dès qu'un élément cloche (adresse ou ville qui ne correspond à rien de connu, date passée, montant inhabituel, commande que rien n'annonce, possible hameçonnage : lien suspect, demande de paiement ou d'identifiants).
+- LIEN (page web, publication ou Reel Instagram), avec « analyse », « range », « garde » ou sans consigne :
+  • "say" OBLIGATOIRE : 2 à 4 phrases qui disent ce que c'est (sujet, lieu, auteur, ce qu'on y apprend) et où tu le ranges. Jamais « je ne sais pas quoi en faire ».
+  • une note au titre parlant tiré du contenu (jamais « Lien Instagram ») ; "body" = un résumé structuré (Quoi, Où avec l'adresse, Prix, Horaires, Infos utiles, Source : @auteur + le lien), rien d'inventé.
+  • rattachement : le "project" listé qui correspond (voyage, ville, thème). Aucun ne correspond mais le sujet en mérite un (voyage, travaux, achat important, événement) : {"type":"project","name":"…"} puis la note avec "project":"NEW" (le projet créé juste avant). Hésitation entre plusieurs projets : "ask" avec leurs noms et « Nouveau projet : … » en réponses.
+  • ou un élément d'une liste qui correspond (restos, à voir, à acheter, idées) si une telle liste existe. Une date d'événement = "event" en plus.
+  • page non lue (« contenu non lu ») : ne fais pas semblant. "say" = ce que tu sais vraiment (type de lien, auteur s'il est dans l'adresse) et demande en une phrase de quoi il s'agit ou de partager une capture ; "ask" avec les projets les plus probables si un rangement reste possible.
+- MESSAGES REÇUS (e-mail, SMS, notification, capture) : comprends la SITUATION avant d'agir. Qui écrit, ce qui s'est passé, ce que l'utilisateur doit faire, où, quand c'est possible (horaires, date limite, rendez-vous déjà dans l'agenda), ce que ça change à ses projets. Puis l'action la plus utile, rattachée au bon projet :
+  • quelque chose à faire dans un lieu à horaires (retrait, dépôt, rendez-vous à prendre au guichet) = "pickup" ; sans horaires connus = "task" + un doute.
+  • date fixe (concert, spectacle, rendez-vous confirmé, livraison avec créneau, vol, réservation) = "event" à l'heure (lieu, références dans "notes"), + les tâches de préparation qui en découlent (billets à télécharger, documents à apporter, départ à prévoir).
+  • échéance (facture, paiement, résiliation, dossier, réponse attendue) = "task" avec "deadline".
+  • changement d'un élément connu (vol décalé, livraison reportée, rendez-vous déplacé) = "eventEdit"/"edit"/"snooze" sur l'objet existant, jamais un doublon.
+  • simple information (confirmation sans action, expédition en cours, pub, newsletter) = "actions":[] et "say" d'une phrase.
+  • "warning" dès qu'un élément cloche : adresse ou ville qui ne correspond à rien de connu, date passée, montant inhabituel, commande ou réservation que rien n'annonce, conflit avec l'agenda, possible hameçonnage (lien suspect, paiement ou identifiants demandés).
 - DOUTES : "doubts" = une phrase courte par info manquante ou douteuse (date sans année, nuit non couverte, heure absente, ville ambiguë). Pas de doute inventé.
 - "say" : seulement si l'utilisateur pose une question ou s'il faut lui dire quelque chose d'utile en plus des actions (1 à 3 phrases, en le tutoyant). Une question sans action à faire = "actions":[] et la réponse dans "say".
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
@@ -260,7 +267,7 @@ function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
   return refs[kind][+m[2] - 1]
 }
 
-export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Command | null {
+export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, busy: Busy[] = []): Command | null {
   switch (a.type) {
     case 'task': {
       const title = str(a.title, 140)
@@ -269,6 +276,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       return {
         kind: 'task', title: title[0].toUpperCase() + title.slice(1), ...(str(a.details, 2000) ? { details: str(a.details, 2000) } : {}), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
         importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
+        ...(a.project === 'NEW' ? { newProject: true } : {}),
         ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
         ...(typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600 ? { durationMin: Math.round(a.durationMin) } : {}),
       }
@@ -280,7 +288,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
       const hours = openingsOf(a.hours)
       const from = dateOf(a.from, now), until = dateOf(endOfDay(a.until), now)
       const p: Pickup = { what, place, address: str(a.address, 200), hours, code: str(a.code, 40), from: from ? new Date(from) : undefined, until: until ? new Date(until) : undefined }
-      const slot = nextOpening(hours, now, p.from, p.until)
+      const slot = nextOpening(hours, now, p.from, p.until, busy)
       return {
         kind: 'task', title: `Retirer ${what} (${place.split(/[,—–-]/)[0].trim().slice(0, 60)})`, details: pickupDetails(p),
         dueAt: slot?.toISOString() ?? from, hardDeadline: until, importance: 2, urgency: until ? 2 : 1,
@@ -317,7 +325,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
     case 'note': {
       const title = str(a.title, 120)
       if (!title) return null
-      return { kind: 'note', title, body: str(a.body, 4000) ?? '', projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags) }
+      return { kind: 'note', title, body: str(a.body, 4000) ?? '', projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags), ...(a.project === 'NEW' ? { newProject: true } : {}) }
     }
     case 'edit': {
       const taskId = ref(refs, 'T', a.task)
@@ -525,10 +533,12 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   } catch { return { commands: [], confidence: 0, summary: '', dropped: 1 } }
   const obj = (data ?? {}) as { actions?: unknown; confidence?: unknown }
   const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, MAX_ACTIONS) : []
+  // Rendez-vous de l'agenda : un passage à faire (colis, retrait) ne tombe pas dessus
+  const busy: Busy[] = (ctx?.events ?? []).filter((e) => !e.allDay).map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) })).filter((b) => b.end > b.start)
   const commands: Command[] = []
   let dropped = 0
   for (const a of raw) {
-    const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now) : null
+    const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now, busy) : null
     if (c) commands.push(c)
     else dropped++
   }

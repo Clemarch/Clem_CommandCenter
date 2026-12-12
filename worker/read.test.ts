@@ -124,4 +124,23 @@ describe('V0.25 : lecteur de liens (page web, Instagram)', () => {
     const n = await env.DB.prepare("SELECT n FROM ai_usage WHERE kind = 'lecture-lien'").first() as { n: number }
     expect(n.n).toBe(1)
   })
+
+  it('V0.26 : Instagram fermé au serveur → Claude lit ou cherche la publication sur le web (outils web, Haiku)', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), ANTHROPIC_KEY: 'sk-ant' }
+    const bodies: Array<{ tools?: Array<{ type: string }>; model: string }> = []
+    const f = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('instagram.com')) return new Response('login', { status: 403 })
+      const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
+      bodies.push(body)
+      return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: '@chef.bkk : recette du pad kra pao, street food de Bangkok (Soi 38).' }], usage: { input_tokens: 10, output_tokens: 5 } }), { headers: { 'content-type': 'application/json' } })
+    }
+    const res = await handle(new Request('https://box.example/read', { method: 'POST', body: '{"url":"https://www.instagram.com/reel/ABC123/"}', headers: { Authorization: 'Bearer k' } }), env, f)
+    expect(res.status).toBe(200)
+    const r = await res.json()
+    expect(r.text).toContain("D'après le web : @chef.bkk")
+    expect(r.media).toBe('reel')
+    expect(bodies[0].model).toBe('claude-haiku-5-5')
+    expect(bodies[0].tools?.map((t) => t.type)).toEqual(['web_fetch_20260318', 'web_search_20260318'])
+  })
 })
