@@ -41,6 +41,8 @@ export interface Ctx {
   events?: Array<{ id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string }>
   /** V0.25 : contexte total choisi sur l'iPhone (objets liés, notes lues, fiches projets, voyage). */
   total?: import('./context').TotalContext
+  /** V0.26 : la dernière proposition (en attente ou appliquée), que la phrase peut commenter. */
+  proposal?: { open: boolean; lines: string[] }
 }
 
 /** Une correction retenue : sert d'exemple à l'IA pour ne pas refaire la même erreur. */
@@ -92,7 +94,7 @@ export type Command =
   | { kind: 'focusExtend'; minutes: number }
   | { kind: 'focusProfile'; name: string; minutes?: number; allow?: string[]; fromCurrent?: boolean; remove?: boolean }
   | { kind: 'focusStop' }
-  | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean }
+  | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean; /** V0.26 : validé par l'utilisateur (revue, « ok ») : part tout de suite vers le Calendrier. */ confirmed?: boolean }
   | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean; forMin?: number }
   /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
   | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }

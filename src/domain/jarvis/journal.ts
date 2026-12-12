@@ -6,6 +6,7 @@
  */
 import { currentDb, getMeta, setMeta } from '../actions'
 import type { Snapshot } from '../actions/undo'
+import { archiveEntries } from './recall'
 
 export interface JournalEntry {
   id: string
@@ -39,7 +40,7 @@ export interface JournalEntry {
   warning?: string
 }
 
-export interface Attached { kind: 'pdf' | 'url'; label: string; url?: string; noteId?: string }
+export interface Attached { kind: 'pdf' | 'url' | 'image'; label: string; url?: string; noteId?: string }
 
 export const JOURNAL_MAX = 40
 /** Au-delà, l'état d'avant n'est pas gardé (mise en forme de longues notes, par exemple). */
@@ -52,15 +53,19 @@ export async function getJournal(): Promise<JournalEntry[]> {
 export async function addJournal(e: JournalEntry): Promise<void> {
   const snaps = e.snapshots && JSON.stringify(e.snapshots).length <= SNAPSHOT_MAX ? e.snapshots : undefined
   const entry = { ...e, ...(snaps?.length ? { snapshots: snaps } : { snapshots: undefined }) }
-  const all = (await getJournal()).filter((x) => x.id !== e.id)
-  await setMeta('jarvisJournal', [...all, entry].slice(-JOURNAL_MAX))
+  const all = [...(await getJournal()).filter((x) => x.id !== e.id), entry]
+  // V0.26 : ce qui sort du fil part dans la mémoire longue (une ligne par échange)
+  if (all.length > JOURNAL_MAX) await archiveEntries(all.slice(0, all.length - JOURNAL_MAX))
+  await setMeta('jarvisJournal', all.slice(-JOURNAL_MAX))
 }
 
 export async function patchJournal(id: string, patch: Partial<JournalEntry>): Promise<void> {
   await setMeta('jarvisJournal', (await getJournal()).map((x) => (x.id === id ? { ...x, ...patch } : x)))
 }
 
+/** Efface la conversation affichée ; Jarvis s'en souvient encore (mémoire longue, Réglages › Jarvis pour l'oublier). */
 export async function clearJournal(): Promise<void> {
+  await archiveEntries(await getJournal())
   await setMeta('jarvisJournal', [])
 }
 
@@ -155,5 +160,20 @@ export async function undoJournalPart(id: string, part: number): Promise<{ ok: b
 
 /** Les derniers échanges, en texte court, pour l'IA. */
 export function journalForAi(list: JournalEntry[], n = 5): string {
-  return list.slice(-n).map((e) => `- Utilisateur : « ${e.said.slice(0, 140)} » → Jarvis : ${e.undoneAt ? '(annulé) ' : ''}${e.reply.replace(/^Jarvis IA · /, '').slice(0, 160)}`).join('\n')
+  // Le dernier échange en entier (ou presque) : c'est lui que la phrase commente le plus souvent
+  return list.slice(-n).map((e, i, a) => `- Utilisateur : « ${e.attached ? `[${e.attached.label}] ` : ''}${e.said.slice(0, 200)} » → Jarvis : ${e.undoneAt ? '(annulé) ' : ''}${e.reply.replace(/^Jarvis IA · /, '').slice(0, i === a.length - 1 ? 900 : 200)}`).join('\n')
+}
+
+/**
+ * Dernière proposition de Jarvis (V0.26), en attente ou appliquée depuis peu (2 h) : ses lignes, pour qu'un
+ * commentaire (« mets plutôt des horaires », « enlève Pai ») la reprenne en entier au lieu de repartir de zéro.
+ */
+export function lastProposal(list: JournalEntry[], now: Date = new Date()): { id: string; open: boolean; lines: string[] } | null {
+  for (const e of [...list].reverse().slice(0, 6)) {
+    if (now.getTime() - new Date(e.at).getTime() > 2 * 3600_000) return null
+    const open = Boolean(e.clarify && !e.clarify.answered && e.pending?.length)
+    const lines = open ? (e.clarify!.review ?? e.reply.split('\n').filter((l) => l.startsWith('• ')).map((l) => l.slice(2))) : !e.undoneAt && e.parts && e.parts.length > 1 ? e.parts : []
+    if (lines.length) return { id: e.id, open, lines: lines.slice(0, 30) }
+  }
+  return null
 }

@@ -19,6 +19,7 @@ import { retrieve, type NodeType } from '../rules/graph'
 import { tokenize } from '../../lib/text'
 import type { JournalEntry } from './journal'
 import { noteContent } from './noteText'
+import { nearest, recallPast } from './recall'
 
 export type RelType = 'task' | 'note' | 'project' | 'resolution' | 'list'
 export interface RelatedObject {
@@ -33,12 +34,17 @@ export interface RelatedObject {
   thread?: boolean
 }
 
+/** Un document de la conversation récente (PDF joint, note lue) : relu en entier à chaque tour (V0.26). */
+const DOC_FULL = 24000
+
 export interface TotalContext {
   related: RelatedObject[]
   /** Fiches courtes des projets vivants (dates, étapes, description). */
   projects: string[]
   /** Le voyage en cours ou à venir (jours, lieux), s'il y en a un. */
   trip?: string
+  /** V0.26 : échanges plus anciens que le fil, proches de la demande (mémoire longue). */
+  past?: string[]
 }
 
 /** La demande s'appuie sur le contenu d'une note ou d'un document : on le lit en entier. */
@@ -76,13 +82,15 @@ export function projectBrief(p: Project): string {
 }
 
 /** Les objets évoqués dans les derniers échanges, du plus récent au plus ancien. */
-export function threadObjects(journal: JournalEntry[], n = MAX_THREAD): Array<{ type: RelType; id: string; label: string }> {
-  const out: Array<{ type: RelType; id: string; label: string }> = []
+export function threadObjects(journal: JournalEntry[], n = MAX_THREAD): Array<{ type: RelType; id: string; label: string; doc?: boolean }> {
+  const out: Array<{ type: RelType; id: string; label: string; doc?: boolean }> = []
   for (const e of [...journal].reverse().slice(0, 8)) {
-    const objs = [...(e.touched && !e.undoneAt ? [{ type: e.touched.type, id: e.touched.id, label: e.touched.title ?? '' }] : []), ...(e.focus ?? [])]
-    for (const o of objs) {
+    // V0.26 : le PDF joint à un message reste le sujet des tours suivants (« mets plutôt des horaires »)
+    const doc = e.attached?.noteId ? [{ type: 'note', id: e.attached.noteId, label: e.attached.label, doc: true }] : []
+    const objs = [...doc, ...(e.touched && !e.undoneAt ? [{ type: e.touched.type, id: e.touched.id, label: e.touched.title ?? '' }] : []), ...(e.focus ?? [])]
+    for (const o of objs as Array<{ type: string; id: string; label: string; doc?: boolean }>) {
       if (!['task', 'note', 'project', 'resolution', 'list'].includes(o.type) || out.some((x) => x.id === o.id)) continue
-      out.push({ type: o.type as RelType, id: o.id, label: o.label })
+      out.push({ type: o.type as RelType, id: o.id, label: o.label, ...(o.doc ? { doc: true } : {}) })
       if (out.length >= n) return out
     }
   }
@@ -111,13 +119,13 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
   const thread = threadObjects(journal)
   // La phrase, plus les deux dernières de l'utilisateur : « et pour la suivante ? » garde le sujet
   const query = [text, ...journal.slice(-2).map((e) => e.said)].join(' ')
-  const picked: Array<{ type: RelType; id: string; thread?: boolean; score: number }> = []
-  const add = (type: string, id: string, score: number, thr?: boolean) => {
+  const picked: Array<{ type: RelType; id: string; thread?: boolean; doc?: boolean; score: number }> = []
+  const add = (type: string, id: string, score: number, thr?: boolean, doc?: boolean) => {
     if (!(type in byId) || !byId[type as RelType].has(id) || picked.some((p) => p.id === id)) return
-    picked.push({ type: type as RelType, id, score, ...(thr ? { thread: true } : {}) })
+    picked.push({ type: type as RelType, id, score, ...(thr ? { thread: true } : {}), ...(doc ? { doc: true } : {}) })
   }
   for (const p of opts.pinned ?? []) add(p.type, p.id, 100)
-  thread.forEach((o, i) => add(o.type, o.id, 50 - i, true))
+  thread.forEach((o, i) => add(o.type, o.id, o.doc ? 90 - i : 50 - i, true, o.doc))
   try {
     const g = await loadGraph(now)
     for (const f of retrieve(g, query, 12)) add(f.node.type as NodeType, f.node.id, f.score)
@@ -142,12 +150,23 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
     const words = fold(n.title).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w.length >= 4)
     if (words.length && words.filter((w) => ft.includes(` ${w}`)).length / words.length >= 0.5) add('note', n.id, 20)
   }
+  // V0.26 : recherche hybride. Les vecteurs locaux rattrapent ce que les mots exacts ratent
+  // (faute de frappe, autre forme du mot) ; ils ne passent qu'après le réseau et le fil
+  const pool = [
+    ...notes.map((n) => ({ id: n.id, type: 'note' as const, stamp: n.updatedAt, text: `${n.title} ${n.title} ${n.tags?.join(' ') ?? ''} ${n.body.slice(0, 1500)}` })),
+    ...tasks.filter((t) => t.status !== 'done' || (t.completedAt ?? '') > new Date(now.getTime() - 60 * 86400000).toISOString())
+      .map((t) => ({ id: t.id, type: 'task' as const, stamp: t.updatedAt, text: `${t.title} ${t.title} ${t.details?.slice(0, 600) ?? ''}` })),
+    ...projects.map((p) => ({ id: p.id, type: 'project' as const, stamp: p.updatedAt, text: `${p.name} ${p.name} ${p.description?.slice(0, 600) ?? ''}` })),
+  ]
+  for (const { item, score } of nearest(text, pool, 6)) add(item.type, item.id, 1 + 6 * score)
   picked.sort((a, b) => b.score - a.score)
 
   // Réglage « l'IA peut lire mes notes » coupé : les titres seulement, jamais le contenu
   const allowed = ((await db.meta.get('aiReadNotes'))?.value as boolean | undefined) !== false
   const read = opts.read || READ_RE.test(text)
-  const budget = opts.budget ?? FULL_TOTAL
+  // Un document en cours de discussion passe en entier, même long : c'est lui que l'utilisateur commente
+  const hasDoc = picked.some((p) => p.doc)
+  const budget = Math.max(opts.budget ?? FULL_TOTAL, hasDoc ? DOC_FULL + 3000 : 0)
   let used = 0
   let full = 0
   const related: RelatedObject[] = []
@@ -158,11 +177,11 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
     } else if (p.type === 'note') {
       const n = byId.note.get(p.id) as Note
       const pinnedOrThread = p.score >= 20
-      const deep = (read || p.score >= 100) && full < 3 && used < budget && (pinnedOrThread || full < 2)
+      const deep = (read || p.score >= 100 || p.doc) && full < 3 && used < budget && (pinnedOrThread || full < 2)
       let content = ''
       if (!allowed) content = ''
       else if (deep) {
-        content = await noteContent(n, Math.min(FULL_NOTE, budget - used))
+        content = await noteContent(n, Math.min(p.doc ? DOC_FULL : FULL_NOTE, budget - used))
         used += content.length
         full++
       } else {
@@ -187,5 +206,6 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
     .slice(0, 8)
   let trip: string | undefined
   try { trip = (await (await import('./tripAnswer')).tripContext(now)).slice(0, 1200) || undefined } catch { trip = undefined }
-  return { related, projects: live.map(projectBrief), ...(trip ? { trip } : {}) }
+  const past = await recallPast(text).catch(() => [])
+  return { related, projects: live.map(projectBrief), ...(trip ? { trip } : {}), ...(past.length ? { past } : {}) }
 }

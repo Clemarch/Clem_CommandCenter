@@ -10,6 +10,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { nextOpening, openingsOf, pickupDetails, type Pickup } from './pickup'
 import type { Command, Ctx, TaskPatch } from './parse'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
@@ -79,6 +80,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   const total = ctx.total
   if (total?.projects.length) lines.push('Fiches des projets en cours (pour vérifier la cohérence) :\n' + total.projects.map((p) => `- ${p}`).join('\n'))
   if (total?.trip) lines.push(total.trip)
+  if (total?.past?.length) lines.push(`Échanges passés liés à la demande (mémoire longue, pour la cohérence avec ce qui a déjà été dit ou fait) :\n${total.past.map((p) => `- ${p}`).join('\n')}`)
   if (total?.related.length) {
     const K: Record<string, keyof Refs> = { task: 'T', note: 'N', project: 'P', resolution: 'R', list: 'L' }
     const TYPE: Record<string, string> = { task: 'tâche', note: 'note', project: 'projet', resolution: 'suivi', list: 'liste' }
@@ -106,6 +108,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     lines.push('Corrections passées (ne refais pas ces erreurs) :\n' + ctx.lessons.slice(0, 8).map((l) => `- « ${l.said.slice(0, 100)} » : pas « ${l.wrong.slice(0, 80)} », mais « ${l.right.slice(0, 80)} »`).join('\n'))
   }
   if (ctx.history) lines.push(`Derniers échanges avec Jarvis (du plus ancien au plus récent) :\n${ctx.history}`)
+  if (ctx.proposal?.lines.length) lines.push(`${ctx.proposal.open ? 'TA DERNIÈRE PROPOSITION, EN ATTENTE de validation' : 'CE QUE TU VIENS D’APPLIQUER'} :\n${ctx.proposal.lines.map((l) => `• ${l}`).join('\n')}`)
   const last = ctx.last
   if (last) {
     const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
@@ -157,6 +160,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"replan"}  (« j'ai un imprévu », « décale ce qui chevauche », « replanifie » : déplace les tâches calées qui se chevauchent ou dont le créneau est passé)
 - {"type":"remember","fact":"phrase courte"}  (une préférence ou un fait durable que l'utilisateur te demande de retenir : « retiens que… », « à partir de maintenant… », « je préfère… » ; jamais pour une tâche)
 - {"type":"mergeNotes","notes":["N1","N2"]?,"query":"Thaïlande"?,"title":"titre de la note réunie","project":"P1"?}  (fusionner / assembler / regrouper plusieurs notes en une seule : les notes listées, et toutes celles dont le titre, le texte ou les tags parlent de "query" ; l'app recopie leur contenu complet, garde les originales dans l'archive, annulable)
+- {"type":"pickup","what":"le colis Zalando","place":"Relais Tabac du Centre","address":"12 rue …"?,"hours":[{"days":[1,2,3,4,5],"open":"09:00","close":"19:00"}]?,"from":"AAAA-MM-JJ"?,"until":"AAAA-MM-JJT23:59"?,"code":"123456"?,"project":"P1"?}  (colis ou commande à retirer : l'app crée la tâche de retrait calée sur un créneau où le point est ouvert, avant la date limite ; recopie TOUS les horaires du message, une entrée par plage, days 1 = lundi … 7 = dimanche)
 - {"type":"ask","question":"question courte","options":["réponse 1","réponse 2"]}  (SEULEMENT si la demande est vraiment ambiguë et qu'une erreur coûterait : demande au lieu de deviner ; 2 à 4 réponses courtes)
 Règles :
 - CONTEXTE TOTAL : l'utilisateur ne cite plus ses objets avec « @ ». Retrouve toi-même ce dont il parle dans tout le contexte (listes, tâches, notes, projets, événements, « Objets liés à la demande »). « la », « ça », « celle-ci », « la même » = l'objet ★ le plus récent. Si deux objets différents correspondent vraiment et qu'une erreur coûterait, "ask" avec leurs noms en réponses.
@@ -164,6 +168,14 @@ Règles :
 - ESPRIT CRITIQUE : confronte chaque demande aux fiches des projets, au voyage, aux notes et à l'agenda. Si elle les contredit (lieu hors du pays ou de l'itinéraire du projet, date hors du séjour ou déjà passée, doublon d'une tâche ou d'un événement existant, chevauchement avec un rendez-vous, projet terminé, horaire ou montant différent de la note), n'exécute pas aveuglément : "warning" = ce qui cloche en une ou deux phrases factuelles (et d'où vient l'info), "actions" = la version corrigée la plus probable, "alt" = la demande telle quelle, "confidence" 0.6 au plus. Pas de "warning" pour une simple préférence ou un détail sans conséquence.
   Ex. voyage en Thaïlande (Chiang Mai du 12 au 15/01) + « réserve un train pour Shanghai le 13 » → {"warning":"Le 13, tu es à Chiang Mai (voyage Thaïlande) : Shanghai est en Chine, hors de l'itinéraire. Tu pensais au train Chiang Mai → Bangkok ?","actions":[{"type":"task","title":"Réserver le train Chiang Mai → Bangkok","deadline":"<12/01>T12:00","project":"P1","importance":2,"urgency":2}],"alt":{"actions":[{"type":"task","title":"Réserver un train pour Shanghai","due":"<13/01>T09:00"}],"confidence":0.3},"confidence":0.55}
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
+- AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
+- HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start"/"end" à l'heure, pas "allDay") ; une journée entière seulement pour un séjour sans heure.
+- LIEN SANS CONSIGNE (page web, publication ou Reel Instagram) : range-le. Une note au titre parlant, dans le projet qui correspond, avec l'essentiel (lieu, adresse, prix, horaires, auteur, lien) ; ou un élément d'une liste qui correspond (restos, à voir, à acheter, idées) si une telle liste existe. Une date d'événement = "event" en plus.
+- TRI INBOX (e-mails, notifications, captures) :
+  • colis disponible en point relais, consigne, bureau de poste, magasin (« votre colis vous attend », « disponible au retrait ») = "pickup" (jamais une tâche à la main) ; commande confirmée ou expédiée sans retrait à faire = rien, ou une note courte si un suivi est utile ; livraison à domicile prévue un jour donné = "event" court (« 📦 Livraison X ») seulement si un créneau est donné.
+  • billet de concert, spectacle, match, musée = "event" à l'heure (lieu, n° de commande, placement dans "notes") + une "task" « Télécharger les billets » si le message dit qu'ils seront envoyés ou à imprimer plus tard ; ouverture des portes = "start" si l'heure du début manque.
+  • facture, échéance, résiliation = "task" avec "deadline". Pub, newsletter, notification sans action = "actions":[] et "say" d'une phrase.
+  • mets "warning" dès qu'un élément cloche (adresse ou ville qui ne correspond à rien de connu, date passée, montant inhabituel, commande que rien n'annonce, possible hameçonnage : lien suspect, demande de paiement ou d'identifiants).
 - DOUTES : "doubts" = une phrase courte par info manquante ou douteuse (date sans année, nuit non couverte, heure absente, ville ambiguë). Pas de doute inventé.
 - "say" : seulement si l'utilisateur pose une question ou s'il faut lui dire quelque chose d'utile en plus des actions (1 à 3 phrases, en le tutoyant). Une question sans action à faire = "actions":[] et la réponse dans "say".
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
@@ -210,7 +222,7 @@ Exemples :
 - confidence : 0.9 si la demande est claire, 0.5 si tu devines, 0.2 si tu ne sais pas. Si rien n'est actionnable : {"actions":[],"confidence":0}.`
 
 /** Longueur du contenu partagé envoyé à l'IA (le contenu complet reste dans l'app). */
-export const ATTACHED_MAX = 12000
+export const ATTACHED_MAX = 24000
 
 export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
@@ -259,6 +271,20 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
         importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
         ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
         ...(typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600 ? { durationMin: Math.round(a.durationMin) } : {}),
+      }
+    }
+    case 'pickup': {
+      const what = str(a.what, 80) ?? 'le colis'
+      const place = str(a.place, 120)
+      if (!place) return null
+      const hours = openingsOf(a.hours)
+      const from = dateOf(a.from, now), until = dateOf(endOfDay(a.until), now)
+      const p: Pickup = { what, place, address: str(a.address, 200), hours, code: str(a.code, 40), from: from ? new Date(from) : undefined, until: until ? new Date(until) : undefined }
+      const slot = nextOpening(hours, now, p.from, p.until)
+      return {
+        kind: 'task', title: `Retirer ${what} (${place.split(/[,—–-]/)[0].trim().slice(0, 60)})`, details: pickupDetails(p),
+        dueAt: slot?.toISOString() ?? from, hardDeadline: until, importance: 2, urgency: until ? 2 : 1,
+        projectId: ref(refs, 'P', a.project), tags: ['colis'], durationMin: 20,
       }
     }
     case 'listAdd': {
@@ -473,6 +499,24 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date): Co
 }
 
 /** Lit la réponse du modèle (JSON, éventuellement entouré de texte) et la valide. */
+/** Date limite sans heure = jusqu'au soir. */
+const endOfDay = (v: unknown): unknown => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T23:59` : v)
+
+/** Colis : horaires absents, ou point fermé jusqu'à la date limite = un doute signalé, jamais silencieux. */
+function pickupDoubts(raw: unknown[], now: Date): string[] {
+  const out: string[] = []
+  for (const a of raw) {
+    if (!a || typeof a !== 'object' || (a as { type?: unknown }).type !== 'pickup') continue
+    const r = a as Record<string, unknown>
+    const hours = openingsOf(r.hours)
+    const place = typeof r.place === 'string' ? r.place : 'le point de retrait'
+    if (!hours.length) { out.push(`Horaires de ${place} absents du message : vérifie-les avant d’y aller.`); continue }
+    const until = dateOf(endOfDay(r.until), now), from = dateOf(r.from, now)
+    if (until && !nextOpening(hours, now, from ? new Date(from) : undefined, new Date(until))) out.push(`${place} n’a plus de créneau d’ouverture avant la date limite : appelle-les ou fais prolonger le retrait.`)
+  }
+  return out
+}
+
 export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx): AiPlan {
   let data: unknown
   try {
@@ -492,11 +536,12 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   if (commands.some((c) => c.kind === 'task' && /enregistr|check-?in|a[ée]roport|\bgare\b/i.test(c.title))) {
     for (let i = 0; i < commands.length; i++) { const c = commands[i]; if (c.kind === 'event') commands[i] = { ...c, noAutoTasks: true } }
   }
+  const extraDoubts = pickupDoubts(raw, now)
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
   const extra = obj as { warning?: unknown; doubts?: unknown; say?: unknown }
   const warning = typeof extra.warning === 'string' && extra.warning.trim() ? extra.warning.trim().slice(0, 400) : undefined
-  const doubts = Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => d.trim().slice(0, 200)).slice(0, 8) : []
+  const doubts = [...(Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => d.trim().slice(0, 200)) : []), ...extraDoubts].slice(0, 8)
   const say = typeof extra.say === 'string' && extra.say.trim() ? extra.say.trim().slice(0, 1200) : undefined
   if (warning) confidence = Math.min(confidence, 0.6)
   const plan: AiPlan = {
@@ -678,6 +723,13 @@ export function sanitizePlan(plan: AiPlan, text: string, ctx: Ctx): AiPlan {
 export async function transcribeAudio(ep: AiEndpoint, blob: Blob, fetchImpl: typeof fetch = fetch): Promise<string> {
   const res = await post(ep, '/ai/transcribe', blob, blob.type || 'audio/mp4', fetchImpl)
   const { text } = (await res.json()) as { text: string }
+  return (text ?? '').trim()
+}
+
+/** V0.26 : capture d'écran ou photo jointe dans la discussion → texte retranscrit (dates, heures, lieux, références). */
+export async function readImage(ep: AiEndpoint, blob: Blob, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await post(ep, '/ai/read-image', blob, blob.type || 'image/jpeg', fetchImpl, 45000)
+  const { text } = (await res.json()) as { text?: string }
   return (text ?? '').trim()
 }
 

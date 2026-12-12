@@ -194,7 +194,7 @@ function UserBubble({ said, focus, attached, onOpen }: { said: string; focus?: A
     <div className="ml-10 flex flex-col items-end gap-1">
       {attached && (
         <button onClick={() => onOpen(attached)} className="flex max-w-full items-center gap-1.5 rounded-xl border border-line bg-bg-2 px-2.5 py-1.5 text-[13px] font-semibold text-ink-2 active:opacity-70">
-          <span aria-hidden>{attached.kind === 'pdf' ? '📄' : '🔗'}</span>
+          <span aria-hidden>{attached.kind === 'pdf' ? '📄' : attached.kind === 'image' ? '🖼️' : '🔗'}</span>
           <span className="truncate">{attached.label}</span>
         </button>
       )}
@@ -274,6 +274,10 @@ export function JarvisChat() {
   const norm = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   const shown = q.trim() ? journal.filter((e) => norm(`${e.said} ${e.reply} ${e.focus?.map((f) => f.label).join(' ') ?? ''} ${e.attached?.label ?? ''}`).includes(norm(q.trim()))) : journal
   const last = journal[journal.length - 1]
+  // V0.26 : événements validés pas encore dans le Calendrier de l'iPhone (le script Scriptable les crée)
+  const toIos = useLiveQuery(async () => (await import('../../domain/calendar')).getDrafts().then((ds) => ds.filter((d) => !d.taskId && !d.id.startsWith('deep:') && (d.status === 'pending' || d.status === 'remove')).length).catch(() => 0), [journal.length], 0)
+  const lastEvent = [...journal].reverse().find((e) => e.ok && !e.undoneAt && e.kinds?.includes('event'))?.id
+  const sendToIos = async () => { const C = await import('../../domain/calendar'); await C.addNow() }
 
   return (
     <JarvisPanel open={snap.open} onClose={close} follow={`${journal.length}:${snap.pending.length}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} footer={
@@ -350,6 +354,13 @@ export function JarvisChat() {
                     ))}
                   </div>
                 )}
+                {e.id === lastEvent && toIos > 0 && (
+                  <button onClick={() => void sendToIos()} className="flex min-h-[40px] w-full items-center gap-2 rounded-xl bg-accent/15 px-3 text-left text-[14px] font-semibold text-accent">
+                    <span aria-hidden>📅</span>
+                    <span className="flex-1">Envoyer au Calendrier de l’iPhone maintenant ({toIos})</span>
+                    <span className="text-[12px] font-normal text-ink-3">Scriptable</span>
+                  </button>
+                )}
                 {e.kind === 'command' && !undone && (
                   <div className="flex flex-wrap items-center gap-2 px-0.5 text-[13px] font-semibold">
                     {canUndoLater(e) && <button className="flex min-h-[32px] items-center gap-1 rounded-full bg-bg-3 px-3 text-accent" onClick={() => void undo(e)}><span aria-hidden>↶</span>{e.parts && e.parts.length > 1 ? 'Tout annuler' : 'Annuler'}</button>}
@@ -371,7 +382,7 @@ export function JarvisChat() {
         {snap.pending.map((p) => (
           <div key={p.id} className="space-y-1.5">
             <UserBubble said={p.q} focus={p.focus} attached={p.attached} onOpen={openAttached} />
-            <Typing label={p.attached ? (p.attached.kind === 'pdf' ? 'Je lis le PDF…' : 'Je lis la page…') : p.work ? 'Compris, je m’en occupe…' : 'Je regarde…'} />
+            <Typing label={p.attached ? (p.attached.kind === 'pdf' ? 'Je lis le PDF…' : p.attached.kind === 'image' ? 'J’exploite la capture…' : 'Je lis la page…') : p.work ? 'Compris, je m’en occupe…' : 'Je regarde…'} />
           </div>
         ))}
       </div>

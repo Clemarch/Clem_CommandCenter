@@ -51,7 +51,7 @@ export function InboxView() {
           <article key={it.id} className="card p-4">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                {it.text && it.text !== it.url && <p className="text-[16px] leading-snug whitespace-pre-wrap break-words">{it.text}</p>}
+                {it.text && it.text !== it.url && <p className={`text-[16px] leading-snug whitespace-pre-wrap break-words ${it.kind === 'photo' ? 'line-clamp-6' : ''}`}>{it.text.replace('\n— lu sur l’image —\n', '\n')}</p>}
                 {it.url && <a href={it.url} target="_blank" rel="noreferrer" className="mt-1 block truncate text-[14px] text-urg">{domainOf(it.url)}</a>}
                 {!it.text && !it.url && <p className="text-ink-2">{it.kind === 'photo' ? 'Photo' : 'Mémo vocal'}</p>}
                 {it.kind === 'audio' && it.text && <p className="mt-0.5 text-[12px] text-ink-3">Transcription du mémo</p>}
@@ -60,6 +60,10 @@ export function InboxView() {
             </div>
             {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
             <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
+            {it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
+            {!!it.aiPlan?.doubts?.length && (
+              <ul className="mt-2 space-y-0.5 text-[13px] text-ink-2">{it.aiPlan.doubts.map((d) => <li key={d}>– {d}</li>)}</ul>
+            )}
             {it.aiPlan && (
               <Button variant="primary" className="mt-3 w-full !justify-start text-left" onClick={async () => {
                 const r = await applyInboxPlan(it.id)

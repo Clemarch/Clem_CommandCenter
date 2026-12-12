@@ -93,6 +93,7 @@ describe('Jarvis IA : dans l’app', () => {
     calls = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       calls.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body })
+      if (url.endsWith('/ai/read-image')) return new Response(JSON.stringify({ text: '# Colis disponible\nVotre colis Zalando vous attend au Relais Tabac jusqu’au 20/12.\n## Repères\n- Horaires : lun-sam 9h-19h' }), { status: 200 })
       if (url.endsWith('/ai/transcribe')) return new Response(JSON.stringify({ text: 'ajoute du pain aux courses' }), { status: 200 })
       if (reply instanceof Response) return reply
       return new Response(JSON.stringify({ content: JSON.stringify(reply) }), { status: 200 })
@@ -182,6 +183,31 @@ describe('Jarvis IA : dans l’app', () => {
     await ok.undo!()
     expect(await db.notes.count()).toBe(0)
     expect((await db.inbox.get(id))!.status).toBe('new')
+  })
+
+  it('V0.26 tri Inbox : colis sûr mais doute (horaires absents) = gardé avec l’alerte, jamais appliqué en silence', async () => {
+    reply = { confidence: 0.95, warning: 'Aucune commande Zalando récente : possible hameçonnage.', actions: [{ type: 'pickup', what: 'le colis', place: 'Relais Tabac' }] }
+    const id = await A.captureInbox({ kind: 'text', text: 'Votre colis vous attend au Relais Tabac, cliquez ici pour payer 1,99 €', source: 'reminders' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.message).toMatch(/^⚠️ À valider dans l’Inbox : Tâche : Retirer le colis \(Relais Tabac\)/)
+    expect(r.message).toContain('hameçonnage')
+    expect(await db.tasks.count()).toBe(0)
+    const item = (await db.inbox.get(id))!
+    expect(item.aiPlan?.warning).toContain('hameçonnage')
+    expect(item.aiPlan?.doubts?.[0]).toMatch(/Horaires de Relais Tabac absents/)
+  })
+
+  it('V0.26 capture d’écran dans l’Inbox : lue, puis colis rangé en tâche de retrait calée sur les horaires', async () => {
+    reply = { confidence: 0.9, actions: [{ type: 'pickup', what: 'le colis Zalando', place: 'Relais Tabac', hours: [{ days: [1, 2, 3, 4, 5, 6], open: '09:00', close: '19:00' }], until: '2026-12-20' }] }
+    const id = await A.captureInbox({ kind: 'photo', blob: new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }) })
+    const [r] = await runPendingJarvisInbox()
+    expect(r.ok).toBe(true)
+    const [t] = await db.tasks.toArray()
+    expect(t.title).toBe('Retirer le colis Zalando (Relais Tabac)')
+    expect(t.details).toContain('lun-sam 09:00-19:00')
+    const shared = calls.find((c) => c.url.endsWith('/ai/chat'))!.body as { messages: Array<{ content: string }> }
+    expect(shared.messages[1].content).toContain('Relais Tabac jusqu’au 20/12')
+    expect((await db.inbox.get(id))!.status).toBe('triaged')
   })
 
   it('briefing IA : mêmes faits → même texte ; faits changés → texte local (null) jusqu’au prochain appel, sans IA → null', async () => {
