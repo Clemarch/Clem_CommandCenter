@@ -19,8 +19,8 @@ export interface MailStatus { configured: boolean; google?: boolean; auto?: bool
 
 export type MailView = 'todo' | 'important' | 'aside' | 'done'
 export type MailCat = 'action' | 'personne' | 'newsletter' | 'notification'
-export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored'
-export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore'
+export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored' | 'spam'
+export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore' | 'spam' | 'toRead' | 'toInbox'
 
 export interface MailMsg {
   id: string
@@ -49,7 +49,7 @@ export interface MailFolder { name: string; label: string }
 export interface ActResult { done: string[]; failed: Array<{ id: string; error: string }> }
 
 export const CAT_LABEL: Record<MailCat, string> = { action: 'À faire', personne: 'Personne', newsletter: 'Newsletter', notification: 'Notification' }
-export const STATE_LABEL: Record<MailState, string> = { new: 'À décider', sent: 'Envoyé à Jarvis', kept: 'Gardé', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré' }
+export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable' }
 
 /** « Léa <lea@ex.fr> » → « Léa » ; sans nom, l'adresse. */
 export function senderName(from: string): string {
@@ -160,8 +160,8 @@ export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; to
  * V0.31.1 : range une pièce jointe d'e-mail (billet, facture, confirmation) dans le Cockpit : une note
  * « 📎 objet » dans le projet choisi, avec le fichier (un PDF se lit dans l'app et entre dans la recherche).
  */
-export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | 'from' | 'at'>, att: MailAttachment, projectId?: string): Promise<{ noteId: string }> {
-  const r = await call<{ name: string; type: string; data: string }>('/mail/attachment', { method: 'POST', body: JSON.stringify({ id: msg.id, index: att.index }) })
+export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | 'from' | 'at'>, att: MailAttachment, projectId?: string, opts: { publish?: boolean } = {}): Promise<{ noteId: string; attachmentId?: string; url?: string }> {
+  const r = await call<{ name: string; type: string; data: string; url?: string }>('/mail/attachment', { method: 'POST', body: JSON.stringify({ id: msg.id, index: att.index, ...(opts.publish ? { publish: true } : {}) }) })
   const bin = atob(r.data)
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
@@ -182,5 +182,19 @@ export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | '
     const { addNotePhoto } = await import('./notes/organize')
     await addNotePhoto(note.id, blob)
   }
-  return { noteId: note.id }
+  const { currentDb } = await import('./actions')
+  const attachmentId = (await currentDb().notes.get(note.id))?.attachmentIds.at(-1)
+  return { noteId: note.id, ...(attachmentId ? { attachmentId } : {}), ...(r.url ? { url: r.url } : {}) }
 }
+
+// ─── V0.31.2 : apprendre à Jarvis, règles suggérées ─────────────────────────
+
+export interface MailLesson { from: string; sender: string; subject: string; verdict: 'toRead' | 'toInbox' | 'spam' | 'nothing' }
+export interface MailGuide { text: string; lessons: MailLesson[] }
+export interface RuleSuggestion { sender: string; name: string; kind: RuleKind; n: number }
+/** Une boîte plus ancienne (sans ces routes) répond sans les champs : on garde des listes vides. */
+const asGuide = (g: Partial<MailGuide>): MailGuide => ({ text: g.text ?? '', lessons: g.lessons ?? [] })
+export const getMailGuide = async () => asGuide(await call<Partial<MailGuide>>('/mail/guide'))
+export const saveMailGuide = async (text: string, forget = false) =>
+  asGuide(await call<Partial<MailGuide>>('/mail/guide', { method: 'POST', body: JSON.stringify({ text, ...(forget ? { forget: true } : {}) }) }))
+export const ruleSuggestions = async (): Promise<RuleSuggestion[]> => (await call<{ suggestions?: RuleSuggestion[] }>('/mail/suggest')).suggestions ?? []

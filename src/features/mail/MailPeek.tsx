@@ -1,6 +1,6 @@
 /**
  * Aperçu des e-mails (V0.31) : un accès au centre e-mails depuis l'Inbox, et la carte « Courrier du jour »
- * du tableau de bord (les importants encore à décider, en 3 lignes).
+ * du tableau de bord (les e-mails encore à traiter, en 3 lignes).
  */
 import { useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -18,7 +18,7 @@ function useMailTodo(): MailList | undefined {
   return cached
 }
 
-/** Ligne « ✉️ E-mails · 12 à décider » en tête de l'Inbox. */
+/** Ligne « ✉️ E-mails · 12 à traiter » en tête de l'Inbox. */
 export function MailPeek() {
   const { push } = useNav()
   const data = useMailTodo()
@@ -29,7 +29,7 @@ export function MailPeek() {
       <span aria-hidden className="text-[22px]">✉️</span>
       <span className="min-w-0 flex-1">
         <span className="block text-[16px] font-semibold">E-mails</span>
-        <span className="block text-[13px] text-ink-3">{n ? `${n} à décider · ${data.counts.important} important${data.counts.important > 1 ? 's' : ''}` : 'Rien à décider'}</span>
+        <span className="block text-[13px] text-ink-3">{n ? `${n} à traiter · ${data.counts.important} à faire` : 'Rien à traiter'}</span>
       </span>
       <span className="text-ink-3" aria-hidden>›</span>
     </button>
@@ -48,7 +48,7 @@ export function MailOfTheDay() {
       <button onClick={() => push({ kind: 'mail' })} className="card block w-full p-4 text-left active:opacity-70">
         <span className="flex items-baseline justify-between">
           <span className="text-[16px] font-semibold">Courrier du jour</span>
-          <span className="text-[13px] text-ink-3">{data.counts.todo} à décider</span>
+          <span className="text-[13px] text-ink-3">{data.counts.todo} à traiter</span>
         </span>
         {important.length === 0 && <span className="mt-1 block text-[13.5px] text-ink-3">Rien d’important dans tes boîtes.{rest > 0 ? ` ${rest} message${rest > 1 ? 's' : ''} de côté à trier quand tu veux.` : ''}</span>}
         {important.map((m) => (

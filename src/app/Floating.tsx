@@ -3,6 +3,7 @@ import { busyStore } from '../lib/busy'
 import { useNav } from './nav'
 import { IconBack, IconMic, IconSpark } from '../ui/icons'
 import { openJarvis } from '../features/jarvis/JarvisChat'
+import { ABOVE_NAV, useFloatingHidden } from '../lib/chrome'
 
 /** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
 function useScrolled(px = 90) {
@@ -30,8 +31,6 @@ function useTyping() {
   return on
 }
 
-const ABOVE_NAV = 'calc(var(--nav-h) + var(--sab) + 18px)'
-
 /**
  * Boutons flottants (V0.15), sur toutes les pages, à portée de pouce au-dessus de la barre d'onglets :
  * - à droite, Jarvis : une tâche, une commande ou une question, tapée ou dictée, d'où qu'on soit ;
@@ -40,7 +39,7 @@ const ABOVE_NAV = 'calc(var(--nav-h) + var(--sab) + 18px)'
 export function FloatingButtons() {
   const { stack, pop, tab } = useNav()
   const scrolled = useScrolled()
-  const typing = useTyping()
+  const typing = useTyping() || useFloatingHidden()
   const top = stack[stack.length - 1]
   const page = top && (top.kind === 'task' || top.kind === 'project' || (top.kind === 'note' && top.id)) ? { type: top.kind, id: (top as { id: string }).id } as const : undefined
   // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé

@@ -38,7 +38,7 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
       ['-50% ce week-end', 'aside', 'new', 'newsletter'],
       ['Votre colis vous attend', 'jarvis', 'sent', 'action'],
     ])
-    expect(list.counts).toMatchObject({ todo: 2, important: 1, aside: 1, done: 0 })
+    expect(list.counts).toMatchObject({ todo: 0, important: 1, aside: 1, done: 0 })
     // Passage suivant : seulement après le dernier UID
     const log2: string[] = []
     await pollMail(env, () => fakeImap({ 13: PROMO }, log2), new Date(2026, 11, 12, 9, 15))
@@ -54,7 +54,7 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
     await pollMail(env, () => fakeImap({ 11: PARCEL }, []), new Date(2026, 11, 12, 9))
     const box = await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: auth }), env)).json()
     expect(box.entries).toHaveLength(0)
-    const list = await (await handle(new Request('https://w.dev/mail/list?view=important', { headers: auth }), env)).json()
+    const list = await (await handle(new Request('https://w.dev/mail/list?view=todo', { headers: auth }), env)).json()
     expect(list.messages[0]).toMatchObject({ subject: 'Votre colis vous attend', state: 'new' })
   })
 

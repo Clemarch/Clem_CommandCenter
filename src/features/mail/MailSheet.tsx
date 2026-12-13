@@ -11,7 +11,7 @@ import { CAT_LABEL, STATE_LABEL, fileMailAttachment, mailFolders, readMail, send
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} ko`)
 
-export const RULE_LABEL: Record<RuleKind, string> = { important: 'Toujours pour Jarvis', aside: 'Toujours de côté', ignore: 'Ignorer' }
+export const RULE_LABEL: Record<RuleKind, string> = { important: 'Toujours à traiter', aside: 'Toujours à lire', ignore: 'Masquer' }
 
 export function MailSheet({ msg, onClose, onAct, onRule }: {
   msg: MailMsg | null
@@ -114,10 +114,15 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
               )}
               <div className="grid grid-cols-2 gap-1.5 text-[13.5px]">
                 {!msg.seen && inBox && <Button className="!px-1" onClick={() => act('seen')}>Marquer lu</Button>}
-                {msg.state === 'new' || msg.state === 'sent' ? <Button className="!px-1" onClick={() => act('keep')}>Rien à faire</Button> : <Button className="!px-1" onClick={() => act('restore')}>Remettre à décider</Button>}
+                {/* V0.31.2 : reclasser apprend à Jarvis (gardé comme exemple pour les prochaines analyses) */}
+                {msg.state === 'new' && msg.kind === 'jarvis' && <Button className="!px-1" onClick={() => act('toRead')}>Pas important · À lire</Button>}
+                {msg.state === 'new' && msg.kind === 'aside' && <Button className="!px-1" onClick={() => act('toInbox')}>Important · À traiter</Button>}
+                {msg.state === 'new' && <Button className="!px-1" onClick={() => act('keep')}>Garder dans À faire</Button>}
+                {msg.state !== 'new' && <Button className="!px-1" onClick={() => act('restore')}>Remettre à traiter</Button>}
+                {inBox && <Button className="!px-1 !text-imp" onClick={() => act('spam')}>Indésirable</Button>}
               </div>
               {msg.unsub && <a className="block px-1 text-[13.5px] text-urg" href={msg.unsub} target="_blank" rel="noreferrer noopener">Se désabonner ›</a>}
-              <p className="px-1 pt-1 text-[12px] text-ink-3">Pour la suite, tout ce qui vient de « {msg.sender} » :</p>
+              <p className="px-1 pt-1 text-[12px] text-ink-3">Règle pour la suite (sans IA, 0 €) : tout ce qui vient de « {msg.sender} » sera…</p>
               <div className="grid grid-cols-3 gap-1.5 text-[12.5px]">
                 {(['important', 'aside', 'ignore'] as const).map((k) => <Button key={k} className="!px-1" onClick={() => { const s = msg.sender; close(); onRule(k, s) }}>{RULE_LABEL[k]}</Button>)}
               </div>

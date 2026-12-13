@@ -4,6 +4,7 @@
  * - Épinglées en tête, puis par date ; filtres « À classer », par projet, par tag.
  * - « À classer » : le projet est suggéré d'après le texte, rangé d'un geste.
  */
+import { ABOVE_NAV } from '../../lib/chrome'
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -105,8 +106,9 @@ export function NotesView() {
       <button
         aria-label="Nouvelle note"
         onClick={() => push({ kind: 'note' })}
-        className="fixed right-5 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-[24px] text-accent-ink shadow-lg shadow-accent/30 active:scale-95"
-        style={{ bottom: 'calc(var(--nav-h) + var(--sab) + 28px)' }}
+        // À gauche : la droite est au bouton Jarvis (ils se chevauchaient)
+        className="vv-fix fixed left-3 z-30 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-accent text-[22px] text-accent-ink shadow-lg shadow-accent/30 active:scale-95"
+        style={{ bottom: ABOVE_NAV }}
       >✎</button>
     </>
   )

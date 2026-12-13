@@ -14,16 +14,22 @@ import {
   actMail, actSender, addRule, boxHealth, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, senderName, STATE_LABEL,
   type MailAction, type MailList, type MailMsg, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
+import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
 import { MailSheet, RULE_LABEL } from './MailSheet'
 import { MailSettings } from './MailSettings'
 
-const VIEWS: Array<{ id: View; label: string }> = [
-  { id: 'todo', label: 'À décider' },
-  { id: 'important', label: 'Importants' },
-  { id: 'aside', label: 'De côté' },
-  { id: 'done', label: 'Traités' },
+/**
+ * V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
+ * À traiter = le sas (on décide une fois) ; À faire = ce qui a été projeté en tâche ou événement, jusqu'à l'archive ;
+ * À lire = newsletters, promos, notifications ; Archivés = traité, rangé, supprimé ou indésirable.
+ */
+const VIEWS: Array<{ id: View; label: string; hint: string }> = [
+  { id: 'todo', label: 'À traiter', hint: 'Le sas : décide une fois par message. Jarvis (tâche, événement, note), Archiver, À lire, Corbeille ou Indésirable.' },
+  { id: 'important', label: 'À faire', hint: 'Projetés par Jarvis ou gardés pour agir. Une fois l’action dans ton agenda ou tes tâches, archive-les.' },
+  { id: 'aside', label: 'À lire', hint: 'Newsletters, promos, notifications : rien à faire. Lis quand tu veux, ou fais le ménage par expéditeur.' },
+  { id: 'done', label: 'Archivés', hint: 'Traités, rangés, supprimés ou indésirables, ces 90 derniers jours.' },
 ]
-const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Rien à faire', restore: 'Remis à décider' }
+const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
 const CAT_DOT: Record<MailMsg['cat'], string> = { action: 'bg-urg', personne: 'bg-accent', newsletter: 'bg-ink-3', notification: 'bg-ink-3' }
 
 export function MailView() {
@@ -102,6 +108,8 @@ export function MailView() {
   const messages = data?.messages ?? []
   const counts = data?.counts
   const ids = [...picked]
+  // Barre de sélection : Jarvis et Retour se rangent le temps de choisir (plus de chevauchement)
+  useBottomBar(selecting)
 
   const row = (m: MailMsg) => (
     <div key={m.id} className="flex items-stretch border-b border-line last:border-0">
@@ -126,7 +134,7 @@ export function MailView() {
 
   return (
     <>
-      <Header title="E-mails" kicker={counts ? `${counts.todo} à décider · ${counts.important} important${counts.important > 1 ? 's' : ''}` : st?.configured === false ? 'Aucune boîte connectée' : 'Tes boîtes'} onBack={pop}
+      <Header title="E-mails" kicker={counts ? `${counts.todo} à traiter · ${counts.important} à faire` : st?.configured === false ? 'Aucune boîte connectée' : 'Tes boîtes'} onBack={pop}
         right={<>
           {st?.configured && <Button variant="ghost" className="text-[14px]" disabled={busy} onClick={check}>{busy ? 'Relève…' : 'Relever'}</Button>}
           <Button variant="ghost" className="text-[14px]" onClick={() => setSettings(true)} aria-label="Réglages des e-mails">⚙︎</Button>
@@ -162,12 +170,18 @@ export function MailView() {
 
         <div className="mt-3 flex gap-1 overflow-x-auto rounded-xl bg-bg-3 p-1 text-[13.5px]" role="tablist">
           {VIEWS.map((v) => (
-            <button key={v.id} role="tab" aria-selected={view === v.id} className={`flex-1 shrink-0 rounded-lg px-2 py-1.5 ${view === v.id ? 'bg-bg-1 font-semibold shadow-sm' : 'text-ink-2'}`} onClick={() => setView(v.id)}>
+            <button key={v.id} role="tab" aria-selected={view === v.id} className={`flex-1 shrink-0 whitespace-nowrap rounded-lg px-2 py-1.5 ${view === v.id ? 'bg-bg-1 font-semibold shadow-sm' : 'text-ink-2'}`} onClick={() => setView(v.id)}>
               {v.label}{counts && v.id !== 'done' ? ` ${counts[v.id]}` : ''}
             </button>
           ))}
         </div>
 
+        <p className="mt-2 px-1 text-[12.5px] text-ink-3">{VIEWS.find((v) => v.id === view)!.hint}</p>
+        {view === 'important' && messages.some((m) => m.state === 'sent') && (
+          <Button className="mt-2 w-full" onClick={() => act(messages.filter((m) => m.state === 'sent').map((m) => m.id), 'archive')}>
+            Archiver les {messages.filter((m) => m.state === 'sent').length} déjà projetés
+          </Button>
+        )}
         {(view === 'todo' || view === 'aside') && (data?.senders.length ?? 0) > 0 && (
           <>
             <SectionTitle count={data!.senders.length}>Ménage rapide</SectionTitle>
@@ -195,7 +209,7 @@ export function MailView() {
         )}
         {loading && !data && <Empty>Chargement…</Empty>}
         {data && messages.length === 0 && (
-          <Empty>{view === 'todo' ? 'Rien à décider. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
+          <Empty>{view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
         )}
         {groupByDay(messages).map((g) => (
           <div key={g.day}>
@@ -206,11 +220,12 @@ export function MailView() {
       </div>
 
       {selecting && picked.size > 0 && (
-        <div className="fixed inset-x-3 bottom-24 z-30 grid grid-cols-4 gap-1.5 rounded-2xl bg-bg-1 p-2 text-[13px] shadow-lg">
+        <div className="glass vv-fix fixed inset-x-3 z-30 grid grid-cols-5 gap-1 rounded-2xl p-2 text-[12.5px] shadow-lg" style={{ bottom: ABOVE_NAV, background: 'var(--c-bg-2)' }}>
           <Button className="!px-1" onClick={() => act(ids, 'analyse')}>Jarvis</Button>
           <Button className="!px-1" onClick={() => act(ids, 'archive')}>Archiver</Button>
-          <Button className="!px-1" onClick={() => act(ids, 'seen')}>Lu</Button>
+          {view === 'aside' ? <Button className="!px-1" onClick={() => act(ids, 'toInbox')}>À traiter</Button> : <Button className="!px-1" onClick={() => act(ids, 'toRead')}>À lire</Button>}
           <Button className="!px-1 !text-imp" onClick={() => act(ids, 'trash')}>Corbeille</Button>
+          <Button className="!px-1 !text-imp" aria-label="Indésirable" onClick={() => act(ids, 'spam')}>Spam</Button>
         </div>
       )}
 

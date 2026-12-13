@@ -11,6 +11,7 @@ import { parseCommand, stripWake, isJarvisText, type Command } from './parse'
 import { askAi, looksMulti, summarize, transcribeAudio, AiError, type AiPlan } from './ai'
 import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
 import { noteTitle, quickNote, quickNoteBody } from '../notes/organize'
+import { attachMailFiles, stripMailRef } from '../mailFiles'
 import {
   aiEndpoint, buildCtx, bumpAiCount, execute, executePlan, getAutonomy, held, heldText, inboxPlan, journalOutside, logJarvis,
   noteAiError, rememberLast, runJarvis, short, sureFor, validated, type JarvisResult, type JarvisSource,
@@ -21,8 +22,10 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   const item = await db.inbox.get(itemId)
   if (!item?.aiPlan) return { ok: false, message: 'Plus de proposition' }
   const all = item.aiPlan.commands as Command[]
+  const since = nowIso()
   const r = await executePlan({ commands: validated(pick ? withDeps(all, pick) : all) })
   if (!r.ok) return r
+  await linkMailFiles(item.text ?? '', since, r)
   await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
   const u = r.undo
   r.undo = async () => { await u?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
@@ -255,7 +258,16 @@ function withSource(cmds: Command[], src: { attachmentId?: string; url?: string 
   })
 }
 
-async function runCapture(itemId: string, c: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string } = {}): Promise<JarvisResult | null> {
+/** V0.31.2 : billet ou confirmation d'un e-mail joints à l'événement et aux tâches que Jarvis vient d'en tirer. */
+async function linkMailFiles(text: string, since: string, r: JarvisResult): Promise<void> {
+  const n = await attachMailFiles(text, since).catch(() => 0)
+  if (n) r.message += ` · 📎 ${n} fichier${n > 1 ? 's' : ''} joint${n > 1 ? 's' : ''}`
+}
+
+async function runCapture(itemId: string, capture: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string } = {}): Promise<JarvisResult | null> {
+  // La ligne technique des pièces jointes ne va jamais à l'IA ni dans les notes
+  const c: Capture = { ...capture, contenu: stripMailRef(capture.contenu) }
+  const since = nowIso()
   const db = currentDb()
   const ctx = await buildCtx()
   const label = c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
@@ -306,6 +318,7 @@ async function runCapture(itemId: string, c: Capture, opts: { propose?: boolean;
   const undoCmd = r.undo
   r.undo = async () => { await undoCmd?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
   r.message = `${label} · ${r.message.replace('Jarvis IA · ', '')}`
+  if (capture.contenu !== c.contenu) await linkMailFiles(capture.contenu, since, r)
   await rememberLast(c.consigne || 'partage', r)
   await journalOutside(c.consigne || `Partage : ${c.contenu.slice(0, 80)}`, 'share', r)
   await logJarvis(c.consigne, 'share', r)

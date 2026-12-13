@@ -43,7 +43,7 @@ describe('centre e-mails (interface)', () => {
   it('montre chaque message, les compteurs et le ménage par expéditeur', async () => {
     ui()
     expect(await screen.findByText('Votre colis vous attend')).toBeTruthy()
-    expect(screen.getByText('3 à décider · 1 important')).toBeTruthy()
+    expect(screen.getByText('3 à traiter · 1 à faire')).toBeTruthy()
     expect(screen.getByText('Ménage rapide')).toBeTruthy()
     expect(screen.getByText('2 messages · zara.com ·', { exact: false })).toBeTruthy()
   })

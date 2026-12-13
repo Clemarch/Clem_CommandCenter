@@ -44,6 +44,7 @@
  *   /mail/status|check|list|read|act|sender|folders|rules|prefs|google/start|google/remove   (V0.31) centre e-mails :
  *                                        index, actions dans la boîte, comptes Google (voir mailcenter.js).
  *   GET  /oauth/google/callback          (V0.31, public) retour de la connexion Google : un état à usage unique.
+ *   GET  /f/<id> (public), POST /files/<id>/delete   (V0.31.2) billets liés aux événements : voir files.js.
  *   POST /backup, GET /backup, GET /backup/latest   (V0.31) copie hebdomadaire des données : voir backup.js.
  *
  * V0.30 : secret facultatif SHORTCUT_TOKEN, une clé qui ne sait que déposer (/capture, POST /box/to-cockpit),
@@ -56,6 +57,7 @@ import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
 import { googleCallback, handleMail, pollMail } from './mailcenter.js'
 import { handleShare, servePublicShare } from './share.js'
+import { deleteFile, servePublicFile } from './files.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -545,6 +547,9 @@ async function route(request, env, fetchImpl) {
   // V0.30 : liste partagée en lecture seule, le seul accès public (lien impossible à deviner)
   const pub = url.pathname.match(/^\/s\/([^/]+)\/?$/)
   if (pub && request.method === 'GET') return servePublicShare(env, pub[1])
+  // V0.31.2 : billet ou confirmation lié à un événement du Calendrier (lien de 24 caractères aléatoires)
+  const file = url.pathname.match(/^\/f\/([^/]+)\/?$/)
+  if (file && request.method === 'GET') return servePublicFile(env, file[1])
   // V0.31 : retour de la connexion Google (public, protégé par un état à usage unique)
   if (url.pathname === '/oauth/google/callback' && request.method === 'GET' && env.DB) return googleCallback(env, url, fetchImpl)
   if (!env.TOKEN || !env.DB) return reply('Worker incomplet : ajoute la variable TOKEN et la liaison D1 « DB ».', 500)
@@ -560,6 +565,8 @@ async function route(request, env, fetchImpl) {
 
   if (path === '/capture') return handleCapture(request, env, fetchImpl)
   if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
+  const del = path.match(/^\/files\/([^/]+)\/delete$/)
+  if (del && request.method === 'POST') return reply((await deleteFile(env, del[1])) ? 'ok' : 'Introuvable', 200)
   if (path === '/backup' || path === '/backup/latest') return handleBackup(request, env, path, reply)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
   if (url.pathname.replace(/\/$/, '') === '/read') {
