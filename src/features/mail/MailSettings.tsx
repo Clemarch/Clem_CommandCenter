@@ -1,17 +1,22 @@
-/** Réglages des e-mails (V0.31) : analyse automatique, comptes Google, règles de tri. */
+/** Réglages des e-mails (V0.31) : analyse automatique, comptes Google, règles de tri ; V0.31.2 : règles suggérées, consignes à Jarvis. */
 import { useEffect, useState } from 'react'
 import { isStandalone } from '../../lib/voice'
 import { Button } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
-import { getRules, googleConnect, googleRemove, saveRules, setAutoAnalyse, type MailRules, type MailStatus, type RuleKind } from '../../domain/mail'
+import {
+  getMailGuide, getRules, googleConnect, googleRemove, ruleSuggestions, saveMailGuide, saveRules, setAutoAnalyse,
+  type MailGuide, type MailRules, type MailStatus, type RuleKind, type RuleSuggestion,
+} from '../../domain/mail'
 import { RULE_LABEL } from './MailSheet'
 
 const RULE_HINT: Record<RuleKind, string> = {
-  important: 'Analysés par Jarvis même s’ils ressemblent à une newsletter (ta banque, ton école, ton transporteur…).',
-  aside: 'Rangés dans « De côté », sans IA : tu décides quand tu veux.',
+  important: 'Toujours dans « À traiter » et analysés par Jarvis, même s’ils ressemblent à une newsletter (ta banque, ton école, ton transporteur…).',
+  aside: 'Toujours dans « À lire », sans IA : tu les parcours quand tu veux.',
   ignore: 'Jamais montrés dans le Cockpit.',
 }
+const LESSON_LABEL: Record<MailGuide['lessons'][number]['verdict'], string> = { toRead: 'à lire', toInbox: 'à traiter', spam: 'indésirable', nothing: 'rien à faire' }
+
 export const MAIL_GUIDE = 'https://claude.ai/artifact/WhYeMyxkv2qqtGxDoufB8c'
 
 export function MailSettings({ open, status, onClose, onChanged }: { open: boolean; status: MailStatus | null; onClose: () => void; onChanged: () => void }) {
@@ -19,7 +24,24 @@ export function MailSettings({ open, status, onClose, onChanged }: { open: boole
   const [rules, setRules] = useState<MailRules | null>(null)
   const [newRule, setNewRule] = useState<{ kind: RuleKind; text: string } | null>(null)
   const [hint, setHint] = useState('')
-  useEffect(() => { if (open) void getRules().then(setRules).catch(() => setRules(null)) }, [open])
+  // V0.31.2 : ce que tu apprends à Jarvis (consignes écrites, dernières corrections) et règles suggérées
+  const [guide, setGuide] = useState<MailGuide | null>(null)
+  const [guideText, setGuideText] = useState('')
+  const [suggested, setSuggested] = useState<RuleSuggestion[]>([])
+  useEffect(() => {
+    if (!open) return
+    void getRules().then(setRules).catch(() => setRules(null))
+    void getMailGuide().then((g) => { setGuide(g); setGuideText(g.text) }).catch(() => setGuide(null))
+    void ruleSuggestions().then(setSuggested).catch(() => setSuggested([]))
+  }, [open])
+  const saveGuide = async (forget = false) => {
+    try { const g = await saveMailGuide(guideText, forget); setGuide(g); toast.show(forget ? 'Corrections oubliées' : 'Consignes enregistrées : elles partent avec chaque e-mail analysé') } catch (e) { toast.show(e instanceof Error ? e.message : 'Non enregistré') }
+  }
+  const acceptRule = async (r: RuleSuggestion) => {
+    await addPattern(r.kind, r.sender)
+    setSuggested((l) => l.filter((x) => x.sender !== r.sender))
+    toast.show(`${RULE_LABEL[r.kind]} : ${r.sender}`)
+  }
 
   const save = async (next: MailRules) => {
     try { setRules(await saveRules(next)) } catch (e) { toast.show(e instanceof Error ? e.message : 'Règle non enregistrée') }
@@ -86,6 +108,35 @@ export function MailSettings({ open, status, onClose, onChanged }: { open: boole
                 <p className="text-[12px] text-ink-3">Une page Google s’ouvre : connecte-toi, accepte, puis reviens ici et touche Relever.</p>
               </>
             ) : <a className="block text-[13.5px] text-urg" href={MAIL_GUIDE} target="_blank" rel="noreferrer">Préparer la connexion Google (guide) ›</a>}
+          </div>
+
+          {suggested.length > 0 && (
+            <div className="space-y-2">
+              <p className="px-1 text-[15px] font-semibold">Règles suggérées</p>
+              <p className="px-1 text-[12.5px] text-ink-3">D’après tes gestes (messages reclassés, archivés ou supprimés sans rien en faire). Rien n’est appliqué sans toi.</p>
+              {suggested.map((r) => (
+                <div key={r.sender} className="flex items-center gap-2 rounded-xl bg-bg-2 p-2.5">
+                  <span className="min-w-0 flex-1 text-[13.5px]"><span className="font-medium">{r.sender}</span> <span className="text-ink-3">→ {RULE_LABEL[r.kind]} ({r.n} fois)</span></span>
+                  <Button className="!px-2.5 text-[13px]" onClick={() => acceptRule(r)}>Créer</Button>
+                  <button className="tap text-[12.5px] text-ink-3" onClick={() => setSuggested((l) => l.filter((x) => x.sender !== r.sender))}>Non</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <p className="px-1 text-[15px] font-semibold">Apprendre à Jarvis</p>
+            <p className="px-1 text-[12.5px] text-ink-3">Écris comment analyser tes e-mails : ces consignes, et tes 12 dernières corrections (« Pas important · À lire »…), partent avec chaque message analysé.</p>
+            <textarea className="field min-h-[92px] text-[14.5px]" value={guideText} onChange={(e) => setGuideText(e.target.value)} placeholder="Ex. : les promos Veepee et Suitsupply ne sont jamais importantes. Un e-mail de l’ESSEC sur un cours devient une tâche dans le projet ESSEC. Une réservation de transport : un événement avec le billet, et une tâche « partir » 30 min avant." />
+            <div className="flex gap-2">
+              <Button variant="primary" className="flex-1" disabled={guideText === (guide?.text ?? '')} onClick={() => saveGuide()}>Enregistrer les consignes</Button>
+              {(guide?.lessons.length ?? 0) > 0 && <Button onClick={() => saveGuide(true)}>Oublier les {guide!.lessons.length} corrections</Button>}
+            </div>
+            {(guide?.lessons.length ?? 0) > 0 && (
+              <ul className="space-y-0.5 px-1 text-[12px] text-ink-3">
+                {guide!.lessons.slice(-5).reverse().map((l, i) => <li key={i} className="truncate">« {l.subject} » ({l.sender}) → {LESSON_LABEL[l.verdict]}</li>)}
+              </ul>
+            )}
           </div>
 
           <div className="space-y-2">

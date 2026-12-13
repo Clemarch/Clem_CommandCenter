@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error module JS autonome, sans types
 import { handle } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { actOn, diagnose, handleMail, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey } from './mailcenter.js'
+import { actOn, diagnose, handleMail, suggestRules, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey } from './mailcenter.js'
 // @ts-expect-error module JS autonome, sans types
-import { attachmentData, attachmentsOf, decodeFolder, fetchParts, findFolder } from './mail.js'
+import { attachmentData, attachmentsOf, classify, categoryOf, decodeFolder, parseMail, fetchParts, findFolder } from './mail.js'
 import { fakeD1, fakeImap, PARCEL, PROMO } from './testkit'
 
 const auth = { Authorization: 'Bearer k' }
@@ -33,7 +33,7 @@ describe('V0.31 : centre e-mails', () => {
   it('liste par vue, compteurs, gros expéditeurs et lien de désabonnement', async () => {
     const { call } = await setup()
     const todo = await (await call('/mail/list')).json()
-    expect(todo.counts).toMatchObject({ todo: 4, important: 1, aside: 3 })
+    expect(todo.counts).toMatchObject({ todo: 0, important: 1, aside: 3 })
     expect(todo.senders).toEqual([{ sender: 'zara.com', name: 'Zara <newsletter@zara.com>', n: 2, unsub: 'https://zara.com/unsub?x=1' }])
     expect(todo.week.received).toBe(4)
     const aside = await (await call('/mail/list?view=aside')).json()
@@ -81,7 +81,7 @@ describe('V0.31 : centre e-mails', () => {
 
   it('lire un message, ménage par expéditeur avec règle, dossiers sans les spéciaux', async () => {
     const { env, mails, call } = await setup()
-    const list = (await (await call('/mail/list')).json()).messages
+    const list = (await (await call('/mail/list?view=all')).json()).messages
     const parcel = list.find((m: { subject: string }) => m.subject === 'Votre colis vous attend')
     const read = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: parcel.id }) }), env, undefined)
     expect(read.status).toBe(422) // pas de vrai serveur dans ce test : erreur propre, pas de plantage
@@ -167,7 +167,7 @@ describe('V0.31 : centre e-mails', () => {
     await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 12, 9))
     const reply = (b: string, status = 200, type = 'text/plain') => new Response(b, { status, headers: { 'Content-Type': type } })
     const call = (path: string, body: unknown) => handleMail(new Request(`https://w.dev${path}`, { method: 'POST', body: JSON.stringify(body) }), env, path, new URL(`https://w.dev${path}`), reply, fetch, () => fakeImap(mails, [])) as Promise<Response>
-    const list = await (await handleMail(new Request('https://w.dev/mail/list'), env, '/mail/list', new URL('https://w.dev/mail/list'), reply)).json()
+    const list = await (await handleMail(new Request('https://w.dev/mail/list?view=all'), env, '/mail/list', new URL('https://w.dev/mail/list?view=all'), reply)).json()
     const id = list.messages[0].id
     const read = await (await call('/mail/read', { id })).json()
     expect(read.attachments).toHaveLength(1)
@@ -175,5 +175,62 @@ describe('V0.31 : centre e-mails', () => {
     expect(file).toMatchObject({ name: 'billet Paris-Lyon.pdf', type: 'application/pdf' })
     expect(Buffer.from(file.data, 'base64').toString()).toBe('%PDF-1.4 billet')
     expect((await call('/mail/attachment', { id, index: 3 })).status).toBe(422)
+  })
+
+  it('V0.31.2 : une promo reste « à lire » même si elle parle de rendez-vous ; un vrai colis reste à traiter', () => {
+    const promo = parseMail(['From: Veepee <news@veepee.example>', 'Subject: Clément, votre rendez-vous avec Eminence, Mille…', 'List-Unsubscribe: <https://v.example/u>', 'Content-Type: text/plain', '', 'Jusqu’à -70% sur la collection. Livraison offerte dès 2 commandes.', ''].join('\r\n'))
+    expect(classify(promo)).toBe('aside')
+    expect(categoryOf(promo)).toBe('newsletter')
+    expect(classify(parseMail(PARCEL))).toBe('jarvis')
+    expect(parseMail(['From: a@b.c', 'Subject: x', 'Content-Type: text/html', '', '<p>Jusqu&rsquo;&agrave; &zwnj;&zwnj;-70%\u200b</p>', ''].join('\r\n')).text).toBe('Jusqu’à -70%')
+  })
+
+  it('V0.31.2 : reclasser apprend (consignes + corrections jointes aux analyses), suggère des règles, « Indésirable » va dans le dossier Junk', async () => {
+    const { env, mails, call } = await setup({ IMAP_PASS: 'secret' })
+    const all = (await (await call('/mail/list?view=all')).json()).messages as Array<{ id: string; subject: string; sender: string }>
+    const parcel = all.find((m) => m.subject === 'Votre colis vous attend')!
+    const news = all.filter((m) => m.sender === 'zara.com')
+    // Le colis reclassé « à lire » : leçon gardée ; deux Zara reclassées → règle « À lire » suggérée
+    await actOn(env, [parcel.id], 'toRead', undefined, () => fakeImap(mails, []))
+    await actOn(env, news.map((m) => m.id), 'toRead', undefined, () => fakeImap(mails, []))
+    expect((await (await call('/mail/list?view=aside')).json()).messages.some((m: { id: string }) => m.id === parcel.id)).toBe(true)
+    const sugg = await suggestRules(env.DB)
+    expect(sugg).toContainEqual(expect.objectContaining({ sender: 'zara.com', kind: 'aside', n: 2 }))
+    await handle(new Request('https://w.dev/mail/guide', { method: 'POST', headers: auth, body: JSON.stringify({ text: 'Les mails de l’ESSEC sur les cours deviennent des tâches.' }) }), env)
+    const guide = await (await call('/mail/guide')).json()
+    expect(guide.lessons).toHaveLength(3)
+    // Analyse : consignes et corrections partent avec le message
+    await actOn(env, [parcel.id], 'analyse', undefined, () => fakeImap(mails, []))
+    const box = await (await call('/box/to-cockpit?format=json')).json()
+    const last = box.entries.at(-1).text as string
+    expect(last).toContain('Mes consignes pour mes e-mails : Les mails de l’ESSEC')
+    expect(last).toContain('→ à lire, rien à faire')
+    // Indésirable : déplacé dans le dossier Junk de la boîte
+    const log: string[] = []
+    const promo = all.find((m) => m.subject === '-50% ce week-end')!
+    const r = await actOn(env, [promo.id], 'spam', undefined, () => fakeImap(mails, log, false, { move: true, folders: ['* LIST (\\HasNoChildren) "/" "INBOX"', '* LIST (\\HasNoChildren \\Junk) "/" "Junk"'] }))
+    expect(r.done).toEqual([promo.id])
+    expect(log.some((l) => /MOVE .*Junk/.test(l))).toBe(true)
+    expect((await (await call('/mail/list?view=done')).json()).messages[0]).toMatchObject({ id: promo.id, state: 'spam' })
+  })
+
+  it('V0.31.2 : billet publié par un lien privé, servi en PDF, puis retiré', async () => {
+    const pdf = Buffer.from('%PDF-1.4 bus').toString('base64')
+    const BUS = ['From: FlixBus <noreply@flixbus.example>', 'Subject: Votre reservation Paris - Lille', 'Content-Type: multipart/mixed; boundary="z"', '', '--z', 'Content-Type: text/plain', '', 'Depart samedi 19/12 a 08:15, gare de Bercy.', '--z', 'Content-Type: application/pdf; name="ticket.pdf"', 'Content-Disposition: attachment; filename="ticket.pdf"', 'Content-Transfer-Encoding: base64', '', pdf, '--z--', ''].join('\r\n')
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@laposte.example', IMAP_PASS: 'secret' }
+    const mails = { 31: BUS }
+    await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 12, 9))
+    const box = await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: auth }), env)).json()
+    expect(box.entries[0].text).toMatch(/\[cockpit-mail \S+ 0:application%2Fpdf:ticket\.pdf\]/)
+    const reply = (b: string, status = 200, type = 'text/plain') => new Response(b, { status, headers: { 'Content-Type': type } })
+    const id = box.entries[0].text.match(/\[cockpit-mail (\S+) /)[1]
+    const file = await (await handleMail(new Request('https://w.dev/mail/attachment', { method: 'POST', body: JSON.stringify({ id, index: 0, publish: true }) }), env, '/mail/attachment', new URL('https://w.dev/mail/attachment'), reply, fetch, () => fakeImap(mails, []))).json()
+    expect(file.url).toMatch(/^https:\/\/w\.dev\/f\/[A-Za-z0-9]{24}$/)
+    const pub = await handle(new Request(file.url), env)
+    expect(pub.headers.get('Content-Type')).toBe('application/pdf')
+    expect(Buffer.from(await pub.arrayBuffer()).toString()).toBe('%PDF-1.4 bus')
+    const fid = file.url.split('/f/')[1]
+    await handle(new Request(`https://w.dev/files/${fid}/delete`, { method: 'POST', headers: auth }), env)
+    expect((await handle(new Request(file.url), env)).status).toBe(404)
   })
 })

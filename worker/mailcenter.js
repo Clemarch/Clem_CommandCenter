@@ -8,6 +8,8 @@
  *   GET  /mail/list?view=…       messages indexés (todo, important, aside, done, all) + compteurs + gros expéditeurs
  *   POST /mail/read   { id }     le message complet (lu sur le serveur, rien n'est marqué lu)
  *   POST /mail/attachment { id, index }   (V0.31.1) une pièce jointe décodée (base64), jusqu'à 6 Mo
+ *   GET  /mail/suggest           (V0.31.2) règles suggérées d'après tes gestes
+ *   GET|POST /mail/guide         (V0.31.2) tes consignes pour l'IA + tes dernières corrections
  *   POST /mail/act    { ids, action, folder? }   trash | archive | move | seen | analyse | keep | restore
  *   POST /mail/sender { sender, action, rule? }   la même action sur tous les messages d'un expéditeur (+ règle)
  *   GET  /mail/folders?acc=…     dossiers de la boîte (pour « Ranger dans… »)
@@ -19,17 +21,23 @@
  * Analyse IA : seulement les messages « pour Jarvis » (si l'analyse automatique est active) et ceux que tu
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
-import { applyAction, attachmentData, attachmentsOf, categoryOf, classify, domainLabel, fetchFull, fetchNew, hostFor, listFolders, mailEntry, openImap, parseMail } from './mail.js'
+import { publishFile } from './files.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, classify, tidy, domainLabel, fetchFull, fetchNew, hostFor, listFolders, mailEntry, openImap, parseMail } from './mail.js'
 
 const KEEP_DAYS = 90
+// V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
+//   À traiter (sas)   : messages qui peuvent demander quelque chose, pas encore décidés
+//   À faire           : messages projetés (tâche, événement…) ou que tu gardes pour agir, jusqu'à l'archive
+//   À lire            : newsletters, promos, notifications : rien à faire, lus quand tu veux
+//   Archivés          : traités, rangés, supprimés ou signalés
 const VIEWS = {
-  todo: "state IN ('new','sent')",
-  important: "state IN ('new','sent') AND kind = 'jarvis'",
+  todo: "state = 'new' AND kind = 'jarvis'",
+  important: "state IN ('sent','kept')",
   aside: "state = 'new' AND kind = 'aside'",
-  done: "state IN ('kept','archived','trashed','moved')",
+  done: "state IN ('archived','trashed','moved','spam')",
   all: "state <> 'ignored'",
 }
-const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore'])
+const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore', 'spam', 'toRead', 'toInbox'])
 const json = (reply, v, status = 200) => reply(JSON.stringify(v), status, 'application/json; charset=utf-8')
 
 // ─── État ────────────────────────────────────────────────────────────────────
@@ -192,10 +200,29 @@ async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
   }
 }
 
+/**
+ * V0.31.2 : ce que tu as appris à Jarvis sur tes e-mails (consignes écrites dans ⚙︎ et dernières corrections)
+ * part avec chaque message analysé : quelques lignes, pour un tri qui te ressemble sans rien coûter de plus.
+ */
+async function withGuidance(db, entry) {
+  const g = await mailState(db, 'guide')
+  const lessons = (g.lessons ?? []).slice(-12)
+  const lines = [
+    ...(g.text?.trim() ? [`Mes consignes pour mes e-mails : ${g.text.trim().slice(0, 600)}`] : []),
+    ...(lessons.length ? ['Mes corrections récentes (fais pareil pour les messages semblables) :', ...lessons.map((l) => `- ${l.from} « ${l.subject} » → ${LESSON_LABEL[l.verdict] ?? l.verdict}`)] : []),
+  ]
+  return lines.length ? `${entry}\n\n${lines.join('\n')}` : entry
+}
+
+const LESSON_LABEL = { toRead: 'à lire, rien à faire (newsletter, promo)', toInbox: 'important, à traiter', spam: 'indésirable', nothing: 'rien à faire' }
+
 /** V0.31.1 : Jarvis sait quelles pièces jointes accompagnent le message (à ranger depuis E-mails). */
-function withFiles(entry, raw) {
+function withFiles(entry, raw, id) {
   const files = attachmentsOf(raw)
-  return files.length ? `${entry}\n\nPièces jointes (à ranger depuis E-mails) : ${files.map((f) => f.name).join(', ')}` : entry
+  if (!files.length) return entry
+  // Dernière ligne lue par le Cockpit (pas par l'IA) : il joint lui-même les fichiers à l'événement ou à la tâche créés
+  const ref = `[cockpit-mail ${id} ${files.map((f) => `${f.index}:${encodeURIComponent(f.type)}:${encodeURIComponent(f.name)}`).join(' ')}]`
+  return `${entry}\n\nPièces jointes : ${files.map((f) => f.name).join(', ')} (le Cockpit les joint à l'événement ou à la tâche que tu crées)\n${ref}`
 }
 
 /** Dépose les messages entiers dans to-cockpit, au format d'un partage : Jarvis les comprend à l'ouverture. */
@@ -205,7 +232,7 @@ async function sendToJarvis(env, acc, open, msgs, now) {
   for (const x of msgs) {
     const raw = full.get(x.uid)
     if (!raw) continue
-    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), withFiles(mailEntry(parseMail(raw), acc.label), raw)).run()
+    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), withFiles(await withGuidance(env.DB, mailEntry(parseMail(raw), acc.label)), raw, x.id)).run()
     await env.DB.prepare("UPDATE mail_msgs SET state = 'sent', updated = ? WHERE id = ?").bind(now.toISOString(), x.id).run()
     n++
   }
@@ -252,6 +279,13 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
     }
     if (action === 'keep') { await mark('kept'); continue }
     if (action === 'restore') { await mark('new'); continue }
+    // V0.31.2 : reclasser apprend à Jarvis (exemples joints aux prochaines analyses)
+    if (action === 'toRead' || action === 'toInbox') {
+      for (const r of list) await env.DB.prepare("UPDATE mail_msgs SET kind = ?, state = 'new', updated = ? WHERE id = ?").bind(action === 'toRead' ? 'aside' : 'jarvis', now.toISOString(), r.id).run()
+      await learn(env.DB, list, action)
+      done.push(...list.map((r) => r.id))
+      continue
+    }
     if (!acc) { failed.push(...list.map((r) => ({ id: r.id, error: 'Boîte retirée' }))); continue }
     const open = opener(await connector(connectImpl), acc)
     try {
@@ -268,7 +302,8 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
           const imap = await openImap(open(), auth)
           try { return await applyAction(imap, { uids: part.map((x) => x.uid), validity, action, folder }) } finally { await imap.close() }
         })
-        const state = action === 'seen' ? null : action === 'trash' ? 'trashed' : action === 'archive' ? 'archived' : 'moved'
+        if (action === 'spam') await learn(env.DB, part, 'spam')
+        const state = action === 'seen' ? null : action === 'trash' ? 'trashed' : action === 'archive' ? 'archived' : action === 'spam' ? 'spam' : 'moved'
         for (const x of part) {
           if (state) await env.DB.prepare('UPDATE mail_msgs SET state = ?, folder = ?, updated = ? WHERE id = ?').bind(state, r.folder, now.toISOString(), x.id).run()
           else await env.DB.prepare('UPDATE mail_msgs SET seen = 1, updated = ? WHERE id = ?').bind(now.toISOString(), x.id).run()
@@ -282,9 +317,45 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
   return { done, failed }
 }
 
+/** Garde les 30 dernières corrections (expéditeur, objet, verdict) : elles guident l'IA et suggèrent des règles. */
+async function learn(db, rows, verdict) {
+  const g = await mailState(db, 'guide')
+  const lessons = [...(g.lessons ?? []), ...rows.map((r) => ({ from: String(r.from_ || r.sender).slice(0, 80), sender: r.sender, subject: String(r.subject || '').slice(0, 90), verdict }))].slice(-30)
+  await saveMailState(db, 'guide', { ...g, lessons })
+}
+
+/**
+ * V0.31.2 : règles suggérées d'après tes gestes (jamais appliquées sans toi) :
+ * un expéditeur que tu as 2 fois reclassé, archivé, mis à la corbeille ou signalé sans rien en faire.
+ */
+export async function suggestRules(db) {
+  await ensure(db)
+  const rules = await mailState(db, 'rules')
+  const known = new Set([...(rules.important ?? []), ...(rules.aside ?? []), ...(rules.ignore ?? [])].map((x) => String(x).toLowerCase()))
+  const g = await mailState(db, 'guide')
+  const votes = new Map()
+  const vote = (sender, kind, name) => {
+    if (!sender || known.has(sender)) return
+    const v = votes.get(sender) ?? { sender, name, important: 0, aside: 0, ignore: 0 }
+    v[kind]++; votes.set(sender, v)
+  }
+  for (const l of g.lessons ?? []) vote(l.sender, l.verdict === 'toInbox' ? 'important' : l.verdict === 'spam' ? 'ignore' : 'aside', l.from)
+  const { results = [] } = await db.prepare("SELECT sender, MAX(from_) AS name, SUM(state IN ('trashed','archived') AND kind = 'aside') AS cleaned, SUM(state = 'sent') AS analysed FROM mail_msgs GROUP BY sender").all()
+  for (const r of results) {
+    for (let i = 0; i < (r.cleaned ?? 0); i++) vote(r.sender, 'aside', r.name)
+    for (let i = 0; i < (r.analysed ?? 0); i++) vote(r.sender, 'important', r.name)
+  }
+  const out = []
+  for (const v of votes.values()) {
+    const kind = ['ignore', 'important', 'aside'].find((k) => v[k] >= 2)
+    if (kind) out.push({ sender: v.sender, name: v.name, kind, n: v[kind] })
+  }
+  return out.sort((a, b) => b.n - a.n).slice(0, 8)
+}
+
 // ─── Lecture ─────────────────────────────────────────────────────────────────
 
-const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: r.snippet, kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined })
+const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined })
 
 export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}) {
   await ensure(db)
@@ -315,7 +386,7 @@ async function readOne(env, id, connectImpl, fetchImpl) {
 
 const ATTACH_MAX = 6 * 1024 * 1024
 /** V0.31.1 : une pièce jointe, lue à la demande (jusqu'à 6 Mo), pour la ranger dans un projet du Cockpit. */
-async function readAttachment(env, id, index, connectImpl, fetchImpl) {
+async function readAttachment(env, id, index, connectImpl, fetchImpl, origin = '', publish = false) {
   const [r] = await rowsFor(env.DB, [id])
   if (!r) throw new Error('Message inconnu')
   const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
@@ -328,7 +399,9 @@ async function readAttachment(env, id, index, connectImpl, fetchImpl) {
   if (!f || !f.bytes.length) throw new Error('Pièce jointe introuvable (trop lourde ?)')
   let bin = ''
   for (let i = 0; i < f.bytes.length; i += 0x8000) bin += String.fromCharCode(...f.bytes.subarray(i, i + 0x8000))
-  return { name: f.name, type: f.type, size: f.bytes.length, data: btoa(bin) }
+  // V0.31.2 : lien privé pour l'ouvrir depuis l'événement du Calendrier (billet de bus, de train…)
+  const fid = publish ? await publishFile(env.DB, f) : null
+  return { name: f.name, type: f.type, size: f.bytes.length, data: btoa(bin), ...(fid ? { url: `${origin}/f/${fid}` } : {}) }
 }
 
 // ─── Connexion Google (comptes d'école ou d'entreprise) ──────────────────────
@@ -426,10 +499,21 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     const input = await body()
     try { return json(reply, await readOne(env, String(input?.id ?? ''), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
   }
+  if (path === '/mail/suggest') return json(reply, { suggestions: await suggestRules(env.DB) })
+  if (path === '/mail/guide') {
+    const g = await mailState(env.DB, 'guide')
+    if (post) {
+      const input = await body()
+      const text = String(input?.text ?? '').slice(0, 1200)
+      await saveMailState(env.DB, 'guide', { ...g, text, ...(input?.forget ? { lessons: [] } : {}) })
+      return json(reply, { text, lessons: input?.forget ? [] : (g.lessons ?? []) })
+    }
+    return json(reply, { text: g.text ?? '', lessons: g.lessons ?? [] })
+  }
   if (path === '/mail/attachment') {
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
-    try { return json(reply, await readAttachment(env, String(input?.id ?? ''), Number(input?.index ?? 0), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
+    try { return json(reply, await readAttachment(env, String(input?.id ?? ''), Number(input?.index ?? 0), connectImpl, fetchImpl, url.origin, input?.publish === true)) } catch (e) { return reply(String(e?.message ?? e), 422) }
   }
   if (path === '/mail/act') {
     if (!post) return reply('Méthode refusée', 405)

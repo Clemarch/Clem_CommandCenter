@@ -185,6 +185,7 @@ Règles :
 - MESSAGES REÇUS (e-mail, SMS, notification, capture) : comprends la SITUATION avant d'agir. Qui écrit, ce qui s'est passé, ce que l'utilisateur doit faire, où, quand c'est possible (horaires, date limite, rendez-vous déjà dans l'agenda), ce que ça change à ses projets. Puis l'action la plus utile, rattachée au bon projet :
   • quelque chose à faire dans un lieu à horaires (retrait, dépôt, rendez-vous à prendre au guichet) = "pickup" ; sans horaires connus = "task" + un doute.
   • date fixe (concert, spectacle, rendez-vous confirmé, livraison avec créneau, vol, réservation) = "event" à l'heure (lieu, références dans "notes"), + les tâches de préparation qui en découlent (billets à télécharger, documents à apporter, départ à prévoir).
+  • transport réservé (bus, train, vol, covoiturage) = un "event" du départ à l'arrivée, lieu = gare ou aéroport de départ, trajet et référence dans "notes" ; une tâche « partir pour … » seulement si l'heure de départ demande de s'organiser. Si l'e-mail a des « Pièces jointes » (billet, carte d'embarquement, confirmation), le Cockpit les joint tout seul à l'événement et aux tâches créés : pas de tâche « télécharger le billet ».
   • échéance (facture, paiement, résiliation, dossier, réponse attendue) = "task" avec "deadline".
   • changement d'un élément connu (vol décalé, livraison reportée, rendez-vous déplacé) = "eventEdit"/"edit"/"snooze" sur l'objet existant, jamais un doublon.
   • simple information (confirmation sans action, expédition en cours, pub, newsletter) = "actions":[] et "say" d'une phrase.

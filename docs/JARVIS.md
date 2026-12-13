@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.31.2 : méthode de tri des e-mails, billets joints au Calendrier, boutons qui ne se chevauchent plus
+
+- **Méthode (GTD + Inbox Zero + graymail)** : quatre onglets. **À traiter** = le sas (nouveaux messages qui demandent un tri). **À faire** = ce que Jarvis a projeté (événement, tâche) ou que tu gardes pour agir ; « Archiver les N déjà projetés » vide l'onglet d'un geste. **À lire** = newsletters, promos, notifications légitimes (sans IA). **Archivés** = traité, retrouvable par la recherche. **Indésirable** déplace dans le dossier Spam de la boîte (jamais de suppression automatique).
+- **Promos mieux reconnues** : un envoi en masse au ton promotionnel (soldes, -50 %, « rendez-vous » commercial) va dans À lire, sauf s'il porte une vraie réservation, une facture ou une livraison. Les entités HTML (`&zwnj;`…) et caractères invisibles ne salissent plus les extraits.
+- **Apprendre à Jarvis** : « Pas important · À lire », « Important · À traiter » et « Indésirable » dans un message sont des corrections retenues (30 dernières). Réglages › E-mails : tes consignes écrites (envoyées avec chaque e-mail analysé, avec les 12 dernières corrections), et des **règles suggérées** dès qu'un expéditeur a été corrigé ou rangé deux fois (Créer / Non, sans IA, 0 €).
+- **Billets joints** : quand Jarvis tire un événement ou des tâches d'un e-mail avec un PDF ou une image (billet de bus, carte d'embarquement), le Cockpit range le fichier dans une note du projet, le joint aux tâches créées, et ajoute dans les notes de l'événement du Calendrier un lien privé (`/f/<id>`, 24 caractères aléatoires, gardé 120 jours, 1,9 Mo max).
+- **Interface** : la barre de sélection des e-mails passe au-dessus de la barre d'onglets et masque Jarvis et Retour le temps de la sélection ; le ✎ des Notes passe à gauche ; les onglets ne passent plus à la ligne.
+
 ## V0.31.1 : statut des boîtes en direct, connexion Google réparée, pièces jointes rangées
 
 - **Statut en direct** : à l'ouverture d'E-mails (puis chaque minute), `POST /mail/probe` teste la connexion de chaque boîte (identifiants seulement). Pastille 🟢 connectée, 🔴 accès refusé (de ton côté : mot de passe changé ou révoqué, autorisation Google retirée), 🟠 service indisponible (fournisseur ou réseau, nouvel essai seul), ⚪️ réglage manquant ; depuis quand, et dernière connexion réussie. Réglages › E-mails › Vérifier les connexions maintenant.

@@ -212,7 +212,9 @@ const TRASH_NAME = /^(?:\[gmail\]\/|inbox[./])?(trash|corbeille|deleted messages
 const ARCHIVE_NAME = /^(?:inbox[./])?(archives?)$/i
 
 /** Le dossier qui sert de corbeille ou d'archive (attribut spécial d'abord, puis le nom). */
+const JUNK_NAME = /^(?:INBOX[./])?(junk|spam|ind[ée]sirables?|courrier ind[ée]sirable|bulk mail)$/i
 export function findFolder(folders, kind) {
+  if (kind === 'junk') return folders.find((f) => f.use === 'junk') ?? folders.find((f) => JUNK_NAME.test(f.label))
   if (kind === 'trash') return folders.find((f) => f.use === 'trash') ?? folders.find((f) => TRASH_NAME.test(f.label))
   return folders.find((f) => f.use === 'archive') ?? folders.find((f) => ARCHIVE_NAME.test(f.label)) ?? folders.find((f) => f.use === 'all')
 }
@@ -231,12 +233,12 @@ export async function applyAction(imap, { uids, validity, action, folder }) {
   let target = folder
   if (!target) {
     const folders = await listFolders(imap)
-    let f = findFolder(folders, action === 'trash' ? 'trash' : 'archive')
+    let f = findFolder(folders, action === 'trash' ? 'trash' : action === 'spam' ? 'junk' : 'archive')
     if (!f && action === 'archive') {
       await imap.cmd('CREATE "Archives"')
       f = { name: 'Archives', label: 'Archives' }
     }
-    if (!f) throw new Error('Corbeille introuvable dans cette boîte')
+    if (!f) throw new Error(action === 'spam' ? 'Dossier Indésirables introuvable dans cette boîte' : 'Corbeille introuvable dans cette boîte')
     target = f.name
   }
   if (caps.includes(' MOVE')) await imap.cmd(`UID MOVE ${set} ${quote(target)}`)
@@ -338,7 +340,7 @@ export function attachmentData(raw, index) {
   return { name: f.name, type: f.type, bytes }
 }
 
-const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', agrave: 'à', ccedil: 'ç', ecirc: 'ê', euro: '€' }
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', agrave: 'à', ccedil: 'ç', ecirc: 'ê', euro: '€', zwnj: '', zwj: '', shy: '', lrm: '', rlm: '', hellip: '…', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', ndash: '–', mdash: '—', bull: '•', middot: '·', copy: '©', reg: '®', trade: '™', ocirc: 'ô', icirc: 'î', ucirc: 'û', ugrave: 'ù', iuml: 'ï', euml: 'ë' }
 function htmlToText(h) {
   return h.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d|table)>/gi, '\n')
@@ -347,7 +349,8 @@ function htmlToText(h) {
     .replace(/&(#\d+|#x[\da-f]+|\w+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e.toLowerCase()] ?? m))
 }
 
-const tidy = (t) => t.replace(/\r/g, '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+// V0.31.2 : les newsletters remplissent l'aperçu de caractères invisibles (&zwnj;, espaces de largeur nulle)
+export const tidy = (t) => t.replace(/&(?:zwnj|zwj|shy|lrm|rlm);|[\u200b-\u200f\u00ad\u034f\u2060\ufeff]/g, '').replace(/\r/g, '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
 /** Message brut → expéditeur, objet, date, texte lisible (sans citations ni signature longue). */
 export function parseMail(raw) {
@@ -378,6 +381,10 @@ const ACTION = /\b(colis|commande|livr|retrait|point relais|relais|consigne|lock
  * - « drop » : ignoré (expéditeurs que tu as choisi d'ignorer).
  * Tes règles passent avant tout : un motif (expéditeur, domaine ou mot de l'objet) par ligne.
  */
+/** Vocabulaire marketing : une promo qui parle de « rendez-vous » ou de « commande » reste une promo. */
+const PROMO = /(-\s?\d{1,2}\s?%|\bsoldes?\b|\bpromo|\boffres?\b|derni[èe]re chance|black friday|cyber monday|code promo|r[ée]duction|\bnouveaut[ée]s?\b|collection|vente priv[ée]e|jusqu'?(à|a) -|exclusivit|ne manquez pas|d[ée]couvrez|newsletter|\bdeal|flash|gratuit|free trial|unlock|premium)/i
+const isPromo = (m) => PROMO.test(`${m.subject} ${m.text.slice(0, 400)}`)
+
 export function classify(m, rules = {}) {
   if (!m.text && !m.subject) return 'drop'
   const hay = `${m.from}\n${m.subject}`.toLowerCase()
@@ -386,8 +393,11 @@ export function classify(m, rules = {}) {
   if (hit(rules.ignore)) return 'drop'
   if (hit(rules.aside)) return 'aside'
   const action = ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)
+  const bulk = m.list || /newsletter|promo@|marketing@|news@|offres?@|deals?@|no-?reply|noreply|info@|hello@|bonjour@/i.test(m.from)
+  // V0.31.2 : envoi de masse qui ressemble à une promo → à lire, même s'il dit « rendez-vous » ou « commande »
+  if (bulk && isPromo(m) && !/\b(colis|facture|billet|r[ée]servation confirm|confirmation de (commande|r[ée]servation)|exp[ée]di|livr[ée]|[àa] retirer)\b/i.test(m.subject)) return 'aside'
   if (/newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from) && !ACTION.test(m.subject)) return 'aside'
-  if (m.list && !action) return 'aside'
+  if (m.list && !ACTION.test(m.subject)) return 'aside'
   if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@/i.test(m.from) && !action) return 'aside'
   return 'jarvis'
 }
@@ -397,7 +407,9 @@ export function classify(m, rules = {}) {
  * « personne » (quelqu'un t'écrit), « newsletter » (liste de diffusion, pub), « notification » (envoi automatique).
  */
 export function categoryOf(m) {
-  if (ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)) return 'action'
+  const bulk = m.list || /newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from)
+  if (bulk && isPromo(m)) return 'newsletter'
+  if (ACTION.test(bulk ? m.subject : `${m.subject} ${m.text.slice(0, 1500)}`)) return 'action'
   if (m.list || /newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from)) return 'newsletter'
   if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@|alert|service@|support@/i.test(m.from)) return 'notification'
   return 'personne'
