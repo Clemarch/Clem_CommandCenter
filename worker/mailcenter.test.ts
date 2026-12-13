@@ -277,3 +277,22 @@ describe('V0.32 : boîte filtrée, lots plus anciens, désabonnement en un geste
     expect(posts).toHaveLength(1)
   })
 })
+
+describe('V0.33 : reporter un e-mail', () => {
+  it('le message sort des onglets, attend dans « Reportés », puis revient tout seul à sa date', async () => {
+    const { env } = await setup()
+    const list = async (view: string) => (await (await handle(new Request(`https://w.dev/mail/list?view=${view}`, { headers: auth }), env)).json())
+    const id = (await list('aside')).messages[0].id
+    const until = new Date(Date.now() + 3600_000).toISOString()
+    const r = await (await handle(new Request('https://w.dev/mail/act', { method: 'POST', headers: auth, body: JSON.stringify({ ids: [id], action: 'snooze', until }) }), env)).json()
+    expect(r.done).toEqual([id])
+    expect((await list('aside')).messages.some((m: { id: string }) => m.id === id)).toBe(false)
+    const later = await list('later')
+    expect(later.messages[0]).toMatchObject({ id, state: 'snoozed', until })
+    // Date passée : il revient dans À lire
+    await env.DB.prepare('UPDATE mail_msgs SET until = ? WHERE id = ?').bind('2020-01-01T00:00:00.000Z', id).run()
+    expect((await list('aside')).messages.some((m: { id: string }) => m.id === id)).toBe(true)
+    const bad = await actOn(env, [id], 'snooze', '2020-01-01T00:00:00Z', () => fakeImap({}, []))
+    expect(bad.failed[0].error).toBe('Date de retour invalide')
+  })
+})

@@ -31,7 +31,9 @@ const VIEWS: Array<{ id: View; label: string; hint: string }> = [
   { id: 'aside', label: 'À lire', hint: 'Newsletters, promos, notifications : rien à faire. Lis quand tu veux, ou fais le ménage par expéditeur.' },
   { id: 'done', label: 'Archivés', hint: 'Traités, rangés, supprimés ou indésirables, ces 90 derniers jours.' },
 ]
-const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
+const LATER = { id: 'later' as const, label: 'Reportés', hint: 'Ils reviennent seuls à leur date, là où ils étaient. « Remettre à traiter » pour les revoir tout de suite.' }
+const viewInfo = (v: View) => VIEWS.find((x) => x.id === v) ?? LATER
+const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', snooze: 'Reporté', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
 const SWIPE_LABEL: Partial<Record<MailAction, string>> = { archive: 'Archiver', toRead: 'À lire', toInbox: 'À traiter' }
 const CAT_DOT: Record<MailMsg['cat'], string> = { action: 'bg-urg', personne: 'bg-accent', newsletter: 'bg-ink-3', notification: 'bg-ink-3' }
 
@@ -146,6 +148,7 @@ export function MailView() {
   const all = data?.messages ?? []
   const messages = q ? all.filter((m) => matchMail(m, q)) : all
   const swipe = swipeActions(view)
+  const laterCount = data?.counts.later ?? 0
   const counts = data?.counts
   const ids = [...picked]
   // Barre de sélection : Jarvis et Retour se rangent le temps de choisir (plus de chevauchement)
@@ -168,7 +171,7 @@ export function MailView() {
         </span>
         <span className="block truncate pl-3.5 text-[14px]">{m.subject || '(sans objet)'}</span>
         <span className="block truncate pl-3.5 text-[12.5px] text-ink-3">
-          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
+          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : m.state === 'snoozed' && m.until ? `Revient ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
         </span>
       </button>
     </div>
@@ -235,7 +238,11 @@ export function MailView() {
           ))}
         </div>
 
-        <p className="mt-2 px-1 text-[12.5px] text-ink-3">{VIEWS.find((v) => v.id === view)!.hint}{swipe.left ? ` Balaye une ligne : ← ${SWIPE_LABEL[swipe.left]}${swipe.right ? `, → ${SWIPE_LABEL[swipe.right]}` : ''}.` : ''}</p>
+        <p className="mt-2 px-1 text-[12.5px] text-ink-3">{viewInfo(view).hint}{swipe.left ? ` Balaye une ligne : ← ${SWIPE_LABEL[swipe.left]}${swipe.right ? `, → ${SWIPE_LABEL[swipe.right]}` : ''}.` : ''}</p>
+        {view !== 'later' && laterCount > 0 && (
+          <button className="mt-1 px-1 text-[13px] text-accent" onClick={() => setView('later')}>⏰ {laterCount} reporté{laterCount > 1 ? 's' : ''} ›</button>
+        )}
+        {view === 'later' && <button className="mt-1 px-1 text-[13px] text-accent" onClick={() => setView('todo')}>‹ Retour à À traiter</button>}
         {all.length > 6 && (
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher (expéditeur, objet…)" aria-label="Chercher dans les e-mails" className="field mt-2 !py-2 text-[15px]" />
         )}
@@ -273,7 +280,7 @@ export function MailView() {
         )}
 
         <SectionTitle count={messages.length} right={messages.length > 0 && <button className="tap -my-3 text-[14px] text-accent" onClick={() => { setSelecting((v) => !v); setPicked(new Set()) }}>{selecting ? 'Terminé' : 'Sélectionner'}</button>}>
-          {VIEWS.find((v) => v.id === view)!.label}
+          {viewInfo(view).label}
         </SectionTitle>
         {selecting && messages.length > 0 && (
           <button className="mb-2 px-1 text-[13px] text-accent" onClick={() => setPicked(picked.size === messages.length ? new Set() : new Set(messages.map((m) => m.id)))}>{picked.size === messages.length ? 'Tout désélectionner' : 'Tout sélectionner'}</button>

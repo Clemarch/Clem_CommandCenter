@@ -18,6 +18,7 @@ import { applyFormat, continueList, type Edit } from '../../lib/mdEdit'
 import { FormatBar } from './FormatBar'
 import { ProjectSelect } from '../../ui/ProjectSelect'
 import { addNotePhoto, insertAt, setPinned } from '../../domain/notes/organize'
+import { fromTemplate, NOTE_TEMPLATES } from '../../domain/notes/templates'
 import { compressImage } from '../../lib/image'
 import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 
@@ -145,6 +146,17 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
       <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
       <div className="px-4">
         <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre (facultatif)" value={title} onChange={(e) => setTitle(e.target.value)} />
+        {/* V0.33 : modèles pour une note vierge (réunion, appel, idée, voyage, lecture, liste à cocher) */}
+        {!title && !body && (
+          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-1" aria-label="Modèles de note">
+            {NOTE_TEMPLATES.map((t) => (
+              <button key={t.id} className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px] active:opacity-70" onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { const f = fromTemplate(t.id); if (!f) return; setTitle(f.title); setBody(f.body); pendingSel.current = [f.body.length, f.body.length]; setEditing(true); requestAnimationFrame(() => ta.current?.focus()) }}>
+                {t.emoji} {t.label}
+              </button>
+            ))}
+          </div>
+        )}
         {editing ? (
           <textarea
             ref={ta}

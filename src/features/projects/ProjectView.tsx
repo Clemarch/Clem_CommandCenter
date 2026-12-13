@@ -20,6 +20,7 @@ import { useAttachmentUrl } from '../../ui/Attachment'
 import { CoverSheet } from './CoverSheet'
 import { StagesSection } from './Stages'
 import { AttachSheet, type AttachKind } from './AttachSheet'
+import { SituationCard } from './SituationCard'
 import { firstLine } from '../../lib/markdown'
 import { differenceInCalendarDays, format } from 'date-fns'
 import { PdfViewer } from '../../ui/PdfViewer'
@@ -112,6 +113,8 @@ export function ProjectView({ id }: { id: string }) {
             </div>
           )}
         </div>
+
+        <SituationCard project={project} tasks={tasks} notes={notes} now={now} />
 
         {trip?.pdfId && (
           <button className="card tap mt-3 flex w-full items-center gap-3 p-3 text-left" onClick={() => setPdfOpen(true)}>
