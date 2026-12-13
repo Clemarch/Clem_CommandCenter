@@ -35,9 +35,11 @@ const VIEWS = {
   important: "state IN ('sent','kept')",
   aside: "state = 'new' AND kind = 'aside'",
   done: "state IN ('archived','trashed','moved','spam')",
+  // V0.33 : reportés (« revoir lundi ») : ils reviennent seuls à leur date
+  later: "state = 'snoozed'",
   all: "state <> 'ignored'",
 }
-const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore', 'spam', 'toRead', 'toInbox'])
+const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore', 'spam', 'toRead', 'toInbox', 'snooze'])
 const json = (reply, v, status = 200) => reply(JSON.stringify(v), status, 'application/json; charset=utf-8')
 
 // ─── État ────────────────────────────────────────────────────────────────────
@@ -51,7 +53,7 @@ async function ensure(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS mail_msgs (id TEXT PRIMARY KEY, acc TEXT NOT NULL, box TEXT, uid INTEGER NOT NULL, validity INTEGER NOT NULL, at TEXT, from_ TEXT, sender TEXT, subject TEXT, snippet TEXT, kind TEXT, cat TEXT, unsub TEXT, seen INTEGER DEFAULT 0, state TEXT NOT NULL DEFAULT 'new', folder TEXT, updated TEXT)").run()
   await db.prepare('CREATE INDEX IF NOT EXISTS mail_msgs_state ON mail_msgs (state, at)').run()
   // V0.32 : pourquoi le tri l'a rangé là, et désabonnement en un geste possible
-  for (const col of ['why TEXT', 'unsub1 INTEGER DEFAULT 0']) {
+  for (const col of ['why TEXT', 'unsub1 INTEGER DEFAULT 0', 'until TEXT']) {
     try { await db.prepare(`ALTER TABLE mail_msgs ADD COLUMN ${col}`).run() } catch { /* déjà là */ }
   }
   ready.add(db)
@@ -258,7 +260,7 @@ export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = f
   const boxes = []
   for (const acc of accounts) boxes.push(await pollAccount(env, acc, rules, prefs, connect, now, fetchImpl))
   // V0.32 : on oublie ce qui est traité depuis 90 jours ; un message encore à traiter reste, même ancien (lots plus anciens)
-  await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
+  await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept','snoozed')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
   const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
   const error = boxes.find((b) => b.error)?.error
   return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
@@ -335,6 +337,14 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       done.push(...list.map((r) => r.id))
     }
     if (action === 'keep') { await mark('kept'); continue }
+    // V0.33 : reporter : le message sort des onglets et revient à sa date (le dossier porte la date)
+    if (action === 'snooze') {
+      const until = Date.parse(folder ?? '')
+      if (!Number.isFinite(until) || until <= now.getTime()) { failed.push(...list.map((r) => ({ id: r.id, error: 'Date de retour invalide' }))); continue }
+      for (const r of list) await env.DB.prepare("UPDATE mail_msgs SET state = 'snoozed', until = ?, updated = ? WHERE id = ?").bind(new Date(until).toISOString(), now.toISOString(), r.id).run()
+      done.push(...list.map((r) => r.id))
+      continue
+    }
     if (action === 'restore') { await mark('new'); continue }
     // V0.31.2 : reclasser apprend à Jarvis (exemples joints aux prochaines analyses)
     if (action === 'toRead' || action === 'toInbox') {
@@ -412,10 +422,12 @@ export async function suggestRules(db) {
 
 // ─── Lecture ─────────────────────────────────────────────────────────────────
 
-const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
+const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, until: r.until || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
 
-export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}) {
+export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}, now = new Date()) {
   await ensure(db)
+  // Les messages reportés dont la date est passée reviennent là où ils étaient
+  await db.prepare("UPDATE mail_msgs SET state = 'new', until = NULL WHERE state = 'snoozed' AND until <= ?").bind(now.toISOString()).run()
   const where = VIEWS[view] ?? VIEWS.todo
   const accSql = acc ? ' AND acc = ?' : ''
   const { results = [] } = await db.prepare(`SELECT * FROM mail_msgs WHERE ${where}${accSql} ORDER BY at DESC LIMIT ?`).bind(...(acc ? [acc] : []), Math.min(Number(limit) || 200, 500)).all()
@@ -590,7 +602,8 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     const input = await body()
     if (!Array.isArray(input?.ids) || !ACTIONS.has(input?.action)) return reply('Demande invalide', 400)
     if (input.action === 'move' && !input.folder) return reply('Dossier manquant', 400)
-    return json(reply, await actOn(env, input.ids, input.action, input.folder, connectImpl, fetchImpl))
+    if (input.action === 'snooze' && !input.until) return reply('Date de retour manquante', 400)
+    return json(reply, await actOn(env, input.ids, input.action, input.action === 'snooze' ? input.until : input.folder, connectImpl, fetchImpl))
   }
   if (path === '/mail/sender') {
     if (!post) return reply('Méthode refusée', 405)

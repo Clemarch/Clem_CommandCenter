@@ -28,6 +28,8 @@ import { getJournal, type JournalEntry } from './journal'
 import { findLink, pageAsContent, readLink } from './link'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
 import { normalizePhrase, stripAccents } from '../../lib/text'
+import { describeSituation, situationOf } from '../situation'
+import { getDrafts } from '../calendar'
 
 export interface AnswerItem { type: NodeType; id: string; label: string; detail?: string }
 export interface AnswerAction { label: string; run: () => Promise<JarvisResult> }
@@ -262,16 +264,17 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
     case 'project': {
       const p = bestMatch(intent.q, d.projects, (x) => [x.name], 0.4)
       if (!p) return intent.q ? answerAbout(intent.q, now) : null
-      const ts = d.tasks.filter((t) => t.projectId === p.id)
-      const done = ts.filter((t) => t.status === 'done').length
-      const todo = ts.filter((t) => t.status === 'active').sort((a, b) => b.importance + b.urgency - a.importance - a.urgency)
-      const notes = d.notes.filter((n) => n.projectId === p.id).length
-      const end = p.targetDate ? ` Fin prévue ${format(new Date(p.targetDate), 'd MMMM', { locale: fr })} (${differenceInCalendarDays(new Date(p.targetDate), now)} j).` : ''
-      const stage = (p.stages ?? []).find((st) => st.start && st.end && new Date(st.start) <= now && new Date(st.end) >= now)
+      // V0.33 : situation suivie : avancement, retard, suite (tâches et événements), attente, documents
+      const drafts = await getDrafts()
+      const sit = situationOf(p, { tasks: d.tasks, notes: d.notes, events: [...d.events, ...drafts.filter((x) => x.status !== 'remove')] }, now)
+      const taskOf = (id: string) => d.tasks.find((t) => t.id === id)
+      const nextItems = sit.next.flatMap((x) => (x.kind === 'task' && taskOf(x.id) ? [taskItem(taskOf(x.id)!, x.at ? format(new Date(x.at), 'EEE d MMM', { locale: fr }) : undefined)] : []))
       return {
         intent: 'project',
-        text: `${p.emoji ? `${p.emoji} ` : ''}${p.name} : ${done}/${ts.length} tâche${ts.length > 1 ? 's' : ''} faite${done > 1 ? 's' : ''}, ${plural(notes, 'note')}.${end}${stage ? ` Étape en cours : ${stage.name}.` : ''}${todo[0] ? ` Prochaine étape : « ${todo[0].title} ».` : ' Plus rien à faire dessus.'}`,
-        items: [{ type: 'project', id: p.id, label: p.name }, ...todo.slice(0, 5).map((t) => taskItem(t))], actions: [],
+        text: describeSituation(p, sit, now),
+        ...(sit.alerts.length ? { warning: sit.alerts.join(' · ') } : {}),
+        items: [{ type: 'project' as const, id: p.id, label: p.name }, ...sit.late.slice(0, 3).map((t) => taskItem(t, 'en retard')), ...nextItems, ...sit.waiting.slice(0, 2).map((t) => taskItem(t, 'en attente'))].slice(0, 8),
+        actions: [],
       }
     }
     case 'about': return answerAbout(intent.q, now)

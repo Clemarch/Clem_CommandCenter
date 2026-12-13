@@ -7,7 +7,7 @@ import { db } from '../../db/schema'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { suggestProject } from '../../domain/notes/organize'
-import { CAT_LABEL, STATE_LABEL, fileMailAttachment, mailFolders, readMail, senderName, type MailAction, type MailAttachment, type MailFolder, type MailMsg, type RuleKind } from '../../domain/mail'
+import { CAT_LABEL, STATE_LABEL, fileMailAttachment, snoozeChoices, mailFolders, readMail, senderName, type MailAction, type MailAttachment, type MailFolder, type MailMsg, type RuleKind } from '../../domain/mail'
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} ko`)
 
@@ -42,7 +42,8 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe }: {
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const [folders, setFolders] = useState<MailFolder[] | null>(null)
-  const close = () => { setText(null); setFolders(null); setFiling(null); setError(''); onClose() }
+  const [later, setLater] = useState(false)
+  const close = () => { setText(null); setFolders(null); setFiling(null); setLater(false); setError(''); onClose() }
   const act = (action: MailAction, folder?: string) => { if (!msg) return; const id = msg.id; close(); onAct([id], action, folder) }
   const read = async () => {
     if (!msg) return
@@ -108,6 +109,13 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe }: {
           ) : (
             <>
               {msg.state !== 'sent' && <Button variant="primary" className="w-full" onClick={() => act('analyse')}>Analyser avec Jarvis</Button>}
+              {/* V0.33 : reporter, le message revient tout seul à cette date */}
+              {['new', 'kept', 'sent'].includes(msg.state) && (later ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {snoozeChoices().map((c) => <button key={c.label} className="rounded-full bg-bg-3 px-3 py-1.5 text-[13.5px]" onClick={() => act('snooze', c.until)}>{c.label}</button>)}
+                  <button className="px-2 text-[13px] text-ink-3" onClick={() => setLater(false)}>Annuler</button>
+                </div>
+              ) : <Button className="w-full" onClick={() => setLater(true)}>⏰ Plus tard…</Button>)}
               {inBox && (
                 <div className="grid grid-cols-3 gap-1.5 text-[13.5px]">
                   <Button className="!px-1" onClick={() => act('archive')}>Archiver</Button>

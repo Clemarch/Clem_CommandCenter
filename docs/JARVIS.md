@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.33 : situations suivies, e-mails reportés, modèles de notes
+
+- **« Où en est X ? »** (et la carte « Où ça en est » en tête de chaque projet) : avancement, échéances dépassées, suite (tâches datées et rendez-vous du Calendrier liés au projet par ses tâches ou ses mots clés : nom, étapes), ce qui attend un tiers (« Attendre… », « Relancer… », tag #attente), documents rangés, et points d'attention (fin proche encore chargée, rien n'a bougé depuis 14 jours). Calculé à la demande, sans IA (`domain/situation.ts`).
+- **E-mails « Plus tard »** : ce soir, demain matin, lundi, ce week-end, dans une semaine. Le message sort des onglets, attend dans « Reportés » et revient seul à sa date, là où il était.
+- **Modèles de notes** sur une note vierge : Réunion, Appel, Idée, Voyage, Lecture, Liste à cocher. Les cases remplies deviennent des tâches proposées sous la note.
+
 ## V0.32 : e-mails plus rapides à traiter
 
 - **Filtre par boîte** : les pastilles (Toutes, iCloud, La Poste, ESSEC) filtrent tous les onglets, compteurs et ménage compris ; chaque pastille montre ses messages ouverts, ou son souci.

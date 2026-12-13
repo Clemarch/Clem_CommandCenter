@@ -17,10 +17,10 @@ export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown'
 export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
 export interface MailStatus { configured: boolean; google?: boolean; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
 
-export type MailView = 'todo' | 'important' | 'aside' | 'done'
+export type MailView = 'todo' | 'important' | 'aside' | 'done' | 'later'
 export type MailCat = 'action' | 'personne' | 'newsletter' | 'notification'
-export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored' | 'spam'
-export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore' | 'spam' | 'toRead' | 'toInbox'
+export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored' | 'spam' | 'snoozed'
+export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore' | 'spam' | 'toRead' | 'toInbox' | 'snooze'
 
 export interface MailMsg {
   id: string
@@ -37,6 +37,8 @@ export interface MailMsg {
   seen: boolean
   state: MailState
   folder?: string
+  /** V0.33 : reporté jusqu'à cette date */
+  until?: string
   /** V0.32 : pourquoi le tri local l'a rangé là (règle, indice), sans IA */
   why?: string
   /** V0.32 : l'expéditeur accepte le désabonnement en un geste (RFC 8058) */
@@ -45,7 +47,7 @@ export interface MailMsg {
 export interface MailSender { sender: string; name: string; n: number; unsub?: string; id?: string; oneClick?: boolean }
 export interface MailList {
   messages: MailMsg[]
-  counts: Record<MailView | 'all', number>
+  counts: Record<Exclude<MailView, 'later'> | 'all', number> & { later?: number }
   senders: MailSender[]
   /** V0.32 : messages encore ouverts (à traiter, à faire, à lire) par boîte */
   open?: Record<string, number>
@@ -55,7 +57,7 @@ export interface MailFolder { name: string; label: string }
 export interface ActResult { done: string[]; failed: Array<{ id: string; error: string }> }
 
 export const CAT_LABEL: Record<MailCat, string> = { action: 'À faire', personne: 'Personne', newsletter: 'Newsletter', notification: 'Notification' }
-export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable' }
+export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable', snoozed: 'Reporté' }
 
 /** « Léa <lea@ex.fr> » → « Léa » ; sans nom, l'adresse. */
 export function senderName(from: string): string {
@@ -153,7 +155,22 @@ export function swipeActions(view: MailView): { left?: MailAction; right?: MailA
   return {}
 }
 
-export const actMail = (ids: string[], action: MailAction, folder?: string) => call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(folder ? { folder } : {}) }) })
+/** `target` : le dossier pour « move », la date de retour (ISO) pour « snooze ». */
+export const actMail = (ids: string[], action: MailAction, target?: string) =>
+  call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(target ? (action === 'snooze' ? { until: target } : { folder: target }) : {}) }) })
+
+/** V0.33 : choix de report d'un e-mail (GTD : on le revoit quand il redevient utile). */
+export function snoozeChoices(now: Date = new Date()): Array<{ label: string; until: string }> {
+  const at = (days: number, hour: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d }
+  const out: Array<{ label: string; d: Date }> = []
+  if (now.getHours() < 17) out.push({ label: 'Ce soir', d: at(0, 18) })
+  out.push({ label: 'Demain matin', d: at(1, 8) })
+  const toMonday = ((8 - now.getDay()) % 7) || 7
+  if (toMonday > 1) out.push({ label: 'Lundi', d: at(toMonday, 8) })
+  if (now.getDay() >= 1 && now.getDay() <= 4) out.push({ label: 'Ce week-end', d: at(6 - now.getDay(), 9) })
+  out.push({ label: 'Dans une semaine', d: at(7, 8) })
+  return out.map((x) => ({ label: x.label, until: x.d.toISOString() }))
+}
 export const actSender = (sender: string, action: 'trash' | 'archive' | 'seen' | 'keep', rule?: RuleKind) => call<ActResult & { rule: RuleKind | null }>('/mail/sender', { method: 'POST', body: JSON.stringify({ sender, action, ...(rule ? { rule } : {}) }) })
 
 /** Ajoute un motif à une règle (et le retire des deux autres) ; renvoie les règles enregistrées. */

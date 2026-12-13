@@ -104,6 +104,14 @@ describe('centre e-mails (interface)', () => {
     expect(await screen.findByText('Masquer ou Spam ?', { exact: false })).toBeTruthy()
   })
 
+  it('V0.33 : « Plus tard » reporte le message à la date choisie', async () => {
+    ui()
+    fireEvent.click(await screen.findByText('Soldes'))
+    fireEvent.click(await screen.findByText('⏰ Plus tard…'))
+    fireEvent.click(await screen.findByText('Dans une semaine'))
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toMatchObject({ ids: ['2'], action: 'snooze', until: expect.any(String) }))
+  })
+
   it('V0.32 : balayer une ligne vers la gauche l’archive', async () => {
     ui()
     const line = await screen.findByText('Votre colis vous attend')
