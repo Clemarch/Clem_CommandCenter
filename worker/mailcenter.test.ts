@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vitest'
+// @ts-expect-error module JS autonome, sans types
+import { handle } from './mailbox.js'
+// @ts-expect-error module JS autonome, sans types
+import { actOn, googleCallback, googleStart, mailAccounts, pollMail, senderKey } from './mailcenter.js'
+// @ts-expect-error module JS autonome, sans types
+import { decodeFolder, fetchParts, findFolder } from './mail.js'
+import { fakeD1, fakeImap, PARCEL, PROMO } from './testkit'
+
+const auth = { Authorization: 'Bearer k' }
+const NEWS = (n: number) => [`From: Zara <newsletter@zara.com>`, `Subject: Nouveautés ${n}`, 'List-Unsubscribe: <https://zara.com/unsub?x=1>, <mailto:u@zara.com>', 'Content-Type: text/plain', '', 'La collection.', ''].join('\r\n')
+
+async function setup(extra: Record<string, unknown> = {}) {
+  const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@icloud.example', IMAP_PASS: 'secret', ...extra }
+  const mails = { 11: PARCEL, 12: PROMO, 13: NEWS(1), 14: NEWS(2) }
+  await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 12, 9))
+  const call = (path: string, init: RequestInit = {}) => handle(new Request(`https://w.dev${path}`, { ...init, headers: auth }), env) as Promise<Response>
+  return { env, mails, call }
+}
+
+describe('V0.31 : centre e-mails', () => {
+  it('lit une réponse FETCH à plusieurs sections et les noms de dossiers', () => {
+    const r = '* 1 FETCH (UID 9 FLAGS (\\Seen) BODY[HEADER.FIELDS (FROM)] {9}\r\nFrom: a\r\n BODY[TEXT]<0> {5}\r\nhello)'
+    expect(fetchParts(r)).toEqual({ uid: 9, seen: true, header: 'From: a\r\n', text: 'hello', full: '' })
+    expect(fetchParts('* 1 FETCH (UID 3 BODY[TEXT]<0> "" BODY[HEADER.FIELDS (FROM)] NIL)')).toMatchObject({ uid: 3, seen: false, text: '' })
+    expect(decodeFolder('&AMk-l&AOk-ments supprim&AOk-s')).toBe('Éléments supprimés')
+    expect(findFolder([{ name: 'INBOX.Trash', label: 'INBOX.Trash' }], 'trash')).toMatchObject({ name: 'INBOX.Trash' })
+    expect(findFolder([{ name: '[Gmail]/Tous les messages', label: '[Gmail]/Tous les messages', use: 'all' }], 'archive')).toMatchObject({ use: 'all' })
+    expect(senderKey('Zara <newsletter@zara.com>')).toBe('zara.com')
+    expect(senderKey('Léa <Lea@Example.fr>')).toBe('lea@example.fr')
+  })
+
+  it('liste par vue, compteurs, gros expéditeurs et lien de désabonnement', async () => {
+    const { call } = await setup()
+    const todo = await (await call('/mail/list')).json()
+    expect(todo.counts).toMatchObject({ todo: 4, important: 1, aside: 3 })
+    expect(todo.senders).toEqual([{ sender: 'zara.com', name: 'Zara <newsletter@zara.com>', n: 2, unsub: 'https://zara.com/unsub?x=1' }])
+    expect(todo.week.received).toBe(4)
+    const aside = await (await call('/mail/list?view=aside')).json()
+    expect(aside.messages).toHaveLength(3)
+  })
+
+  it('corbeille, archive et dossier : dans la boîte, par lot, avec MOVE ou COPY + suppression', async () => {
+    const { env } = await setup()
+    const ids = (await (await handle(new Request('https://w.dev/mail/list?view=aside', { headers: auth }), env)).json()).messages.map((m: { id: string }) => m.id)
+    const log: string[] = []
+    const r = await actOn(env, ids.slice(0, 2), 'trash', undefined, () => fakeImap({}, log))
+    expect({ done: [...r.done].sort(), failed: r.failed }).toEqual({ done: ids.slice(0, 2).sort(), failed: [] })
+    expect(log).toContain('c3 SELECT INBOX')
+    expect(log.some((l) => /UID MOVE \d+,\d+ "Deleted Messages"/.test(l))).toBe(true)
+    // Sans MOVE : copie, marque supprimé, efface seulement ces messages (UIDPLUS)
+    const log2: string[] = []
+    await actOn(env, [ids[2]], 'archive', undefined, () => fakeImap({}, log2, false, { move: false }))
+    expect(log2.filter((l) => /UID (COPY|STORE|EXPUNGE)/.test(l)).map((l) => l.replace(/^\S+ /, '').replace(/ \d+/, ' N'))).toEqual(['UID COPY N "Archive"', 'UID STORE N +FLAGS.SILENT (\\Deleted)', 'UID EXPUNGE N'])
+    // Pas d'archive dans la boîte : le dossier « Archives » est créé
+    const log3: string[] = []
+    await handle(new Request('https://w.dev/mail/act', { method: 'POST', headers: auth, body: JSON.stringify({ ids: [ids[0]], action: 'restore' }) }), env)
+    await actOn(env, [ids[0]], 'archive', undefined, () => fakeImap({}, log3, false, { folders: ['* LIST (\\HasNoChildren) "/" "INBOX"'] }))
+    expect(log3.some((l) => /CREATE "Archives"/.test(l))).toBe(true)
+    const done = await (await handle(new Request('https://w.dev/mail/list?view=done', { headers: auth }), env)).json()
+    expect(done.messages.map((m: { state: string }) => m.state).sort()).toEqual(['archived', 'archived', 'trashed'])
+  })
+
+  it('corbeille introuvable : erreur claire, rien n’est effacé', async () => {
+    const { env } = await setup()
+    const [first] = (await (await handle(new Request('https://w.dev/mail/list?view=aside', { headers: auth }), env)).json()).messages
+    const log: string[] = []
+    const r = await actOn(env, [first.id], 'trash', undefined, () => fakeImap({}, log, false, { folders: ['* LIST (\\HasNoChildren) "/" "INBOX"'] }))
+    expect(r.failed[0].error).toMatch(/Corbeille introuvable/)
+    expect(log.join('\n')).not.toMatch(/STORE|EXPUNGE|MOVE/)
+  })
+
+  it('analyser à la demande : le message entier part vers Jarvis', async () => {
+    const { env, mails } = await setup({})
+    const [promo] = (await (await handle(new Request('https://w.dev/mail/list?view=aside', { headers: auth }), env)).json()).messages.filter((m: { subject: string }) => m.subject === '-50% ce week-end')
+    const r = await actOn(env, [promo.id], 'analyse', undefined, () => fakeImap(mails, []))
+    expect(r.done).toEqual([promo.id])
+    const box = await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: auth }), env)).json()
+    expect(box.entries.at(-1).text).toMatch(/Objet : -50% ce week-end/)
+  })
+
+  it('lire un message, ménage par expéditeur avec règle, dossiers sans les spéciaux', async () => {
+    const { env, mails, call } = await setup()
+    const list = (await (await call('/mail/list')).json()).messages
+    const parcel = list.find((m: { subject: string }) => m.subject === 'Votre colis vous attend')
+    const read = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: parcel.id }) }), env, undefined)
+    expect(read.status).toBe(422) // pas de vrai serveur dans ce test : erreur propre, pas de plantage
+    const r = await actOn(env, list.filter((m: { sender: string }) => m.sender === 'zara.com').map((m: { id: string }) => m.id), 'trash', undefined, () => fakeImap(mails, []))
+    expect(r.done).toHaveLength(2)
+    const rules = await (await call('/mail/rules')).json()
+    expect(rules).toEqual({ important: [], aside: [], ignore: [] })
+    const bad = await call('/mail/act', { method: 'POST', body: JSON.stringify({ ids: [], action: 'détruire' }) })
+    expect(bad.status).toBe(400)
+  })
+
+  it('connexion Google : lien avec état à usage unique, échange du code, compte relevé en XOAUTH2', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'csec' }
+    await expect(googleStart({ TOKEN: 'k', DB: fakeD1() }, 'https://w.dev')).rejects.toThrow(/GOOGLE_CLIENT_ID/)
+    const link = new URL(await googleStart(env, 'https://w.dev', 'b0076@essec.edu'))
+    expect(link.searchParams.get('redirect_uri')).toBe('https://w.dev/oauth/google/callback')
+    expect(link.searchParams.get('scope')).toContain('https://mail.google.com/')
+    expect(link.searchParams.get('access_type')).toBe('offline')
+    expect(link.searchParams.get('login_hint')).toBe('b0076@essec.edu')
+    const state = link.searchParams.get('state')!
+    const idToken = `x.${btoa(JSON.stringify({ email: 'b0076@essec.edu' }))}.y`
+    const fetchImpl = vi.fn(async (_u: string, init: RequestInit) => {
+      const p = new URLSearchParams(String(init.body))
+      if (p.get('grant_type') === 'authorization_code') return new Response(JSON.stringify({ refresh_token: 'r-tok', id_token: idToken }))
+      return new Response(JSON.stringify({ access_token: 'a-tok' }))
+    })
+    const bad = await googleCallback(env, new URL('https://w.dev/oauth/google/callback?state=faux&code=c'), fetchImpl)
+    expect(bad.status).toBe(400)
+    const ok = await googleCallback(env, new URL(`https://w.dev/oauth/google/callback?state=${state}&code=c`), fetchImpl)
+    expect(ok.status).toBe(200)
+    expect(await ok.text()).toContain('b0076@essec.edu')
+    // L'état ne sert qu'une fois
+    expect((await googleCallback(env, new URL(`https://w.dev/oauth/google/callback?state=${state}&code=c`), fetchImpl)).status).toBe(400)
+    const accounts = await mailAccounts(env, fetchImpl)
+    expect(accounts.map((a: { key: string; label: string; host: string }) => [a.key, a.label, a.host])).toEqual([['g:b0076@essec.edu', 'ESSEC', 'imap.gmail.com']])
+    const log: string[] = []
+    const r = await pollMail(env, () => fakeImap({ 11: PARCEL }, log), new Date(2026, 11, 12, 9), fetchImpl)
+    expect(r).toMatchObject({ configured: true, read: 1, kept: 1 })
+    expect(log.some((l) => /AUTHENTICATE XOAUTH2 \*\*\*/.test(l))).toBe(true)
+    // Le jeton n'apparaît jamais dans l'état renvoyé
+    const st = await (await handle(new Request('https://w.dev/mail/status', { headers: auth }), env)).json()
+    expect(st.boxes[0]).toMatchObject({ box: 'ESSEC', google: true })
+    expect(JSON.stringify(st)).not.toMatch(/r-tok|a-tok/)
+  })
+
+  it('le retour Google est public mais ne sert à rien sans état valide', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'csec' }
+    const r = await handle(new Request('https://w.dev/oauth/google/callback?state=x&code=y'), env)
+    expect(r.status).toBe(400)
+    expect(await r.text()).toContain('Lien expiré')
+  })
+})

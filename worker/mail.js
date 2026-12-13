@@ -4,16 +4,20 @@
  * - Identifiants : secrets Cloudflare IMAP_USER et IMAP_PASS (mot de passe d'application), puis
  *   IMAP_USER_2 / IMAP_PASS_2, IMAP_USER_3 / IMAP_PASS_3 (V0.29) pour d'autres boîtes. Le serveur est
  *   trouvé d'après l'adresse (Gmail, La Poste, iCloud…) ; IMAP_HOST(_2…) et IMAP_PORT(_2…) facultatifs. Rien n'est envoyé ailleurs, rien n'est marqué comme lu (BODY.PEEK).
- * - Seuls les nouveaux messages (UID au-delà du dernier relevé) sont lus, 10 au plus par passage, 200 ko
- *   au plus chacun. Premier passage : les 2 derniers jours seulement.
+ * - Seuls les nouveaux messages (UID au-delà du dernier relevé) sont lus, 30 au plus par passage, en une
+ *   seule commande : en-têtes utiles et début du texte (12 ko), pour rester sous la limite de calcul du
+ *   Worker gratuit. Premier passage : les 7 derniers jours. Le message complet est lu à la demande.
+ * - V0.31 : le Worker peut aussi agir dans la boîte (corbeille, archive, dossier, lu), à ta demande seulement.
  * - Tri local, 0 € : pubs et newsletters sans rien d'actionnable sont écartées avant toute IA.
  * - Chaque message gardé part dans le casier « to-cockpit » au format d'un partage
  *   (« Jarvis <consigne> --- <contenu> ») : le Cockpit le comprend comme les autres partages
  *   (situation, tâches calées sur l'agenda, événements, alertes, Inbox en cas de doute).
  */
 
-const MAX_PER_RUN = 10
-const MAX_BYTES = 200 * 1024
+const MAX_PER_RUN = 30
+const FIRST_DAYS = 7
+const TEXT_BYTES = 12 * 1024
+const FULL_BYTES = 300 * 1024
 const TEXT_MAX = 6000
 export const MAIL_CONSIGNE = 'trie cet e-mail'
 
@@ -68,12 +72,21 @@ export class Imap {
     const untagged = []
     for (;;) {
       const r = await this.response()
+      // Continuation (« + ») : seulement après un AUTHENTICATE refusé ; une ligne vide clôt l'échange
+      if (r.startsWith('+')) { await this.writer.write(enc.encode('\r\n')); continue }
       if (r.startsWith(`${tag} `)) {
         if (!/^\S+ OK/i.test(r)) throw new Error(`IMAP : ${r.slice(tag.length + 1, 120).replace(/LOGIN.*/i, 'connexion refusée')}`)
         return untagged
       }
       untagged.push(r)
     }
+  }
+  /** Connexion : mot de passe (LOGIN) ou jeton Google (XOAUTH2). */
+  async login(auth) {
+    if (auth.token) {
+      const sasl = btoa(`user=${auth.user}\x01auth=Bearer ${auth.token}\x01\x01`)
+      await this.cmd(`AUTHENTICATE XOAUTH2 ${sasl}`)
+    } else await this.cmd(`LOGIN ${quote(auth.user)} ${quote(auth.pass)}`)
   }
   async close() {
     try { await this.cmd('LOGOUT') } catch { /* déjà fermée */ }
@@ -84,35 +97,155 @@ export class Imap {
 const quote = (s) => `"${String(s).replace(/(["\\])/g, '\\$1')}"`
 const imapDate = (d) => `${d.getUTCDate()}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}-${d.getUTCFullYear()}`
 
-/**
- * Relève les nouveaux messages. `state` : { validity, last } (dernier UID lu).
- * Renvoie les messages bruts et le nouvel état.
- */
-export async function fetchNew(socket, { user, pass }, state = {}, now = new Date()) {
+const HEAD_FIELDS = 'FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING LIST-UNSUBSCRIBE PRECEDENCE'
+
+/** Littéraux d'une réponse FETCH, rangés par section (« HEADER », « TEXT », « BODY[] »). */
+export function fetchParts(r) {
+  const out = { uid: +(r.match(/UID (\d+)/)?.[1] ?? 0), seen: /FLAGS \([^)]*\\Seen/i.test(r), header: '', text: '', full: '' }
+  const re = /(BODY\[[^\]]*\](?:<\d+>)?) (?:\{(\d+)\}\r\n|"((?:[^"\\]|\\.)*)"|NIL)/g
+  let m
+  while ((m = re.exec(r))) {
+    let value = m[3] ?? ''
+    if (m[2]) {
+      const at = m.index + m[0].length
+      value = r.slice(at, at + Number(m[2]))
+      re.lastIndex = at + Number(m[2])
+    }
+    if (/HEADER/i.test(m[1])) out.header = value
+    else if (/TEXT/i.test(m[1])) out.text = value
+    else out.full = value
+  }
+  return out
+}
+
+export async function openImap(socket, auth) {
   const imap = new Imap(socket)
   try {
     await imap.greet()
-    await imap.cmd(`LOGIN ${quote(user)} ${quote(pass)}`)
+    await imap.login(auth)
+    return imap
+  } catch (e) {
+    await imap.close()
+    throw e
+  }
+}
+
+/**
+ * Relève les nouveaux messages. `state` : { validity, last } (dernier UID lu).
+ * Une seule commande FETCH : en-têtes utiles + début du texte. Renvoie les messages bruts et le nouvel état.
+ */
+export async function fetchNew(socket, auth, state = {}, now = new Date()) {
+  const imap = await openImap(socket, auth)
+  try {
     const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
     const validity = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
     const fresh = !state.last || state.validity !== validity
-    const search = (await imap.cmd(fresh ? `UID SEARCH SINCE ${imapDate(new Date(now.getTime() - 2 * 864e5))}` : `UID SEARCH UID ${state.last + 1}:*`)).join(' ')
+    const search = (await imap.cmd(fresh ? `UID SEARCH SINCE ${imapDate(new Date(now.getTime() - FIRST_DAYS * 864e5))}` : `UID SEARCH UID ${state.last + 1}:*`)).join(' ')
     const uids = (search.match(/^\* SEARCH ?(.*)$/im)?.[1] ?? '').split(/\s+/).map(Number).filter((u) => u > (fresh ? 0 : state.last)).sort((a, b) => a - b)
     const take = uids.slice(-MAX_PER_RUN)
     const messages = []
-    for (const uid of take) {
-      const r = (await imap.cmd(`UID FETCH ${uid} (BODY.PEEK[]<0.${MAX_BYTES}>)`)).join('\r\n')
-      const lit = r.match(/\{(\d+)\}\r\n/)
-      if (!lit) continue
-      // Le littéral fait exactement N octets : on s'arrête là (pas la parenthèse de fin de réponse)
-      const at = lit.index + lit[0].length
-      messages.push({ uid, raw: r.slice(at, at + Number(lit[1])) })
+    if (take.length) {
+      const rows = await imap.cmd(`UID FETCH ${take.join(',')} (UID FLAGS BODY.PEEK[HEADER.FIELDS (${HEAD_FIELDS})] BODY.PEEK[TEXT]<0.${TEXT_BYTES}>)`)
+      for (const r of rows) {
+        if (!/^\* \d+ FETCH/i.test(r)) continue
+        const p = fetchParts(r)
+        if (!p.uid || !take.includes(p.uid)) continue
+        messages.push({ uid: p.uid, seen: p.seen, raw: `${p.header.replace(/\s+$/, '')}\r\n\r\n${p.text}` })
+      }
+      messages.sort((a, b) => a.uid - b.uid)
     }
     const last = uids.length ? Math.max(uids[uids.length - 1], state.last ?? 0) : (fresh ? 0 : state.last)
     return { messages, state: { validity, last } }
   } finally {
     await imap.close()
   }
+}
+
+/** Messages entiers, lus à la demande (« Lire », « Analyser avec Jarvis ») : uid → message brut. */
+export async function fetchFull(socket, auth, { uids, validity }) {
+  const imap = await openImap(socket, auth)
+  try {
+    const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
+    const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
+    if (validity && v !== validity) throw new Error('Message introuvable : la boîte a été réorganisée')
+    const out = new Map()
+    // Un par un : chaque message peut peser jusqu'à 300 ko
+    for (const uid of uids) {
+      const rows = await imap.cmd(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${FULL_BYTES}>)`)
+      const p = fetchParts(rows.find((r) => /^\* \d+ FETCH/i.test(r)) ?? '')
+      if (p.full) out.set(uid, p.full)
+    }
+    return out
+  } finally {
+    await imap.close()
+  }
+}
+
+// ─── Dossiers et actions dans la boîte (V0.31) ───────────────────────────────
+
+/** Nom de dossier IMAP (UTF-7 modifié, RFC 3501) → texte lisible. */
+export function decodeFolder(name) {
+  return String(name).replace(/&([^-]*)-/g, (_, b) => {
+    if (!b) return '&'
+    const bytes = atob(b.replace(/,/g, '/') + '==='.slice((b.length + 3) % 4))
+    let out = ''
+    for (let i = 0; i + 1 < bytes.length; i += 2) out += String.fromCharCode((bytes.charCodeAt(i) << 8) | bytes.charCodeAt(i + 1))
+    return out
+  })
+}
+
+export async function listFolders(imap) {
+  const rows = await imap.cmd('LIST "" "*"')
+  const out = []
+  for (const r of rows) {
+    const m = r.match(/^\* LIST \(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (?:"((?:[^"\\]|\\.)*)"|(\S+))$/i)
+    if (!m) continue
+    const name = (m[2] ?? m[3]).replace(/\\(["\\])/g, '$1')
+    const attrs = m[1].split(/\s+/).filter(Boolean)
+    if (attrs.some((a) => /\\Noselect|\\NonExistent/i.test(a))) continue
+    out.push({ name, label: decodeFolder(name), use: attrs.find((a) => /\\(Trash|Archive|All|Junk|Sent|Drafts|Flagged)/i.test(a))?.slice(1).toLowerCase() })
+  }
+  return out
+}
+
+const TRASH_NAME = /^(?:\[gmail\]\/|inbox[./])?(trash|corbeille|deleted messages|deleted items|éléments supprimés|bin)$/i
+const ARCHIVE_NAME = /^(?:inbox[./])?(archives?)$/i
+
+/** Le dossier qui sert de corbeille ou d'archive (attribut spécial d'abord, puis le nom). */
+export function findFolder(folders, kind) {
+  if (kind === 'trash') return folders.find((f) => f.use === 'trash') ?? folders.find((f) => TRASH_NAME.test(f.label))
+  return folders.find((f) => f.use === 'archive') ?? folders.find((f) => ARCHIVE_NAME.test(f.label)) ?? folders.find((f) => f.use === 'all')
+}
+
+/**
+ * Agit sur des messages de la boîte de réception : corbeille, archive, autre dossier, lu.
+ * Rien d'irréversible : « supprimer » déplace dans la corbeille de la boîte.
+ */
+export async function applyAction(imap, { uids, validity, action, folder }) {
+  const caps = (await imap.cmd('CAPABILITY')).join(' ').toUpperCase()
+  const sel = (await imap.cmd('SELECT INBOX')).join('\n')
+  const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
+  if (validity && v !== validity) throw new Error('La boîte a été réorganisée : relève-la puis réessaie')
+  const set = uids.join(',')
+  if (action === 'seen') { await imap.cmd(`UID STORE ${set} +FLAGS.SILENT (\\Seen)`); return { folder: null } }
+  let target = folder
+  if (!target) {
+    const folders = await listFolders(imap)
+    let f = findFolder(folders, action === 'trash' ? 'trash' : 'archive')
+    if (!f && action === 'archive') {
+      await imap.cmd('CREATE "Archives"')
+      f = { name: 'Archives', label: 'Archives' }
+    }
+    if (!f) throw new Error('Corbeille introuvable dans cette boîte')
+    target = f.name
+  }
+  if (caps.includes(' MOVE')) await imap.cmd(`UID MOVE ${set} ${quote(target)}`)
+  else {
+    await imap.cmd(`UID COPY ${set} ${quote(target)}`)
+    await imap.cmd(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`)
+    await imap.cmd(caps.includes('UIDPLUS') ? `UID EXPUNGE ${set}` : 'EXPUNGE')
+  }
+  return { folder: target }
 }
 
 // ─── Lecture MIME ────────────────────────────────────────────────────────────
@@ -192,6 +325,7 @@ export function parseMail(raw) {
     subject: decodeWords(headers.subject).replace(/\s+/g, ' ').trim(),
     date: headers.date || '',
     list: Boolean(headers['list-unsubscribe'] || /bulk|list/i.test(headers.precedence || '')),
+    unsub: headers['list-unsubscribe']?.match(/<(https:[^>]+)>/)?.[1] ?? '',
     text: text.slice(0, TEXT_MAX),
   }
 }
@@ -221,6 +355,17 @@ export function classify(m, rules = {}) {
   return 'jarvis'
 }
 
+/**
+ * Famille d'un message pour le tableau de bord (V0.31) : « action » (colis, facture, rendez-vous…),
+ * « personne » (quelqu'un t'écrit), « newsletter » (liste de diffusion, pub), « notification » (envoi automatique).
+ */
+export function categoryOf(m) {
+  if (ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)) return 'action'
+  if (m.list || /newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from)) return 'newsletter'
+  if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@|alert|service@|support@/i.test(m.from)) return 'notification'
+  return 'personne'
+}
+
 /** Pub ou newsletter sans rien d'actionnable : écartée sans IA. */
 export function worthReading(m, rules) {
   return classify(m, rules) === 'jarvis'
@@ -239,13 +384,14 @@ const HOSTS = [
 ]
 export function hostFor(user) {
   const h = HOSTS.find(([re]) => re.test(String(user || '').trim()))
-  return h ? { host: h[1], label: h[2] } : { host: '', label: String(user || '').split('@')[1] || 'E-mail' }
+  return h ? { host: h[1], label: h[2] } : { host: '', label: domainLabel(user) }
 }
 
-/** Un message mis de côté : seulement l'en-tête et un extrait, pour le Courrier (aucune IA). */
-export const ASIDE_HEADER = 'COCKPIT-MAIL/1'
-export function asideEntry(m, box, id) {
-  return `${ASIDE_HEADER}\n${JSON.stringify({ id, box, from: m.from, subject: m.subject, date: m.date, snippet: m.text.replace(/\s+/g, ' ').slice(0, 400) })}`
+/** « b0076@essec.edu » → « ESSEC » ; « moi@exemple.fr » → « Exemple ». */
+export function domainLabel(user) {
+  const d = String(user || '').split('@')[1]?.split('.')[0] ?? ''
+  if (!d) return 'E-mail'
+  return d.length <= 5 ? d.toUpperCase() : d[0].toUpperCase() + d.slice(1)
 }
 
 /** Le dépôt dans « to-cockpit », au format d'un partage. */
