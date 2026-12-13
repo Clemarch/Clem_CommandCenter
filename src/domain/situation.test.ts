@@ -35,6 +35,32 @@ describe('V0.33 : situations suivies (« où en est X ? »)', () => {
     expect(text).toContain('1 document rangé')
   })
 
+  it('V0.34 : fin passée sans heure inventée, 3 prochains points, reste à faire, dernier mouvement, listes, un seul point', () => {
+    const p = project({ name: 'Thaïlande', emoji: '🇹🇭', targetDate: '2026-12-06T09:00:00', stages: [{ id: 's1', name: 'Chiang Mai' }, { id: 's2', name: 'Bangkok' }] })
+    const t = [
+      task('Réserver l’hôtel', { status: 'done', completedAt: '2026-12-10T09:00:00' }),
+      task('Acheter un adaptateur', { importance: 3 }),
+      task('Changer des bahts', {}),
+    ]
+    const ev = [
+      { id: 'e1', title: '📍 Chiang Mai', start: '2026-12-20T00:00:00', allDay: true },
+      { id: 'e2', title: 'Vol Bangkok', start: '2026-12-22T14:00:00' },
+    ]
+    const lists = [{ id: 'l1', projectId: 'p', name: 'Recommandations Thaïlande' }] as never
+    const listItems = [{ id: 'i1', listId: 'l1', done: false }, { id: 'i2', listId: 'l1', done: true }] as never
+    const s = situationOf(p, { tasks: t, notes: [], events: ev, lists, listItems }, NOW)
+    expect(s.ended).toBe(true)
+    expect(s.alerts).toContain('Date de fin passée et encore 2 tâches ouvertes : repousse la fin ou termine le projet')
+    const text = describeSituation(p, s, NOW)
+    expect(text).toContain('date de fin passée (dim. 6 déc.)')
+    expect(text).not.toContain('9h')
+    expect(text).toContain('Ensuite : 📅 « 📍 Chiang Mai » dim. 20 déc., 📅 « Vol Bangkok » mar. 22 déc. 14h.')
+    expect(text).toContain('Reste à faire : « Acheter un adaptateur », « Changer des bahts »')
+    expect(text).toContain('Dernier mouvement : « Réserver l’hôtel », faite le 10 déc.')
+    expect(text).toContain('Liste : Recommandations Thaïlande (1 sur 2 à voir).')
+    expect(text).not.toMatch(/\.\./)
+  })
+
   it('un événement compte s’il est lié à une tâche du projet ou s’il en reprend un mot clé', () => {
     const p = project({ stages: [{ id: 's', name: 'Bangkok' }] })
     expect(eventInProject({ id: '1', title: 'Vol pour Bangkok', start: '' }, p, new Set())).toBe(true)

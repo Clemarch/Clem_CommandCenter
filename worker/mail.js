@@ -395,7 +395,8 @@ export function parseMail(raw) {
     subject: decodeWords(headers.subject).replace(/\s+/g, ' ').trim(),
     date: headers.date || '',
     list: Boolean(headers['list-unsubscribe'] || /bulk|list/i.test(headers.precedence || '')),
-    unsub: headers['list-unsubscribe']?.match(/<(https:[^>]+)>/)?.[1] ?? '',
+    // Lien web de préférence ; sinon l'adresse de désabonnement (Mail s'ouvre avec la demande prête)
+    unsub: headers['list-unsubscribe']?.match(/<(https:[^>]+)>/)?.[1] ?? headers['list-unsubscribe']?.match(/<(mailto:[^>]+)>/i)?.[1] ?? '',
     // V0.32 : désabonnement en un geste (RFC 8058) : l'expéditeur accepte un simple POST, sans page à ouvrir
     oneClick: /one-click/i.test(headers['list-unsubscribe-post'] || ''),
     text: text.slice(0, TEXT_MAX),

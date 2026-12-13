@@ -114,13 +114,13 @@ export function detectIntent(raw: string, now: Date = new Date()): Intent | null
 
 async function load() {
   const db = currentDb()
-  const [tasks, projects, resolutions, entries, sessions, notes] = await Promise.all([
+  const [tasks, projects, resolutions, entries, sessions, notes, lists] = await Promise.all([
     db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(),
     db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
-    db.notes.filter((n) => !n.deletedAt).toArray(),
+    db.notes.filter((n) => !n.deletedAt).toArray(), db.lists.filter((l) => !l.deletedAt).toArray(),
   ])
   const events = ((await db.meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined)?.events ?? []
-  return { tasks, projects, resolutions, entries, sessions, notes, events }
+  return { tasks, projects, resolutions, entries, sessions, notes, events, lists }
 }
 
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
@@ -266,14 +266,17 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       if (!p) return intent.q ? answerAbout(intent.q, now) : null
       // V0.33 : situation suivie : avancement, retard, suite (tâches et événements), attente, documents
       const drafts = await getDrafts()
-      const sit = situationOf(p, { tasks: d.tasks, notes: d.notes, events: [...d.events, ...drafts.filter((x) => x.status !== 'remove')] }, now)
+      // V0.34 : les listes du projet aussi (recommandations, bagages…), lues seulement ici
+      const projectLists = d.lists.filter((l) => l.projectId === p.id)
+      const listItems = projectLists.length ? await currentDb().listItems.where('listId').anyOf(projectLists.map((l) => l.id)).toArray() : []
+      const sit = situationOf(p, { tasks: d.tasks, notes: d.notes, events: [...d.events, ...drafts.filter((x) => x.status !== 'remove')], lists: projectLists, listItems }, now)
       const taskOf = (id: string) => d.tasks.find((t) => t.id === id)
       const nextItems = sit.next.flatMap((x) => (x.kind === 'task' && taskOf(x.id) ? [taskItem(taskOf(x.id)!, x.at ? format(new Date(x.at), 'EEE d MMM', { locale: fr }) : undefined)] : []))
       return {
         intent: 'project',
         text: describeSituation(p, sit, now),
         ...(sit.alerts.length ? { warning: sit.alerts.join(' · ') } : {}),
-        items: [{ type: 'project' as const, id: p.id, label: p.name }, ...sit.late.slice(0, 3).map((t) => taskItem(t, 'en retard')), ...nextItems, ...sit.waiting.slice(0, 2).map((t) => taskItem(t, 'en attente'))].slice(0, 8),
+        items: [{ type: 'project' as const, id: p.id, label: p.name }, ...sit.late.slice(0, 3).map((t) => taskItem(t, 'en retard')), ...nextItems, ...sit.rest.slice(0, 3).map((t) => taskItem(t, 'à faire')), ...sit.waiting.slice(0, 2).map((t) => taskItem(t, 'en attente')), ...sit.lists.slice(0, 2).map((l) => ({ type: 'list' as const, id: l.id, label: l.name, detail: `${l.total} élément${l.total > 1 ? 's' : ''}` }))].slice(0, 9),
         actions: [],
       }
     }

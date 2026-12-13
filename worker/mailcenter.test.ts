@@ -211,7 +211,11 @@ describe('V0.31 : centre e-mails', () => {
     const r = await actOn(env, [promo.id], 'spam', undefined, () => fakeImap(mails, log, false, { move: true, folders: ['* LIST (\\HasNoChildren) "/" "INBOX"', '* LIST (\\HasNoChildren \\Junk) "/" "Junk"'] }))
     expect(r.done).toEqual([promo.id])
     expect(log.some((l) => /MOVE .*Junk/.test(l))).toBe(true)
-    expect((await (await call('/mail/list?view=done')).json()).messages[0]).toMatchObject({ id: promo.id, state: 'spam' })
+    // V0.34 : un indésirable n'est pas « archivé » : il a sa propre liste
+    expect((await (await call('/mail/list?view=spam')).json()).messages[0]).toMatchObject({ id: promo.id, state: 'spam' })
+    const done = await (await call('/mail/list?view=done')).json()
+    expect(done.messages.some((m: { id: string }) => m.id === promo.id)).toBe(false)
+    expect(done.counts).toMatchObject({ spam: 1, done: 0 })
   })
 
   it('V0.31.2 : billet publié par un lien privé, servi en PDF, puis retiré', async () => {
@@ -275,6 +279,42 @@ describe('V0.32 : boîte filtrée, lots plus anciens, désabonnement en un geste
     expect(posts).toEqual([{ url: 'https://zara.com/unsub?x=1', body: 'List-Unsubscribe=One-Click' }])
     expect(await unsubscribe(env, mango.id, fetchImpl)).toEqual({ ok: false, oneClick: false, url: 'https://mango.com/unsub?x=1' })
     expect(posts).toHaveLength(1)
+  })
+})
+
+describe('V0.34 : e-mails fiables', () => {
+  it('fiche expéditeur : ses messages toutes vues confondues, puis Spam pour tous', async () => {
+    const { env, mails, call } = await setup()
+    const zara = await (await call('/mail/list?sender=zara.com&limit=30')).json()
+    expect(zara.messages).toHaveLength(2)
+    expect(zara.messages.every((m: { sender: string }) => m.sender === 'zara.com')).toBe(true)
+    const log: string[] = []
+    const r = await handleMail(new Request('https://w.dev/mail/sender', { method: 'POST', headers: auth, body: JSON.stringify({ sender: 'zara.com', action: 'spam', rule: 'ignore' }) }), env, '/mail/sender', new URL('https://w.dev/mail/sender'),
+      (b: string, s = 200) => new Response(b, { status: s }), fetch, () => fakeImap(mails, log, false, { move: true, folders: ['* LIST (\\HasNoChildren) "/" "INBOX"', '* LIST (\\HasNoChildren \\Junk) "/" "Junk"'] }))
+    expect((await r.json()).done).toHaveLength(2)
+    expect((await (await call('/mail/list?view=spam')).json()).counts.spam).toBe(2)
+    expect((await (await call('/mail/rules')).json()).ignore).toContain('zara.com')
+  })
+
+  it('créer une tâche : la consigne remplace « trie cet e-mail » dans ce que Jarvis reçoit', async () => {
+    const { env, mails, call } = await setup()
+    const parcel = (await (await call('/mail/list?view=all')).json()).messages.find((m: { subject: string }) => m.subject === 'Votre colis vous attend')
+    await actOn(env, [parcel.id], 'analyse', 'crée une tâche à partir de cet e-mail : retirer avant samedi $1', () => fakeImap(mails, []))
+    const box = await (await call('/box/to-cockpit?format=json')).json()
+    const text = box.entries.at(-1).text as string
+    expect(text.split('\n')[0]).toBe('Jarvis crée une tâche à partir de cet e-mail : retirer avant samedi 1')
+    expect(text).toContain('Objet : Votre colis vous attend')
+  })
+
+  it('désabonnement par adresse (mailto) : rendu tel quel, jamais de POST', async () => {
+    const MAILTO = NEWS(1).replace('<https://zara.com/unsub?x=1>, ', '')
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@icloud.example', IMAP_PASS: 'secret' }
+    await pollMail(env, () => fakeImap({ 31: MAILTO }, []), new Date(2026, 11, 12, 9))
+    const [m] = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    expect(m.unsub).toBe('mailto:u@zara.com')
+    const fetchImpl = vi.fn()
+    expect(await unsubscribe(env, m.id, fetchImpl)).toEqual({ ok: false, oneClick: false, url: 'mailto:u@zara.com' })
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
 
