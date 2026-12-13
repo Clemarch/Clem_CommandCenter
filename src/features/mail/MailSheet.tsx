@@ -13,11 +13,13 @@ const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).re
 
 export const RULE_LABEL: Record<RuleKind, string> = { important: 'Toujours à traiter', aside: 'Toujours à lire', ignore: 'Masquer' }
 
-export function MailSheet({ msg, onClose, onAct, onRule }: {
+export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe }: {
   msg: MailMsg | null
   onClose: () => void
   onAct: (ids: string[], action: MailAction, folder?: string) => void
   onRule: (kind: RuleKind, pattern: string) => void
+  /** V0.32 : désabonnement en un geste (sinon la page de l'expéditeur s'ouvre) */
+  onUnsubscribe?: (m: MailMsg) => void
 }) {
   const [text, setText] = useState<{ id: string; text: string; attachments: MailAttachment[] } | null>(null)
   const [filing, setFiling] = useState<MailAttachment | null>(null)
@@ -61,6 +63,7 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
           <div className="px-1 text-[13px] text-ink-3">
             <span className="font-semibold text-ink-2">{senderName(msg.from)}</span> · {msg.box} · {new Date(msg.at).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
             <span className="block">{CAT_LABEL[msg.cat]}{msg.state !== 'new' ? ` · ${STATE_LABEL[msg.state]}${msg.folder ? ` (${msg.folder})` : ''}` : ''}</span>
+            {msg.why && <span className="block">Pourquoi ici : {msg.why}</span>}
           </div>
           {text?.id === msg.id ? (
             <div className="max-h-[45vh] overflow-y-auto rounded-xl bg-bg-2 p-3 text-[14px] whitespace-pre-wrap text-ink-2">{text.text || '(message vide)'}</div>
@@ -108,7 +111,7 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
               {inBox && (
                 <div className="grid grid-cols-3 gap-1.5 text-[13.5px]">
                   <Button className="!px-1" onClick={() => act('archive')}>Archiver</Button>
-                  <Button className="!px-1" onClick={pickFolder}>Ranger…</Button>
+                  <Button className="!px-1" onClick={pickFolder}>Dossier…</Button>
                   <Button className="!px-1 !text-imp" onClick={() => act('trash')}>Corbeille</Button>
                 </div>
               )}
@@ -121,7 +124,9 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
                 {msg.state !== 'new' && <Button className="!px-1" onClick={() => act('restore')}>Remettre à traiter</Button>}
                 {inBox && <Button className="!px-1 !text-imp" onClick={() => act('spam')}>Indésirable</Button>}
               </div>
-              {msg.unsub && <a className="block px-1 text-[13.5px] text-urg" href={msg.unsub} target="_blank" rel="noreferrer noopener">Se désabonner ›</a>}
+              {msg.unsub && (msg.oneClick && onUnsubscribe
+                ? <button className="block px-1 text-[13.5px] text-urg" onClick={() => { const m = msg; close(); onUnsubscribe(m) }}>Se désabonner (en un geste, sans page à ouvrir)</button>
+                : <a className="block px-1 text-[13.5px] text-urg" href={msg.unsub} target="_blank" rel="noreferrer noopener">Se désabonner ›</a>)}
               <p className="px-1 pt-1 text-[12px] text-ink-3">Règle pour la suite (sans IA, 0 €) : tout ce qui vient de « {msg.sender} » sera…</p>
               <div className="grid grid-cols-3 gap-1.5 text-[12.5px]">
                 {(['important', 'aside', 'ignore'] as const).map((k) => <Button key={k} className="!px-1" onClick={() => { const s = msg.sender; close(); onRule(k, s) }}>{RULE_LABEL[k]}</Button>)}

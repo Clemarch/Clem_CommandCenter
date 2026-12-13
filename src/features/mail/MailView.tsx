@@ -4,19 +4,21 @@
  * Jarvis (tâche, événement, note, liste), archive, corbeille, dossier, ou rien à faire.
  * Le ménage se fait par lot (sélection) ou par expéditeur, avec une règle pour la suite.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Header, Button, Empty, SectionTitle } from '../../ui/primitives'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
-  actMail, actSender, addRule, boxHealth, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, senderName, STATE_LABEL,
-  type MailAction, type MailList, type MailMsg, type MailStatus, type MailView as View, type RuleKind,
+  actMail, actSender, addRule, boxHealth, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
+  swipeActions, unsubscribeMail, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
 import { MailSheet, RULE_LABEL } from './MailSheet'
 import { MailSettings } from './MailSettings'
+import { MailHelp } from './MailHelp'
+import { SwipeRow } from './SwipeRow'
 
 /**
  * V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
@@ -30,6 +32,7 @@ const VIEWS: Array<{ id: View; label: string; hint: string }> = [
   { id: 'done', label: 'Archivés', hint: 'Traités, rangés, supprimés ou indésirables, ces 90 derniers jours.' },
 ]
 const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
+const SWIPE_LABEL: Partial<Record<MailAction, string>> = { archive: 'Archiver', toRead: 'À lire', toInbox: 'À traiter' }
 const CAT_DOT: Record<MailMsg['cat'], string> = { action: 'bg-urg', personne: 'bg-accent', newsletter: 'bg-ink-3', notification: 'bg-ink-3' }
 
 export function MailView() {
@@ -45,11 +48,17 @@ export function MailView() {
   const [selecting, setSelecting] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [settings, setSettings] = useState(false)
+  const [help, setHelp] = useState(false)
+  // V0.32 : une boîte à la fois si on veut (« » = toutes), recherche dans la liste, lots plus anciens
+  const [acc, setAcc] = useState('')
+  const [q, setQ] = useState('')
+  const [older, setOlder] = useState<'idle' | 'loading' | 'none' | 'error'>('idle')
+  const olderTried = useRef(new Set<string>())
 
-  const load = useCallback(async (v: View) => {
+  const load = useCallback(async (v: View, a = '') => {
     setLoading(true)
-    try { setData(await listMail(v)); setOffline('') } catch (e) {
-      const cached = await cachedMail(v)
+    try { setData(await listMail(v, a)); setOffline('') } catch (e) {
+      const cached = await cachedMail(v, a)
       if (cached) setData(cached)
       setOffline(e instanceof Error ? e.message : 'Hors ligne')
     } finally { setLoading(false) }
@@ -62,7 +71,24 @@ export function MailView() {
     const iv = window.setInterval(() => { if (document.visibilityState === 'visible') void probe() }, 60_000)
     return () => { alive = false; window.clearInterval(iv) }
   }, [])
-  useEffect(() => { setPicked(new Set()); void load(view) }, [view, load])
+  useEffect(() => { setPicked(new Set()); void load(view, acc) }, [view, acc, load])
+
+  /** Tout est traité (à traiter, à faire, à lire) : on remonte le temps, 30 messages par boîte, sans IA. */
+  const fetchOlder = useCallback(async (auto: boolean) => {
+    olderTried.current.add(acc)
+    setOlder('loading')
+    try {
+      const r = await olderMail(acc)
+      setOlder(r.added ? 'idle' : r.boxes.some((b) => b.error) ? 'error' : 'none')
+      if (r.added) { toast.show(`${r.added} e-mail${r.added > 1 ? 's' : ''} plus ancien${r.added > 1 ? 's' : ''} à traiter`); await load(view, acc) }
+      else if (!auto) toast.show(r.boxes.find((b) => b.error)?.error ?? 'Plus rien d’ancien dans ta boîte de réception')
+    } catch (e) { setOlder('error'); if (!auto) toast.show(e instanceof Error ? e.message : 'Relève impossible') }
+  }, [acc, view, load, toast])
+  const empty = data ? data.counts.todo + data.counts.important + data.counts.aside === 0 : false
+  useEffect(() => {
+    if (!empty || offline || !st?.configured || olderTried.current.has(acc)) return
+    void fetchOlder(true)
+  }, [empty, offline, st?.configured, acc, fetchOlder])
 
   const check = async () => {
     setBusy(true)
@@ -70,7 +96,7 @@ export function MailView() {
       const r = await checkMail()
       toast.show(r.error ? `Relève : ${r.error}` : `${r.read ?? 0} nouveau${(r.read ?? 0) > 1 ? 'x' : ''} · ${r.kept ?? 0} pour Jarvis`)
       setSt(await mailStatus())
-      await load(view)
+      await load(view, acc)
       if (r.kept) await afterJarvis()
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Relève impossible') } finally { setBusy(false) }
   }
@@ -90,7 +116,7 @@ export function MailView() {
       toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${ACTION_DONE[action]}${ids.length > 1 ? ` (${ids.length})` : ''}`)
       if (action === 'analyse' && r.done.length) await afterJarvis()
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Action impossible') }
-    await load(view)
+    await load(view, acc)
   }
   const rule = async (kind: RuleKind, pattern: string) => {
     try { await addRule(kind, pattern); toast.show(`${RULE_LABEL[kind]} : ${pattern}`) } catch (e) { toast.show(e instanceof Error ? e.message : 'Règle non enregistrée') }
@@ -100,19 +126,35 @@ export function MailView() {
       const r = await actSender(sender, action, ruleKind)
       toast.show(`${r.done.length} message${r.done.length > 1 ? 's' : ''} ${action === 'trash' ? 'à la corbeille' : 'archivé' + (r.done.length > 1 ? 's' : '')}${ruleKind ? ` · ${RULE_LABEL[ruleKind].toLowerCase()} à l’avenir` : ''}`)
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Ménage impossible') }
-    await load(view)
+    await load(view, acc)
+  }
+  /**
+   * Se désabonner : jamais l'IA. Si l'expéditeur l'accepte, la boîte aux lettres le fait sans ouvrir de page ;
+   * sinon sa page s'ouvre (ouverte au toucher, sinon Safari la bloque).
+   */
+  const unsubscribe = async (s: Pick<MailSender, 'sender' | 'unsub' | 'id' | 'oneClick'>) => {
+    if (!s.id) return
+    try {
+      const r = await unsubscribeMail(s.id)
+      if (r.ok) toast.show(`Désabonné de ${s.sender} · ses messages iront dans À lire s’il en reste`, { action: { label: 'Archiver ses messages', run: () => void cleanSender(s.sender, 'archive', 'aside') } })
+      else { toast.show(r.error ?? 'L’expéditeur demande de passer par sa page'); if (r.url) window.open(r.url, '_blank', 'noopener') }
+    } catch (e) { toast.show(e instanceof Error ? e.message : 'Désabonnement impossible') }
   }
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
 
   const boxes = st?.boxes ?? []
-  const messages = data?.messages ?? []
+  const all = data?.messages ?? []
+  const messages = q ? all.filter((m) => matchMail(m, q)) : all
+  const swipe = swipeActions(view)
   const counts = data?.counts
   const ids = [...picked]
   // Barre de sélection : Jarvis et Retour se rangent le temps de choisir (plus de chevauchement)
   useBottomBar(selecting)
 
   const row = (m: MailMsg) => (
-    <div key={m.id} className="flex items-stretch border-b border-line last:border-0">
+    <SwipeRow key={m.id} disabled={selecting} left={swipe.left && SWIPE_LABEL[swipe.left]} right={swipe.right && SWIPE_LABEL[swipe.right]}
+      onLeft={() => swipe.left && void act([m.id], swipe.left)} onRight={() => swipe.right && void act([m.id], swipe.right)}>
+    <div className="flex items-stretch border-b border-line bg-bg-1 last:border-0">
       {selecting && (
         <button aria-label={picked.has(m.id) ? 'Désélectionner' : 'Sélectionner'} onClick={() => toggle(m.id)} className="tap flex w-10 shrink-0 items-center justify-center">
           <span className={`flex h-[22px] w-[22px] items-center justify-center rounded-full border-2 ${picked.has(m.id) ? 'border-accent bg-accent text-white' : 'border-ink-3'}`}>{picked.has(m.id) && '✓'}</span>
@@ -126,10 +168,11 @@ export function MailView() {
         </span>
         <span className="block truncate pl-3.5 text-[14px]">{m.subject || '(sans objet)'}</span>
         <span className="block truncate pl-3.5 text-[12.5px] text-ink-3">
-          {m.box} · {m.state === 'new' ? CAT_LABEL[m.cat] : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
+          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
         </span>
       </button>
     </div>
+    </SwipeRow>
   )
 
   return (
@@ -137,6 +180,7 @@ export function MailView() {
       <Header title="E-mails" kicker={counts ? `${counts.todo} à traiter · ${counts.important} à faire` : st?.configured === false ? 'Aucune boîte connectée' : 'Tes boîtes'} onBack={pop}
         right={<>
           {st?.configured && <Button variant="ghost" className="text-[14px]" disabled={busy} onClick={check}>{busy ? 'Relève…' : 'Relever'}</Button>}
+          <Button variant="ghost" className="text-[14px]" onClick={() => setHelp(true)} aria-label="Quel bouton choisir ?">?</Button>
           <Button variant="ghost" className="text-[14px]" onClick={() => setSettings(true)} aria-label="Réglages des e-mails">⚙︎</Button>
         </>} />
       <div className="px-4 pb-28">
@@ -147,16 +191,31 @@ export function MailView() {
           </div>
         )}
         {boxes.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {boxes.map((b) => {
+          <>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label="Filtrer par boîte">
+              {boxes.length > 1 && (
+                <button role="tab" aria-selected={!acc} onClick={() => setAcc('')} className={`shrink-0 rounded-full px-2.5 py-1 text-[12.5px] ${!acc ? 'bg-accent text-accent-ink font-semibold' : 'bg-bg-3 text-ink-2'}`}>Toutes</button>
+              )}
+              {boxes.map((b) => {
+                const h = boxHealth(b)
+                const on = acc === b.key
+                const n = data?.open?.[b.key]
+                return (
+                  <button key={b.key} role="tab" aria-selected={on} aria-label={`${b.box} : ${h.label}${n ? `, ${n} ouverts` : ''}`} onClick={() => setAcc(on ? '' : b.key)}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[12.5px] ${on ? 'bg-accent text-accent-ink font-semibold' : h.tone === 'bad' ? 'bg-imp/10 text-imp' : h.tone === 'warn' ? 'bg-[#ff9500]/12 text-[#c76f00]' : 'bg-bg-3 text-ink-2'}`}>
+                    {h.dot} {b.box}{h.tone !== 'ok' ? ` · ${h.label}` : n ? ` · ${n}` : ''}
+                  </button>
+                )
+              })}
+            </div>
+            {(() => {
+              // État de la boîte filtrée (ou de celle qui a un souci) en une ligne, sans toucher la pastille
+              const b = boxes.find((x) => x.key === acc) ?? boxes.find((x) => boxHealth(x).tone !== 'ok')
+              if (!b) return null
               const h = boxHealth(b)
-              return (
-                <button key={b.key} aria-label={`${b.box} : ${h.label}`} onClick={() => toast.show(h.detail)} className={`rounded-full px-2.5 py-1 text-[12px] ${h.tone === 'bad' ? 'bg-imp/10 text-imp' : h.tone === 'warn' ? 'bg-[#ff9500]/12 text-[#c76f00]' : 'bg-bg-3 text-ink-2'}`}>
-                  {h.dot} {b.box} · {h.label}
-                </button>
-              )
-            })}
-          </div>
+              return h.tone === 'ok' && !acc ? null : <p className="mt-1 px-1 text-[12px] text-ink-3">{b.box} : {h.detail}</p>
+            })()}
+          </>
         )}
         {offline && <p className="mt-2 text-[12.5px] text-ink-3">Hors ligne : dernière liste connue ({offline}).</p>}
 
@@ -176,7 +235,17 @@ export function MailView() {
           ))}
         </div>
 
-        <p className="mt-2 px-1 text-[12.5px] text-ink-3">{VIEWS.find((v) => v.id === view)!.hint}</p>
+        <p className="mt-2 px-1 text-[12.5px] text-ink-3">{VIEWS.find((v) => v.id === view)!.hint}{swipe.left ? ` Balaye une ligne : ← ${SWIPE_LABEL[swipe.left]}${swipe.right ? `, → ${SWIPE_LABEL[swipe.right]}` : ''}.` : ''}</p>
+        {all.length > 6 && (
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher (expéditeur, objet…)" aria-label="Chercher dans les e-mails" className="field mt-2 !py-2 text-[15px]" />
+        )}
+        {empty && view !== 'done' && (
+          <div className="card mt-3 p-4 text-center text-[14px]">
+            {older === 'loading' ? <p className="text-ink-2">Tout est traité 🎉 Je récupère des e-mails plus anciens de ta boîte de réception…</p>
+              : older === 'none' ? <p className="text-ink-2"><span className="font-semibold">Inbox Zero.</span> Plus rien d’ancien dans ta boîte de réception{acc ? ' (cette boîte)' : ''}.</p>
+              : <><p className="text-ink-2">Tout est traité 🎉</p><Button className="mt-2" onClick={() => void fetchOlder(false)}>Récupérer des e-mails plus anciens</Button></>}
+          </div>
+        )}
         {view === 'important' && messages.some((m) => m.state === 'sent') && (
           <Button className="mt-2 w-full" onClick={() => act(messages.filter((m) => m.state === 'sent').map((m) => m.id), 'archive')}>
             Archiver les {messages.filter((m) => m.state === 'sent').length} déjà projetés
@@ -190,7 +259,9 @@ export function MailView() {
                 <div key={s.sender} className="flex items-center gap-2 border-b border-line py-2.5 last:border-0">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14.5px]">{senderName(s.name)}</div>
-                    <div className="truncate text-[12px] text-ink-3">{s.n} messages · {s.sender}{s.unsub ? ' · ' : ''}{s.unsub && <a className="text-urg" href={s.unsub} target="_blank" rel="noreferrer noopener">se désabonner</a>}</div>
+                    <div className="truncate text-[12px] text-ink-3">{s.n} messages · {s.sender}{s.unsub ? ' · ' : ''}{s.unsub && (s.oneClick && s.id
+                      ? <button className="text-urg" onClick={() => void unsubscribe(s)}>se désabonner (1 geste)</button>
+                      : <a className="text-urg" href={s.unsub} target="_blank" rel="noreferrer noopener">se désabonner ›</a>)}</div>
                   </div>
                   <Button className="!px-2.5 text-[13px]" onClick={() => cleanSender(s.sender, 'archive', 'aside')}>Archiver</Button>
                   <Button className="!px-2.5 text-[13px] !text-imp" onClick={() => cleanSender(s.sender, 'trash', 'aside')}>Corbeille</Button>
@@ -208,15 +279,20 @@ export function MailView() {
           <button className="mb-2 px-1 text-[13px] text-accent" onClick={() => setPicked(picked.size === messages.length ? new Set() : new Set(messages.map((m) => m.id)))}>{picked.size === messages.length ? 'Tout désélectionner' : 'Tout sélectionner'}</button>
         )}
         {loading && !data && <Empty>Chargement…</Empty>}
-        {data && messages.length === 0 && (
-          <Empty>{view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
+        {data && messages.length === 0 && !empty && (
+          <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
         )}
         {groupByDay(messages).map((g) => (
           <div key={g.day}>
             <div className="mt-3 mb-1 px-1 text-[12.5px] font-semibold text-ink-3 uppercase">{g.day}</div>
-            <div className="card">{g.messages.map(row)}</div>
+            <div className="card overflow-hidden">{g.messages.map(row)}</div>
           </div>
         ))}
+        {view === 'todo' && !empty && !q && st?.configured && older !== 'none' && (
+          <button className="mt-3 w-full py-2 text-center text-[13.5px] text-accent disabled:opacity-50" disabled={older === 'loading'} onClick={() => void fetchOlder(false)}>
+            {older === 'loading' ? 'Je récupère…' : 'Récupérer 30 e-mails plus anciens'}
+          </button>
+        )}
       </div>
 
       {selecting && picked.size > 0 && (
@@ -229,7 +305,8 @@ export function MailView() {
         </div>
       )}
 
-      <MailSheet msg={open} onClose={() => setOpen(null)} onAct={act} onRule={rule} />
+      <MailSheet msg={open} onClose={() => setOpen(null)} onAct={act} onRule={rule} onUnsubscribe={(m) => void unsubscribe({ sender: m.sender, unsub: m.unsub, id: m.id, oneClick: m.oneClick })} />
+      <MailHelp open={help} onClose={() => setHelp(false)} />
       <MailSettings open={settings} status={st} onClose={() => setSettings(false)} onChanged={() => void mailStatus().then(setSt).catch(() => {})} />
     </>
   )

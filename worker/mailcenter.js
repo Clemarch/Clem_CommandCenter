@@ -22,7 +22,7 @@
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
 import { publishFile } from './files.js'
-import { applyAction, attachmentData, attachmentsOf, categoryOf, classify, tidy, domainLabel, fetchFull, fetchNew, hostFor, listFolders, mailEntry, openImap, parseMail } from './mail.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, fetchFull, fetchNew, fetchOlder, hostFor, listFolders, mailEntry, openImap, parseMail, triage } from './mail.js'
 
 const KEEP_DAYS = 90
 // V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
@@ -50,6 +50,10 @@ async function ensure(db) {
   await db.prepare('CREATE TABLE IF NOT EXISTS entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, box TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL)').run()
   await db.prepare("CREATE TABLE IF NOT EXISTS mail_msgs (id TEXT PRIMARY KEY, acc TEXT NOT NULL, box TEXT, uid INTEGER NOT NULL, validity INTEGER NOT NULL, at TEXT, from_ TEXT, sender TEXT, subject TEXT, snippet TEXT, kind TEXT, cat TEXT, unsub TEXT, seen INTEGER DEFAULT 0, state TEXT NOT NULL DEFAULT 'new', folder TEXT, updated TEXT)").run()
   await db.prepare('CREATE INDEX IF NOT EXISTS mail_msgs_state ON mail_msgs (state, at)').run()
+  // V0.32 : pourquoi le tri l'a rangé là, et désabonnement en un geste possible
+  for (const col of ['why TEXT', 'unsub1 INTEGER DEFAULT 0']) {
+    try { await db.prepare(`ALTER TABLE mail_msgs ADD COLUMN ${col}`).run() } catch { /* déjà là */ }
+  }
   ready.add(db)
 }
 
@@ -171,6 +175,16 @@ function isoDate(d, fallback) {
   return Number.isFinite(t) ? new Date(t).toISOString() : fallback
 }
 
+/** Range un message relevé dans l'index (tri local, raison, désabonnement) ; renvoie sa classe. */
+async function store(db, acc, validity, { uid, raw, seen }, rules, now) {
+  const m = parseMail(raw)
+  const { kind, why } = triage(m, rules)
+  const state = kind === 'drop' ? 'ignored' : 'new'
+  await db.prepare('INSERT OR IGNORE INTO mail_msgs (id, acc, box, uid, validity, at, from_, sender, subject, snippet, kind, cat, unsub, seen, state, updated, why, unsub1) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(`${acc.key}:${validity}:${uid}`, acc.key, acc.label, uid, validity, isoDate(m.date, now.toISOString()), m.from, senderKey(m.from), m.subject, m.text.replace(/\s+/g, ' ').slice(0, 300), kind, categoryOf(m), m.unsub || '', seen ? 1 : 0, state, now.toISOString(), why, m.oneClick && m.unsub ? 1 : 0).run()
+  return kind
+}
+
 async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
   const st = await mailState(env.DB, acc.key)
   if (!acc.host) return { box: acc.label, read: 0, kept: 0, aside: 0, error: `Serveur inconnu : ajoute le secret IMAP_HOST${acc.suffix}` }
@@ -180,12 +194,7 @@ async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
     let kept = 0, aside = 0
     const toAnalyse = []
     for (const { uid, raw, seen } of got.messages) {
-      const m = parseMail(raw)
-      const kind = classify(m, rules)
-      const id = `${acc.key}:${got.state.validity}:${uid}`
-      const state = kind === 'drop' ? 'ignored' : 'new'
-      await env.DB.prepare('INSERT OR IGNORE INTO mail_msgs (id, acc, box, uid, validity, at, from_, sender, subject, snippet, kind, cat, unsub, seen, state, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(id, acc.key, acc.label, uid, got.state.validity, isoDate(m.date, now.toISOString()), m.from, senderKey(m.from), m.subject, m.text.replace(/\s+/g, ' ').slice(0, 300), kind, categoryOf(m), m.unsub || '', seen ? 1 : 0, state, now.toISOString()).run()
+      const kind = await store(env.DB, acc, got.state.validity, { uid, raw, seen }, rules, now)
       if (kind === 'jarvis') { kept++; if (prefs.auto !== false) toAnalyse.push(uid) }
       else if (kind === 'aside') aside++
     }
@@ -248,10 +257,58 @@ export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = f
   const connect = await connector(connectImpl)
   const boxes = []
   for (const acc of accounts) boxes.push(await pollAccount(env, acc, rules, prefs, connect, now, fetchImpl))
-  await env.DB.prepare('DELETE FROM mail_msgs WHERE at < ?').bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
+  // V0.32 : on oublie ce qui est traité depuis 90 jours ; un message encore à traiter reste, même ancien (lots plus anciens)
+  await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
   const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
   const error = boxes.find((b) => b.error)?.error
   return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
+}
+
+// ─── V0.32 : lots plus anciens, désabonnement en un geste ───────────────────
+
+/**
+ * Tout est traité : on remonte le temps. Pour chaque boîte (ou celle filtrée), les 30 messages suivants
+ * encore dans la boîte de réception, plus anciens que tout ce que le Cockpit connaît. Rangés par le tri
+ * local (0 €), sans analyse IA automatique : tu décides, ou tu les envoies à Jarvis.
+ */
+export async function olderMail(env, accKey, connectImpl, now = new Date(), fetchImpl = fetch) {
+  const accounts = (await mailAccounts(env, fetchImpl)).filter((a) => !accKey || a.key === accKey)
+  if (!accounts.length) return { added: 0, more: false, boxes: [] }
+  const rules = await mailState(env.DB, 'rules')
+  const connect = await connector(connectImpl)
+  const boxes = []
+  for (const acc of accounts) {
+    const st = await mailState(env.DB, acc.key)
+    const validity = st.imap?.validity
+    if (!acc.host || !validity || st.older?.done && st.older.validity === validity) { boxes.push({ box: acc.label, added: 0, more: false }); continue }
+    try {
+      let before = st.older?.validity === validity ? st.older.before : 0
+      if (!before) before = (await env.DB.prepare('SELECT MIN(uid) AS u FROM mail_msgs WHERE acc = ? AND validity = ?').bind(acc.key, validity).first())?.u ?? ((st.imap.last ?? 0) + 1)
+      const got = await withLogin(acc, (auth) => fetchOlder(opener(connect, acc)(), auth, { validity, before }))
+      let added = 0
+      for (const x of got.messages) { if (await store(env.DB, acc, got.validity, x, rules, now) !== 'drop') added++ }
+      await saveMailState(env.DB, acc.key, { ...st, older: { validity, before: got.before, done: !got.more } })
+      boxes.push({ box: acc.label, added, more: got.more })
+    } catch (e) {
+      boxes.push({ box: acc.label, added: 0, more: true, error: hide(e, acc) })
+    }
+  }
+  return { added: boxes.reduce((n, b) => n + b.added, 0), more: boxes.some((b) => b.more), boxes }
+}
+
+/**
+ * Désabonnement : déterministe, jamais l'IA. Si l'expéditeur l'accepte (en-tête List-Unsubscribe-Post,
+ * RFC 8058), la boîte aux lettres envoie elle-même la demande : rien à ouvrir. Sinon, on renvoie sa page.
+ */
+export async function unsubscribe(env, id, fetchImpl = fetch) {
+  const [r] = await rowsFor(env.DB, [id])
+  if (!r?.unsub || !/^https:\/\//.test(r.unsub)) throw new Error('Pas de lien de désabonnement dans ce message')
+  if (!r.unsub1) return { ok: false, oneClick: false, url: r.unsub }
+  const res = await fetchImpl(r.unsub, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click', redirect: 'follow' })
+  if (!res.ok) return { ok: false, oneClick: true, url: r.unsub, error: `L’expéditeur a répondu ${res.status}` }
+  const g = await mailState(env.DB, 'unsubscribed')
+  await saveMailState(env.DB, 'unsubscribed', { list: [...(g.list ?? []).filter((x) => x.sender !== r.sender), { sender: r.sender, at: new Date().toISOString() }].slice(-200) })
+  return { ok: true, oneClick: true, sender: r.sender }
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
@@ -355,7 +412,7 @@ export async function suggestRules(db) {
 
 // ─── Lecture ─────────────────────────────────────────────────────────────────
 
-const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined })
+const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
 
 export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}) {
   await ensure(db)
@@ -363,12 +420,15 @@ export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}
   const accSql = acc ? ' AND acc = ?' : ''
   const { results = [] } = await db.prepare(`SELECT * FROM mail_msgs WHERE ${where}${accSql} ORDER BY at DESC LIMIT ?`).bind(...(acc ? [acc] : []), Math.min(Number(limit) || 200, 500)).all()
   const counts = {}
-  for (const [k, w] of Object.entries(VIEWS)) counts[k] = (await db.prepare(`SELECT COUNT(*) AS n FROM mail_msgs WHERE ${w}`).first())?.n ?? 0
+  // V0.32 : compteurs et ménage de la boîte filtrée
+  const bind = acc ? [acc] : []
+  for (const [k, w] of Object.entries(VIEWS)) counts[k] = (await db.prepare(`SELECT COUNT(*) AS n FROM mail_msgs WHERE ${w}${accSql}`).bind(...bind).first())?.n ?? 0
+  const { results: perBox = [] } = await db.prepare(`SELECT acc, COUNT(*) AS n FROM mail_msgs WHERE state IN ('new','sent','kept') GROUP BY acc`).all()
   // Les gros expéditeurs encore dans la boîte : de quoi faire le ménage en un geste
-  const { results: senders = [] } = await db.prepare("SELECT sender, MAX(from_) AS name, COUNT(*) AS n, MAX(unsub) AS unsub FROM mail_msgs WHERE state = 'new' AND kind = 'aside' GROUP BY sender HAVING n >= 2 ORDER BY n DESC LIMIT 12").all()
+  const { results: senders = [] } = await db.prepare(`SELECT sender, MAX(from_) AS name, COUNT(*) AS n, MAX(unsub) AS unsub, MAX(CASE WHEN unsub <> '' THEN id END) AS id, MAX(unsub1) AS one FROM mail_msgs WHERE state = 'new' AND kind = 'aside'${accSql} GROUP BY sender HAVING n >= 2 ORDER BY n DESC LIMIT 12`).bind(...bind).all()
   const week = new Date(Date.now() - 7 * 864e5).toISOString()
   const stats = (await db.prepare("SELECT COUNT(*) AS received, SUM(kind = 'jarvis') AS important, SUM(state = 'sent') AS analysed, SUM(state = 'trashed') AS trashed, SUM(state = 'archived') AS archived FROM mail_msgs WHERE at >= ? AND state <> 'ignored'").bind(week).first()) ?? {}
-  return { messages: results.map(ROW), counts, senders: senders.map((s) => ({ sender: s.sender, name: s.name, n: s.n, unsub: s.unsub || undefined })), week: { received: stats.received ?? 0, important: stats.important ?? 0, analysed: stats.analysed ?? 0, trashed: stats.trashed ?? 0, archived: stats.archived ?? 0 } }
+  return { messages: results.map(ROW), counts, senders: senders.map((s) => ({ sender: s.sender, name: s.name, n: s.n, unsub: s.unsub || undefined, id: s.id || undefined, oneClick: Boolean(s.one) || undefined })), open: Object.fromEntries(perBox.map((b) => [b.acc, b.n])), week: { received: stats.received ?? 0, important: stats.important ?? 0, analysed: stats.analysed ?? 0, trashed: stats.trashed ?? 0, archived: stats.archived ?? 0 } }
 }
 
 async function readOne(env, id, connectImpl, fetchImpl) {
@@ -498,6 +558,16 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
     try { return json(reply, await readOne(env, String(input?.id ?? ''), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
+  }
+  if (path === '/mail/older') {
+    if (request.method !== 'POST') return reply('POST attendu', 405)
+    const b = await request.json().catch(() => ({}))
+    return json(reply, await olderMail(env, typeof b.acc === 'string' ? b.acc : '', connectImpl, new Date(), fetchImpl))
+  }
+  if (path === '/mail/unsubscribe') {
+    if (request.method !== 'POST') return reply('POST attendu', 405)
+    const b = await request.json().catch(() => ({}))
+    try { return json(reply, await unsubscribe(env, String(b.id ?? ''), fetchImpl)) } catch (e) { return json(reply, { error: e instanceof Error ? e.message : 'Désabonnement impossible' }, 400) }
   }
   if (path === '/mail/suggest') return json(reply, { suggestions: await suggestRules(env.DB) })
   if (path === '/mail/guide') {

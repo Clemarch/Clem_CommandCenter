@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error module JS autonome, sans types
 import { handle } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { actOn, diagnose, handleMail, suggestRules, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey } from './mailcenter.js'
+import { actOn, diagnose, handleMail, olderMail, suggestRules, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey, unsubscribe } from './mailcenter.js'
 // @ts-expect-error module JS autonome, sans types
 import { attachmentData, attachmentsOf, classify, categoryOf, decodeFolder, parseMail, fetchParts, findFolder } from './mail.js'
 import { fakeD1, fakeImap, PARCEL, PROMO } from './testkit'
@@ -34,7 +34,7 @@ describe('V0.31 : centre e-mails', () => {
     const { call } = await setup()
     const todo = await (await call('/mail/list')).json()
     expect(todo.counts).toMatchObject({ todo: 0, important: 1, aside: 3 })
-    expect(todo.senders).toEqual([{ sender: 'zara.com', name: 'Zara <newsletter@zara.com>', n: 2, unsub: 'https://zara.com/unsub?x=1' }])
+    expect(todo.senders).toEqual([{ sender: 'zara.com', name: 'Zara <newsletter@zara.com>', n: 2, unsub: 'https://zara.com/unsub?x=1', id: expect.any(String) }])
     expect(todo.week.received).toBe(4)
     const aside = await (await call('/mail/list?view=aside')).json()
     expect(aside.messages).toHaveLength(3)
@@ -232,5 +232,48 @@ describe('V0.31 : centre e-mails', () => {
     const fid = file.url.split('/f/')[1]
     await handle(new Request(`https://w.dev/files/${fid}/delete`, { method: 'POST', headers: auth }), env)
     expect((await handle(new Request(file.url), env)).status).toBe(404)
+  })
+})
+
+describe('V0.32 : boîte filtrée, lots plus anciens, désabonnement en un geste, raison du tri', () => {
+  it('dit pourquoi un message est rangé là, et filtre les compteurs par boîte', async () => {
+    const { call } = await setup()
+    const all = await (await call('/mail/list?view=all')).json()
+    const zara = all.messages.find((m: { sender: string }) => m.sender === 'zara.com')
+    expect(zara.why).toMatch(/newsletter|promo/i)
+    const parcel = all.messages.find((m: { kind: string }) => m.kind === 'jarvis')
+    expect(parcel.why).toMatch(/Mot d’action/)
+    expect(all.open).toEqual({ imap: 4 })
+    const none = await (await call('/mail/list?view=aside&acc=autre')).json()
+    expect(none.counts).toMatchObject({ aside: 0, important: 0 })
+    expect(none.messages).toHaveLength(0)
+  })
+
+  it('tout est traité : récupère les 30 suivants plus anciens, sans IA, puis s’arrête', async () => {
+    const { env, mails } = await setup()
+    const old = { 5: NEWS(5), 6: PARCEL.replace(/Subject: [^\r]+/, 'Subject: Votre colis 6 est disponible') }
+    const r = await olderMail(env, '', () => fakeImap({ ...old, ...mails }, []), new Date(2026, 11, 12, 10))
+    expect(r).toMatchObject({ added: 2, more: false })
+    const todo = await (await handle(new Request('https://w.dev/mail/list?view=todo', { headers: auth }), env)).json()
+    // Pas d'analyse automatique : le colis attend ta décision dans « À traiter »
+    expect(todo.messages.some((m: { subject: string; state: string }) => /colis 6/.test(m.subject) && m.state === 'new')).toBe(true)
+    const again = await olderMail(env, '', () => fakeImap({ ...old, ...mails }, []))
+    expect(again).toMatchObject({ added: 0, more: false })
+  })
+
+  it('désabonnement : POST direct si l’expéditeur l’accepte, sinon sa page', async () => {
+    const ONE = (n: number) => NEWS(n).replace('List-Unsubscribe:', 'List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nList-Unsubscribe:')
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@icloud.example', IMAP_PASS: 'secret' }
+    await pollMail(env, () => fakeImap({ 21: ONE(1), 22: NEWS(2).replace(/zara/g, 'mango') }, []), new Date(2026, 11, 12, 9))
+    const list = await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()
+    const zara = list.messages.find((m: { sender: string }) => m.sender === 'zara.com')
+    const mango = list.messages.find((m: { sender: string }) => m.sender === 'mango.com')
+    expect(zara.oneClick).toBe(true)
+    const posts: Array<{ url: string; body: string }> = []
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => { posts.push({ url, body: String(init.body) }); return new Response('ok') })
+    expect(await unsubscribe(env, zara.id, fetchImpl)).toMatchObject({ ok: true, oneClick: true })
+    expect(posts).toEqual([{ url: 'https://zara.com/unsub?x=1', body: 'List-Unsubscribe=One-Click' }])
+    expect(await unsubscribe(env, mango.id, fetchImpl)).toEqual({ ok: false, oneClick: false, url: 'https://mango.com/unsub?x=1' })
+    expect(posts).toHaveLength(1)
   })
 })

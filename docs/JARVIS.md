@@ -2,6 +2,16 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.32 : e-mails plus rapides à traiter
+
+- **Filtre par boîte** : les pastilles (Toutes, iCloud, La Poste, ESSEC) filtrent tous les onglets, compteurs et ménage compris ; chaque pastille montre ses messages ouverts, ou son souci.
+- **Lots plus anciens** : quand À traiter, À faire et À lire sont vides, le Cockpit récupère tout seul les 30 messages suivants encore dans la boîte de réception, plus anciens que ce qu'il connaît (par boîte), triés sans IA. Bouton « Récupérer 30 e-mails plus anciens » au bas d'À traiter. Les messages encore à traiter ne sont plus oubliés après 90 jours.
+- **Balayer** une ligne : ← Archiver ; → À lire (dans À traiter) ou À traiter (dans À lire).
+- **Recherche** dans la liste (expéditeur, objet, extrait), sans accents ni majuscules.
+- **Pourquoi ici ?** : chaque message dit la règle ou l'indice du tri local (règle, newsletter, promo, no-reply, mot d'action repéré).
+- **Se désabonner en un geste** : si l'expéditeur l'accepte (en-tête `List-Unsubscribe-Post`, RFC 8058), la boîte aux lettres envoie la demande elle-même, sans IA ni page à ouvrir ; sinon sa page s'ouvre.
+- **Quel bouton choisir ?** (bouton ? en haut) : Jarvis, Archiver, À lire, Corbeille, Spam, Se désabonner, Masquer, Dossier en une ligne chacun. « Ranger… » des dossiers devient « Dossier… » (Ranger reste pour les pièces jointes).
+
 ## V0.31.3 : correctif, toucher un champ ne casse plus l'écran
 
 - **Bug** : depuis la V0.31.2, toucher un champ (la barre Jarvis sous « Bonsoir », une note, une recherche) faisait planter les boutons flottants, et avec eux tout l'écran. Cause : deux hooks React combinés par un `||`, le second n'était plus appelé pendant la saisie.

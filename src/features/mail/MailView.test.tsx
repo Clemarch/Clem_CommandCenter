@@ -92,4 +92,51 @@ describe('centre e-mails (interface)', () => {
     expect(await screen.findByText('🔴 ESSEC · accès refusé', { exact: false })).toBeTruthy()
     expect(calls.some((c) => c.url.includes('/mail/probe'))).toBe(true)
   })
+
+  it('V0.32 : filtre par boîte et aide sur les boutons', async () => {
+    ui()
+    expect(await screen.findByText('Votre colis vous attend')).toBeTruthy()
+    // Filtre : la liste est redemandée pour cette boîte seulement
+    fireEvent.click(await screen.findByRole('tab', { name: /^ESSEC/ }))
+    await waitFor(() => expect(calls.some((c) => c.url.includes('acc=g%3Amoi%40essec.edu'))).toBe(true))
+    // Aide sur les boutons
+    fireEvent.click(screen.getByLabelText('Quel bouton choisir ?'))
+    expect(await screen.findByText('Masquer ou Spam ?', { exact: false })).toBeTruthy()
+  })
+
+  it('V0.32 : balayer une ligne vers la gauche l’archive', async () => {
+    ui()
+    const line = await screen.findByText('Votre colis vous attend')
+    const target = line.closest('div[style]') ?? line
+    fireEvent.touchStart(target, { touches: [{ clientX: 300, clientY: 10 }] })
+    fireEvent.touchMove(target, { touches: [{ clientX: 120, clientY: 12 }] })
+    fireEvent.touchEnd(target, { touches: [] })
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toEqual({ ids: ['1'], action: 'archive' }))
+  })
 })
+
+describe('V0.32 : boîte vide', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  it('tout est traité : récupère tout seul les e-mails plus anciens', async () => {
+    A.useDb(db)
+    await db.delete(); await db.open(); await seed(db)
+    await A.setMeta('syncUrl', 'https://box.example')
+    await A.setMeta('syncToken', 'k')
+    const urls: string[] = []
+    let older = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(url)
+      if (url.includes('/mail/status') || url.includes('/mail/probe')) return new Response(JSON.stringify({ configured: true, boxes: [{ key: 'imap', box: 'La Poste', read: 0, kept: 0, aside: 0, state: 'ok' }] }))
+      if (url.includes('/mail/older')) { older = true; return new Response(JSON.stringify({ added: 1, more: true, boxes: [{ box: 'La Poste', added: 1, more: true }] })) }
+      if (url.includes('/mail/list')) {
+        const list = older ? { ...LIST, messages: [msg('9', { subject: 'Vieux message', kind: 'jarvis' })], counts: { todo: 1, important: 0, aside: 0, done: 0, all: 1 } } : { ...LIST, messages: [], senders: [], counts: { todo: 0, important: 0, aside: 0, done: 4, all: 4 } }
+        return new Response(JSON.stringify(list))
+      }
+      return new Response('{}')
+    }))
+    render(<NavProvider><ToastProvider><MailView /></ToastProvider></NavProvider>)
+    expect(await screen.findByText('Vieux message', {}, { timeout: 3000 })).toBeTruthy()
+    expect(urls.filter((u) => u.includes('/mail/older'))).toHaveLength(1)
+  })
+})
+

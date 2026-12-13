@@ -37,12 +37,18 @@ export interface MailMsg {
   seen: boolean
   state: MailState
   folder?: string
+  /** V0.32 : pourquoi le tri local l'a rangé là (règle, indice), sans IA */
+  why?: string
+  /** V0.32 : l'expéditeur accepte le désabonnement en un geste (RFC 8058) */
+  oneClick?: boolean
 }
-export interface MailSender { sender: string; name: string; n: number; unsub?: string }
+export interface MailSender { sender: string; name: string; n: number; unsub?: string; id?: string; oneClick?: boolean }
 export interface MailList {
   messages: MailMsg[]
   counts: Record<MailView | 'all', number>
   senders: MailSender[]
+  /** V0.32 : messages encore ouverts (à traiter, à faire, à lire) par boîte */
+  open?: Record<string, number>
   week: { received: number; important: number; analysed: number; trashed: number; archived: number }
 }
 export interface MailFolder { name: string; label: string }
@@ -114,13 +120,38 @@ export const mailFolders = (acc: string) => call<{ folders: MailFolder[] }>(`/ma
 export const googleConnect = (hint?: string) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint }) })
 export const googleRemove = (user: string) => call<{ ok: boolean }>('/mail/google/remove', { method: 'POST', body: JSON.stringify({ user }) })
 
-/** Liste d'une vue ; la dernière réponse est gardée pour l'afficher hors réseau. */
-export async function listMail(view: MailView = 'todo'): Promise<MailList> {
-  const r = await call<MailList>(`/mail/list?view=${view}`)
-  await setMeta(`mailList:${view}`, r)
+/** Liste d'une vue (V0.32 : d'une seule boîte si `acc`) ; la dernière réponse est gardée pour l'afficher hors réseau. */
+export async function listMail(view: MailView = 'todo', acc = ''): Promise<MailList> {
+  const r = await call<MailList>(`/mail/list?view=${view}${acc ? `&acc=${encodeURIComponent(acc)}` : ''}`)
+  await setMeta(`mailList:${view}${acc ? `:${acc}` : ''}`, r)
   return r
 }
-export const cachedMail = (view: MailView = 'todo') => getMeta<MailList>(`mailList:${view}`)
+export const cachedMail = (view: MailView = 'todo', acc = '') => getMeta<MailList>(`mailList:${view}${acc ? `:${acc}` : ''}`)
+
+/** V0.32 : tout est traité, on récupère les messages suivants plus anciens (tri local, sans IA). */
+export interface OlderResult { added: number; more: boolean; boxes: Array<{ box: string; added: number; more: boolean; error?: string }> }
+export const olderMail = (acc = '') => call<OlderResult>('/mail/older', { method: 'POST', body: JSON.stringify({ acc }) })
+
+/** V0.32 : désabonnement déterministe ; `ok` = fait sans ouvrir de page, sinon `url` à ouvrir. */
+export interface UnsubResult { ok: boolean; oneClick: boolean; url?: string; error?: string; sender?: string }
+export const unsubscribeMail = (id: string) => call<UnsubResult>('/mail/unsubscribe', { method: 'POST', body: JSON.stringify({ id }) })
+
+/** V0.32 : recherche dans la liste chargée (expéditeur, objet, extrait, boîte), sans accents ni majuscules. */
+const fold = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+export function matchMail(m: MailMsg, q: string): boolean {
+  const words = fold(q).split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const hay = fold(`${m.from} ${m.sender} ${m.subject} ${m.snippet} ${m.box}`)
+  return words.every((w) => hay.includes(w))
+}
+
+/** V0.32 : ce que font les balayages d'une ligne selon l'onglet (gauche, droite). */
+export function swipeActions(view: MailView): { left?: MailAction; right?: MailAction } {
+  if (view === 'todo') return { left: 'archive', right: 'toRead' }
+  if (view === 'aside') return { left: 'archive', right: 'toInbox' }
+  if (view === 'important') return { left: 'archive' }
+  return {}
+}
 
 export const actMail = (ids: string[], action: MailAction, folder?: string) => call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(folder ? { folder } : {}) }) })
 export const actSender = (sender: string, action: 'trash' | 'archive' | 'seen' | 'keep', rule?: RuleKind) => call<ActResult & { rule: RuleKind | null }>('/mail/sender', { method: 'POST', body: JSON.stringify({ sender, action, ...(rule ? { rule } : {}) }) })
