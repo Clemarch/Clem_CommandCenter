@@ -97,7 +97,7 @@ export class Imap {
 const quote = (s) => `"${String(s).replace(/(["\\])/g, '\\$1')}"`
 const imapDate = (d) => `${d.getUTCDate()}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}-${d.getUTCFullYear()}`
 
-const HEAD_FIELDS = 'FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING LIST-UNSUBSCRIBE PRECEDENCE'
+const HEAD_FIELDS = 'FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE'
 
 /** Littéraux d'une réponse FETCH, rangés par section (« HEADER », « TEXT », « BODY[] »). */
 export function fetchParts(r) {
@@ -156,6 +156,36 @@ export async function fetchNew(socket, auth, state = {}, now = new Date()) {
     }
     const last = uids.length ? Math.max(uids[uids.length - 1], state.last ?? 0) : (fresh ? 0 : state.last)
     return { messages, state: { validity, last } }
+  } finally {
+    await imap.close()
+  }
+}
+
+/**
+ * V0.32 : lot suivant de messages plus anciens encore dans la boîte de réception (Inbox Zero, à rebours) :
+ * les `max` plus récents parmi ceux d'UID inférieur à `before`. Ils sont encore là, donc pas encore traités.
+ */
+export async function fetchOlder(socket, auth, { validity, before, max = MAX_PER_RUN }) {
+  const imap = await openImap(socket, auth)
+  try {
+    const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
+    const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
+    if (validity && v !== validity) return { messages: [], validity: v, more: false, before: 0 }
+    if (before <= 1) return { messages: [], validity: v, more: false, before }
+    const search = (await imap.cmd(`UID SEARCH UID 1:${before - 1}`)).join(' ')
+    const uids = (search.match(/^\* SEARCH ?(.*)$/im)?.[1] ?? '').split(/\s+/).map(Number).filter((u) => u > 0 && u < before).sort((a, b) => a - b)
+    const take = uids.slice(-max)
+    const messages = []
+    if (take.length) {
+      const rows = await imap.cmd(`UID FETCH ${take.join(',')} (UID FLAGS BODY.PEEK[HEADER.FIELDS (${HEAD_FIELDS})] BODY.PEEK[TEXT]<0.${TEXT_BYTES}>)`)
+      for (const r of rows) {
+        if (!/^\* \d+ FETCH/i.test(r)) continue
+        const p = fetchParts(r)
+        if (!p.uid || !take.includes(p.uid)) continue
+        messages.push({ uid: p.uid, seen: p.seen, raw: `${p.header.replace(/\s+$/, '')}\r\n\r\n${p.text}` })
+      }
+    }
+    return { messages, validity: v, more: uids.length > take.length, before: take.length ? take[0] : before }
   } finally {
     await imap.close()
   }
@@ -366,6 +396,8 @@ export function parseMail(raw) {
     date: headers.date || '',
     list: Boolean(headers['list-unsubscribe'] || /bulk|list/i.test(headers.precedence || '')),
     unsub: headers['list-unsubscribe']?.match(/<(https:[^>]+)>/)?.[1] ?? '',
+    // V0.32 : désabonnement en un geste (RFC 8058) : l'expéditeur accepte un simple POST, sans page à ouvrir
+    oneClick: /one-click/i.test(headers['list-unsubscribe-post'] || ''),
     text: text.slice(0, TEXT_MAX),
   }
 }
@@ -385,22 +417,31 @@ const ACTION = /\b(colis|commande|livr|retrait|point relais|relais|consigne|lock
 const PROMO = /(-\s?\d{1,2}\s?%|\bsoldes?\b|\bpromo|\boffres?\b|derni[èe]re chance|black friday|cyber monday|code promo|r[ée]duction|\bnouveaut[ée]s?\b|collection|vente priv[ée]e|jusqu'?(à|a) -|exclusivit|ne manquez pas|d[ée]couvrez|newsletter|\bdeal|flash|gratuit|free trial|unlock|premium)/i
 const isPromo = (m) => PROMO.test(`${m.subject} ${m.text.slice(0, 400)}`)
 
-export function classify(m, rules = {}) {
-  if (!m.text && !m.subject) return 'drop'
+/**
+ * V0.32 : le tri dit pourquoi (« Pourquoi ici ? » dans le message) : la règle ou l'indice qui a décidé.
+ * Déterministe, sans IA ni coût.
+ */
+export function triage(m, rules = {}) {
+  if (!m.text && !m.subject) return { kind: 'drop', why: 'Message vide' }
   const hay = `${m.from}\n${m.subject}`.toLowerCase()
-  const hit = (list) => (Array.isArray(list) ? list : []).some((p) => { const t = String(p || '').trim().toLowerCase(); return t.length >= 2 && hay.includes(t) })
-  if (hit(rules.important)) return 'jarvis'
-  if (hit(rules.ignore)) return 'drop'
-  if (hit(rules.aside)) return 'aside'
+  const hit = (list) => (Array.isArray(list) ? list : []).find((p) => { const t = String(p || '').trim().toLowerCase(); return t.length >= 2 && hay.includes(t) })
+  const r = (kind, why) => ({ kind, why })
+  let p
+  if ((p = hit(rules.important))) return r('jarvis', `Ta règle « Toujours à traiter » : ${p}`)
+  if ((p = hit(rules.ignore))) return r('drop', `Ta règle « Masquer » : ${p}`)
+  if ((p = hit(rules.aside))) return r('aside', `Ta règle « Toujours à lire » : ${p}`)
   const action = ACTION.test(`${m.subject} ${m.text.slice(0, 1500)}`)
   const bulk = m.list || /newsletter|promo@|marketing@|news@|offres?@|deals?@|no-?reply|noreply|info@|hello@|bonjour@/i.test(m.from)
   // V0.31.2 : envoi de masse qui ressemble à une promo → à lire, même s'il dit « rendez-vous » ou « commande »
-  if (bulk && isPromo(m) && !/\b(colis|facture|billet|r[ée]servation confirm|confirmation de (commande|r[ée]servation)|exp[ée]di|livr[ée]|[àa] retirer)\b/i.test(m.subject)) return 'aside'
-  if (/newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from) && !ACTION.test(m.subject)) return 'aside'
-  if (m.list && !ACTION.test(m.subject)) return 'aside'
-  if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@/i.test(m.from) && !action) return 'aside'
-  return 'jarvis'
+  if (bulk && isPromo(m) && !/\b(colis|facture|billet|r[ée]servation confirm|confirmation de (commande|r[ée]servation)|exp[ée]di|livr[ée]|[àa] retirer)\b/i.test(m.subject)) return r('aside', 'Envoi en masse au ton promotionnel')
+  if (/newsletter|promo@|marketing@|news@|offres?@|deals?@/i.test(m.from) && !ACTION.test(m.subject)) return r('aside', 'Adresse d’envoi de newsletter ou de promo')
+  if (m.list && !ACTION.test(m.subject)) return r('aside', 'Liste de diffusion (lien de désabonnement), rien d’actionnable dans l’objet')
+  if (/no-?reply|do-?not-?reply|notifications?@|info@|bonjour@|hello@/i.test(m.from) && !action) return r('aside', 'Envoi automatique (no-reply, notifications) sans action détectée')
+  const word = ACTION.exec(`${m.subject} ${m.text.slice(0, 1500)}`)?.[0]
+  return r('jarvis', word ? `Mot d’action repéré : « ${word.toLowerCase()} »` : bulk ? 'Envoi automatique avec une action possible' : 'Écrit par une personne')
 }
+
+export const classify = (m, rules = {}) => triage(m, rules).kind
 
 /**
  * Famille d'un message pour le tableau de bord (V0.31) : « action » (colis, facture, rendez-vous…),

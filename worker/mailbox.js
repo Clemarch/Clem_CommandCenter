@@ -41,7 +41,8 @@
  *   POST /share, POST /share/<id>/delete, GET /s/<id>   (V0.30) listes partagées en lecture seule : voir share.js.
  *                                        /s/<id> est le seul accès public (lien de 24 caractères aléatoires).
  *
- *   /mail/status|check|list|read|act|sender|folders|rules|prefs|google/start|google/remove   (V0.31) centre e-mails :
+ *   /mail/status|check|list|read|act|sender|folders|rules|prefs|google/start|google/remove   (V0.31) centre e-mails ;
+ *   /mail/older, /mail/unsubscribe (V0.32) lot plus ancien, désabonnement en un geste :
  *                                        index, actions dans la boîte, comptes Google (voir mailcenter.js).
  *   GET  /oauth/google/callback          (V0.31, public) retour de la connexion Google : un état à usage unique.
  *   GET  /f/<id> (public), POST /files/<id>/delete   (V0.31.2) billets liés aux événements : voir files.js.
