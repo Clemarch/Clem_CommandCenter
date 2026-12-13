@@ -25,7 +25,7 @@ export function CalendarOutCard({ now }: { now: Date }) {
     <section className="mt-6">
       <div className="mb-2 flex items-baseline justify-between px-1">
         <span className="kicker !text-[12px] tracking-wider">VERS LE CALENDRIER</span>
-        <button className="text-[13.5px] font-semibold text-accent" onClick={() => setOpen('new')}>＋</button>
+        <button aria-label="Nouvel événement" className="text-[13.5px] font-semibold text-accent" onClick={() => setOpen('new')}>＋</button>
       </div>
       <div className="card divide-y divide-[var(--c-line)] overflow-hidden">
           {list.map((d) => (

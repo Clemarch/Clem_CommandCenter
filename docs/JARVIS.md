@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.31.1 : statut des boîtes en direct, connexion Google réparée, pièces jointes rangées
+
+- **Statut en direct** : à l'ouverture d'E-mails (puis chaque minute), `POST /mail/probe` teste la connexion de chaque boîte (identifiants seulement). Pastille 🟢 connectée, 🔴 accès refusé (de ton côté : mot de passe changé ou révoqué, autorisation Google retirée), 🟠 service indisponible (fournisseur ou réseau, nouvel essai seul), ⚪️ réglage manquant ; depuis quand, et dernière connexion réussie. Réglages › E-mails › Vérifier les connexions maintenant.
+- **Connexion Google** : Safari bloquait sans rien dire la page Google ouverte après l'attente réseau. L'onglet s'ouvre au toucher (ou la page s'ouvre par-dessus l'app installée), avec un lien de secours.
+- **Pièces jointes** : listées à la lecture d'un message ; « Ranger… » les met dans une note « 📎 objet » du projet suggéré (PDF lisible et cherchable). Jarvis sait quels fichiers accompagnent un message analysé.
+
 ## V0.31 : centre e-mails, ESSEC par Google, notes repensées
 
 - **Centre E-mails** (Inbox › carte ✉️ E-mails, Réglages › E-mails, carte « Courrier du jour » de l'accueil) : chaque message relevé est **indexé et visible** (objet, extrait, expéditeur), plus rien n'est caché. Onglets À décider, Importants, De côté, Traités ; lecture du message entier à la demande ; **actions dans la vraie boîte** : Archiver, Ranger dans un dossier, Corbeille, Marquer lu (IMAP `UID MOVE`, ou `COPY` + `\Deleted` + `UID EXPUNGE`), Rien à faire ; sélection multiple ; **Ménage rapide** par expéditeur bavard (tout archiver ou à la corbeille + règle, lien de désabonnement). **Analyse automatique** réglable (⚙︎) : allumée, les messages importants partent seuls à Jarvis ; éteinte, rien ne part sans toi. Premier passage : 7 jours, 30 messages par boîte ; relève légère (en-têtes + 12 Ko de texte) pour tenir dans le forfait gratuit de Cloudflare.

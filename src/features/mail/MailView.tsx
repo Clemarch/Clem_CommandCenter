@@ -10,9 +10,8 @@ import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
-import { ago } from '../../lib/format'
 import {
-  actMail, actSender, addRule, CAT_LABEL, cachedMail, checkMail, groupByDay, listMail, mailStatus, senderName, STATE_LABEL,
+  actMail, actSender, addRule, boxHealth, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, senderName, STATE_LABEL,
   type MailAction, type MailList, type MailMsg, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { MailSheet, RULE_LABEL } from './MailSheet'
@@ -49,7 +48,14 @@ export function MailView() {
       setOffline(e instanceof Error ? e.message : 'Hors ligne')
     } finally { setLoading(false) }
   }, [])
-  useEffect(() => { void mailStatus().then(setSt).catch(() => setSt(null)) }, [])
+  // V0.31.1 : état réel des boîtes à l'ouverture (connexion testée, pas seulement la dernière relève), puis chaque minute
+  useEffect(() => {
+    let alive = true
+    const probe = () => probeMail().then((r) => { if (alive) setSt(r) }).catch(() => {})
+    void mailStatus().then((r) => { if (alive) setSt(r) }).catch(() => setSt(null)).then(probe)
+    const iv = window.setInterval(() => { if (document.visibilityState === 'visible') void probe() }, 60_000)
+    return () => { alive = false; window.clearInterval(iv) }
+  }, [])
   useEffect(() => { setPicked(new Set()); void load(view) }, [view, load])
 
   const check = async () => {
@@ -134,11 +140,14 @@ export function MailView() {
         )}
         {boxes.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
-            {boxes.map((b) => (
-              <button key={b.key} onClick={() => b.error && toast.show(`${b.box} : ${b.error}`)} className={`rounded-full px-2.5 py-1 text-[12px] ${b.error ? 'bg-imp/10 text-imp' : 'bg-bg-3 text-ink-2'}`}>
-                {b.error ? '⚠️ ' : ''}{b.box}{b.at ? ` · ${ago(b.at)}` : ' · jamais relevée'}
-              </button>
-            ))}
+            {boxes.map((b) => {
+              const h = boxHealth(b)
+              return (
+                <button key={b.key} aria-label={`${b.box} : ${h.label}`} onClick={() => toast.show(h.detail)} className={`rounded-full px-2.5 py-1 text-[12px] ${h.tone === 'bad' ? 'bg-imp/10 text-imp' : h.tone === 'warn' ? 'bg-[#ff9500]/12 text-[#c76f00]' : 'bg-bg-3 text-ink-2'}`}>
+                  {h.dot} {b.box} · {h.label}
+                </button>
+              )
+            })}
           </div>
         )}
         {offline && <p className="mt-2 text-[12.5px] text-ink-3">Hors ligne : dernière liste connue ({offline}).</p>}

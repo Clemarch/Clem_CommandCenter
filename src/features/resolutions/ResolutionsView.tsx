@@ -117,7 +117,7 @@ export function ResolutionsView() {
             {!current.autoTrack && (
               <form className="mt-3 flex gap-2" onSubmit={async (e) => { e.preventDefault(); await plus(current, comment); setComment('') }}>
                 <input className="field" placeholder="Commentaire (facultatif)" value={comment} onChange={(e) => setComment(e.target.value)} />
-                <Button variant="primary" type="submit">+1</Button>
+                <Button variant="primary" type="submit" aria-label="Ajouter 1">+1</Button>
               </form>
             )}
             <ul className="mt-4 max-h-[45dvh] space-y-1 overflow-y-auto">

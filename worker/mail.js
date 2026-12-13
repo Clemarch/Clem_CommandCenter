@@ -162,7 +162,7 @@ export async function fetchNew(socket, auth, state = {}, now = new Date()) {
 }
 
 /** Messages entiers, lus à la demande (« Lire », « Analyser avec Jarvis ») : uid → message brut. */
-export async function fetchFull(socket, auth, { uids, validity }) {
+export async function fetchFull(socket, auth, { uids, validity, max = FULL_BYTES }) {
   const imap = await openImap(socket, auth)
   try {
     const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
@@ -171,7 +171,7 @@ export async function fetchFull(socket, auth, { uids, validity }) {
     const out = new Map()
     // Un par un : chaque message peut peser jusqu'à 300 ko
     for (const uid of uids) {
-      const rows = await imap.cmd(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${FULL_BYTES}>)`)
+      const rows = await imap.cmd(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${max}>)`)
       const p = fetchParts(rows.find((r) => /^\* \d+ FETCH/i.test(r)) ?? '')
       if (p.full) out.set(uid, p.full)
     }
@@ -299,6 +299,43 @@ function partText(raw, depth = 0) {
   if (type.startsWith('text/html')) return { plain: '', html: text }
   if (type.startsWith('text/plain')) return { plain: text, html: '' }
   return { plain: '', html: '' }
+}
+
+/**
+ * V0.31.1 : pièces jointes (billets, factures, confirmations). Chaque fichier nommé, ou marqué « attachment » ;
+ * les petites images en ligne (logos, signatures) sont laissées de côté. `data` : le contenu encore encodé.
+ */
+function walkFiles(raw, out = [], depth = 0) {
+  const { headers, body } = splitHead(raw)
+  const type = (headers['content-type'] || 'text/plain').toLowerCase()
+  if (type.startsWith('multipart/') && depth < 6) {
+    const boundary = param(headers['content-type'], 'boundary')
+    if (!boundary) return out
+    for (const p of body.split(`--${boundary}`).slice(1).filter((x) => !x.startsWith('--'))) walkFiles(p.replace(/^\r?\n/, ''), out, depth + 1)
+    return out
+  }
+  const disp = headers['content-disposition'] || ''
+  const name = decodeWords(param(disp, 'filename') || param(headers['content-type'], 'name') || '').trim()
+  const attached = /attachment/i.test(disp)
+  if (!name && !attached) return out
+  if (/^image\//.test(type) && !attached && body.length < 40_000) return out
+  const cte = (headers['content-transfer-encoding'] || '').toLowerCase()
+  const size = cte === 'base64' ? Math.floor(body.replace(/\s/g, '').length * 0.75) : body.length
+  out.push({ name: name || 'piece-jointe', type: type.split(';')[0].trim() || 'application/octet-stream', size, cte, data: body })
+  return out
+}
+
+/** Liste des pièces jointes : { index, name, type, size }. */
+export function attachmentsOf(raw) {
+  return walkFiles(raw).map((f, index) => ({ index, name: f.name, type: f.type, size: f.size }))
+}
+
+/** Le fichier n° `index`, décodé : { name, type, bytes }. */
+export function attachmentData(raw, index) {
+  const f = walkFiles(raw)[index]
+  if (!f) return null
+  const bytes = f.cte === 'base64' ? b64(f.data) : f.cte === 'quoted-printable' ? qp(f.data) : toBytes(f.data)
+  return { name: f.name, type: f.type, bytes }
 }
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', agrave: 'à', ccedil: 'ç', ecirc: 'ê', euro: '€' }

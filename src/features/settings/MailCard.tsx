@@ -2,14 +2,19 @@
 import { useEffect, useState } from 'react'
 import { Button } from '../../ui/primitives'
 import { useNav } from '../../app/nav'
-import { mailStatus, type MailStatus } from '../../domain/mail'
+import { boxHealth, mailStatus, probeMail, type MailStatus } from '../../domain/mail'
 import { MAIL_GUIDE } from '../mail/MailSettings'
 
 export function MailCard() {
   const [st, setSt] = useState<MailStatus | null>(null)
   const [msg, setMsg] = useState('')
   const { push } = useNav()
+  const [checking, setChecking] = useState(false)
   useEffect(() => { void mailStatus().then(setSt).catch((e: unknown) => setMsg(e instanceof Error ? e.message : 'Injoignable')) }, [])
+  const verify = async () => {
+    setChecking(true)
+    try { setSt(await probeMail()); setMsg('') } catch (e) { setMsg(e instanceof Error ? e.message : 'Injoignable') } finally { setChecking(false) }
+  }
   const when = st?.at ? new Date(st.at).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''
   return (
     <div>
@@ -20,10 +25,23 @@ export function MailCard() {
         </p>
       ) : (
         <p className="mt-0.5 text-[12.5px] text-ink-3">
-          {(st.boxes ?? []).map((b) => b.box).join(', ')} · relève tous les quarts d’heure{when ? `, dernière ${when}` : ''}.
-          {st.error && <span className="block text-imp">Dernière erreur : {st.error}</span>}
+          Relève tous les quarts d’heure{when ? `, dernière ${when}` : ''}.
         </p>
       )}
+      {st?.configured && (
+        <ul className="mt-2 space-y-1.5">
+          {(st.boxes ?? []).map((b) => {
+            const h = boxHealth(b)
+            return (
+              <li key={b.key} className="text-[13px]">
+                <span className="font-medium">{h.dot} {b.box}</span> <span className={h.tone === 'bad' ? 'text-imp' : 'text-ink-2'}>· {h.label}</span>
+                {h.tone !== 'ok' && <span className="block pl-6 text-[12px] text-ink-3">{h.detail}</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {st?.configured && <Button variant="ghost" className="mt-1 w-full" disabled={checking} onClick={verify}>{checking ? 'Vérification…' : 'Vérifier les connexions maintenant'}</Button>}
       <Button className="mt-2 w-full" onClick={() => push({ kind: 'mail' })}>{st?.configured ? 'Ouvrir les e-mails' : 'E-mails et règles'}</Button>
       {msg && <p className="mt-1.5 text-[13px] text-ink-2">{msg}</p>}
     </div>

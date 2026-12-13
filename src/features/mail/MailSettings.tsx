@@ -1,5 +1,6 @@
 /** Réglages des e-mails (V0.31) : analyse automatique, comptes Google, règles de tri. */
 import { useEffect, useState } from 'react'
+import { isStandalone } from '../../lib/voice'
 import { Button } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
@@ -31,11 +32,26 @@ export function MailSettings({ open, status, onClose, onChanged }: { open: boole
   const auto = async (on: boolean) => {
     try { await setAutoAnalyse(on); onChanged(); toast.show(on ? 'Les importants partent seuls vers Jarvis' : 'Rien ne part vers Jarvis sans ton geste') } catch (e) { toast.show(e instanceof Error ? e.message : 'Échec') }
   }
+  const [linking, setLinking] = useState(false)
+  /**
+   * V0.31.1 : Safari (et l'app installée) bloque sans rien dire une fenêtre ouverte après une attente réseau.
+   * On ouvre donc l'onglet tout de suite, au toucher, puis on y charge la page Google une fois l'adresse reçue ;
+   * si Safari refuse quand même l'onglet, la page Google s'ouvre à la place du Cockpit (retour par la flèche).
+   */
+  const [googleUrl, setGoogleUrl] = useState('')
   const connect = async () => {
+    // App de l'écran d'accueil : la page Google s'ouvre par-dessus le Cockpit (bouton OK pour revenir)
+    const tab = isStandalone() ? null : window.open('', '_blank')
+    setLinking(true)
+    setGoogleUrl('')
     try {
       const { url } = await googleConnect(hint.trim() || undefined)
-      window.open(url, '_blank', 'noopener')
-    } catch (e) { toast.show(e instanceof Error ? e.message : 'Connexion impossible') }
+      setGoogleUrl(url)
+      if (tab && !tab.closed) { tab.opener = null; tab.location.href = url } else window.location.assign(url)
+    } catch (e) {
+      tab?.close()
+      toast.show(e instanceof Error ? e.message : 'Connexion impossible')
+    } finally { setLinking(false) }
   }
   const google = (status?.boxes ?? []).filter((b) => b.google)
 
@@ -65,7 +81,8 @@ export function MailSettings({ open, status, onClose, onChanged }: { open: boole
             {status?.google ? (
               <>
                 <input className="field text-[14px]" inputMode="email" autoCapitalize="off" autoCorrect="off" placeholder="Adresse (facultatif), ex. b00767659@essec.edu" value={hint} onChange={(e) => setHint(e.target.value)} />
-                <Button variant="primary" className="w-full" onClick={connect}>Connecter un compte Google</Button>
+                <Button variant="primary" className="w-full" disabled={linking} onClick={connect}>{linking ? 'Ouverture de Google…' : 'Connecter un compte Google'}</Button>
+                {googleUrl && <a className="block text-center text-[14px] font-semibold text-accent" href={googleUrl} target="_blank" rel="noreferrer">La page ne s’est pas ouverte ? Touche ici</a>}
                 <p className="text-[12px] text-ink-3">Une page Google s’ouvre : connecte-toi, accepte, puis reviens ici et touche Relever.</p>
               </>
             ) : <a className="block text-[13.5px] text-urg" href={MAIL_GUIDE} target="_blank" rel="noreferrer">Préparer la connexion Google (guide) ›</a>}

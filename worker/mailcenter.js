@@ -2,10 +2,12 @@
  * Centre e-mails (V0.31) : la boîte aux lettres relève tes boîtes, garde un index de chaque message
  * (expéditeur, objet, extrait, famille) et agit dedans à ta demande.
  *
+ *   POST /mail/probe             (V0.31.1) vérifie chaque boîte maintenant (connexion seule) puis renvoie l'état
  *   GET  /mail/status            boîtes configurées, dernière relève, erreur éventuelle
  *   POST /mail/check             relève maintenant
  *   GET  /mail/list?view=…       messages indexés (todo, important, aside, done, all) + compteurs + gros expéditeurs
  *   POST /mail/read   { id }     le message complet (lu sur le serveur, rien n'est marqué lu)
+ *   POST /mail/attachment { id, index }   (V0.31.1) une pièce jointe décodée (base64), jusqu'à 6 Mo
  *   POST /mail/act    { ids, action, folder? }   trash | archive | move | seen | analyse | keep | restore
  *   POST /mail/sender { sender, action, rule? }   la même action sur tous les messages d'un expéditeur (+ règle)
  *   GET  /mail/folders?acc=…     dossiers de la boîte (pour « Ranger dans… »)
@@ -17,7 +19,7 @@
  * Analyse IA : seulement les messages « pour Jarvis » (si l'analyse automatique est active) et ceux que tu
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
-import { applyAction, categoryOf, classify, domainLabel, fetchFull, fetchNew, hostFor, listFolders, mailEntry, openImap, parseMail } from './mail.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, classify, domainLabel, fetchFull, fetchNew, hostFor, listFolders, mailEntry, openImap, parseMail } from './mail.js'
 
 const KEEP_DAYS = 90
 const VIEWS = {
@@ -73,7 +75,9 @@ async function googleAccess(env, refresh, fetchImpl) {
     body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: refresh, grant_type: 'refresh_token' }),
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok || !data.access_token) throw new Error(`Google refuse la connexion (${data.error || res.status}) : reconnecte le compte dans Réglages › Jarvis › E-mails`)
+  // 5xx : Google en panne (pas ta faute) ; 4xx (invalid_grant…) : autorisation retirée ou expirée, à refaire
+  if (res.status >= 500) throw new Error(`Google injoignable (erreur ${res.status}) : nouvel essai automatique`)
+  if (!res.ok || !data.access_token) throw new Error(`Google refuse la connexion (${data.error || res.status}) : reconnecte le compte dans E-mails › ⚙︎`)
   return data.access_token
 }
 
@@ -113,6 +117,45 @@ async function withLogin(acc, run) {
 }
 const hide = (e, acc) => String(e && e.message ? e.message : e).replaceAll(acc.secret, '•••').slice(0, 200)
 
+// ─── État des boîtes (V0.31.1) ──────────────────────────────────────────────
+
+/**
+ * D'où vient une panne : « auth » = de ton côté (mot de passe changé, mot de passe d'app révoqué,
+ * autorisation Google retirée) ; « service » = du fournisseur ou du réseau (rien à faire, ça repart seul) ;
+ * « config » = un réglage manque.
+ */
+export function diagnose(message) {
+  const m = String(message ?? '')
+  if (/Serveur inconnu|IMAP_HOST/i.test(m)) return 'config'
+  if (/AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|Invalid credentials|LOGIN failed|authentication failed|Web login required|Application-specific password|password|mot de passe|\bNO\b[^\n]*(LOGIN|AUTH)|Google refuse|invalid_grant|revoked|unauthorized_client|invalid_client/i.test(m)) return 'auth'
+  return 'service'
+}
+
+/** Note le résultat d'une connexion : dernière réussite, dernier essai, début de la panne. */
+function health(st, now, error) {
+  const at = now.toISOString()
+  if (!error) { const { error: _e, kind: _k, since: _s, ...rest } = st; return { ...rest, okAt: at, checkedAt: at } }
+  return { ...st, checkedAt: at, error, kind: diagnose(error), since: st.error ? (st.since ?? at) : at }
+}
+
+const PROBE_MS = 12_000
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, ko) => setTimeout(() => ko(new Error(`Pas de réponse du serveur en ${ms / 1000} s`)), ms))])
+
+/** Vérifie chaque boîte maintenant (connexion + identifiants, rien n'est lu) et enregistre son état. */
+export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = fetch) {
+  const accounts = await mailAccounts(env, fetchImpl)
+  const connect = await connector(connectImpl)
+  await Promise.all(accounts.map(async (acc) => {
+    const st = await mailState(env.DB, acc.key)
+    let error = ''
+    if (!acc.host) error = `Serveur inconnu : ajoute le secret IMAP_HOST${acc.suffix}`
+    else {
+      try { await withTimeout(withLogin(acc, async (auth) => { const imap = await openImap(opener(connect, acc)(), auth); await imap.close() }), PROBE_MS) } catch (e) { error = hide(e, acc) }
+    }
+    await saveMailState(env.DB, acc.key, health(st, now, error))
+  }))
+}
+
 // ─── Relève ──────────────────────────────────────────────────────────────────
 
 function isoDate(d, fallback) {
@@ -140,13 +183,19 @@ async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
     }
     // Les messages « pour Jarvis » partent entiers (le début lu à la relève peut n'être que du code HTML)
     if (toAnalyse.length) await sendToJarvis(env, acc, open, toAnalyse.map((uid) => ({ uid, validity: got.state.validity, id: `${acc.key}:${got.state.validity}:${uid}` })), now)
-    await saveMailState(env.DB, acc.key, { imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside })
+    await saveMailState(env.DB, acc.key, health({ ...st, imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside }, now, ''))
     return { box: acc.label, read: got.messages.length, kept, aside }
   } catch (e) {
     const error = hide(e, acc)
-    await saveMailState(env.DB, acc.key, { ...st, at: now.toISOString(), error })
+    await saveMailState(env.DB, acc.key, health({ ...st, at: now.toISOString() }, now, error))
     return { box: acc.label, read: 0, kept: 0, aside: 0, error }
   }
+}
+
+/** V0.31.1 : Jarvis sait quelles pièces jointes accompagnent le message (à ranger depuis E-mails). */
+function withFiles(entry, raw) {
+  const files = attachmentsOf(raw)
+  return files.length ? `${entry}\n\nPièces jointes (à ranger depuis E-mails) : ${files.map((f) => f.name).join(', ')}` : entry
 }
 
 /** Dépose les messages entiers dans to-cockpit, au format d'un partage : Jarvis les comprend à l'ouverture. */
@@ -156,7 +205,7 @@ async function sendToJarvis(env, acc, open, msgs, now) {
   for (const x of msgs) {
     const raw = full.get(x.uid)
     if (!raw) continue
-    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), mailEntry(parseMail(raw), acc.label)).run()
+    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), withFiles(mailEntry(parseMail(raw), acc.label), raw)).run()
     await env.DB.prepare("UPDATE mail_msgs SET state = 'sent', updated = ? WHERE id = ?").bind(now.toISOString(), x.id).run()
     n++
   }
@@ -261,7 +310,25 @@ async function readOne(env, id, connectImpl, fetchImpl) {
   const raw = full.get(r.uid)
   if (!raw) throw new Error('Message introuvable : déplacé ou supprimé depuis')
   const m = parseMail(raw)
-  return { ...ROW(r), text: m.text }
+  return { ...ROW(r), text: m.text, attachments: attachmentsOf(raw) }
+}
+
+const ATTACH_MAX = 6 * 1024 * 1024
+/** V0.31.1 : une pièce jointe, lue à la demande (jusqu'à 6 Mo), pour la ranger dans un projet du Cockpit. */
+async function readAttachment(env, id, index, connectImpl, fetchImpl) {
+  const [r] = await rowsFor(env.DB, [id])
+  if (!r) throw new Error('Message inconnu')
+  const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
+  if (!acc) throw new Error('Boîte retirée')
+  const connect = await connector(connectImpl)
+  const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [r.uid], validity: r.validity, max: Math.ceil(ATTACH_MAX * 1.4) }))
+  const raw = full.get(r.uid)
+  if (!raw) throw new Error('Message introuvable : déplacé ou supprimé depuis')
+  const f = attachmentData(raw, index)
+  if (!f || !f.bytes.length) throw new Error('Pièce jointe introuvable (trop lourde ?)')
+  let bin = ''
+  for (let i = 0; i < f.bytes.length; i += 0x8000) bin += String.fromCharCode(...f.bytes.subarray(i, i + 0x8000))
+  return { name: f.name, type: f.type, size: f.bytes.length, data: btoa(bin) }
 }
 
 // ─── Connexion Google (comptes d'école ou d'entreprise) ──────────────────────
@@ -327,7 +394,11 @@ export async function googleCallback(env, url, fetchImpl = fetch) {
 export async function handleMail(request, env, path, url, reply, fetchImpl = fetch, connectImpl) {
   const body = async () => { try { return await request.json() } catch { return null } }
   const post = request.method === 'POST'
-  if (path === '/mail/status') {
+  if (path === '/mail/status' || path === '/mail/probe') {
+    if (path === '/mail/probe') {
+      if (!post) return reply('Méthode refusée', 405)
+      await probeMail(env, connectImpl, new Date(), fetchImpl)
+    }
     const accounts = await mailAccounts(env, fetchImpl)
     const google = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
     if (!accounts.length) return json(reply, { configured: false, google })
@@ -337,7 +408,9 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
       const st = await mailState(env.DB, acc.key)
       read += st.read ?? 0; kept += st.kept ?? 0; aside += st.aside ?? 0
       if ((st.at ?? '') > at) at = st.at
-      boxes.push({ key: acc.key, box: acc.label, user: acc.user, ...(acc.google ? { google: true } : {}), ...(acc.host ? {} : { error: 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix }), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, ...(st.error ? { error: st.error } : {}) })
+      const error = acc.host ? st.error : 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix
+      const state = error ? (acc.host ? (st.kind ?? diagnose(error)) : 'config') : st.okAt || st.at ? 'ok' : 'unknown'
+      boxes.push({ key: acc.key, box: acc.label, user: acc.user, ...(acc.google ? { google: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
     }
     const error = boxes.find((x) => x.error)?.error
     const prefs = await mailState(env.DB, 'prefs')
@@ -352,6 +425,11 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
     try { return json(reply, await readOne(env, String(input?.id ?? ''), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
+  }
+  if (path === '/mail/attachment') {
+    if (!post) return reply('Méthode refusée', 405)
+    const input = await body()
+    try { return json(reply, await readAttachment(env, String(input?.id ?? ''), Number(input?.index ?? 0), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
   }
   if (path === '/mail/act') {
     if (!post) return reply('Méthode refusée', 405)

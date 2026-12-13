@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error module JS autonome, sans types
 import { handle } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { actOn, googleCallback, googleStart, mailAccounts, pollMail, senderKey } from './mailcenter.js'
+import { actOn, diagnose, handleMail, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey } from './mailcenter.js'
 // @ts-expect-error module JS autonome, sans types
-import { decodeFolder, fetchParts, findFolder } from './mail.js'
+import { attachmentData, attachmentsOf, decodeFolder, fetchParts, findFolder } from './mail.js'
 import { fakeD1, fakeImap, PARCEL, PROMO } from './testkit'
 
 const auth = { Authorization: 'Bearer k' }
@@ -132,5 +132,48 @@ describe('V0.31 : centre e-mails', () => {
     const r = await handle(new Request('https://w.dev/oauth/google/callback?state=x&code=y'), env)
     expect(r.status).toBe(400)
     expect(await r.text()).toContain('Lien expiré')
+  })
+
+  it('V0.31.1 : état de chaque boîte en direct, et d’où vient la panne (toi, le service, un réglage)', async () => {
+    expect(diagnose('a1 NO [AUTHENTICATIONFAILED] Invalid credentials')).toBe('auth')
+    expect(diagnose('Google refuse la connexion (invalid_grant) : reconnecte')).toBe('auth')
+    expect(diagnose('Google injoignable (erreur 503) : nouvel essai automatique')).toBe('service')
+    expect(diagnose('Pas de réponse du serveur en 12 s')).toBe('service')
+    expect(diagnose('Serveur inconnu : ajoute le secret IMAP_HOST_2')).toBe('config')
+    const { env, mails, call } = await setup()
+    let st = await (await call('/mail/status')).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'ok', okAt: expect.any(String) })
+    await probeMail(env, () => fakeImap(mails, [], true), new Date(2026, 11, 13, 9))
+    st = await (await call('/mail/status')).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'auth', since: new Date(2026, 11, 13, 9).toISOString() })
+    expect(st.boxes[0].error).not.toContain('secret')
+    await probeMail(env, () => fakeImap(mails, [], true), new Date(2026, 11, 13, 10))
+    expect((await (await call('/mail/status')).json()).boxes[0].since).toBe(new Date(2026, 11, 13, 9).toISOString())
+    const log: string[] = []
+    await probeMail(env, () => fakeImap(mails, log), new Date(2026, 11, 13, 11))
+    st = await (await call('/mail/status')).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'ok', okAt: new Date(2026, 11, 13, 11).toISOString() })
+    expect(st.boxes[0].error).toBeUndefined()
+    expect(log.some((l) => /FETCH|EXAMINE/.test(l))).toBe(false)
+  })
+
+  it('V0.31.1 : pièces jointes listées à la lecture, et lues une à une pour être rangées', async () => {
+    const pdf = Buffer.from('%PDF-1.4 billet').toString('base64')
+    const TICKET = ['From: SNCF <billets@sncf.example>', 'Subject: Vos billets', 'Content-Type: multipart/mixed; boundary="z"', '', '--z', 'Content-Type: text/plain; charset=utf-8', '', 'Bon voyage', '--z', 'Content-Type: image/png; name="logo.png"', 'Content-Disposition: inline; filename="logo.png"', 'Content-Transfer-Encoding: base64', '', 'iVBORw0KGgo=', '--z', 'Content-Type: application/pdf; name="=?UTF-8?Q?billet_Paris-Lyon.pdf?="', 'Content-Disposition: attachment; filename="=?UTF-8?Q?billet_Paris-Lyon.pdf?="', 'Content-Transfer-Encoding: base64', '', pdf, '--z--', ''].join('\r\n')
+    expect(attachmentsOf(TICKET)).toEqual([{ index: 0, name: 'billet Paris-Lyon.pdf', type: 'application/pdf', size: expect.any(Number) }])
+    expect(new TextDecoder().decode(attachmentData(TICKET, 0).bytes)).toBe('%PDF-1.4 billet')
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@laposte.example', IMAP_PASS: 'secret' }
+    const mails = { 21: TICKET }
+    await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 12, 9))
+    const reply = (b: string, status = 200, type = 'text/plain') => new Response(b, { status, headers: { 'Content-Type': type } })
+    const call = (path: string, body: unknown) => handleMail(new Request(`https://w.dev${path}`, { method: 'POST', body: JSON.stringify(body) }), env, path, new URL(`https://w.dev${path}`), reply, fetch, () => fakeImap(mails, [])) as Promise<Response>
+    const list = await (await handleMail(new Request('https://w.dev/mail/list'), env, '/mail/list', new URL('https://w.dev/mail/list'), reply)).json()
+    const id = list.messages[0].id
+    const read = await (await call('/mail/read', { id })).json()
+    expect(read.attachments).toHaveLength(1)
+    const file = await (await call('/mail/attachment', { id, index: 0 })).json()
+    expect(file).toMatchObject({ name: 'billet Paris-Lyon.pdf', type: 'application/pdf' })
+    expect(Buffer.from(file.data, 'base64').toString()).toBe('%PDF-1.4 billet')
+    expect((await call('/mail/attachment', { id, index: 3 })).status).toBe(422)
   })
 })

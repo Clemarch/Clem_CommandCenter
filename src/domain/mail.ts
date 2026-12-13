@@ -12,7 +12,9 @@ export const MAIL_PREFIX = 'Jarvis trie cet e-mail\n---\n'
 
 export interface MailRules { important: string[]; aside: string[]; ignore: string[] }
 export type RuleKind = keyof MailRules
-export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; at?: string; read: number; kept: number; aside: number; error?: string }
+/** V0.31.1 : ok, auth (de ton côté : mot de passe changé, accès retiré), service (panne du fournisseur ou du réseau), config (réglage manquant). */
+export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown'
+export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
 export interface MailStatus { configured: boolean; google?: boolean; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
 
 export type MailView = 'todo' | 'important' | 'aside' | 'done'
@@ -100,11 +102,14 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const mailStatus = () => call<MailStatus>('/mail/status')
+/** Vérifie chaque boîte maintenant (connexion seule, quelques secondes) et renvoie l'état. */
+export const probeMail = () => call<MailStatus>('/mail/probe', { method: 'POST' })
 export const checkMail = () => call<MailStatus>('/mail/check', { method: 'POST' })
 export const getRules = () => call<MailRules>('/mail/rules')
 export const saveRules = (r: MailRules) => call<MailRules>('/mail/rules', { method: 'POST', body: JSON.stringify(r) })
 export const setAutoAnalyse = (auto: boolean) => call<{ auto: boolean }>('/mail/prefs', { method: 'POST', body: JSON.stringify({ auto }) })
-export const readMail = (id: string) => call<MailMsg & { text: string }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+export interface MailAttachment { index: number; name: string; type: string; size: number }
+export const readMail = (id: string) => call<MailMsg & { text: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
 export const mailFolders = (acc: string) => call<{ folders: MailFolder[] }>(`/mail/folders?acc=${encodeURIComponent(acc)}`)
 export const googleConnect = (hint?: string) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint }) })
 export const googleRemove = (user: string) => call<{ ok: boolean }>('/mail/google/remove', { method: 'POST', body: JSON.stringify({ user }) })
@@ -127,4 +132,55 @@ export async function addRule(kind: RuleKind, pattern: string): Promise<MailRule
   const next: MailRules = { important: r.important.filter((x) => x !== p), aside: r.aside.filter((x) => x !== p), ignore: r.ignore.filter((x) => x !== p) }
   next[kind] = [...next[kind], p]
   return saveRules(next)
+}
+
+const hm = (iso: string, now: Date) => {
+  const d = new Date(iso)
+  const min = Math.round((now.getTime() - d.getTime()) / 60000)
+  if (min < 1) return 'à l’instant'
+  if (min < 60) return `il y a ${min} min`
+  return d.toDateString() === now.toDateString() ? `à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+/** Pastille, libellé court et explication de l'état d'une boîte (V0.31.1). */
+export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; label: string; detail: string } {
+  const state = b.state ?? (b.error ? 'service' : b.at ? 'ok' : 'unknown')
+  const since = b.since ? ` depuis ${hm(b.since, now).replace(/^il y a /, '').replace(/^à /, '')}` : ''
+  const lastOk = b.okAt ? ` Dernière connexion réussie ${hm(b.okAt, now)}.` : ' Jamais connectée.'
+  switch (state) {
+    case 'ok': return { dot: '🟢', tone: 'ok', label: `connectée${b.checkedAt ? ` · ${hm(b.checkedAt, now)}` : ''}`, detail: `${b.box} est connectée et répond.${b.checkedAt ? ` Vérifiée ${hm(b.checkedAt, now)}.` : ''}${b.at ? ` Dernière relève ${hm(b.at, now)}.` : ''}` }
+    case 'auth': return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse la connexion : cela vient de ton côté (mot de passe changé, mot de passe d'app révoqué ou autorisation Google retirée). ${b.google ? 'Reconnecte le compte dans ⚙︎.' : 'Refais le mot de passe et remplace le secret dans Cloudflare.'}${lastOk} Détail : ${b.error ?? ''}` }
+    case 'service': return { dot: '🟠', tone: 'warn', label: `service indisponible${since}`, detail: `${b.box} ne répond pas : panne du fournisseur ou du réseau, rien à faire de ton côté. Nouvel essai automatique toutes les 15 minutes.${lastOk} Détail : ${b.error ?? ''}` }
+    case 'config': return { dot: '⚪️', tone: 'bad', label: 'réglage manquant', detail: `${b.box} : ${b.error ?? 'réglage manquant'}` }
+    default: return { dot: '⚪️', tone: 'idle', label: 'pas encore vérifiée', detail: `${b.box} n'a pas encore été vérifiée : touche Vérifier.` }
+  }
+}
+
+/**
+ * V0.31.1 : range une pièce jointe d'e-mail (billet, facture, confirmation) dans le Cockpit : une note
+ * « 📎 objet » dans le projet choisi, avec le fichier (un PDF se lit dans l'app et entre dans la recherche).
+ */
+export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | 'from' | 'at'>, att: MailAttachment, projectId?: string): Promise<{ noteId: string }> {
+  const r = await call<{ name: string; type: string; data: string }>('/mail/attachment', { method: 'POST', body: JSON.stringify({ id: msg.id, index: att.index }) })
+  const bin = atob(r.data)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  const blob = new Blob([bytes], { type: r.type || 'application/octet-stream' })
+  const { saveNote, setNoteMeta } = await import('./actions')
+  const day = new Date(msg.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+  const note = await saveNote({ title: `📎 ${msg.subject || r.name}`.slice(0, 120), body: `Pièce jointe « ${r.name} » de l’e-mail de ${senderName(msg.from)} du ${day}.`, ...(projectId ? { projectId } : {}) })
+  if (projectId && note.projectId !== projectId) await setNoteMeta(note.id, { projectId })
+  if (/pdf/i.test(r.type) || /\.pdf$/i.test(r.name)) {
+    const { attachPdfToNote } = await import('./docPdf')
+    await attachPdfToNote(note.id, blob, r.name)
+    // Son texte entre dans la recherche et dans ce que Jarvis sait (au mieux : un PDF illisible reste joint)
+    const text = await import('../lib/pdf').then((m) => m.pdfToText(blob)).catch(() => '')
+    const { currentDb } = await import('./actions')
+    const attId = (await currentDb().notes.get(note.id))?.attachmentIds.at(-1)
+    if (text && attId) await currentDb().attachments.update(attId, { text })
+  } else {
+    const { addNotePhoto } = await import('./notes/organize')
+    await addNotePhoto(note.id, blob)
+  }
+  return { noteId: note.id }
 }
