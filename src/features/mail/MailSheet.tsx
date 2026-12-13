@@ -2,7 +2,14 @@
 import { useState } from 'react'
 import { Button } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
-import { CAT_LABEL, STATE_LABEL, mailFolders, readMail, senderName, type MailAction, type MailFolder, type MailMsg, type RuleKind } from '../../domain/mail'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../../db/schema'
+import { useNav } from '../../app/nav'
+import { useToast } from '../../ui/Toast'
+import { suggestProject } from '../../domain/notes/organize'
+import { CAT_LABEL, STATE_LABEL, fileMailAttachment, mailFolders, readMail, senderName, type MailAction, type MailAttachment, type MailFolder, type MailMsg, type RuleKind } from '../../domain/mail'
+
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} ko`)
 
 export const RULE_LABEL: Record<RuleKind, string> = { important: 'Toujours pour Jarvis', aside: 'Toujours de côté', ignore: 'Ignorer' }
 
@@ -12,16 +19,33 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
   onAct: (ids: string[], action: MailAction, folder?: string) => void
   onRule: (kind: RuleKind, pattern: string) => void
 }) {
-  const [text, setText] = useState<{ id: string; text: string } | null>(null)
+  const [text, setText] = useState<{ id: string; text: string; attachments: MailAttachment[] } | null>(null)
+  const [filing, setFiling] = useState<MailAttachment | null>(null)
+  const [saving, setSaving] = useState(false)
+  const { push } = useNav()
+  const toast = useToast()
+  const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt && p.status !== 'done').toArray(), [], [])
+  const suggested = msg ? suggestProject({ title: msg.subject, body: msg.snippet }, projects) : undefined
+  /** V0.31.1 : ranger une pièce jointe (billet, facture…) dans un projet, comme note avec le fichier. */
+  const file = async (att: MailAttachment, projectId?: string) => {
+    if (!msg) return
+    setSaving(true); setError('')
+    try {
+      const r = await fileMailAttachment(msg, att, projectId)
+      setFiling(null)
+      const where = projects.find((p) => p.id === projectId)?.name
+      toast.show(`${att.name} rangé${where ? ` dans ${where}` : ' dans les notes'}`, { action: { label: 'Ouvrir', run: () => push({ kind: 'note', id: r.noteId }) } })
+    } catch (e) { setError(e instanceof Error ? e.message : 'Pièce jointe indisponible') } finally { setSaving(false) }
+  }
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const [folders, setFolders] = useState<MailFolder[] | null>(null)
-  const close = () => { setText(null); setFolders(null); setError(''); onClose() }
+  const close = () => { setText(null); setFolders(null); setFiling(null); setError(''); onClose() }
   const act = (action: MailAction, folder?: string) => { if (!msg) return; const id = msg.id; close(); onAct([id], action, folder) }
   const read = async () => {
     if (!msg) return
     setReading(true); setError('')
-    try { const r = await readMail(msg.id); setText({ id: msg.id, text: r.text }) } catch (e) { setError(e instanceof Error ? e.message : 'Lecture impossible') } finally { setReading(false) }
+    try { const r = await readMail(msg.id); setText({ id: msg.id, text: r.text, attachments: r.attachments ?? [] }) } catch (e) { setError(e instanceof Error ? e.message : 'Lecture impossible') } finally { setReading(false) }
   }
   const pickFolder = async () => {
     if (!msg) return
@@ -45,6 +69,27 @@ export function MailSheet({ msg, onClose, onAct, onRule }: {
               {msg.snippet && <p className="px-1 text-[14px] text-ink-2">{msg.snippet}{msg.snippet.length >= 299 ? '…' : ''}</p>}
               <Button className="w-full" disabled={reading} onClick={read}>{reading ? 'Lecture…' : 'Lire le message'}</Button>
             </>
+          )}
+          {text?.id === msg.id && text.attachments.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="px-1 text-[13px] text-ink-3">Pièces jointes</p>
+              {text.attachments.map((a) => (
+                <div key={a.index} className="rounded-xl bg-bg-2 p-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[14px]">📎 {a.name} <span className="text-ink-3">· {kb(a.size)}</span></span>
+                    <button className="shrink-0 rounded-full bg-accent/12 px-3 py-1.5 text-[13px] font-semibold text-accent disabled:opacity-50" disabled={saving} onClick={() => setFiling(filing?.index === a.index ? null : a)}>Ranger…</button>
+                  </div>
+                  {filing?.index === a.index && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {suggested && <button className="rounded-full bg-accent px-3 py-1.5 text-[13px] font-semibold text-accent-ink" disabled={saving} onClick={() => file(a, suggested.id)}>{suggested.emoji ?? '📁'} {suggested.name}</button>}
+                      {projects.filter((p) => p.id !== suggested?.id).slice(0, 12).map((p) => <button key={p.id} className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a, p.id)}>{p.emoji ?? '📁'} {p.name}</button>)}
+                      <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a)}>Dans les notes, sans projet</button>
+                      {saving && <span className="px-1 py-1.5 text-[13px] text-ink-3">Je range…</span>}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
           {error && <p className="px-1 text-[13px] text-imp">{error}</p>}
 
