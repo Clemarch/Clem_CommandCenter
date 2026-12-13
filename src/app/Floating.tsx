@@ -39,7 +39,10 @@ function useTyping() {
 export function FloatingButtons() {
   const { stack, pop, tab } = useNav()
   const scrolled = useScrolled()
-  const typing = useTyping() || useFloatingHidden()
+  // Les deux hooks sont toujours appelés (un « || » sauterait le second pendant la saisie : écran cassé)
+  const typingNow = useTyping()
+  const barShown = useFloatingHidden()
+  const typing = typingNow || barShown
   const top = stack[stack.length - 1]
   const page = top && (top.kind === 'task' || top.kind === 'project' || (top.kind === 'note' && top.id)) ? { type: top.kind, id: (top as { id: string }).id } as const : undefined
   // La page d'accueil a déjà la barre Jarvis en haut : le bouton n'apparaît qu'une fois qu'on a défilé

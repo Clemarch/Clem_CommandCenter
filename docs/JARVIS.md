@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.31.3 : correctif, toucher un champ ne casse plus l'écran
+
+- **Bug** : depuis la V0.31.2, toucher un champ (la barre Jarvis sous « Bonsoir », une note, une recherche) faisait planter les boutons flottants, et avec eux tout l'écran. Cause : deux hooks React combinés par un `||`, le second n'était plus appelé pendant la saisie.
+- **Filet** : chaque morceau d'interface (boutons flottants, conversation Jarvis, capture, focus…) est isolé ; une panne le fait disparaître sans emporter l'app. Un écran en panne affiche « Réessayer » et « Recharger l'app » au lieu d'une page blanche.
+
 ## V0.31.2 : méthode de tri des e-mails, billets joints au Calendrier, boutons qui ne se chevauchent plus
 
 - **Méthode (GTD + Inbox Zero + graymail)** : quatre onglets. **À traiter** = le sas (nouveaux messages qui demandent un tri). **À faire** = ce que Jarvis a projeté (événement, tâche) ou que tu gardes pour agir ; « Archiver les N déjà projetés » vide l'onglet d'un geste. **À lire** = newsletters, promos, notifications légitimes (sans IA). **Archivés** = traité, retrouvable par la recherche. **Indésirable** déplace dans le dossier Spam de la boîte (jamais de suppression automatique).
