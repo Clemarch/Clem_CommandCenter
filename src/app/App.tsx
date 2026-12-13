@@ -28,6 +28,7 @@ import { ReviewView } from '../features/review/ReviewView'
 import { MailView } from '../features/mail/MailView'
 import { FocusHost } from '../features/focus/Focus'
 import { EdgeSwipeBack, FloatingButtons, JarvisWorking } from './Floating'
+import { Guard } from '../ui/Guard'
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -52,7 +53,8 @@ function Screens() {
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
-  return <main key={top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab} className="pb-nav min-h-dvh anim-screen">{content}</main>
+  const key = top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab
+  return <main key={key} className="pb-nav min-h-dvh anim-screen"><Guard name="écran" screen resetKey={key}>{content}</Guard></main>
 }
 
 function Shell() {
@@ -98,14 +100,14 @@ function Shell() {
     <>
       <Screens />
       <BottomNav />
-      <FloatingButtons />
-      <EdgeSwipeBack />
-      <JarvisWorking />
-      <CaptureSheet />
-      <JarvisAnnouncer />
-      <JarvisChat />
-      <CommandPalette />
-      <FocusHost />
+      <Guard name="boutons flottants"><FloatingButtons /></Guard>
+      <Guard name="retour par glissement"><EdgeSwipeBack /></Guard>
+      <Guard name="Jarvis au travail"><JarvisWorking /></Guard>
+      <Guard name="capture"><CaptureSheet /></Guard>
+      <Guard name="annonces Jarvis"><JarvisAnnouncer /></Guard>
+      <Guard name="conversation Jarvis"><JarvisChat /></Guard>
+      <Guard name="palette"><CommandPalette /></Guard>
+      <Guard name="focus"><FocusHost /></Guard>
       <UpdateBanner />
     </>
   )
