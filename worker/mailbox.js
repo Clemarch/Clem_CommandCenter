@@ -41,10 +41,16 @@
  *   POST /share, POST /share/<id>/delete, GET /s/<id>   (V0.30) listes partagées en lecture seule : voir share.js.
  *                                        /s/<id> est le seul accès public (lien de 24 caractères aléatoires).
  *
+ *   /mail/status|check|list|read|act|sender|folders|rules|prefs|google/start|google/remove   (V0.31) centre e-mails :
+ *                                        index, actions dans la boîte, comptes Google (voir mailcenter.js).
+ *   GET  /oauth/google/callback          (V0.31, public) retour de la connexion Google : un état à usage unique.
+ *   POST /backup, GET /backup, GET /backup/latest   (V0.31) copie hebdomadaire des données : voir backup.js.
+ *
  * V0.30 : secret facultatif SHORTCUT_TOKEN, une clé qui ne sait que déposer (/capture, POST /box/to-cockpit),
  * pour les raccourcis ; variable facultative ALLOWED_ORIGINS (autres domaines de l'app que github.io).
  */
 
+import { handleBackup } from './backup.js'
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
@@ -554,6 +560,7 @@ async function route(request, env, fetchImpl) {
 
   if (path === '/capture') return handleCapture(request, env, fetchImpl)
   if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
+  if (path === '/backup' || path === '/backup/latest') return handleBackup(request, env, path, reply)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
   if (url.pathname.replace(/\/$/, '') === '/read') {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)

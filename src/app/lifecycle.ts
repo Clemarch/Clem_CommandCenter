@@ -33,6 +33,8 @@ export function useBoot(): { ready: boolean; error?: string } {
         if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() }
       })
       // Tâches de fond légères, espacées
+      // V0.31 : copie hebdomadaire hors de l'iPhone (boîte aux lettres)
+      void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).catch(() => {})
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
         await purgeTrash()
