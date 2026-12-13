@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Task } from '../../db/types'
-import { findDuplicates, similarTitles } from './duplicates'
+import { findDuplicates, findSituation, refsIn, similarTitles } from './duplicates'
 import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
@@ -76,5 +76,22 @@ describe('Jarvis : ranger et modifier', () => {
   it('la barre : une phrase avec « rappel 5 min après » mais sans date garde un titre propre', async () => {
     const r = await runJarvis('Mette lentilles de vue, rappel 5min après', { fallback: 'task' })
     expect(r.message).toMatch(/^Tâche créée : Mette lentilles de vue · relance \+5 min/)
+  })
+})
+
+describe('V0.31 : fil par situation', () => {
+  const now = new Date(2026, 11, 13, 9)
+  it('repère les références de colis ou de dossier, pas les dates ni les petits nombres', () => {
+    expect(refsIn('Colis 6A12345678901 expédié, commande n° 4521-8870 du 20261212')).toEqual(['6A12345678901', '45218870'])
+    expect(refsIn('RDV 14h30, 3 personnes, 2026')).toEqual([])
+  })
+  it('retrouve la tâche ouverte de la même situation', () => {
+    const colis = task({ title: 'Retirer le colis Zalando', details: 'Suivi 6A12345678901', createdAt: now.toISOString() })
+    const old = task({ title: 'Payer la facture EDF', createdAt: new Date(2026, 9, 1).toISOString() })
+    const tasks = [colis, old, task({ title: 'Retirer colis', status: 'done', details: '6A12345678901' })]
+    expect(findSituation(tasks, 'Colis en point relais', 'n° 6A12345678901', now)?.id).toBe(colis.id)
+    expect(findSituation(tasks, 'Retirer le colis Zalando au relais', '', now)?.id).toBe(colis.id)
+    expect(findSituation(tasks, 'Payer la facture EDF', '', now)).toBeUndefined()
+    expect(findSituation(tasks, 'Appeler le plombier', '', now)).toBeUndefined()
   })
 })

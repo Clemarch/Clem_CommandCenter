@@ -775,7 +775,9 @@ export async function trackAppUsage(now: Date = new Date()): Promise<boolean> {
 export async function saveNote(input: { id?: string; title: string; body: string; attachmentIds?: string[]; projectId?: string }, log?: UndoLog): Promise<Note> {
   const now = nowIso()
   const existing = input.id ? await DB.notes.get(input.id) : undefined
+  // V0.31 : on garde ce qui n'est pas le texte (épingle, ouvertures, actions écartées), perdu jusqu'ici à chaque frappe
   const note: Note = {
+    ...existing,
     id: existing?.id ?? input.id ?? uid(),
     title: input.title.trim(),
     body: input.body,

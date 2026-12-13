@@ -152,9 +152,11 @@ export function SettingsView() {
             <Button onClick={() => doBackup(false)}>Sans médias</Button>
           </div>
           <Button variant="ghost" className="w-full" onClick={() => fileRef.current?.click()}>Restaurer une sauvegarde…</Button>
+          {meta.syncUrl ? <Button variant="ghost" className="w-full" onClick={async () => { try { const { fetchCloudBackup } = await import('../../bridge/backup'); setPending(await fetchCloudBackup()) } catch (e) { toast.show(e instanceof Error ? e.message : 'Copie illisible') } }}>Restaurer la copie automatique…</Button> : null}
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => onFile(e.target.files?.[0])} />
           <p className="num text-[12px] text-ink-3">
             Dernière sauvegarde : {when(meta.lastBackupAt as string)} · à ranger dans Fichiers › iCloud Drive.{' '}
+            {meta.cloudBackupAt ? `Copie automatique hebdomadaire (sans médias) dans ta boîte aux lettres : ${when(meta.cloudBackupAt as string)}. ` : meta.syncUrl ? 'Copie automatique chaque semaine dans ta boîte aux lettres (sans médias). ' : ''}
             {storage.usage !== undefined ? `${bytes(storage.usage)} utilisés` : ''}{storage.persisted ? ', stockage persistant ✓' : ''}
           </p>
         </Block>

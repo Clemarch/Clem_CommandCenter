@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CockpitDB } from '../db/schema'
 import { seed } from '../db/seed'
 import * as A from './actions'
-import { addAside, analyseAside, getAside, mailHead, parseAside, senderKey } from './mail'
+import { groupByDay, mailHead, senderKey, senderName, type MailMsg } from './mail'
 import { splitEntries } from '../bridge/mailbox'
 import { addListFile, enrichListItem, kindOfFile, sortItems } from './lists/enrich'
 import type { ListItem } from '../db/types'
@@ -20,20 +20,20 @@ describe('V0.29 : Courrier (de côté sans IA) et listes riches', () => {
   })
   afterEach(() => { vi.unstubAllGlobals() })
 
-  it('e-mails mis de côté : séparés à la relève, gardés sans doublon, analysables à la demande', async () => {
+  it('V0.31 : anciens dépôts « de côté » ignorés à la relève (l’index reste sur le Worker), e-mails pour Jarvis gardés', () => {
     const parts = splitEntries([{ seq: 1, text: ASIDE('g:1', 'Soldes'), at: '2026-12-12T08:00:00Z' }, { seq: 2, text: 'Jarvis trie cet e-mail\n---\nE-mail reçu (Gmail)\nDe : Léa\nObjet : Dîner\n\nSamedi ?' }])
-    expect(parts.aside).toHaveLength(1)
     expect(parts.plain).toHaveLength(1)
-    const m = parseAside(parts.aside[0].text, parts.aside[0].at)!
-    expect(m).toMatchObject({ id: 'g:1', box: 'Gmail', subject: 'Soldes', snippet: 'Les soldes commencent.' })
-    expect(await addAside([m, parseAside(ASIDE('g:2', 'Nouveautés'))!])).toBe(2)
-    expect(await addAside([m])).toBe(0)
-    expect((await getAside()).map((x) => x.id)).toEqual(['g:2', 'g:1'])
-    const id = (await analyseAside('g:1'))!
-    const item = (await db.inbox.get(id))!
-    expect(item.text).toMatch(/^Jarvis trie cet e-mail\n---\nE-mail reçu le Sat, 12 Dec 2026 \(Gmail\)\nDe : Zara/)
-    expect(mailHead(item.text!)).toEqual({ from: 'Zara <newsletter@zara.com>', subject: 'Soldes', box: 'Gmail' })
-    expect((await getAside()).map((x) => x.id)).toEqual(['g:2'])
+    expect(mailHead(parts.plain[0].text)).toEqual({ from: 'Léa', subject: 'Dîner', box: 'Gmail' })
+  })
+
+  it('V0.31 : noms d’expéditeurs et regroupement par jour', () => {
+    expect(senderName('"Léa Martin" <lea@ex.fr>')).toBe('Léa Martin')
+    expect(senderName('<lea@ex.fr>')).toBe('lea@ex.fr')
+    const m = (id: string, at: string) => ({ id, at } as MailMsg)
+    const now = new Date(2026, 11, 13, 10)
+    const g = groupByDay([m('a', new Date(2026, 11, 13, 9).toISOString()), m('b', new Date(2026, 11, 12, 22).toISOString()), m('c', new Date(2026, 11, 10, 8).toISOString())], now)
+    expect(g.map((x) => [x.day, x.messages.map((y) => y.id)])).toEqual([['Aujourd’hui', ['a']], ['Hier', ['b']], [g[2].day, ['c']]])
+    expect(g[2].day).toMatch(/10/)
   })
 
   it('règle en un geste : l’adresse d’une personne, le domaine d’un envoi automatique', () => {

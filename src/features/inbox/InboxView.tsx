@@ -13,6 +13,7 @@ import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
+import { MailPeek } from '../mail/MailPeek'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 
@@ -46,6 +47,7 @@ export function InboxView() {
         }}>Depuis Rappels</Button>}
       />
       <div className="space-y-3 px-4">
+        <MailPeek />
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
         {items.map((it) => (
           <article key={it.id} className="card p-4">

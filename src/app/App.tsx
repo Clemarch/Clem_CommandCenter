@@ -59,8 +59,8 @@ function Shell() {
   const boot = useBoot()
   // V0.23 : ouvrir Jarvis depuis l'extérieur (notification, widget, raccourci iOS, bouton Action) :
   // ?jarvis=1 ou ?jarvis=clavier → la conversation, prête à écrire ; ?jarvis=micro → dictée tout de suite ;
-  // ?capture=1 → la feuille de capture
-  const { setCaptureOpen } = useNav()
+  // ?capture=1 → la feuille de capture ; V0.31 : ?note=1 → une note vierge, prête à écrire
+  const { setCaptureOpen, push } = useNav()
   // V0.24 : barre du bas et boutons flottants recollés au bas visible, même après le clavier
   useEffect(() => trackViewport(), [])
   useEffect(() => {
@@ -69,11 +69,14 @@ function Shell() {
       const u = new URL(location.href)
       const j = u.searchParams.get('jarvis')
       const c = u.searchParams.get('capture')
-      if (!j && !c) return
+      const n = u.searchParams.get('note')
+      if (!j && !c && !n) return
       u.searchParams.delete('jarvis')
       u.searchParams.delete('capture')
+      u.searchParams.delete('note')
       history.replaceState(history.state, '', u.pathname + u.search + u.hash)
-      if (c) setCaptureOpen(true)
+      if (n) push({ kind: 'note' })
+      else if (c) setCaptureOpen(true)
       else openJarvis(/^(?:micro?|mic|voix|parler)$/i.test(j ?? '') ? { listen: true } : { keyboard: true })
     }
     go()

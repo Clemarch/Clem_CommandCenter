@@ -91,3 +91,32 @@ export function findDuplicates(tasks: Task[]): DuplicateGroup[] {
   }
   return groups
 }
+
+/** Références (n° de colis, de commande, de dossier) : 6 caractères au moins avec un chiffre, 8 pour un nombre seul. */
+export function refsIn(text: string): string[] {
+  const out = new Set<string>()
+  for (const m of text.toUpperCase().matchAll(/\b[A-Z0-9][A-Z0-9-]{5,}\b/g)) {
+    const r = m[0].replace(/-/g, '')
+    if (!/\d/.test(r)) continue
+    if (/^\d+$/.test(r) ? r.length < 8 : r.length < 6) continue
+    if (/^20\d{6}$/.test(r)) continue // une date AAAAMMJJ
+    out.add(r)
+  }
+  return [...out]
+}
+
+/**
+ * V0.31 — fil par situation : la tâche encore ouverte qui parle de la même chose (même référence,
+ * ou titre semblable créé il y a moins de 30 jours). Un colis « expédié » puis « en point relais »
+ * met à jour la même tâche au lieu d'en créer une deuxième.
+ */
+export function findSituation(tasks: Task[], title: string, details = '', now = new Date()): Task | undefined {
+  const open = tasks.filter((t) => !t.deletedAt && t.status !== 'done' && t.kind === 'task' && !t.recurrence)
+  const refs = refsIn(`${title} ${details}`)
+  if (refs.length) {
+    const byRef = open.find((t) => refsIn(`${t.title} ${t.details ?? ''}`).some((r) => refs.includes(r)))
+    if (byRef) return byRef
+  }
+  const recent = now.getTime() - 30 * 864e5
+  return open.find((t) => new Date(t.createdAt).getTime() >= recent && similarTitles(t.title, title))
+}

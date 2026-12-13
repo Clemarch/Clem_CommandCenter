@@ -37,6 +37,7 @@ import { useAgendaData } from '../calendar/useAgendaData'
 import { TaskSections } from '../cockpit/CockpitView'
 import { isCritical } from '../../domain/rules/matrix'
 import { IconClock } from '../../ui/icons'
+import { MailOfTheDay } from '../mail/MailPeek'
 
 type Seg = 'today' | 'calendar' | 'tasks'
 const SEGS: Array<[Seg, string]> = [['today', 'Aujourd’hui'], ['calendar', 'Calendrier'], ['tasks', 'Tâches']]
@@ -145,6 +146,7 @@ export function DashboardView() {
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
     now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
     calout: <CalendarOutCard key="calout" now={now} />,
+    mail: <MailOfTheDay key="mail" />,
     meeting: <MeetingCard key="meeting" now={now} />,
     load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
@@ -154,9 +156,9 @@ export function DashboardView() {
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
-  const order = part === 'morning' ? ['meeting', 'focus', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : ['meeting', 'review', 'focus', 'trip', 'calout', 'streaks', 'radar', 'projects']
+  const order = part === 'morning' ? ['meeting', 'focus', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['meeting', 'review', 'focus', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>

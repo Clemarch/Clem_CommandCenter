@@ -11,6 +11,7 @@ import { fmtDuration } from '../rules/plan'
 import { working } from '../../lib/busy'
 import { parseBlockRequest, type BlockRequest } from './block'
 import { essentialTitle } from '../rules/title'
+import { findSituation } from '../rules/duplicates'
 import { UndoLog, type Snapshot, type Undo } from '../actions/undo'
 import { addJournal, captureAfter, getJournal, journalForAi, lastProposal, patchJournal, type Attached, type JournalEntry } from './journal'
 import { gatherContext } from './context'
@@ -171,14 +172,23 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       // Filet : une consigne (« crée une tâche pour… ») ne reste jamais dans le titre, d'où qu'il vienne
       const bare = stripTaskOrder(cmd.title)
       if (bare && bare !== cmd.title) cmd.title = bare[0].toUpperCase() + bare.slice(1)
-      // La même tâche existe déjà (même titre, encore à faire) : on lui donne la date au lieu de faire un doublon
-      if (!cmd.thread && (cmd.dueAt || cmd.hardDeadline)) {
+      // La même tâche existe déjà (même titre, ou V0.31 : même situation : n° de colis, de dossier, titre voisin récent) :
+      // on la met à jour (date, nouvelles précisions) au lieu de faire un doublon
+      if (!cmd.thread) {
         const key = norm(cmd.title)
-        const twin = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && t.kind === 'task' && !t.recurrence && norm(t.title) === key).first()
+        const open = await db.tasks.filter((t) => !t.deletedAt && t.status !== 'done').toArray()
+        const same = open.find((t) => t.kind === 'task' && !t.recurrence && norm(t.title) === key)
+        const twin = same && (cmd.dueAt || cmd.hardDeadline) ? same : findSituation(open, cmd.title, cmd.details ?? '')
         if (twin) {
-          const u = await updateTask(twin.id, { ...(cmd.dueAt ? { dueAt: cmd.dueAt } : {}), ...(cmd.hardDeadline ? { hardDeadline: cmd.hardDeadline } : {}), ...(twin.status === 'drift' ? { status: 'active' as const } : {}) })
+          const news = cmd.details?.trim() && !(twin.details ?? '').includes(cmd.details.trim()) ? cmd.details.trim() : ''
+          const stamp = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+          const u = await updateTask(twin.id, {
+            ...(cmd.dueAt ? { dueAt: cmd.dueAt } : {}), ...(cmd.hardDeadline ? { hardDeadline: cmd.hardDeadline } : {}), ...(twin.status === 'drift' ? { status: 'active' as const } : {}),
+            ...(news ? { details: [twin.details?.trim(), `${same ? '' : `${cmd.title} — `}${stamp} : ${news}`].filter(Boolean).join('\n\n') } : {}),
+          })
           const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
-          return { ok: true, message: `« ${twin.title} » existait déjà : je l’ai calée ${date.replace(/^ · /, '')}`, undo: u, screen: { kind: 'task', id: twin.id }, command: cmd, touched: { type: 'task', id: twin.id, created: false, title: twin.title } }
+          const message = date ? `« ${twin.title} » existait déjà : je l’ai calée ${date.replace(/^ · /, '')}` : `« ${twin.title} » mise à jour (même situation)`
+          return { ok: true, message, undo: u, screen: { kind: 'task', id: twin.id }, command: cmd, touched: { type: 'task', id: twin.id, created: false, title: twin.title } }
         }
       }
       const id = await createTask({
