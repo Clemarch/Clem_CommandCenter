@@ -34,7 +34,9 @@ const VIEWS = {
   todo: "state = 'new' AND kind = 'jarvis'",
   important: "state IN ('sent','kept')",
   aside: "state = 'new' AND kind = 'aside'",
-  done: "state IN ('archived','trashed','moved','spam')",
+  // V0.34 : les indésirables ont leur propre liste (ils ne sont pas « traités », ils sont rejetés)
+  done: "state IN ('archived','trashed','moved')",
+  spam: "state = 'spam'",
   // V0.33 : reportés (« revoir lundi ») : ils reviennent seuls à leur date
   later: "state = 'snoozed'",
   all: "state <> 'ignored'",
@@ -237,13 +239,20 @@ function withFiles(entry, raw, id) {
 }
 
 /** Dépose les messages entiers dans to-cockpit, au format d'un partage : Jarvis les comprend à l'ouverture. */
-async function sendToJarvis(env, acc, open, msgs, now) {
+/**
+ * Dépose les messages entiers dans to-cockpit, au format d'un partage : Jarvis les comprend à l'ouverture.
+ * V0.34 : `consigne` remplace « trie cet e-mail » (« crée une tâche : payer avant le 20 »).
+ */
+async function sendToJarvis(env, acc, open, msgs, now, consigne = '') {
   const full = await withLogin(acc, (auth) => fetchFull(open(), auth, { uids: msgs.map((x) => x.uid), validity: msgs[0].validity }))
   let n = 0
   for (const x of msgs) {
     const raw = full.get(x.uid)
     if (!raw) continue
-    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), withFiles(await withGuidance(env.DB, mailEntry(parseMail(raw), acc.label)), raw, x.id)).run()
+    let entry = mailEntry(parseMail(raw), acc.label)
+    const c = String(consigne).replace(/\s+/g, ' ').trim().slice(0, 300)
+    if (c) entry = entry.replace(/^Jarvis [^\n]*/, `Jarvis ${c.replace(/\$/g, '')}`)
+    await env.DB.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', now.toISOString(), withFiles(await withGuidance(env.DB, entry), raw, x.id)).run()
     await env.DB.prepare("UPDATE mail_msgs SET state = 'sent', updated = ? WHERE id = ?").bind(now.toISOString(), x.id).run()
     n++
   }
@@ -304,8 +313,8 @@ export async function olderMail(env, accKey, connectImpl, now = new Date(), fetc
  */
 export async function unsubscribe(env, id, fetchImpl = fetch) {
   const [r] = await rowsFor(env.DB, [id])
-  if (!r?.unsub || !/^https:\/\//.test(r.unsub)) throw new Error('Pas de lien de désabonnement dans ce message')
-  if (!r.unsub1) return { ok: false, oneClick: false, url: r.unsub }
+  if (!r?.unsub || !/^(https:\/\/|mailto:)/i.test(r.unsub)) throw new Error('Pas de lien de désabonnement dans ce message')
+  if (!r.unsub1 || !/^https:/.test(r.unsub)) return { ok: false, oneClick: false, url: r.unsub }
   const res = await fetchImpl(r.unsub, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click', redirect: 'follow' })
   if (!res.ok) return { ok: false, oneClick: true, url: r.unsub, error: `L’expéditeur a répondu ${res.status}` }
   const g = await mailState(env.DB, 'unsubscribed')
@@ -361,7 +370,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       for (const r of list) byValidity.set(r.validity, [...(byValidity.get(r.validity) ?? []), r])
       for (const [validity, part] of byValidity) {
         if (action === 'analyse') {
-          const n = await sendToJarvis(env, acc, open, part.map((r) => ({ uid: r.uid, validity, id: r.id })), now)
+          const n = await sendToJarvis(env, acc, open, part.map((r) => ({ uid: r.uid, validity, id: r.id })), now, folder)
           if (n) done.push(...part.map((r) => r.id))
           continue
         }
@@ -424,13 +433,16 @@ export async function suggestRules(db) {
 
 const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, until: r.until || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
 
-export async function listMail(db, { view = 'todo', acc = '', limit = 200 } = {}, now = new Date()) {
+export async function listMail(db, { view = 'todo', acc = '', sender = '', limit = 200 } = {}, now = new Date()) {
   await ensure(db)
   // Les messages reportés dont la date est passée reviennent là où ils étaient
   await db.prepare("UPDATE mail_msgs SET state = 'new', until = NULL WHERE state = 'snoozed' AND until <= ?").bind(now.toISOString()).run()
   const where = VIEWS[view] ?? VIEWS.todo
   const accSql = acc ? ' AND acc = ?' : ''
-  const { results = [] } = await db.prepare(`SELECT * FROM mail_msgs WHERE ${where}${accSql} ORDER BY at DESC LIMIT ?`).bind(...(acc ? [acc] : []), Math.min(Number(limit) || 200, 500)).all()
+  // V0.34 : tous les messages d'un expéditeur (fiche expéditeur), quelle que soit la vue
+  const { results = [] } = sender
+    ? await db.prepare(`SELECT * FROM mail_msgs WHERE sender = ? AND state <> 'ignored' ORDER BY at DESC LIMIT ?`).bind(String(sender).toLowerCase(), Math.min(Number(limit) || 30, 100)).all()
+    : await db.prepare(`SELECT * FROM mail_msgs WHERE ${where}${accSql} ORDER BY at DESC LIMIT ?`).bind(...(acc ? [acc] : []), Math.min(Number(limit) || 200, 500)).all()
   const counts = {}
   // V0.32 : compteurs et ménage de la boîte filtrée
   const bind = acc ? [acc] : []
@@ -565,7 +577,7 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     return json(reply, await pollMail(env, connectImpl, new Date(), fetchImpl))
   }
-  if (path === '/mail/list') return json(reply, await listMail(env.DB, { view: url.searchParams.get('view') ?? 'todo', acc: url.searchParams.get('acc') ?? '', limit: url.searchParams.get('limit') ?? 200 }))
+  if (path === '/mail/list') return json(reply, await listMail(env.DB, { view: url.searchParams.get('view') ?? 'todo', acc: url.searchParams.get('acc') ?? '', sender: url.searchParams.get('sender') ?? '', limit: url.searchParams.get('limit') ?? 200 }))
   if (path === '/mail/read') {
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
@@ -609,9 +621,9 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
     const sender = String(input?.sender ?? '').trim().toLowerCase()
-    if (sender.length < 3 || !['trash', 'archive', 'seen', 'keep'].includes(input?.action)) return reply('Demande invalide', 400)
+    if (sender.length < 3 || !['trash', 'archive', 'seen', 'keep', 'spam'].includes(input?.action)) return reply('Demande invalide', 400)
     await ensure(env.DB)
-    const { results = [] } = await env.DB.prepare("SELECT id FROM mail_msgs WHERE sender = ? AND state IN ('new','sent')").bind(sender).all()
+    const { results = [] } = await env.DB.prepare("SELECT id FROM mail_msgs WHERE sender = ? AND state IN ('new','sent','kept','snoozed')").bind(sender).all()
     const r = await actOn(env, results.map((x) => x.id), input.action, undefined, connectImpl, fetchImpl)
     if (['aside', 'ignore', 'important'].includes(input?.rule)) await addRule(env.DB, input.rule, sender)
     return json(reply, { ...r, rule: input?.rule ?? null })

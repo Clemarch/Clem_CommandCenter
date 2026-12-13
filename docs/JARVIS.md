@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.34 : e-mails fiables (audit dans un iPhone simulé)
+
+- **Les lignes ne répondaient plus** : le fond coloré du balayage (V0.32) recouvrait chaque ligne et avalait tous les appuis ; on ne pouvait ni ouvrir un e-mail ni balayer. Le fond passe sous le contenu (`pointer-events-none`), vérifié au doigt simulé (Playwright, iPhone 14) et gardé par un test.
+- **Spam qui revenait dans Archivés** : la vue Archivés comptait l'état `spam`. Les indésirables ont leur propre liste (« 🚫 N indésirables › »), Archivés ne garde qu'archivés et corbeille.
+- **Une ligne touchée se déplie** avec toutes les actions (Lire, Jarvis, Tâche…, Archiver, À lire/À traiter, Reporter…, Corbeille, Spam, Désabonner, Expéditeur), sans ouvrir le message. `MailActions` est partagé entre la liste et le message ouvert.
+- **Message ouvert** : le texte entier se charge tout seul, les actions sont en haut ; le bouton « Dossier… » est retiré (aucun dossier utilisé, Archiver suffit).
+- **Fiche expéditeur** (toucher son nom) : ses derniers e-mails, puis Archiver / Corbeille / Spam pour tous, Se désabonner, règle pour la suite. Le ménage rapide propose aussi Spam et Désabonner, et passe sous la liste.
+- **Tâche… avec consigne** : « payer avant le 20, projet Admin » part avec l'e-mail ; la consigne remplace « trie cet e-mail » en tête de ce que Jarvis reçoit.
+- **Désabonnement** : adresses `mailto:` reconnues ; quand l'expéditeur n'accepte pas le désabonnement en un geste, sa page (ou Mail) s'ouvre dans le geste même (Safari bloquait l'ouverture après une attente).
+- **« Où en est X ? »** : date de fin sans heure inventée, alerte si elle est passée, 3 prochains rendez-vous ou échéances, reste à faire, dernier mouvement, listes du projet, plus de « déc.. ».
+
 ## V0.33 : situations suivies, e-mails reportés, modèles de notes
 
 - **« Où en est X ? »** (et la carte « Où ça en est » en tête de chaque projet) : avancement, échéances dépassées, suite (tâches datées et rendez-vous du Calendrier liés au projet par ses tâches ou ses mots clés : nom, étapes), ce qui attend un tiers (« Attendre… », « Relancer… », tag #attente), documents rangés, et points d'attention (fin proche encore chargée, rien n'a bougé depuis 14 jours). Calculé à la demande, sans IA (`domain/situation.ts`).

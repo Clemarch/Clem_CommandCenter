@@ -20,7 +20,9 @@ const LIST: MailList = {
 
 describe('centre e-mails (interface)', () => {
   const calls: Array<{ url: string; body?: unknown }> = []
+  let actDone = ['2']
   beforeEach(async () => {
+    actDone = ['2']
     A.useDb(db)
     await db.delete(); await db.open(); await seed(db)
     await A.setMeta('syncUrl', 'https://box.example')
@@ -32,8 +34,9 @@ describe('centre e-mails (interface)', () => {
       if (url.includes('/mail/google/start')) return new Response(JSON.stringify({ url: 'https://accounts.google.com/o/oauth2/v2/auth?x=1' }))
       if (url.includes('/mail/probe')) return new Response(JSON.stringify({ configured: true, boxes: [{ key: 'g:moi@essec.edu', box: 'ESSEC', google: true, read: 0, kept: 0, aside: 0, state: 'auth', error: 'Google refuse la connexion (invalid_grant)', since: new Date().toISOString() }] }))
       if (url.includes('/mail/status')) return new Response(JSON.stringify({ configured: true, boxes: [{ key: 'imap', box: 'La Poste', read: 3, kept: 1, aside: 2, at: new Date().toISOString() }] }))
+      if (url.includes('/mail/read')) return new Response(JSON.stringify({ ...LIST.messages[1], text: 'Le texte entier du message, bien plus long que l’aperçu.', attachments: [] }))
       if (url.includes('/mail/list')) return new Response(JSON.stringify(LIST))
-      if (url.includes('/mail/act') || url.includes('/mail/sender')) return new Response(JSON.stringify({ done: ['2'], failed: [] }))
+      if (url.includes('/mail/act') || url.includes('/mail/sender')) return new Response(JSON.stringify({ done: actDone, failed: [] }))
       return new Response('{}')
     }))
   })
@@ -45,14 +48,15 @@ describe('centre e-mails (interface)', () => {
     expect(await screen.findByText('Votre colis vous attend')).toBeTruthy()
     expect(screen.getByText('3 à traiter · 1 à faire')).toBeTruthy()
     expect(screen.getByText('Ménage rapide')).toBeTruthy()
-    expect(screen.getByText('2 messages · zara.com ·', { exact: false })).toBeTruthy()
+    expect(screen.getByText('2 messages · zara.com')).toBeTruthy()
   })
 
-  it('ouvre un message et l’envoie à la corbeille de la boîte', async () => {
+  it('V0.34 : toucher une ligne la déplie avec toutes les actions, sans ouvrir le message', async () => {
     ui()
     fireEvent.click(await screen.findByText('Soldes'))
-    await screen.findByText('Lire le message')
-    fireEvent.click(screen.getAllByText('Corbeille').at(-1)!)
+    expect(await screen.findByText('Tâche…')).toBeTruthy()
+    // La ligne dépliée vient avant le ménage rapide : sa « Corbeille » est la première de l'écran
+    fireEvent.click(screen.getAllByText('Corbeille')[0])
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/mail/act'))).toBe(true))
     expect(calls.find((c) => c.url.endsWith('/mail/act'))!.body).toEqual({ ids: ['2'], action: 'trash' })
   })
@@ -66,10 +70,47 @@ describe('centre e-mails (interface)', () => {
     expect(calls.find((c) => c.url.endsWith('/mail/act'))!.body).toMatchObject({ ids: ['1', '2', '3'], action: 'archive' })
   })
 
+  it('V0.34 : « Lire » ouvre le message et charge son texte entier tout seul', async () => {
+    ui()
+    fireEvent.click(await screen.findByText('Soldes'))
+    fireEvent.click(await screen.findByText('Lire'))
+    expect(await screen.findByText('Le texte entier du message, bien plus long que l’aperçu.')).toBeTruthy()
+    expect(calls.find((c) => c.url.endsWith('/mail/read'))!.body).toEqual({ id: '2' })
+    expect(screen.queryByText('Dossier…')).toBeNull()
+  })
+
+  it('V0.34 : « Tâche… » envoie l’e-mail à Jarvis avec la consigne', async () => {
+    actDone = [] // pas de synchro Jarvis à la suite dans ce test
+    ui()
+    fireEvent.click(await screen.findByText('Soldes'))
+    fireEvent.click(await screen.findByText('Tâche…'))
+    fireEvent.change(screen.getByLabelText('Consigne pour la tâche'), { target: { value: 'payer avant le 20' } })
+    fireEvent.click(screen.getByText('Créer la tâche'))
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toEqual({ ids: ['2'], action: 'analyse', folder: 'crée une tâche à partir de cet e-mail : payer avant le 20' }))
+  })
+
+  it('V0.34 : l’expéditeur a sa fiche (ses derniers e-mails) et le ménage propose Spam', async () => {
+    ui()
+    fireEvent.click(await screen.findByLabelText('Voir les e-mails de Zara'))
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/mail/list?sender=zara.com'))).toBe(true))
+    expect(await screen.findByText('Pour tous ses e-mails encore dans ta boîte :')).toBeTruthy()
+    fireEvent.click(screen.getAllByText('Spam').at(-1)!)
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/sender'))?.body).toEqual({ sender: 'zara.com', action: 'spam', rule: 'ignore' }))
+  })
+
+  it('V0.34 : se désabonner sans « un geste » ouvre la page tout de suite (Safari bloque après une attente)', async () => {
+    const open = vi.fn()
+    vi.stubGlobal('open', open)
+    ui()
+    await screen.findByText('Ménage rapide')
+    fireEvent.click(screen.getByText('Désabonner'))
+    expect(open).toHaveBeenCalledWith('https://zara.com/unsub', '_blank', 'noopener')
+  })
+
   it('ménage par expéditeur : corbeille + mis de côté à l’avenir', async () => {
     ui()
     await screen.findByText('Ménage rapide')
-    // La première « Corbeille » de l'écran est celle du ménage rapide
+    // Aucune ligne dépliée : la première « Corbeille » de l'écran est celle du ménage rapide
     fireEvent.click(screen.getAllByText('Corbeille')[0])
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/mail/sender'))).toBe(true))
     expect(calls.find((c) => c.url.endsWith('/mail/sender'))!.body).toEqual({ sender: 'zara.com', action: 'trash', rule: 'aside' })
@@ -104,10 +145,10 @@ describe('centre e-mails (interface)', () => {
     expect(await screen.findByText('Masquer ou Spam ?', { exact: false })).toBeTruthy()
   })
 
-  it('V0.33 : « Plus tard » reporte le message à la date choisie', async () => {
+  it('V0.33 : « Reporter » remet le message à la date choisie', async () => {
     ui()
     fireEvent.click(await screen.findByText('Soldes'))
-    fireEvent.click(await screen.findByText('⏰ Plus tard…'))
+    fireEvent.click(await screen.findByText('Reporter…'))
     fireEvent.click(await screen.findByText('Dans une semaine'))
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toMatchObject({ ids: ['2'], action: 'snooze', until: expect.any(String) }))
   })
@@ -115,6 +156,8 @@ describe('centre e-mails (interface)', () => {
   it('V0.32 : balayer une ligne vers la gauche l’archive', async () => {
     ui()
     const line = await screen.findByText('Votre colis vous attend')
+    // V0.34 : le fond coloré ne doit jamais recouvrir la ligne (il avalait les appuis : plus d'ouverture ni de balayage)
+    for (const bg of document.querySelectorAll('div[aria-hidden].absolute')) expect(bg.className).toContain('pointer-events-none')
     const target = line.closest('div[style]') ?? line
     fireEvent.touchStart(target, { touches: [{ clientX: 300, clientY: 10 }] })
     fireEvent.touchMove(target, { touches: [{ clientX: 120, clientY: 12 }] })

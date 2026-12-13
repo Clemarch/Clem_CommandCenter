@@ -7,13 +7,13 @@
  */
 import { differenceInCalendarDays, format } from 'date-fns'
 import { fr } from 'date-fns/locale'
-import type { Note, Project, Task } from '../db/types'
+import type { List, ListItem, Note, Project, Task } from '../db/types'
 import { stripAccents } from '../lib/text'
 
 /** Un événement du Calendrier, venu de l'iPhone ou créé par Jarvis. */
-export interface SituationEvent { id: string; title: string; start: string; location?: string; notes?: string; taskIds?: string[] }
+export interface SituationEvent { id: string; title: string; start: string; allDay?: boolean; location?: string; notes?: string; taskIds?: string[] }
 
-export interface SituationItem { kind: 'task' | 'event' | 'note'; id: string; title: string; at?: string; detail?: string }
+export interface SituationItem { kind: 'task' | 'event' | 'note'; id: string; title: string; at?: string; detail?: string; allDay?: boolean }
 
 export interface Situation {
   progress: { done: number; total: number }
@@ -32,6 +32,14 @@ export interface Situation {
   alerts: string[]
   /** Dernier mouvement (tâche faite, note, document), pour « rien n'a bougé depuis… ». */
   lastMove?: string
+  /** V0.34 : ce dernier mouvement, pour le dire (« Réserver l'hôtel », faite le 10 déc.). */
+  last?: SituationItem
+  /** V0.34 : le reste à faire, sans date, par importance (ce qui n'est ni en retard, ni à venir, ni en attente). */
+  rest: Task[]
+  /** V0.34 : les listes du projet (recommandations, bagages…) et ce qu'il y reste. */
+  lists: Array<{ id: string; name: string; open: number; total: number }>
+  /** V0.34 : la date de fin est passée alors que le projet est encore actif. */
+  ended?: boolean
 }
 
 const WAITING = /^(attendre|relancer|en attente|attente d[eu']|recevoir)\b|\b(en attente|attendre la r[ée]ponse|attendre le retour)\b/i
@@ -52,7 +60,7 @@ export function eventInProject(e: SituationEvent, p: Project, taskIds: Set<strin
   return keywordsOf(p).some((w) => new RegExp(`\\b${w}\\b`).test(hay))
 }
 
-export function situationOf(p: Project, data: { tasks: Task[]; notes: Note[]; events: SituationEvent[] }, now: Date = new Date()): Situation {
+export function situationOf(p: Project, data: { tasks: Task[]; notes: Note[]; events: SituationEvent[]; lists?: List[]; listItems?: ListItem[] }, now: Date = new Date()): Situation {
   const tasks = data.tasks.filter((t) => t.projectId === p.id && !t.deletedAt)
   const notes = data.notes.filter((n) => n.projectId === p.id && !n.deletedAt)
   const ids = new Set(tasks.map((t) => t.id))
@@ -65,7 +73,7 @@ export function situationOf(p: Project, data: { tasks: Task[]; notes: Note[]; ev
   const events = data.events.filter((e) => new Date(e.start) >= now && eventInProject(e, p, ids))
   const next: SituationItem[] = [
     ...open.filter((t) => !late.includes(t) && dueOf(t)).map((t) => ({ kind: 'task' as const, id: t.id, title: t.title, at: dueOf(t) })),
-    ...events.map((e) => ({ kind: 'event' as const, id: e.id, title: e.title, at: e.start, detail: e.location })),
+    ...events.map((e) => ({ kind: 'event' as const, id: e.id, title: e.title, at: e.start, detail: e.location, allDay: e.allDay })),
   ].sort((a, b) => a.at!.localeCompare(b.at!)).slice(0, 5)
   // Rien de daté : la tâche la plus importante reste « la suite »
   if (!next.length) {
@@ -81,37 +89,62 @@ export function situationOf(p: Project, data: { tasks: Task[]; notes: Note[]; ev
   const recent = moves.filter((m) => m.at! >= since).slice(0, 5)
   const stage = (p.stages ?? []).find((s) => s.start && s.end && new Date(s.start) <= now && new Date(s.end) >= now)?.name
 
+  const shown = new Set(next.slice(0, 3).map((x) => x.id))
+  const rest = open.filter((t) => !late.includes(t) && !waiting.includes(t) && !shown.has(t.id))
+    .sort((a, b) => b.importance + b.urgency - a.importance - a.urgency)
+  const lists = (data.lists ?? []).filter((l) => l.projectId === p.id && !l.deletedAt).map((l) => {
+    const items = (data.listItems ?? []).filter((i) => i.listId === l.id && !i.deletedAt)
+    return { id: l.id, name: l.name, open: items.filter((i) => !i.done).length, total: items.length }
+  })
+
   const alerts: string[] = []
   if (late.length) alerts.push(`${late.length} échéance${late.length > 1 ? 's' : ''} dépassée${late.length > 1 ? 's' : ''}`)
+  let ended = false
   if (p.targetDate && p.status !== 'done') {
     const left = differenceInCalendarDays(new Date(p.targetDate), now)
-    if (left >= 0 && left <= 7 && open.length >= 3) alerts.push(`Fin dans ${left} jour${left > 1 ? 's' : ''} et encore ${open.length} tâches ouvertes`)
+    if (left < 0) {
+      ended = true
+      alerts.push(open.length ? `Date de fin passée et encore ${open.length} tâche${open.length > 1 ? 's' : ''} ouverte${open.length > 1 ? 's' : ''} : repousse la fin ou termine le projet` : 'Date de fin passée : termine le projet ou repousse la fin')
+    } else if (left <= 7 && open.length >= 3) alerts.push(`Fin dans ${left} jour${left > 1 ? 's' : ''} et encore ${open.length} tâches ouvertes`)
   }
   const lastMove = moves[0]?.at
   if (open.length && p.status === 'active' && (!lastMove || differenceInCalendarDays(now, new Date(lastMove)) >= 14) && differenceInCalendarDays(now, new Date(p.createdAt)) >= 14) {
     alerts.push(lastMove ? `Rien n’a bougé depuis ${differenceInCalendarDays(now, new Date(lastMove))} jours` : 'Rien n’a encore bougé')
   }
-  return { progress: { done: done.length, total: plain.length }, stage, late, next, waiting, recent, docs, alerts, lastMove }
+  return { progress: { done: done.length, total: plain.length }, stage, late, next, waiting, recent, docs, alerts, lastMove, last: moves[0], rest, lists, ended }
 }
 
-const when = (iso: string, now: Date) => {
+/** « demain 14h », « mardi », « dim. 20 déc. » ; `dayOnly` pour une date de fin ou un événement sur la journée. */
+const when = (iso: string, now: Date, dayOnly = false) => {
   const d = new Date(iso)
   const n = differenceInCalendarDays(d, now)
   const day = n === 0 ? 'aujourd’hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 1 && n < 7 ? format(d, 'EEEE', { locale: fr }) : format(d, 'EEE d MMM', { locale: fr })
-  return d.getHours() || d.getMinutes() ? `${day} ${format(d, "H'h'mm").replace(/h00$/, 'h')}` : day
+  return !dayOnly && (d.getHours() || d.getMinutes()) ? `${day} ${format(d, "H'h'mm").replace(/h00$/, 'h')}` : day
 }
+const quote = (xs: Array<{ title: string }>, max: number) =>
+  `${xs.slice(0, max).map((t) => `« ${t.title} »`).join(', ')}${xs.length > max ? ` et ${xs.length - max} autre${xs.length - max > 1 ? 's' : ''}` : ''}`
+/** Une phrase se termine par un seul point, même si elle finit par « déc. ». */
+const sentence = (t: string) => (/[.!?…]$/.test(t) ? t : `${t}.`)
 
-/** « où en est X ? » en 2 à 4 phrases : avancement, retard, prochaine étape, attente, documents. */
+/**
+ * « où en est X ? » en quelques phrases : avancement et fin, retard, les 3 prochains rendez-vous ou échéances,
+ * le reste à faire, l'attente, le dernier mouvement, les listes et documents du projet.
+ */
 export function describeSituation(p: Project, s: Situation, now: Date = new Date()): string {
   const parts: string[] = []
   const head = `${p.emoji ? `${p.emoji} ` : ''}${p.name}`
   const prog = s.progress.total ? `${s.progress.done}/${s.progress.total} tâches faites` : 'pas encore de tâche'
-  parts.push(`${head} : ${prog}${s.stage ? `, étape en cours ${s.stage}` : ''}${p.targetDate ? `, fin ${when(p.targetDate, now)}` : ''}.`)
-  if (s.late.length) parts.push(`En retard : ${s.late.slice(0, 2).map((t) => `« ${t.title} »`).join(', ')}${s.late.length > 2 ? ` et ${s.late.length - 2} autre${s.late.length > 3 ? 's' : ''}` : ''}.`)
-  const n = s.next[0]
-  if (n) parts.push(`Ensuite : ${n.kind === 'event' ? '📅 ' : ''}« ${n.title} »${n.at ? ` ${when(n.at, now)}` : ''}.`)
-  else if (!s.late.length) parts.push('Plus rien à faire dessus.')
-  if (s.waiting.length) parts.push(`En attente : ${s.waiting.slice(0, 2).map((t) => `« ${t.title} »`).join(', ')}.`)
-  if (s.docs.length) parts.push(`${s.docs.length} document${s.docs.length > 1 ? 's' : ''} rangé${s.docs.length > 1 ? 's' : ''} (billets, factures…).`)
-  return parts.join(' ')
+  const end = p.targetDate ? (s.ended ? `, date de fin passée (${when(p.targetDate, now, true)})` : `, fin ${when(p.targetDate, now, true)}`) : ''
+  parts.push(`${head} : ${prog}${s.stage ? `, étape en cours ${s.stage}` : ''}${end}`)
+  if (s.late.length) parts.push(`En retard : ${quote(s.late, 2)}`)
+  const next = s.next.slice(0, 3)
+  if (next.length) parts.push(`Ensuite : ${next.map((n) => `${n.kind === 'event' ? '📅 ' : ''}« ${n.title} »${n.at ? ` ${when(n.at, now, n.allDay)}` : ''}`).join(', ')}`)
+  if (s.rest.length) parts.push(`Reste à faire : ${quote(s.rest, 3)}`)
+  if (!next.length && !s.late.length && !s.rest.length) parts.push(s.waiting.length ? 'Rien d’autre à faire' : 'Plus rien à faire dessus')
+  if (s.waiting.length) parts.push(`En attente : ${quote(s.waiting, 2)}`)
+  if (s.last?.at) parts.push(`Dernier mouvement : « ${s.last.title} »${s.last.detail === 'faite' ? ', faite' : s.last.detail === 'document' ? ', document ajouté' : ', note modifiée'} ${differenceInCalendarDays(now, new Date(s.last.at)) <= 1 ? when(s.last.at, now, true) : `le ${format(new Date(s.last.at), 'd MMM', { locale: fr })}`}`)
+  const lists = s.lists.filter((l) => l.total)
+  if (lists.length) parts.push(`Liste${lists.length > 1 ? 's' : ''} : ${lists.slice(0, 3).map((l) => `${l.name} (${l.open === l.total ? `${l.total}` : `${l.open} sur ${l.total} à voir`})`).join(', ')}`)
+  if (s.docs.length) parts.push(`${s.docs.length} document${s.docs.length > 1 ? 's' : ''} rangé${s.docs.length > 1 ? 's' : ''} (billets, factures…)`)
+  return parts.map(sentence).join(' ')
 }
