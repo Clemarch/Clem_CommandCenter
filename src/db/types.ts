@@ -145,6 +145,8 @@ export interface Note extends Base {
   keywords: string[]
   openCount?: number
   lastOpenedAt?: ISO
+  /** V0.31 : épinglée en tête de la liste des notes. */
+  pinned?: boolean
   /** Actions repérées que tu as écartées (clés normalisées). */
   dismissedActions?: string[]
 }

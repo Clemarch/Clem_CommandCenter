@@ -10,6 +10,7 @@ import { pageAsContent, readLink } from './link'
 import { parseCommand, stripWake, isJarvisText, type Command } from './parse'
 import { askAi, looksMulti, summarize, transcribeAudio, AiError, type AiPlan } from './ai'
 import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
+import { noteTitle, quickNote, quickNoteBody } from '../notes/organize'
 import {
   aiEndpoint, buildCtx, bumpAiCount, execute, executePlan, getAutonomy, held, heldText, inboxPlan, journalOutside, logJarvis,
   noteAiError, rememberLast, runJarvis, short, sureFor, validated, type JarvisResult, type JarvisSource,
@@ -92,6 +93,15 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     if (isTrip(tripText)) {
       const r = await runTripImport(item.id, tripText!)
       if (r) out.push(r)
+      continue
+    }
+    // V0.31 : « Note rapide » (raccourci, Siri) : une vraie note tout de suite, sans IA ni proposition
+    const noteBody = shared ? quickNoteBody(shared.consigne, shared.contenu) : jarvis ? quickNoteBody(stripWake(item.text!)) : null
+    if (noteBody) {
+      const n = await quickNote(noteBody)
+      if (item.attachmentId) await currentDb().notes.update(n.id, { attachmentIds: [item.attachmentId] })
+      await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
+      out.push({ ok: true, message: `Note créée : ${noteTitle(n)}`, screen: { kind: 'note', id: n.id } })
       continue
     }
     if (shared) {

@@ -17,6 +17,9 @@ import { toggleCheckAt } from '../../lib/markdown'
 import { applyFormat, continueList, type Edit } from '../../lib/mdEdit'
 import { FormatBar } from './FormatBar'
 import { ProjectSelect } from '../../ui/ProjectSelect'
+import { addNotePhoto, insertAt, setPinned } from '../../domain/notes/organize'
+import { compressImage } from '../../lib/image'
+import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 
 export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
@@ -94,6 +97,44 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     } finally { setFormatting(false) }
   }
 
+  // V0.31 : photo et dictée directement dans la note (comme l'app Notes)
+  const photoInput = useRef<HTMLInputElement>(null)
+  const cursor = useRef<number | null>(null)
+  const takeRef = useRef<VoiceTake | null>(null)
+  const [voice, setVoice] = useState<'idle' | 'rec' | 'busy'>('idle')
+  const stopVoice = async () => {
+    const tk = takeRef.current
+    if (!tk) return
+    takeRef.current = null
+    setVoice('busy')
+    try {
+      const blob = await tk.stop()
+      if (!blob) { toast.show('Je n’ai rien entendu'); return }
+      const [{ aiEndpoint }, { transcribeAudio }] = await Promise.all([import('../../domain/jarvis/run'), import('../../domain/jarvis/ai')])
+      const ep = await aiEndpoint()
+      if (!ep) { toast.show('Dictée indisponible hors ligne : utilise la dictée 🎙 du clavier'); return }
+      const said = (await transcribeAudio(ep, blob)).trim()
+      if (!said) { toast.show('Je n’ai rien compris, réessaie'); return }
+      const pos = cursor.current ?? body.length
+      const r = insertAt(body, pos, said)
+      cursor.current = r.cursor
+      pendingSel.current = [r.cursor, r.cursor]
+      setEditing(true)
+      setBody(r.value)
+    } catch { toast.show('Transcription impossible : utilise la dictée 🎙 du clavier') } finally { setVoice('idle') }
+  }
+  const dictate = async () => {
+    if (takeRef.current) { void stopVoice(); return }
+    if (!canRecord()) { editAt(); toast.show('Touche 🎙 sur le clavier pour dicter'); return }
+    cursor.current = ta.current && editing ? ta.current.selectionStart : body.length
+    try {
+      takeRef.current = await recordVoice(() => void stopVoice(), { silenceMs: 3000, maxMs: 180_000 })
+      setVoice('rec')
+      navigator.vibrate?.(8)
+    } catch { toast.show('Micro refusé : autorise-le dans Réglages › Safari › Micro') }
+  }
+  useEffect(() => () => takeRef.current?.cancel(), [])
+
   const flush = async () => {
     window.clearTimeout(timer.current)
     if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body, projectId })
@@ -101,12 +142,13 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
 
   return (
     <>
-      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
+      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
       <div className="px-4">
-        <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre (facultatif)" value={title} onChange={(e) => setTitle(e.target.value)} />
         {editing ? (
           <textarea
             ref={ta}
+            autoFocus={!initialId}
             className="mt-2 min-h-[40dvh] w-full resize-none overflow-hidden bg-transparent text-[16.5px] leading-relaxed outline-none placeholder:text-ink-3"
             placeholder="Écris librement. Les liens se font tout seuls. # titre, - liste, [ ] case…"
             value={body}
@@ -132,6 +174,23 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
           </div>
         )}
         {editing && focused && <FormatBar target={ta} onApply={apply} onDone={() => { ta.current?.blur(); setEditing(false) }} />}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[14px] font-semibold active:opacity-70 disabled:opacity-50 ${voice === 'rec' ? 'bg-[#ff3b30] text-white' : 'bg-bg-2 text-ink-1'}`} disabled={voice === 'busy'} onClick={dictate} aria-label="Dicter dans la note">
+            {voice === 'rec' ? '■ Arrêter' : voice === 'busy' ? 'Je transcris…' : '🎙️ Dicter'}
+          </button>
+          <button className="inline-flex items-center gap-1.5 rounded-full bg-bg-2 px-3.5 py-2 text-[14px] font-semibold text-ink-1 active:opacity-70" onClick={() => photoInput.current?.click()} aria-label="Ajouter une photo">📷 Photo</button>
+          <input ref={photoInput} type="file" accept="image/*" hidden onChange={async (e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (!f) return
+            try {
+              if (!note) await saveNote({ id, title, body: body || ' ', projectId })
+              else await flush()
+              const img = await compressImage(f)
+              await addNotePhoto(id, img.blob, { width: img.width, height: img.height })
+            } catch { toast.show('Photo impossible à ajouter') }
+          }} />
+        </div>
         {note && !editing && body.trim() && (
           <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={formatNow}>
             {formatting ? 'Mise en forme…' : '✨ Mettre en forme'}
