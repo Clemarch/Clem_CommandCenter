@@ -11,7 +11,7 @@
 import { addDays, differenceInCalendarDays, endOfDay, format, isSameDay, startOfDay, startOfWeek } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
-import { currentDb, createTask, updateTask } from '../actions'
+import { currentDb, createTask, updateProject, updateTask } from '../actions'
 import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
 import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
@@ -277,7 +277,16 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
         text: describeSituation(p, sit, now),
         ...(sit.alerts.length ? { warning: sit.alerts.join(' · ') } : {}),
         items: [{ type: 'project' as const, id: p.id, label: p.name }, ...sit.late.slice(0, 3).map((t) => taskItem(t, 'en retard')), ...nextItems, ...sit.rest.slice(0, 3).map((t) => taskItem(t, 'à faire')), ...sit.waiting.slice(0, 2).map((t) => taskItem(t, 'en attente')), ...sit.lists.slice(0, 2).map((l) => ({ type: 'list' as const, id: l.id, label: l.name, detail: `${l.total} élément${l.total > 1 ? 's' : ''}` }))].slice(0, 9),
-        actions: [],
+        // V0.34.1 : la date de fin est dépassée par les rendez-vous qui suivent : la repousser en un geste
+        actions: sit.suggestEnd ? [{
+          label: `Repousser la fin au ${format(new Date(sit.suggestEnd), 'd MMM', { locale: fr })}`,
+          run: async () => {
+            const before = p.targetDate
+            const end = new Date(sit.suggestEnd!); end.setHours(0, 0, 0, 0)
+            await updateProject(p.id, { targetDate: end.toISOString() })
+            return { ok: true, message: `${p.name} : fin le ${format(end, 'EEEE d MMMM', { locale: fr })}`, undo: () => updateProject(p.id, { targetDate: before }), screen: { kind: 'project', id: p.id } }
+          },
+        }] : [],
       }
     }
     case 'about': return answerAbout(intent.q, now)

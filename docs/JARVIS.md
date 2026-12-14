@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.34.1 : ne jamais faire bloquer un compte, « où en est X ? » plus juste
+
+- **Disjoncteur d'identifiants** : après un refus (mot de passe changé), le Cockpit ne se reconnecte plus avec le même secret, ni à la relève (15 min) ni aux vérifications (chaque minute quand E-mails est ouvert). Des essais répétés depuis des adresses Cloudflare font bloquer le compte par le fournisseur (cas La Poste : l'iPhone lui-même ne pouvait plus se connecter). Reprise automatique quand le secret change ; « Réessayer la connexion » fait un seul essai à la demande.
+- **Pause par boîte** (`/mail/pause`) : plus aucune connexion à cette boîte, même forcée, jusqu'à « Réactiver ».
+- **« Où en est X ? »** : rendez-vous en double fusionnés (iPhone + brouillon), titres longs coupés au mot, pas de 📅 devant un titre qui a déjà son emoji, « 2 éléments » au lieu de « (2) », et quand la date de fin est dépassée par des rendez-vous qui suivent, bouton « Repousser la fin au … ».
+
 ## V0.34 : e-mails fiables (audit dans un iPhone simulé)
 
 - **Les lignes ne répondaient plus** : le fond coloré du balayage (V0.32) recouvrait chaque ligne et avalait tous les appuis ; on ne pouvait ni ouvrir un e-mail ni balayer. Le fond passe sous le contenu (`pointer-events-none`), vérifié au doigt simulé (Playwright, iPhone 14) et gardé par un test.
