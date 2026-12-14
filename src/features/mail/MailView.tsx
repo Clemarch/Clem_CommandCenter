@@ -13,7 +13,7 @@ import { useToast } from '../../ui/Toast'
 import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
-  actMail, actSender, addRule, boxHealth, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
+  actMail, actSender, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
   swipeActions, unsubscribeMail, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
@@ -107,6 +107,15 @@ export function MailView() {
     void fetchOlder(true)
   }, [empty, offline, st?.configured, acc, fetchOlder])
 
+  /** V0.34.1 : un seul essai, à ta demande, après un refus d'identifiants. */
+  const retryBox = async () => {
+    setBusy(true)
+    try { const r = await probeMail(true); setSt(r); toast.show(r.boxes?.some((x) => x.state === 'auth') ? 'Toujours refusé : rien ne sera retenté seul' : 'Connexion rétablie') } catch (e) { toast.show(e instanceof Error ? e.message : 'Essai impossible') } finally { setBusy(false) }
+  }
+  const togglePause = async (key: string, paused: boolean) => {
+    setBusy(true)
+    try { await pauseBox(key, paused); setSt(await mailStatus()); toast.show(paused ? 'En pause : plus aucune connexion à cette boîte' : 'Réactivée : prochaine relève dans 15 minutes au plus') } catch (e) { toast.show(e instanceof Error ? e.message : 'Impossible') } finally { setBusy(false) }
+  }
   const check = async () => {
     setBusy(true)
     try {
@@ -255,7 +264,18 @@ export function MailView() {
               const b = boxes.find((x) => x.key === acc) ?? boxes.find((x) => boxHealth(x).tone !== 'ok')
               if (!b) return null
               const h = boxHealth(b)
-              return h.tone === 'ok' && !acc ? null : <p className="mt-1 px-1 text-[12px] text-ink-3">{b.box} : {h.detail}</p>
+              if (h.tone === 'ok' && !acc) return null
+              return (
+                <div className="mt-1 px-1 text-[12px] text-ink-3">
+                  <p>{b.box} : {h.detail}</p>
+                  {!b.google && (
+                    <div className="mt-1 flex gap-4 text-[13px] text-accent">
+                      {b.held && <button disabled={busy} onClick={() => void retryBox()}>Réessayer la connexion</button>}
+                      <button disabled={busy} onClick={() => void togglePause(b.key, !b.paused)}>{b.paused ? 'Réactiver' : 'Mettre en pause'}</button>
+                    </div>
+                  )}
+                </div>
+              )
             })()}
           </>
         )}

@@ -101,7 +101,34 @@ async function googleAccess(env, refresh, fetchImpl) {
  * Les boîtes : IMAP_USER/IMAP_PASS puis _2, _3, _4 (mot de passe), et les comptes Google connectés
  * depuis le Cockpit (V0.31, gardés dans la base).
  */
-export async function mailAccounts(env, fetchImpl = fetch) {
+/** Empreinte d'un secret (jamais le secret lui-même) : savoir s'il a changé depuis un refus. */
+async function fingerprint(secret) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(secret))))
+  return [...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * V0.34.1 : disjoncteur. Après un refus d'identifiants, le Cockpit ne se reconnecte plus avec le même secret :
+ * des essais répétés (relève toutes les 15 min, vérification chaque minute, depuis des adresses Cloudflare
+ * différentes) font bloquer le compte par le fournisseur (La Poste), y compris sur l'iPhone.
+ * Il repart seul quand le secret change, ou quand tu touches « Réessayer » (`force`). Une boîte en pause n'est jamais contactée.
+ */
+async function guard(env, acc, force) {
+  if (!env.DB) return acc
+  acc.fp = await fingerprint(acc.secret)
+  const st = await mailState(env.DB, acc.key)
+  if (st.paused) acc.blocked = `${acc.label} en pause dans le Cockpit : aucune connexion tant que tu ne la réactives pas`
+  else if (!force && st.kind === 'auth' && st.authFp === acc.fp) acc.blocked = st.error || 'Identifiants refusés'
+  return acc
+}
+
+export async function mailAccounts(env, fetchImpl = fetch, force = false) {
+  const out = await listAccounts(env, fetchImpl)
+  for (const acc of out) await guard(env, acc, force)
+  return out
+}
+
+async function listAccounts(env, fetchImpl) {
   const out = []
   for (const suffix of ['', '_2', '_3', '_4']) {
     const user = env[`IMAP_USER${suffix}`], pass = env[`IMAP_PASS${suffix}`]
@@ -123,6 +150,7 @@ const opener = (connect, acc) => () => connect({ hostname: acc.host, port: acc.p
 
 /** iCloud accepte le nom court ou l'adresse complète selon les comptes : on essaie les deux. */
 async function withLogin(acc, run) {
+  if (acc.blocked) throw Object.assign(new Error(acc.blocked), { blocked: true })
   const auth = await acc.auth()
   const icloud = /mail\.me\.com$/.test(acc.host) && acc.user.includes('@') && !auth.token
   if (!icloud) return run(auth)
@@ -148,18 +176,21 @@ export function diagnose(message) {
 }
 
 /** Note le résultat d'une connexion : dernière réussite, dernier essai, début de la panne. */
-function health(st, now, error) {
+function health(st, now, error, acc) {
   const at = now.toISOString()
-  if (!error) { const { error: _e, kind: _k, since: _s, ...rest } = st; return { ...rest, okAt: at, checkedAt: at } }
-  return { ...st, checkedAt: at, error, kind: diagnose(error), since: st.error ? (st.since ?? at) : at }
+  if (!error) { const { error: _e, kind: _k, since: _s, authFp: _f, ...rest } = st; return { ...rest, okAt: at, checkedAt: at } }
+  // Connexion évitée (pause, disjoncteur) : rien n'a été tenté, l'état reste celui du dernier vrai essai
+  if (acc?.blocked) return st
+  const kind = diagnose(error)
+  return { ...st, checkedAt: at, error, kind, since: st.error ? (st.since ?? at) : at, ...(kind === 'auth' && acc?.fp ? { authFp: acc.fp } : {}) }
 }
 
 const PROBE_MS = 12_000
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, ko) => setTimeout(() => ko(new Error(`Pas de réponse du serveur en ${ms / 1000} s`)), ms))])
 
 /** Vérifie chaque boîte maintenant (connexion + identifiants, rien n'est lu) et enregistre son état. */
-export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = fetch) {
-  const accounts = await mailAccounts(env, fetchImpl)
+export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = fetch, force = false) {
+  const accounts = await mailAccounts(env, fetchImpl, force)
   const connect = await connector(connectImpl)
   await Promise.all(accounts.map(async (acc) => {
     const st = await mailState(env.DB, acc.key)
@@ -168,7 +199,7 @@ export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = 
     else {
       try { await withTimeout(withLogin(acc, async (auth) => { const imap = await openImap(opener(connect, acc)(), auth); await imap.close() }), PROBE_MS) } catch (e) { error = hide(e, acc) }
     }
-    await saveMailState(env.DB, acc.key, health(st, now, error))
+    await saveMailState(env.DB, acc.key, health(st, now, error, acc))
   }))
 }
 
@@ -204,11 +235,11 @@ async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
     }
     // Les messages « pour Jarvis » partent entiers (le début lu à la relève peut n'être que du code HTML)
     if (toAnalyse.length) await sendToJarvis(env, acc, open, toAnalyse.map((uid) => ({ uid, validity: got.state.validity, id: `${acc.key}:${got.state.validity}:${uid}` })), now)
-    await saveMailState(env.DB, acc.key, health({ ...st, imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside }, now, ''))
+    await saveMailState(env.DB, acc.key, health({ ...st, imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside }, now, '', acc))
     return { box: acc.label, read: got.messages.length, kept, aside }
   } catch (e) {
     const error = hide(e, acc)
-    await saveMailState(env.DB, acc.key, health({ ...st, at: now.toISOString() }, now, error))
+    if (!acc.blocked) await saveMailState(env.DB, acc.key, health({ ...st, at: now.toISOString() }, now, error, acc))
     return { box: acc.label, read: 0, kept: 0, aside: 0, error }
   }
 }
@@ -554,7 +585,8 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
   if (path === '/mail/status' || path === '/mail/probe') {
     if (path === '/mail/probe') {
       if (!post) return reply('Méthode refusée', 405)
-      await probeMail(env, connectImpl, new Date(), fetchImpl)
+      const input = await body()
+      await probeMail(env, connectImpl, new Date(), fetchImpl, input?.force === true)
     }
     const accounts = await mailAccounts(env, fetchImpl)
     const google = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
@@ -566,12 +598,24 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
       read += st.read ?? 0; kept += st.kept ?? 0; aside += st.aside ?? 0
       if ((st.at ?? '') > at) at = st.at
       const error = acc.host ? st.error : 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix
-      const state = error ? (acc.host ? (st.kind ?? diagnose(error)) : 'config') : st.okAt || st.at ? 'ok' : 'unknown'
-      boxes.push({ key: acc.key, box: acc.label, user: acc.user, ...(acc.google ? { google: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
+      const state = st.paused ? 'paused' : error ? (acc.host ? (st.kind ?? diagnose(error)) : 'config') : st.okAt || st.at ? 'ok' : 'unknown'
+      // V0.34.1 : en pause, ou identifiants refusés et plus aucun essai (disjoncteur)
+      boxes.push({ key: acc.key, box: acc.label, user: acc.user, ...(acc.google ? { google: true } : {}), ...(st.paused ? { paused: true } : acc.blocked ? { held: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
     }
     const error = boxes.find((x) => x.error)?.error
     const prefs = await mailState(env.DB, 'prefs')
     return json(reply, { configured: true, google, auto: prefs.auto !== false, at, read, kept, aside, boxes, ...(error ? { error } : {}) })
+  }
+  // V0.34.1 : mettre une boîte en pause (plus aucune connexion) ou la réactiver
+  if (path === '/mail/pause') {
+    if (!post) return reply('Méthode refusée', 405)
+    const input = await body()
+    const key = String(input?.acc ?? '')
+    if (!(await listAccounts(env, fetchImpl)).some((a) => a.key === key)) return reply('Boîte inconnue', 400)
+    const st = await mailState(env.DB, key)
+    const { paused: _p, ...rest } = st
+    await saveMailState(env.DB, key, input?.paused ? { ...rest, paused: true } : rest)
+    return json(reply, { acc: key, paused: Boolean(input?.paused) })
   }
   if (path === '/mail/check') {
     if (!post) return reply('Méthode refusée', 405)

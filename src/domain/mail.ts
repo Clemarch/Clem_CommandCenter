@@ -13,8 +13,9 @@ export const MAIL_PREFIX = 'Jarvis trie cet e-mail\n---\n'
 export interface MailRules { important: string[]; aside: string[]; ignore: string[] }
 export type RuleKind = keyof MailRules
 /** V0.31.1 : ok, auth (de ton côté : mot de passe changé, accès retiré), service (panne du fournisseur ou du réseau), config (réglage manquant). */
-export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown'
-export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
+export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown' | 'paused'
+/** V0.34.1 : `paused` = mise en pause par toi ; `held` = identifiants refusés, le Cockpit ne réessaie plus seul. */
+export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
 export interface MailStatus { configured: boolean; google?: boolean; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
 
 export type MailView = 'todo' | 'important' | 'aside' | 'done' | 'later' | 'spam'
@@ -110,7 +111,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const mailStatus = () => call<MailStatus>('/mail/status')
 /** Vérifie chaque boîte maintenant (connexion seule, quelques secondes) et renvoie l'état. */
-export const probeMail = () => call<MailStatus>('/mail/probe', { method: 'POST' })
+export const probeMail = (force = false) => call<MailStatus>('/mail/probe', { method: 'POST', ...(force ? { body: JSON.stringify({ force: true }) } : {}) })
+/** V0.34.1 : plus aucune connexion à cette boîte (ou reprise). */
+export const pauseBox = (acc: string, paused: boolean) => call<{ acc: string; paused: boolean }>('/mail/pause', { method: 'POST', body: JSON.stringify({ acc, paused }) })
 export const checkMail = () => call<MailStatus>('/mail/check', { method: 'POST' })
 export const getRules = () => call<MailRules>('/mail/rules')
 export const saveRules = (r: MailRules) => call<MailRules>('/mail/rules', { method: 'POST', body: JSON.stringify(r) })
@@ -204,7 +207,8 @@ export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; to
   const lastOk = b.okAt ? ` Dernière connexion réussie ${hm(b.okAt, now)}.` : ' Jamais connectée.'
   switch (state) {
     case 'ok': return { dot: '🟢', tone: 'ok', label: `connectée${b.checkedAt ? ` · ${hm(b.checkedAt, now)}` : ''}`, detail: `${b.box} est connectée et répond.${b.checkedAt ? ` Vérifiée ${hm(b.checkedAt, now)}.` : ''}${b.at ? ` Dernière relève ${hm(b.at, now)}.` : ''}` }
-    case 'auth': return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse la connexion : cela vient de ton côté (mot de passe changé, mot de passe d'app révoqué ou autorisation Google retirée). ${b.google ? 'Reconnecte le compte dans ⚙︎.' : 'Refais le mot de passe et remplace le secret dans Cloudflare.'}${lastOk} Détail : ${b.error ?? ''}` }
+    case 'auth': return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse les identifiants enregistrés dans le Cockpit (mot de passe changé, mot de passe d'app révoqué ou autorisation Google retirée). ${b.held ? 'Pour ne pas faire bloquer ton compte, le Cockpit ne réessaie plus seul : il repart quand le secret change, ou avec « Réessayer ». ' : ''}${b.google ? 'Reconnecte le compte dans ⚙︎.' : 'Remplace le secret dans Cloudflare.'}${lastOk} Détail : ${b.error ?? ''}` }
+    case 'paused': return { dot: '⏸️', tone: 'idle', label: 'en pause', detail: `${b.box} est en pause : le Cockpit ne s'y connecte plus du tout (ni relève, ni vérification).${lastOk}` }
     case 'service': return { dot: '🟠', tone: 'warn', label: `service indisponible${since}`, detail: `${b.box} ne répond pas : panne du fournisseur ou du réseau, rien à faire de ton côté. Nouvel essai automatique toutes les 15 minutes.${lastOk} Détail : ${b.error ?? ''}` }
     case 'config': return { dot: '⚪️', tone: 'bad', label: 'réglage manquant', detail: `${b.box} : ${b.error ?? 'réglage manquant'}` }
     default: return { dot: '⚪️', tone: 'idle', label: 'pas encore vérifiée', detail: `${b.box} n'a pas encore été vérifiée : touche Vérifier.` }

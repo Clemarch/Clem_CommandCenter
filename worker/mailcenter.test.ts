@@ -150,7 +150,7 @@ describe('V0.31 : centre e-mails', () => {
     await probeMail(env, () => fakeImap(mails, [], true), new Date(2026, 11, 13, 10))
     expect((await (await call('/mail/status')).json()).boxes[0].since).toBe(new Date(2026, 11, 13, 9).toISOString())
     const log: string[] = []
-    await probeMail(env, () => fakeImap(mails, log), new Date(2026, 11, 13, 11))
+    await probeMail(env, () => fakeImap(mails, log), new Date(2026, 11, 13, 11), fetch, true)
     st = await (await call('/mail/status')).json()
     expect(st.boxes[0]).toMatchObject({ state: 'ok', okAt: new Date(2026, 11, 13, 11).toISOString() })
     expect(st.boxes[0].error).toBeUndefined()
@@ -279,6 +279,42 @@ describe('V0.32 : boîte filtrée, lots plus anciens, désabonnement en un geste
     expect(posts).toEqual([{ url: 'https://zara.com/unsub?x=1', body: 'List-Unsubscribe=One-Click' }])
     expect(await unsubscribe(env, mango.id, fetchImpl)).toEqual({ ok: false, oneClick: false, url: 'https://mango.com/unsub?x=1' })
     expect(posts).toHaveLength(1)
+  })
+})
+
+describe('V0.34.1 : ne jamais faire bloquer un compte', () => {
+  it('après un refus, plus aucune connexion avec le même mot de passe ; reprise si le secret change, essai forcé ou pause', async () => {
+    const { env, mails, call } = await setup()
+    const tries: string[] = []
+    const refuse = () => fakeImap(mails, tries, true)
+    await probeMail(env, refuse, new Date(2026, 11, 13, 9))
+    expect(tries.filter((l) => /LOGIN/.test(l))).toHaveLength(1)
+    // Relève et vérifications suivantes : rien n'est tenté (La Poste bloque le compte après des refus répétés)
+    await probeMail(env, refuse, new Date(2026, 11, 13, 9, 1))
+    await pollMail(env, refuse, new Date(2026, 11, 13, 9, 15))
+    expect(tries.filter((l) => /LOGIN/.test(l))).toHaveLength(1)
+    let st = await (await call('/mail/status')).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'auth', held: true, checkedAt: new Date(2026, 11, 13, 9).toISOString() })
+    // « Réessayer » : un essai, à la demande
+    await probeMail(env, refuse, new Date(2026, 11, 13, 10), fetch, true)
+    expect(tries.filter((l) => /LOGIN/.test(l))).toHaveLength(2)
+    // Nouveau secret : reprise automatique
+    const ok: string[] = []
+    env.IMAP_PASS = 'nouveau'
+    await probeMail(env, () => fakeImap(mails, ok), new Date(2026, 11, 13, 11))
+    expect(ok.some((l) => /LOGIN/.test(l))).toBe(true)
+    expect((await (await call('/mail/status')).json()).boxes[0]).toMatchObject({ state: 'ok' })
+    // Pause : plus aucune connexion, même forcée, jusqu'à la reprise
+    await call('/mail/pause', { method: 'POST', body: JSON.stringify({ acc: 'imap', paused: true }) })
+    const paused: string[] = []
+    await probeMail(env, () => fakeImap(mails, paused), new Date(2026, 11, 13, 12), fetch, true)
+    await pollMail(env, () => fakeImap(mails, paused), new Date(2026, 11, 13, 12, 15))
+    expect(paused).toHaveLength(0)
+    st = await (await call('/mail/status')).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'paused', paused: true })
+    await call('/mail/pause', { method: 'POST', body: JSON.stringify({ acc: 'imap', paused: false }) })
+    await probeMail(env, () => fakeImap(mails, paused), new Date(2026, 11, 13, 13))
+    expect(paused.some((l) => /LOGIN/.test(l))).toBe(true)
   })
 })
 

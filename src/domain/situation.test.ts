@@ -50,15 +50,29 @@ describe('V0.33 : situations suivies (« où en est X ? »)', () => {
     const listItems = [{ id: 'i1', listId: 'l1', done: false }, { id: 'i2', listId: 'l1', done: true }] as never
     const s = situationOf(p, { tasks: t, notes: [], events: ev, lists, listItems }, NOW)
     expect(s.ended).toBe(true)
-    expect(s.alerts).toContain('Date de fin passée et encore 2 tâches ouvertes : repousse la fin ou termine le projet')
+    expect(s.alerts).toContain('La date de fin (6 déc.) est passée mais des rendez-vous suivent jusqu’au 22 déc. : repousse la fin')
+    expect(s.suggestEnd).toBe('2026-12-22T14:00:00')
     const text = describeSituation(p, s, NOW)
     expect(text).toContain('date de fin passée (dim. 6 déc.)')
     expect(text).not.toContain('9h')
-    expect(text).toContain('Ensuite : 📅 « 📍 Chiang Mai » dim. 20 déc., 📅 « Vol Bangkok » mar. 22 déc. 14h.')
+    expect(text).toContain('Ensuite : « 📍 Chiang Mai » dim. 20 déc., 📅 « Vol Bangkok » mar. 22 déc. 14h.')
     expect(text).toContain('Reste à faire : « Acheter un adaptateur », « Changer des bahts »')
     expect(text).toContain('Dernier mouvement : « Réserver l’hôtel », faite le 10 déc.')
     expect(text).toContain('Liste : Recommandations Thaïlande (1 sur 2 à voir).')
     expect(text).not.toMatch(/\.\./)
+  })
+
+  it('V0.34.1 : un rendez-vous en double compte une fois, un long titre est coupé au mot', () => {
+    const p = project({ name: 'Thaïlande', stages: [{ id: 's1', name: 'Chiang Mai' }] })
+    const ev = [
+      { id: 'e1', title: '📍 Chiang Mai', start: '2026-12-20T00:00:00', allDay: true },
+      { id: 'd1', title: '📍 Chiang Mai', start: '2026-12-20T09:00:00' },
+    ]
+    const long = 'Réserver le lac pour sam. 12 déc. dans une agence du village — Khao Sok, ven. 11 déc.'
+    const s = situationOf(p, { tasks: [task(long, { status: 'done', completedAt: '2026-12-11T09:00:00' })], notes: [], events: ev }, NOW)
+    expect(s.next).toHaveLength(1)
+    const text = describeSituation(p, s, NOW)
+    expect(text).toContain('« Réserver le lac pour sam. 12 déc. dans une… »')
   })
 
   it('un événement compte s’il est lié à une tâche du projet ou s’il en reprend un mot clé', () => {
