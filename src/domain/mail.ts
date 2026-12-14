@@ -18,10 +18,10 @@ export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown' | 'pause
 export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
 export interface MailStatus { configured: boolean; google?: boolean; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
 
-export type MailView = 'todo' | 'important' | 'aside' | 'done' | 'later' | 'spam'
+export type MailView = 'todo' | 'important' | 'aside' | 'done' | 'later' | 'spam' | 'waiting'
 export type MailCat = 'action' | 'personne' | 'newsletter' | 'notification'
-export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored' | 'spam' | 'snoozed'
-export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore' | 'spam' | 'toRead' | 'toInbox' | 'snooze'
+export type MailState = 'new' | 'sent' | 'kept' | 'archived' | 'trashed' | 'moved' | 'ignored' | 'spam' | 'snoozed' | 'waiting'
+export type MailAction = 'trash' | 'archive' | 'move' | 'seen' | 'analyse' | 'keep' | 'restore' | 'spam' | 'toRead' | 'toInbox' | 'snooze' | 'wait'
 
 export interface MailMsg {
   id: string
@@ -48,7 +48,7 @@ export interface MailMsg {
 export interface MailSender { sender: string; name: string; n: number; unsub?: string; id?: string; oneClick?: boolean }
 export interface MailList {
   messages: MailMsg[]
-  counts: Record<Exclude<MailView, 'later' | 'spam'> | 'all', number> & { later?: number; spam?: number }
+  counts: Record<Exclude<MailView, 'later' | 'spam' | 'waiting'> | 'all', number> & { later?: number; spam?: number; waiting?: number }
   senders: MailSender[]
   /** V0.32 : messages encore ouverts (à traiter, à faire, à lire) par boîte */
   open?: Record<string, number>
@@ -57,7 +57,7 @@ export interface MailList {
 export interface ActResult { done: string[]; failed: Array<{ id: string; error: string }> }
 
 export const CAT_LABEL: Record<MailCat, string> = { action: 'À faire', personne: 'Personne', newsletter: 'Newsletter', notification: 'Notification' }
-export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable', snoozed: 'Reporté' }
+export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable', snoozed: 'Reporté', waiting: 'En attente de réponse' }
 
 /** « Léa <lea@ex.fr> » → « Léa » ; sans nom, l'adresse. */
 export function senderName(from: string): string {
@@ -167,9 +167,15 @@ export function swipeActions(view: MailView): { left?: MailAction; right?: MailA
 
 /** `target` : la date de retour (ISO) pour « snooze », la consigne pour « analyse » (V0.34), le dossier pour « move ». */
 export const actMail = (ids: string[], action: MailAction, target?: string) =>
-  call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(target ? (action === 'snooze' ? { until: target } : { folder: target }) : {}) }) })
+  call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(target ? (action === 'snooze' || action === 'wait' ? { until: target } : { folder: target }) : {}) }) })
 
 /** V0.33 : choix de report d'un e-mail (GTD : on le revoit quand il redevient utile). */
+/** V0.35 : « J'attends une réponse » : sans réponse à cette date, le message revient À traiter (relancer). */
+export function waitChoices(now: Date = new Date()): Array<{ label: string; until: string }> {
+  const at = (days: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0); return d.toISOString() }
+  return [{ label: 'Dans 2 jours', until: at(2) }, { label: 'Dans 4 jours', until: at(4) }, { label: 'Dans une semaine', until: at(7) }, { label: 'Dans 2 semaines', until: at(14) }]
+}
+
 export function snoozeChoices(now: Date = new Date()): Array<{ label: string; until: string }> {
   const at = (days: number, hour: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d }
   const out: Array<{ label: string; d: Date }> = []

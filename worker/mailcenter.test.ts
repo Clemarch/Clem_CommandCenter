@@ -318,6 +318,50 @@ describe('V0.34.1 : ne jamais faire bloquer un compte', () => {
   })
 })
 
+describe('V0.35 : le moins de connexions possible', () => {
+  it('une vérification au plus toutes les 10 min ; La Poste relevée une fois par heure en automatique', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' }
+    const log: string[] = []
+    const imap = () => fakeImap({ 11: PARCEL }, log)
+    await pollMail(env, imap, new Date(2026, 11, 13, 9))
+    const logins = () => log.filter((l) => /LOGIN/.test(l)).length
+    const n = logins()
+    await probeMail(env, imap, new Date(2026, 11, 13, 9, 5))
+    expect(logins()).toBe(n)
+    await probeMail(env, imap, new Date(2026, 11, 13, 9, 5), fetch, true)
+    expect(logins()).toBe(n + 1)
+    await pollMail(env, imap, new Date(2026, 11, 13, 9, 30), fetch, true)
+    expect(logins()).toBe(n + 1)
+    await pollMail(env, imap, new Date(2026, 11, 13, 10, 0), fetch, true)
+    expect(logins()).toBeGreaterThan(n + 1)
+  })
+})
+
+describe('V0.35 : e-mails en attente de réponse', () => {
+  it('« J’attends une réponse » : sort des onglets ; la réponse clôt l’attente ; sans réponse, il revient avec l’idée de relancer', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@icloud.example', IMAP_PASS: 'secret' }
+    const LEA = (n: number) => [`From: Léa <lea@essec.edu>`, `Subject: Projet ${n}`, 'Content-Type: text/plain', '', 'On se voit mardi ?', ''].join('\r\n')
+    const mails: Record<number, string> = { 11: LEA(1) }
+    await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 13, 9))
+    const list = async (view: string) => (await (await handle(new Request(`https://w.dev/mail/list?view=${view}`, { headers: auth }), env)).json())
+    const id = (await list('all')).messages[0].id
+    const until = new Date(Date.now() + 3 * 864e5).toISOString()
+    expect((await actOn(env, [id], 'wait', until, () => fakeImap(mails, []))).done).toEqual([id])
+    expect((await list('waiting')).messages[0]).toMatchObject({ id, state: 'waiting', until })
+    // Léa répond : l'attente est close, sa réponse arrive À traiter avec la raison
+    mails[12] = LEA(2)
+    await pollMail(env, () => fakeImap(mails, []), new Date(2026, 11, 13, 10))
+    expect((await list('waiting')).messages).toHaveLength(0)
+    // (analysée par Jarvis tout de suite, comme tout message à traiter quand l'analyse auto est active)
+    const reply = (await list('all')).messages.find((m: { subject: string }) => m.subject === 'Projet 2')
+    expect(reply.why).toBe('Réponse à un e-mail que tu attendais')
+    // Sans réponse à la date : retour À traiter, « relance »
+    await actOn(env, [reply.id], 'wait', until, () => fakeImap(mails, []))
+    await env.DB.prepare('UPDATE mail_msgs SET until = ? WHERE id = ?').bind('2020-01-01T00:00:00.000Z', reply.id).run()
+    expect((await list('todo')).messages.find((m: { id: string }) => m.id === reply.id).why).toMatch(/relance/)
+  })
+})
+
 describe('V0.34 : e-mails fiables', () => {
   it('fiche expéditeur : ses messages toutes vues confondues, puis Spam pour tous', async () => {
     const { env, mails, call } = await setup()

@@ -37,10 +37,11 @@ const VIEWS: Array<{ id: View; label: string; hint: string }> = [
 ]
 const EXTRA: Array<{ id: View; label: string; hint: string }> = [
   { id: 'later', label: 'Reportés', hint: 'Ils reviennent seuls à leur date, là où ils étaient. « À traiter » pour les revoir tout de suite.' },
+  { id: 'waiting', label: 'En attente', hint: 'Tu attends une réponse. Dès que l’expéditeur répond, l’attente se clôt et sa réponse arrive À traiter ; sinon le message revient à la date choisie, pour relancer.' },
   { id: 'spam', label: 'Indésirables', hint: 'Partis dans le dossier Indésirables de ta boîte : le filtre de ta boîte apprend, les suivants n’arrivent plus en réception.' },
 ]
 const viewInfo = (v: View) => [...VIEWS, ...EXTRA].find((x) => x.id === v) ?? VIEWS[0]
-const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', snooze: 'Reporté', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
+const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', snooze: 'Reporté', wait: 'En attente · il revient s’il n’y a pas de réponse', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
 const SWIPE_LABEL: Partial<Record<MailAction, string>> = { archive: 'Archiver', toRead: 'À lire', toInbox: 'À traiter' }
 /** Ouvre la page de désabonnement, ou Mail avec la demande prête pour une adresse « mailto: ». */
 function openUnsub(url: string) {
@@ -85,7 +86,8 @@ export function MailView() {
     let alive = true
     const probe = () => probeMail().then((r) => { if (alive) setSt(r) }).catch(() => {})
     void mailStatus().then((r) => { if (alive) setSt(r) }).catch(() => setSt(null)).then(probe)
-    const iv = window.setInterval(() => { if (document.visibilityState === 'visible') void probe() }, 60_000)
+    // V0.35 : le serveur ne se reconnecte pas plus d'une fois toutes les 10 min par boîte ; ici on relit l'état
+    const iv = window.setInterval(() => { if (document.visibilityState === 'visible') void probe() }, 5 * 60_000)
     return () => { alive = false; window.clearInterval(iv) }
   }, [])
   useEffect(() => { setPicked(new Set()); setExpanded(null); void load(view, acc) }, [view, acc, load])
@@ -188,6 +190,7 @@ export function MailView() {
   const swipe = swipeActions(view)
   const laterCount = data?.counts.later ?? 0
   const spamCount = data?.counts.spam ?? 0
+  const waitCount = data?.counts.waiting ?? 0
   const counts = data?.counts
   const ids = [...picked]
   // Barre de sélection : Jarvis et Retour se rangent le temps de choisir (plus de chevauchement)
@@ -211,7 +214,7 @@ export function MailView() {
         </span>
         <span className="block truncate pl-3.5 text-[14px]">{m.subject || '(sans objet)'}</span>
         <span className={`block pl-3.5 text-[12.5px] text-ink-3 ${expanded === m.id ? 'line-clamp-6' : 'truncate'}`}>
-          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : m.state === 'snoozed' && m.until ? `Revient ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
+          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : (m.state === 'snoozed' || m.state === 'waiting') && m.until ? `${m.state === 'waiting' ? 'Attend une réponse · relance ' : 'Revient '} ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
         </span>
         {expanded === m.id && m.why && <span className="mt-0.5 block pl-3.5 text-[12px] text-ink-3">Pourquoi ici : {m.why}</span>}
       </button>
@@ -298,8 +301,9 @@ export function MailView() {
         </div>
 
         <p className="mt-2 px-1 text-[12.5px] text-ink-3">{viewInfo(view).hint}{swipe.left ? ` Balaye une ligne : ← ${SWIPE_LABEL[swipe.left]}${swipe.right ? `, → ${SWIPE_LABEL[swipe.right]}` : ''}.` : ''}</p>
-        {(view === 'later' || view === 'spam') ? <button className="mt-1 px-1 text-[13px] text-accent" onClick={() => setView('todo')}>‹ Retour à À traiter</button> : (laterCount > 0 || spamCount > 0) && (
+        {(view === 'later' || view === 'spam' || view === 'waiting') ? <button className="mt-1 px-1 text-[13px] text-accent" onClick={() => setView('todo')}>‹ Retour à À traiter</button> : (laterCount > 0 || spamCount > 0 || waitCount > 0) && (
           <div className="mt-1 flex gap-4 px-1 text-[13px] text-accent">
+            {waitCount > 0 && <button onClick={() => setView('waiting')}>⏳ {waitCount} en attente ›</button>}
             {laterCount > 0 && <button onClick={() => setView('later')}>⏰ {laterCount} reporté{laterCount > 1 ? 's' : ''} ›</button>}
             {spamCount > 0 && <button onClick={() => setView('spam')}>🚫 {spamCount} indésirable{spamCount > 1 ? 's' : ''} ›</button>}
           </div>

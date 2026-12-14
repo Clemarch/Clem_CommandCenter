@@ -3,7 +3,7 @@
  * et depuis le message ouvert. Une ligne, un geste ; « Tâche… » et « Plus tard… » se déplient sur place.
  */
 import { useState } from 'react'
-import { snoozeChoices, taskConsigne, type MailAction, type MailMsg } from '../../domain/mail'
+import { snoozeChoices, taskConsigne, waitChoices, type MailAction, type MailMsg } from '../../domain/mail'
 
 const chip = 'flex min-h-[40px] items-center justify-center rounded-xl px-2 text-[13px] font-semibold active:opacity-70'
 
@@ -15,9 +15,9 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
   /** Dans la liste : ouvrir le message en entier */
   onRead?: () => void
 }) {
-  const [open, setOpen] = useState<'task' | 'later' | null>(null)
+  const [open, setOpen] = useState<'task' | 'later' | 'wait' | null>(null)
   const [hint, setHint] = useState('')
-  const inBox = ['new', 'sent', 'kept', 'snoozed'].includes(msg.state)
+  const inBox = ['new', 'sent', 'kept', 'snoozed', 'waiting'].includes(msg.state)
   const reclass: { action: MailAction; label: string } | null = msg.state === 'new' ? (msg.kind === 'aside' ? { action: 'toInbox', label: 'À traiter' } : { action: 'toRead', label: 'À lire' }) : null
 
   return (
@@ -29,6 +29,7 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
         {inBox && <button className={`${chip} bg-bg-3`} onClick={() => onAct('archive')}>Archiver</button>}
         {reclass && <button className={`${chip} bg-bg-3`} onClick={() => onAct(reclass.action)}>{reclass.label}</button>}
         {inBox && msg.state !== 'snoozed' && <button className={`${chip} ${open === 'later' ? 'bg-accent/20 text-accent' : 'bg-bg-3'}`} onClick={() => setOpen(open === 'later' ? null : 'later')}>Reporter…</button>}
+        {inBox && msg.state !== 'waiting' && <button className={`${chip} ${open === 'wait' ? 'bg-accent/20 text-accent' : 'bg-bg-3'}`} onClick={() => setOpen(open === 'wait' ? null : 'wait')}>Attendre…</button>}
         {msg.state !== 'new' && <button className={`${chip} bg-bg-3`} onClick={() => onAct('restore')}>À traiter</button>}
         {inBox && <button className={`${chip} bg-imp/10 text-imp`} onClick={() => onAct('trash')}>Corbeille</button>}
         {inBox && <button className={`${chip} bg-imp/10 text-imp`} onClick={() => onAct('spam')}>Spam</button>}
@@ -41,6 +42,14 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
           <input className="field !py-2 text-[15px]" value={hint} onChange={(e) => setHint(e.target.value)} placeholder="Ex. : payer avant le 20, projet Admin" aria-label="Consigne pour la tâche" />
           <button type="submit" className={`${chip} w-full bg-accent text-accent-ink`}>Créer la tâche</button>
         </form>
+      )}
+      {open === 'wait' && (
+        <div className="space-y-1.5 rounded-xl bg-bg-2 p-2">
+          <p className="px-1 text-[12.5px] text-ink-3">Tu attends une réponse : l’e-mail sort de la liste. Dès que l’expéditeur répond, sa réponse arrive À traiter ; sinon il revient à cette date pour relancer.</p>
+          <div className="flex flex-wrap gap-1.5">
+            {waitChoices().map((c) => <button key={c.label} className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" onClick={() => { setOpen(null); onAct('wait', c.until) }}>{c.label}</button>)}
+          </div>
+        </div>
       )}
       {open === 'later' && (
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-bg-2 p-2">

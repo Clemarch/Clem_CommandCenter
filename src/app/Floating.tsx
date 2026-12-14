@@ -17,16 +17,25 @@ function useScrolled(px = 90) {
   return on
 }
 
-/** Vrai pendant la saisie (clavier ouvert) : on range les boutons flottants pour ne pas gêner. */
+/**
+ * Vrai pendant la saisie, clavier vraiment ouvert : on range les boutons flottants pour ne pas gêner.
+ * V0.35 : sur iPhone, un champ garde souvent le focus une fois le clavier fermé (on a fait défiler, touché à côté) :
+ * le bouton Jarvis restait caché tant que la note ou la recherche était ouverte. On regarde donc aussi la hauteur
+ * visible (`visualViewport`) : clavier fermé = boutons de retour, même si le champ a encore le focus.
+ */
 function useTyping() {
   const [on, setOn] = useState(false)
   useEffect(() => {
     const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
-    const inn = (e: FocusEvent) => { if (isField(e.target)) setOn(true) }
-    const out = () => setTimeout(() => setOn(isField(document.activeElement)), 0)
-    document.addEventListener('focusin', inn)
-    document.addEventListener('focusout', out)
-    return () => { document.removeEventListener('focusin', inn); document.removeEventListener('focusout', out) }
+    const vv = window.visualViewport
+    const keyboard = () => !vv || window.innerHeight - vv.height * vv.scale > 120
+    const update = () => setOn(isField(document.activeElement) && keyboard())
+    // Le clavier monte après le focus : on relit l'état une fois l'animation passée
+    const later = () => { update(); setTimeout(update, 350) }
+    document.addEventListener('focusin', later)
+    document.addEventListener('focusout', later)
+    vv?.addEventListener('resize', update)
+    return () => { document.removeEventListener('focusin', later); document.removeEventListener('focusout', later); vv?.removeEventListener('resize', update) }
   }, [])
   return on
 }

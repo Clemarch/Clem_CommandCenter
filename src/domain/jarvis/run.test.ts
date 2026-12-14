@@ -153,3 +153,19 @@ describe('Jarvis V0.8 : se corrige et apprend', () => {
     expect(await db.tasks.count()).toBe(0)
   })
 })
+
+describe('V0.35 : plusieurs tâches en une capture, rangées dans leur projet', () => {
+  it('« Avant jeudi 18h • A • B » : deux tâches, même échéance, projet Thaïlande trouvé tout seul ; Annuler retire les deux', async () => {
+    const pid = await A.createProject({ name: 'Thaïlande' })
+    await A.saveNote({ title: 'Boxe', body: 'Combat au stade Rajadamnern, cours chez Jareonthong ou Kru Dam.', projectId: pid })
+    const r = await runJarvis('Avant jeudi 18h • Les billets à Rajadamnern : prenez la place Club, environ 1 725 bahts sur Klook. • Le cours de boxe de vendredi 10h : passez ou écrivez à Jareonthong ou à Kru Dam pour l’horaire')
+    expect(r.message).toMatch(/^2 tâches créées/)
+    const tasks = await db.tasks.toArray()
+    expect(tasks.map((t) => t.title).sort()).toEqual(['Le cours de boxe de vendredi 10h', 'Les billets à Rajadamnern'])
+    expect(tasks.every((t) => t.projectId === pid)).toBe(true)
+    expect(tasks.every((t) => t.hardDeadline === tasks[0].hardDeadline && !!t.hardDeadline)).toBe(true)
+    expect(tasks.find((t) => t.title === 'Les billets à Rajadamnern')!.details).toContain('place Club')
+    await r.undo!()
+    expect(await db.tasks.filter((t) => !t.deletedAt).count()).toBe(0)
+  })
+})
