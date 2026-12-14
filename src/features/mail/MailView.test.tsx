@@ -89,6 +89,14 @@ describe('centre e-mails (interface)', () => {
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toEqual({ ids: ['2'], action: 'analyse', folder: 'crée une tâche à partir de cet e-mail : payer avant le 20' }))
   })
 
+  it('V0.35 : « Attendre… » met le message en attente de réponse jusqu’à la date choisie', async () => {
+    ui()
+    fireEvent.click(await screen.findByText('Soldes'))
+    fireEvent.click(await screen.findByText('Attendre…'))
+    fireEvent.click(await screen.findByText('Dans 4 jours'))
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toMatchObject({ ids: ['2'], action: 'wait', until: expect.any(String) }))
+  })
+
   it('V0.34 : l’expéditeur a sa fiche (ses derniers e-mails) et le ménage propose Spam', async () => {
     ui()
     fireEvent.click(await screen.findByLabelText('Voir les e-mails de Zara'))

@@ -26,6 +26,7 @@ import { aiBriefing, askAi, looksMulti, AiError, SURE, type AiEndpoint, type AiE
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
 import { fillContent } from './capture'
+import { guessProject } from '../projectGuess'
 
 export interface JarvisResult {
   ok: boolean
@@ -144,6 +145,23 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
 
 const when = (iso?: string) => (iso ? ` · ${relDay(iso)}` : '')
 
+/** V0.35 : les éléments d'une liste à puces (« • A • B », « - A\n- B ») ; un seul élément : rien. */
+export function bulletItems(text: string): string[] {
+  const parts = text.split(/\s*(?:[•◦▪●]|(?:^|\n)\s*[-*]\s)\s*/).map((x) => x.replace(/[.;,\s]+$/, '').trim()).filter((x) => x.length >= 3)
+  const marks = (text.match(/[•◦▪●]/g)?.length ?? 0) + (text.match(/(?:^|\n)\s*[-*]\s/g)?.length ?? 0)
+  return parts.length >= 2 && marks >= 2 ? parts : []
+}
+
+/** V0.35 : le projet d'une tâche sans projet, d'après ce que chaque projet contient déjà. */
+async function guessProjectFor(text: string) {
+  const db = currentDb()
+  const [projects, tasks, notes, lists, listItems] = await Promise.all([
+    db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), db.tasks.filter((t) => !t.deletedAt && !!t.projectId).toArray(),
+    db.notes.filter((n) => !n.deletedAt && !!n.projectId).toArray(), db.lists.filter((l) => !l.deletedAt && !!l.projectId).toArray(), db.listItems.toArray(),
+  ])
+  return guessProject(text, { projects, tasks, notes, lists, listItems })?.project
+}
+
 export async function execute(cmd: Command): Promise<JarvisResult> {
   const db = currentDb()
   const log = new UndoLog()
@@ -169,6 +187,22 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       return { ok: true, message: `Coché : ${it.text}`, undo, screen: { kind: 'list', id: it.listId }, command: cmd }
     }
     case 'task': {
+      // V0.35 : « Avant jeudi 18h • A • B » : une liste à puces, c'est une tâche par puce (même échéance)
+      const items = bulletItems(cmd.title)
+      if (items.length >= 2 && !cmd.thread) {
+        const done: JarvisResult[] = []
+        for (const it of items) {
+          const [head, ...rest] = it.split(/\s:\s/)
+          const title = (rest.length && head.length >= 4 && head.length <= 70 ? head : it).trim()
+          const details = rest.length && head.length >= 4 && head.length <= 70 ? rest.join(' : ').trim() : undefined
+          done.push(await execute({ ...cmd, title: title[0].toUpperCase() + title.slice(1), details: [details, cmd.details].filter(Boolean).join('\n\n') || undefined }))
+        }
+        const ok = done.filter((x) => x.ok)
+        return {
+          ok: ok.length > 0, message: `${ok.length} tâches créées : ${ok.map((x) => x.message.replace(/^Tâche créée : /, '')).join(' ; ')}`,
+          undo: async () => { for (const x of [...ok].reverse()) await x.undo?.() }, screen: ok[0]?.screen, command: cmd, touched: ok[0]?.touched,
+        }
+      }
       // Filet : une consigne (« crée une tâche pour… ») ne reste jamais dans le titre, d'où qu'il vienne
       const bare = stripTaskOrder(cmd.title)
       if (bare && bare !== cmd.title) cmd.title = bare[0].toUpperCase() + bare.slice(1)
@@ -191,16 +225,18 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
           return { ok: true, message, undo: u, screen: { kind: 'task', id: twin.id }, command: cmd, touched: { type: 'task', id: twin.id, created: false, title: twin.title } }
         }
       }
+      // V0.35 : pas de projet donné : celui dont le vocabulaire correspond (Rajadamnern, Kru Dam → Thaïlande), sans IA
+      const guessed = cmd.projectId ? undefined : await guessProjectFor(`${cmd.title} ${cmd.details ?? ''}`)
       const id = await createTask({
         title: cmd.title, details: cmd.details, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
-        importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId, tags: cmd.tags,
+        importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId ?? guessed?.id, tags: cmd.tags,
         followUpMin: cmd.followUpMin, alarm: cmd.alarm, nudgeEveryDays: cmd.nudgeEveryDays,
       }, log)
       if (cmd.durationMin) await db.tasks.update(id, { durationMin: cmd.durationMin })
       const what = cmd.thread ? 'Fil continu créé' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
       const extra = [cmd.thread && cmd.nudgeEveryDays ? `relance tous les ${cmd.nudgeEveryDays} jours` : '', cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
-      return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd, touched: { type: 'task', id, created: true, title: cmd.title } }
+      return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}${guessed ? ` · projet ${guessed.name}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd, touched: { type: 'task', id, created: true, title: cmd.title } }
     }
     case 'complete': {
       const t = await db.tasks.get(cmd.taskId)

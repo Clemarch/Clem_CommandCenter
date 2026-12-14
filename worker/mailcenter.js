@@ -39,9 +39,11 @@ const VIEWS = {
   spam: "state = 'spam'",
   // V0.33 : reportés (« revoir lundi ») : ils reviennent seuls à leur date
   later: "state = 'snoozed'",
+  // V0.35 : en attente d'une réponse (« j'ai écrit, j'attends ») : revient seul si personne ne répond
+  waiting: "state = 'waiting'",
   all: "state <> 'ignored'",
 }
-const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore', 'spam', 'toRead', 'toInbox', 'snooze'])
+const ACTIONS = new Set(['trash', 'archive', 'move', 'seen', 'analyse', 'keep', 'restore', 'spam', 'toRead', 'toInbox', 'snooze', 'wait'])
 const json = (reply, v, status = 200) => reply(JSON.stringify(v), status, 'application/json; charset=utf-8')
 
 // ─── État ────────────────────────────────────────────────────────────────────
@@ -189,11 +191,22 @@ const PROBE_MS = 12_000
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, ko) => setTimeout(() => ko(new Error(`Pas de réponse du serveur en ${ms / 1000} s`)), ms))])
 
 /** Vérifie chaque boîte maintenant (connexion + identifiants, rien n'est lu) et enregistre son état. */
+/**
+ * V0.35 : chaque connexion compte. Un fournisseur méfiant (La Poste) voit chaque connexion du Cockpit
+ * venir d'une adresse Cloudflare différente : on en fait le moins possible.
+ * Vérification : au plus une toutes les 10 minutes par boîte (sauf « Réessayer »).
+ * Relève automatique : toutes les 15 min, une heure pour les boîtes sensibles.
+ */
+const PROBE_EVERY = 10 * 60_000
+const POLL_EVERY = (acc) => (/laposte\.net$/i.test(acc.host) ? 60 : 15) * 60_000
+
 export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = fetch, force = false) {
   const accounts = await mailAccounts(env, fetchImpl, force)
   const connect = await connector(connectImpl)
   await Promise.all(accounts.map(async (acc) => {
     const st = await mailState(env.DB, acc.key)
+    const last = Math.max(Date.parse(st.checkedAt ?? '') || 0, Date.parse(st.at ?? '') || 0)
+    if (!force && now.getTime() - last < PROBE_EVERY) return
     let error = ''
     if (!acc.host) error = `Serveur inconnu : ajoute le secret IMAP_HOST${acc.suffix}`
     else {
@@ -213,8 +226,14 @@ function isoDate(d, fallback) {
 /** Range un message relevé dans l'index (tri local, raison, désabonnement) ; renvoie sa classe. */
 async function store(db, acc, validity, { uid, raw, seen }, rules, now) {
   const m = parseMail(raw)
-  const { kind, why } = triage(m, rules)
+  let { kind, why } = triage(m, rules)
   const state = kind === 'drop' ? 'ignored' : 'new'
+  // V0.35 : l'expéditeur que tu attendais a répondu : l'attente se clôt, sa réponse passe À traiter
+  const sender = senderKey(m.from)
+  if (state === 'new') {
+    const waited = await db.prepare("UPDATE mail_msgs SET state = 'archived', until = NULL, why = 'Réponse reçue', updated = ? WHERE sender = ? AND state = 'waiting'").bind(now.toISOString(), sender).run()
+    if ((waited?.meta?.changes ?? waited?.changes ?? 0) > 0) { kind = 'jarvis'; why = 'Réponse à un e-mail que tu attendais' }
+  }
   await db.prepare('INSERT OR IGNORE INTO mail_msgs (id, acc, box, uid, validity, at, from_, sender, subject, snippet, kind, cat, unsub, seen, state, updated, why, unsub1) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(`${acc.key}:${validity}:${uid}`, acc.key, acc.label, uid, validity, isoDate(m.date, now.toISOString()), m.from, senderKey(m.from), m.subject, m.text.replace(/\s+/g, ' ').slice(0, 300), kind, categoryOf(m), m.unsub || '', seen ? 1 : 0, state, now.toISOString(), why, m.oneClick && m.unsub ? 1 : 0).run()
   return kind
@@ -291,16 +310,21 @@ async function sendToJarvis(env, acc, open, msgs, now, consigne = '') {
 }
 
 /** Relève chaque boîte : messages lus, gardés pour Jarvis, mis de côté, et l'erreur éventuelle. */
-export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = fetch) {
+export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = fetch, auto = false) {
   const accounts = await mailAccounts(env, fetchImpl)
   if (!accounts.length) return { configured: false }
   const rules = await mailState(env.DB, 'rules')
   const prefs = await mailState(env.DB, 'prefs')
   const connect = await connector(connectImpl)
   const boxes = []
-  for (const acc of accounts) boxes.push(await pollAccount(env, acc, rules, prefs, connect, now, fetchImpl))
+  for (const acc of accounts) {
+    // Relève automatique : une boîte sensible n'est relevée qu'une fois par heure (le bouton Relever, lui, relève tout)
+    const st = auto ? await mailState(env.DB, acc.key) : null
+    if (st?.at && now.getTime() - Date.parse(st.at) < POLL_EVERY(acc) - 60_000) { boxes.push({ box: acc.label, read: 0, kept: 0, aside: 0 }); continue }
+    boxes.push(await pollAccount(env, acc, rules, prefs, connect, now, fetchImpl))
+  }
   // V0.32 : on oublie ce qui est traité depuis 90 jours ; un message encore à traiter reste, même ancien (lots plus anciens)
-  await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept','snoozed')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
+  await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept','snoozed','waiting')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
   const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
   const error = boxes.find((b) => b.error)?.error
   return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
@@ -378,10 +402,10 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
     }
     if (action === 'keep') { await mark('kept'); continue }
     // V0.33 : reporter : le message sort des onglets et revient à sa date (le dossier porte la date)
-    if (action === 'snooze') {
+    if (action === 'snooze' || action === 'wait') {
       const until = Date.parse(folder ?? '')
       if (!Number.isFinite(until) || until <= now.getTime()) { failed.push(...list.map((r) => ({ id: r.id, error: 'Date de retour invalide' }))); continue }
-      for (const r of list) await env.DB.prepare("UPDATE mail_msgs SET state = 'snoozed', until = ?, updated = ? WHERE id = ?").bind(new Date(until).toISOString(), now.toISOString(), r.id).run()
+      for (const r of list) await env.DB.prepare('UPDATE mail_msgs SET state = ?, until = ?, updated = ? WHERE id = ?').bind(action === 'wait' ? 'waiting' : 'snoozed', new Date(until).toISOString(), now.toISOString(), r.id).run()
       done.push(...list.map((r) => r.id))
       continue
     }
@@ -468,6 +492,8 @@ export async function listMail(db, { view = 'todo', acc = '', sender = '', limit
   await ensure(db)
   // Les messages reportés dont la date est passée reviennent là où ils étaient
   await db.prepare("UPDATE mail_msgs SET state = 'new', until = NULL WHERE state = 'snoozed' AND until <= ?").bind(now.toISOString()).run()
+  // V0.35 : pas de réponse à la date prévue : le message revient à traiter, avec l'idée de relancer
+  await db.prepare("UPDATE mail_msgs SET state = 'new', kind = 'jarvis', until = NULL, why = 'Pas de réponse depuis ton envoi : relance, ou archive' WHERE state = 'waiting' AND until <= ?").bind(now.toISOString()).run()
   const where = VIEWS[view] ?? VIEWS.todo
   const accSql = acc ? ' AND acc = ?' : ''
   // V0.34 : tous les messages d'un expéditeur (fiche expéditeur), quelle que soit la vue
@@ -667,7 +693,7 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     const sender = String(input?.sender ?? '').trim().toLowerCase()
     if (sender.length < 3 || !['trash', 'archive', 'seen', 'keep', 'spam'].includes(input?.action)) return reply('Demande invalide', 400)
     await ensure(env.DB)
-    const { results = [] } = await env.DB.prepare("SELECT id FROM mail_msgs WHERE sender = ? AND state IN ('new','sent','kept','snoozed')").bind(sender).all()
+    const { results = [] } = await env.DB.prepare("SELECT id FROM mail_msgs WHERE sender = ? AND state IN ('new','sent','kept','snoozed','waiting')").bind(sender).all()
     const r = await actOn(env, results.map((x) => x.id), input.action, undefined, connectImpl, fetchImpl)
     if (['aside', 'ignore', 'important'].includes(input?.rule)) await addRule(env.DB, input.rule, sender)
     return json(reply, { ...r, rule: input?.rule ?? null })

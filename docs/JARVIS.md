@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.35 : tâches multiples rangées, notes triées, e-mails en attente
+
+- **Plusieurs tâches en une capture** : « Avant jeudi 18h • A • B » donne une tâche par puce, même échéance ; « titre : précisions » sépare titre et détails. Annuler retire tout.
+- **Projet trouvé tout seul** (`projectGuess.ts`, sans IA) : chaque projet a son vocabulaire (nom, étapes, tâches, notes, listes). Un nom propre propre au projet (« Rajadamnern ») ou deux mots forts suffisent ; rien en cas de doute. Utilisé pour toute tâche créée sans projet (règles locales ou IA) et pour les notes.
+- **Après chaque note** : « Jarvis propose » (ranger dans un projet, réunir avec une note du même sujet) ; en quittant une note sans projet, le toast propose « Ranger ».
+- **Vue Notes** : « Par date / Par projet », une couleur stable par projet (pastille, bord, en-tête), suggestions de projet sur les notes sans projet.
+- **Nouvelle note en un geste** : `?go=note` (et `?go=jarvis`), raccourcis du manifeste (appui long sur Android/ordinateur) ; sur iPhone, raccourci « Note rapide » (« Jarvis note : … ») sur le bouton Action ou le toucher au dos.
+- **Bouton Jarvis** : ne se cache plus quand un champ garde le focus clavier fermé (on lit la hauteur visible, `visualViewport`).
+- **E-mails « En attente »** : « Attendre… » (2 j, 4 j, 1 sem., 2 sem.) ; la réponse de l'expéditeur clôt l'attente et arrive À traiter avec la raison ; sans réponse, retour À traiter « relance ».
+- **Moins de connexions aux boîtes** : vérification au plus 1 fois par 10 min et par boîte, relève automatique de La Poste 1 fois par heure (le bouton Relever relève tout).
+
 ## V0.34.1 : ne jamais faire bloquer un compte, « où en est X ? » plus juste
 
 - **Disjoncteur d'identifiants** : après un refus (mot de passe changé), le Cockpit ne se reconnecte plus avec le même secret, ni à la relève (15 min) ni aux vérifications (chaque minute quand E-mails est ouvert). Des essais répétés depuis des adresses Cloudflare font bloquer le compte par le fournisseur (cas La Poste : l'iPhone lui-même ne pouvait plus se connecter). Reprise automatique quand le secret change ; « Réessayer la connexion » fait un seul essai à la demande.

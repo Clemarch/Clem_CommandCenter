@@ -40,6 +40,11 @@ export default defineConfig({
         orientation: 'portrait',
         background_color: '#f2f2f7',
         theme_color: '#f2f2f7',
+        // V0.35 : appui long sur l'icône (Android, ordinateur) ; sur iPhone, raccourci « Note rapide » (voir le guide)
+        shortcuts: [
+          { name: 'Nouvelle note', short_name: 'Note', url: `${base}?go=note`, icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+          { name: 'Jarvis', short_name: 'Jarvis', url: `${base}?go=jarvis`, icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+        ],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

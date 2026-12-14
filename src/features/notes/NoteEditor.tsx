@@ -21,6 +21,18 @@ import { addNotePhoto, insertAt, setPinned } from '../../domain/notes/organize'
 import { fromTemplate, NOTE_TEMPLATES } from '../../domain/notes/templates'
 import { compressImage } from '../../lib/image'
 import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
+import { triageNote, type NoteTriage } from '../../domain/notes/triage'
+
+/** V0.35 : tout ce qu'il faut pour proposer projet et fusion (sans IA). */
+async function triageFor(id: string): Promise<NoteTriage | null> {
+  const note = await db.notes.get(id)
+  if (!note || note.deletedAt) return null
+  const [notes, projects, tasks, lists, listItems] = await Promise.all([
+    db.notes.filter((n) => !n.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(),
+    db.tasks.filter((t) => !t.deletedAt && !!t.projectId).toArray(), db.lists.filter((l) => !l.deletedAt && !!l.projectId).toArray(), db.listItems.toArray(),
+  ])
+  return triageNote(note, notes, { projects, tasks, notes, lists, listItems })
+}
 
 export function NoteEditor({ id: initialId, projectId }: { id?: string; projectId?: string }) {
   const { pop, push } = useNav()
@@ -58,6 +70,27 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   }, [title, body, id, note])
 
   const actions = useLiveQuery(() => pendingNoteActions(id), [id, note?.body, note?.dismissedActions?.length], [])
+  // V0.35 : suggestions de rangement une fois la note écrite (pas pendant la frappe)
+  const [skipped, setSkipped] = useState<string[]>([])
+  const triage = useLiveQuery(() => (editing ? Promise.resolve(null) : triageFor(id)), [id, editing, note?.projectId, note?.updatedAt], null)
+  const fileIn = async (pid: string, name: string) => {
+    await setNoteMeta(id, { projectId: pid })
+    toast.show(`Rangée dans ${name}`, { undo: () => setNoteMeta(id, { projectId: null }) })
+  }
+  const mergeWith = async (other: string) => {
+    await flush()
+    const { execute } = await import('../../domain/jarvis/run')
+    const r = await execute({ kind: 'mergeNotes', noteIds: [id, other] })
+    toast.show(r.message, r.undo ? { undo: r.undo } : undefined)
+    if (r.ok && r.screen) { pop(); push(r.screen) }
+  }
+  /** En quittant une note sans projet : la suggestion vient avec, en un geste. */
+  const leave = async () => {
+    await flush()
+    const t = await triageFor(id)
+    pop()
+    if (t?.project) { const p = t.project; toast.show(`Ranger la note dans ${p.emoji ? `${p.emoji} ` : ''}${p.name} ?`, { action: { label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) } }) }
+  }
 
   // Hauteur du texte = son contenu (la page défile, pas la zone de texte) ; sélection après une action de la barre
   useLayoutEffect(() => {
@@ -143,7 +176,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
 
   return (
     <>
-      <Header title="" kicker="Note" onBack={async () => { await flush(); pop() }} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
+      <Header title="" kicker="Note" onBack={leave} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
       <div className="px-4">
         <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre (facultatif)" value={title} onChange={(e) => setTitle(e.target.value)} />
         {/* V0.33 : modèles pour une note vierge (réunion, appel, idée, voyage, lecture, liste à cocher) */}
@@ -218,6 +251,25 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
               <span className="w-16 shrink-0 pt-2.5 text-[14px] text-ink-2">Tags</span>
               <TagInput tags={note.tags} onChange={(t) => setNoteMeta(id, { tags: t })} onTag={(t) => push({ kind: 'search', q: `#${t}` })} placeholder="#idée #santé (ou #tag dans le texte)" />
             </div>
+          </div>
+        )}
+        {triage && (triage.project && !skipped.includes('p') || triage.twins.some((t) => !skipped.includes(t.note.id))) && (
+          <div className="card mt-3 space-y-2 p-3" aria-label="Suggestions de rangement">
+            <p className="text-[13px] font-semibold text-ink-2">✨ Jarvis propose</p>
+            {triage.project && !skipped.includes('p') && (
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-[14px]">Ranger dans <b>{triage.project.emoji ? `${triage.project.emoji} ` : ''}{triage.project.name}</b><span className="block truncate text-[12px] text-ink-3">mots reconnus : {triage.project.words.join(', ')}</span></span>
+                <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, 'p'])}>Non</button>
+                <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" onClick={() => fileIn(triage.project!.id, triage.project!.name)}>Ranger</Button>
+              </div>
+            )}
+            {triage.twins.filter((t) => !skipped.includes(t.note.id)).map((t) => (
+              <div key={t.note.id} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-[14px]">Même sujet que <button className="text-accent" onClick={async () => { await flush(); push({ kind: 'note', id: t.note.id }) }}>« {t.note.title || t.note.body.split('\n')[0].slice(0, 40)} »</button><span className="block truncate text-[12px] text-ink-3">{t.why}</span></span>
+                <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, t.note.id])}>Non</button>
+                <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" onClick={() => mergeWith(t.note.id)}>Réunir</Button>
+              </div>
+            ))}
           </div>
         )}
         {actions.length > 0 && (

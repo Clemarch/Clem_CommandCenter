@@ -5,6 +5,7 @@ export const MAIL_BUTTONS: Array<[string, string]> = [
   ['Jarvis', 'Il y a quelque chose à faire (rendez-vous, billet, facture, réponse) : Jarvis crée l’événement ou la tâche, joint le billet, et le message passe dans À faire.'],
   ['Tâche…', 'Tu dois faire quelque chose mais pas tout de suite (payer, répondre, envoyer un document). Ajoute une consigne si tu veux (« payer avant le 20, projet Admin ») : Jarvis crée la tâche avec la date limite qu’il trouve.'],
   ['Reporter…', 'Pas maintenant, mais tu veux le revoir (ce soir, demain, lundi) : il quitte la liste et revient tout seul à cette date.'],
+  ['Attendre…', 'Tu as écrit (ou on doit te répondre) et tu attends : l’e-mail sort de la liste. Si l’expéditeur répond, l’attente se clôt toute seule ; sinon il revient à la date choisie pour que tu relances.'],
   ['Archiver', 'Lu, utile à garder (confirmation, échange, facture déjà payée). Il quitte la boîte de réception et reste retrouvable.'],
   ['À lire', 'Pas important pour l’instant (newsletter que tu lis parfois). Jarvis s’en souvient pour les messages semblables.'],
   ['Corbeille', 'Légitime mais sans valeur une fois lu (code de connexion, « votre colis est livré », promo d’une marque que tu aimes bien). Effacé par ta boîte au bout de 30 jours environ, sans pénaliser l’expéditeur.'],

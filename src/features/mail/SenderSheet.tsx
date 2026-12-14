@@ -27,7 +27,7 @@ export function SenderSheet({ sender, onClose, onOpen, onAll, onUnsubscribe, onR
     return () => { live = false }
   }, [sender])
   const msgs = data?.messages ?? []
-  const open = msgs.filter((m) => ['new', 'sent', 'kept', 'snoozed'].includes(m.state)).length
+  const open = msgs.filter((m) => ['new', 'sent', 'kept', 'snoozed', 'waiting'].includes(m.state)).length
   const unsub = msgs.find((m) => m.unsub)
   const done = (f: () => void) => { f(); onClose() }
 

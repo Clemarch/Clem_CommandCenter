@@ -649,6 +649,6 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runDuePushes(env).catch(() => null))
     // V0.27 : les e-mails, tous les quarts d'heure
-    if (new Date().getUTCMinutes() % 15 < 5) ctx.waitUntil(pollMail(env).catch(() => null))
+    if (new Date().getUTCMinutes() % 15 < 5) ctx.waitUntil(pollMail(env, undefined, new Date(), fetch, true).catch(() => null))
   },
 }

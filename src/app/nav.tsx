@@ -33,9 +33,23 @@ export const useNav = () => {
   return c
 }
 
+/** `?go=note` ouvre une note neuve, `?go=jarvis` la conversation ; le paramètre est retiré de l'adresse. */
+function deepLink(): Screen[] {
+  if (typeof window === 'undefined') return []
+  const url = new URL(window.location.href)
+  const go = url.searchParams.get('go')
+  if (!go) return []
+  url.searchParams.delete('go')
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+  if (go === 'note') return [{ kind: 'note' }]
+  if (go === 'jarvis') setTimeout(() => void import('../features/jarvis/JarvisChat').then((m) => m.openJarvis({ keyboard: true })), 300)
+  return []
+}
+
 export function NavProvider({ children }: { children: ReactNode }) {
   const [tab, setTabState] = useState<Tab>('cockpit')
-  const [stack, setStack] = useState<Screen[]>([])
+  // V0.35 : lien direct « ?go=note » (raccourci, icône dédiée, raccourci Android) : l'app s'ouvre sur une note neuve
+  const [stack, setStack] = useState<Screen[]>(() => deepLink())
   const [captureOpen, setCaptureOpen] = useState(false)
   const setTab = useCallback((t: Tab) => { setStack([]); setTabState(t); window.scrollTo(0, 0) }, [])
   const push = useCallback((s: Screen) => { setStack((st) => [...st, s]); window.scrollTo(0, 0) }, [])
