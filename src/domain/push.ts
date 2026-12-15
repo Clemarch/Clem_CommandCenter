@@ -1,17 +1,21 @@
 /**
  * Notifications iPhone (V0.23). L'app installée sur l'écran d'accueil s'abonne au Web Push du Worker,
  * puis lui dépose, à chaque passage, les notifications des 36 prochaines heures :
- * briefing 1 h avant un rendez-vous, digest du matin (7h30) et du soir (19h), chevauchements (30 min avant).
+ * briefing 1 h avant un rendez-vous, digest du matin (7h30) et du soir (19h), chevauchements (30 min avant),
+ * V0.36 : fin d'un projet daté (3 jours avant, 9h) et son bilan (le lendemain de la fin, 10h).
  * Le Worker les envoie à l'heure dite, même app fermée. Rien ne part sans ton accord (permission iOS).
  */
 import { addDays, addMinutes, setHours, setMinutes, startOfDay } from 'date-fns'
 import { getMeta, setMeta, currentDb } from './actions'
 import type { CalEvent } from './rules/dashboard'
-import type { Task } from '../db/types'
+import { differenceInCalendarDays } from 'date-fns'
+import type { Project, Task } from '../db/types'
 
 export interface PushItem { id: string; at: string; title: string; body: string; url?: string }
-export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean }
-export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true }
+export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean }
+export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true }
+/** Fin de projet : prévenir 3 jours avant (9h), puis le bilan le lendemain de la fin (10h). */
+export const PROJECT_WARN_DAYS = 3
 const HORIZON_H = 36
 export const MORNING = { h: 7, m: 30 }
 export const EVENING = { h: 19, m: 0 }
@@ -31,7 +35,7 @@ const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0
 const isMeeting = (e: CalEvent) => !e.allDay && !e.id.startsWith('deep:') && !e.id.startsWith('cctask:') && !/^🎯/.test(e.title)
 
 /** Les notifications à venir, calculées sur l'appareil (fonction pure, testée). */
-export function planPushes(input: { events: CalEvent[]; tasks: Task[]; briefing: (ev: CalEvent, at: Date) => string; digest: (kind: 'morning' | 'evening', at: Date) => string; conflicts: (at: Date) => Array<{ taskId: string; title: string; from: Date; why: string }> }, prefs: PushPrefs, now: Date): PushItem[] {
+export function planPushes(input: { events: CalEvent[]; tasks: Task[]; projects?: Project[]; briefing: (ev: CalEvent, at: Date) => string; digest: (kind: 'morning' | 'evening', at: Date) => string; conflicts: (at: Date) => Array<{ taskId: string; title: string; from: Date; why: string }> }, prefs: PushPrefs, now: Date): PushItem[] {
   const until = addMinutes(now, HORIZON_H * 60)
   const out: PushItem[] = []
   if (prefs.briefing) {
@@ -59,7 +63,34 @@ export function planPushes(input: { events: CalEvent[]; tasks: Task[]; briefing:
       out.push({ id: `clash:${c.taskId}@${c.from.toISOString()}`, at: at.toISOString(), title: 'Imprévu', body: `« ${c.title} » (${hm(c.from)}) tombe sur un rendez-vous. Ouvre Jarvis pour la décaler.`, url: '?jarvis=1' })
     }
   }
+  if (prefs.projects) out.push(...projectPushes(input.projects ?? [], input.tasks, now, until))
   return out.sort((a, b) => a.at.localeCompare(b.at))
+}
+
+/** Alertes proactives d'un projet daté (V0.36) : la fin approche, puis le bilan. */
+export function projectPushes(projects: Project[], tasks: Task[], now: Date, until: Date): PushItem[] {
+  const out: PushItem[] = []
+  for (const p of projects) {
+    if (p.deletedAt || p.status !== 'active' || !p.targetDate) continue
+    const end = startOfDay(new Date(p.targetDate))
+    const own = tasks.filter((t) => t.projectId === p.id && !t.deletedAt)
+    const open = own.filter((t) => t.status === 'active')
+    const done = own.filter((t) => t.status === 'done').length
+    const name = `${p.emoji ? `${p.emoji} ` : ''}${p.name}`
+    const url = `?go=project&id=${encodeURIComponent(p.id)}`
+    const list = open.slice(0, 3).map((t) => t.title).join(', ')
+    const warnAt = setMinutes(setHours(addDays(end, -PROJECT_WARN_DAYS), 9), 0)
+    if (warnAt > now && warnAt <= until) {
+      out.push({ id: `prjEnd:${p.id}@${p.targetDate}`, at: warnAt.toISOString(), title: `${name} : fin dans ${PROJECT_WARN_DAYS} jours`, url,
+        body: open.length ? `${open.length} tâche${open.length > 1 ? 's' : ''} encore ouverte${open.length > 1 ? 's' : ''} : ${list}${open.length > 3 ? '…' : ''}` : 'Tout est fait : rien à boucler.' })
+    }
+    const reviewAt = setMinutes(setHours(addDays(end, 1), 10), 0)
+    if (reviewAt > now && reviewAt <= until && differenceInCalendarDays(reviewAt, end) === 1) {
+      out.push({ id: `prjReview:${p.id}@${p.targetDate}`, at: reviewAt.toISOString(), title: `${name} est terminé : le bilan`, url,
+        body: `${done} tâche${done > 1 ? 's' : ''} faite${done > 1 ? 's' : ''}${open.length ? `, ${open.length} ouverte${open.length > 1 ? 's' : ''} (${list}${open.length > 3 ? '…' : ''})` : ''}. Clos le projet ou repousse la fin.` })
+    }
+  }
+  return out
 }
 
 /** Calcule et dépose les notifications au Worker si elles ont changé. Sans effet si elles sont coupées. */
@@ -72,9 +103,9 @@ export async function schedulePushes(cfg: { url: string; token: string }, now: D
   const D = await import('./jarvis/digest')
   const { replanConflicts } = await import('./rules/plan')
   const { loadGraph } = await import('./network')
-  const [events, tasks, notes, resolutions, entries, g] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), loadGraph(now)])
+  const [events, tasks, notes, resolutions, entries, g, projects] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), loadGraph(now), db.projects.toArray()])
   const items = planPushes({
-    events, tasks,
+    events, tasks, projects,
     briefing: (ev, at) => B.buildBriefing(ev, g, { tasks, notes }, at).text,
     digest: (kind, at) => (kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, at) : D.eveningDigest({ tasks, events, resolutions, entries }, at)).text.replace(/^(Bonjour|Bilan du jour)\.\s*/, ''),
     conflicts: (at) => replanConflicts(tasks, events.filter((e) => !e.id.startsWith('deep:')), at).map((m) => ({ taskId: m.taskId, title: m.title, from: m.from, why: m.why })),

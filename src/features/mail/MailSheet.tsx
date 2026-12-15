@@ -1,6 +1,6 @@
 /**
  * Un e-mail ouvert : le texte entier se charge tout seul (V0.34), toutes les décisions sont en haut
- * (les mêmes que dans la liste), puis les pièces jointes à ranger et la règle pour la suite.
+ * (les mêmes que dans la liste), puis la réponse rédigée par Jarvis (V0.36), les pièces jointes à ranger et la règle pour la suite.
  */
 import { useEffect, useState } from 'react'
 import { Sheet } from '../../ui/Sheet'
@@ -11,6 +11,7 @@ import { useToast } from '../../ui/Toast'
 import { suggestProject } from '../../domain/notes/organize'
 import { CAT_LABEL, STATE_LABEL, fileMailAttachment, readMail, senderName, type MailAction, type MailAttachment, type MailMsg, type RuleKind } from '../../domain/mail'
 import { MailActions } from './MailActions'
+import { ReplyBox } from './ReplyBox'
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} ko`)
 
@@ -87,6 +88,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
             </div>
           )}
           {error && <p className="px-1 text-[13px] text-imp">{error}</p>}
+          {!reading && <ReplyBox key={msg.id} msg={msg} text={shown?.text || msg.snippet} onSent={(until) => { const mid = msg.id; close(); onAct([mid], 'wait', until) }} />}
           {shown && shown.attachments.length > 0 && (
             <div className="space-y-1.5">
               <p className="px-1 text-[13px] text-ink-3">Pièces jointes</p>

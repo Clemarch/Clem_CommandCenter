@@ -70,4 +70,22 @@ describe('notifications iPhone (Web Push)', () => {
     await runDuePushes(env, new Date(), vi.fn(async () => new Response('', { status: 410 })))
     expect(await (env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs').first())).toEqual({ n: 0 })
   })
+
+  it('V0.36 : le résumé du matin ajoute la ligne des e-mails, comptée au moment d’envoyer', async () => {
+    const env = { TOKEN: 't', DB: fakeD1() }
+    const call = (path: string, body?: unknown) => handle(new Request(`https://box.example${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer t' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env) as Promise<Response>
+    await call('/push/key')
+    await call('/push/subscribe', { subscription, origin: 'https://clemarch.github.io/Clem_CommandCenter/' })
+    // Deux e-mails à traiter, dont le plus récent de Léa
+    await call('/mail/status')
+    const ins = 'INSERT INTO mail_msgs (id, acc, box, uid, validity, at, from_, sender, subject, snippet, kind, cat, seen, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
+    await env.DB.prepare(ins).bind('m1', 'imap', 'La Poste', 1, 1, '2026-12-14T08:00:00Z', 'FlixBus <noreply@flixbus.fr>', 'flixbus.fr', 'Réservation', '', 'jarvis', 'action', 'new').run()
+    await env.DB.prepare(ins).bind('m2', 'imap', 'La Poste', 2, 1, '2026-12-14T09:00:00Z', 'Léa Martin <lea@exemple.fr>', 'lea@exemple.fr', 'Projet de groupe', '', 'jarvis', 'personne', 'new').run()
+    const soon = new Date(Date.now() - 60_000).toISOString()
+    await call('/push/schedule', { items: [{ id: 'digest:morning:x', at: soon, title: 'Ta journée', body: '3 tâches au programme.' }] })
+    const sent: Array<{ init: RequestInit }> = []
+    await runDuePushes(env, new Date(), vi.fn(async (_u: string, init: RequestInit) => { sent.push({ init }); return new Response('', { status: 201 }) }))
+    const msg = JSON.parse(await decrypt(new Uint8Array(sent[0].init.body as Uint8Array), ua, auth)) as { body: string }
+    expect(msg.body).toBe('3 tâches au programme.\n✉️ 2 à traiter (dernier : Léa Martin, « Projet de groupe »)')
+  })
 })

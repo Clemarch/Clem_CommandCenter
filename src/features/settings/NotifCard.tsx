@@ -10,6 +10,7 @@ const ROWS: Array<{ k: keyof Omit<PushPrefs, 'on'>; label: string; hint: string 
   { k: 'briefing', label: 'Briefing', hint: '1 h avant chaque rendez-vous' },
   { k: 'digest', label: 'Digest', hint: 'le matin à 7h30, le bilan à 19h' },
   { k: 'conflicts', label: 'Imprévus', hint: 'une tâche calée tombe sur un rendez-vous' },
+  { k: 'projects', label: 'Fins de projet', hint: '3 jours avant la fin, puis le bilan le lendemain' },
 ]
 
 export function NotifCard() {

@@ -150,12 +150,20 @@ Pour une phrase sans pièce jointe (« ajoute du pain aux courses », « focus 3
 
 Les noms comptent : les deux boutons du widget Scriptable (V0.23) lancent `Jarvis` et `Jarvis voix`.
 
+**« Note rapide »** (V0.36 : une note dictée en un geste, depuis l'écran d'accueil)
+
+1. Appui long sur **Jarvis voix** › **Dupliquer**, renomme la copie exactement `Note rapide`.
+2. Dans l'action **Texte**, remplace `Jarvis ` par `Jarvis note : ` (garde *Texte dicté* derrière).
+3. Écran d'accueil : appui long › **Modifier** › **Ajouter un widget** › **Raccourcis** › taille petite › touche le widget posé › **Raccourci** : **Note rapide**. Un toucher, tu parles, la note arrive dans le Cockpit (rangée dans son projet si Jarvis le reconnaît).
+
+Pourquoi un raccourci et pas un lien : iOS ouvre les liens d'un widget dans Safari, qui n'a pas les données de l'app installée ; le raccourci passe par la boîte aux lettres, comme « Vers Cockpit ».
+
 ## 6. Accès rapides
 
 - **Centre de contrôle** (iOS 18 et plus) : ouvre le Centre de contrôle › **＋** en haut à gauche › **Ajouter une commande** › **Raccourcis** › choisis **Vers Cockpit**, **Photo → Cockpit** ou **Jarvis**.
 - **Écran verrouillé** : appui long sur l'écran verrouillé › **Personnaliser** › écran verrouillé › touche une des deux commandes du bas › **Raccourcis** › **Photo → Cockpit** ou **Jarvis**.
 - **Toucher le dos** : §3 (deux fois) ; trois fois peut lancer **Jarvis**.
-- **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Jarvis voix** (ou **Jarvis**).
+- **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Jarvis voix**, **Jarvis** ou **Note rapide**.
 - **Widget Scriptable « Cockpit Widget »** (V0.23) : en taille moyenne ou grande, deux boutons **⌨︎ Écrire à Jarvis** et **🎙 Parler** lancent ces deux raccourcis. Mets à jour le script dans Scriptable avec `scriptable/Cockpit Widget.js`.
 - **Siri** : « Dis Siri, Jarvis voix ».
 - **Mac** (si tu en as un) : les raccourcis arrivent par iCloud. Vers Cockpit apparaît dans le menu **Partager** et dans **Actions rapides** du Finder.

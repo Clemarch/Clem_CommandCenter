@@ -8,7 +8,10 @@ import { guessProject, keywords, type ProjectData } from '../projectGuess'
 import { noteTitle } from './organize'
 import { normalizePhrase } from '../../lib/text'
 
-export interface NoteTriage { project?: { id: string; name: string; emoji?: string; words: string[] }; twins: Array<{ note: Note; why: string }> }
+export interface NoteTriage { project?: { id: string; name: string; emoji?: string; words: string[] }; twins: Array<{ note: Note; why: string }>; /** V0.36 : note longue (dictée…) sans résumé : nombre de mots. */ long?: number }
+
+/** Au-delà, une note se relit mal sur l'iPhone : Jarvis propose un résumé en tête. */
+export const LONG_NOTE_WORDS = 250
 
 const MAX_TEXT = 4000
 const textOf = (n: Pick<Note, 'title' | 'body'>) => `${n.title} ${n.body.slice(0, MAX_TEXT)}`
@@ -22,6 +25,8 @@ export function overlap(a: Pick<Note, 'title' | 'body'>, b: Pick<Note, 'title' |
 
 export function triageNote(note: Note, notes: Note[], data: ProjectData): NoteTriage {
   const out: NoteTriage = { twins: [] }
+  const words = note.body.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length
+  if (words >= LONG_NOTE_WORDS && !/^## Résumé/m.test(note.body)) out.long = words
   if (!note.projectId && textOf(note).trim().length >= 12) {
     // La note elle-même n'entre pas dans le vocabulaire (elle n'a pas de projet) : pas d'auto-confirmation
     const g = guessProject(textOf(note), data)

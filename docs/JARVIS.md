@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.36 : répondre aux e-mails, fins de projet, état du Cockpit, tests de parcours
+
+- **Répondre avec Jarvis** (e-mail ouvert) : une consigne facultative (« ok pour mardi »), Haiku rédige 3 à 8 lignes dans le ton de l'expéditeur (tutoiement compris), tu retouches, **Ouvrir dans Mail** prépare destinataire, « Re: » et texte. Le Cockpit n'envoie rien lui-même. Après l'envoi, l'e-mail passe **En attente de réponse** 4 jours : la réponse clôt l'attente, sinon il revient « relance ». Pas de bouton pour les robots (no-reply) ni les newsletters. Sans IA : une trame à compléter. Fonction « Réponses aux e-mails » dans l'usage de l'IA.
+- **Résumé du matin** : la notification de 7h30 ajoute « ✉️ N à traiter · M relances à faire (dernier : …) », compté par le Worker au moment d'envoyer, sans se connecter aux boîtes.
+- **Fins de projet** : notification 3 jours avant la fin (9h) avec ce qui reste, puis le lendemain de la fin (10h) le bilan. Dans le projet, la fin passée affiche le **Bilan** (fait, reste, notes) avec **Clore le projet** et **Repousser au …** (Annuler compris). Lien `?go=project&id=…`. Réglable dans Notifications (« Fins de projet »).
+- **Notes** : la recherche des Notes lit aussi le texte des PDF joints ; **📝 Note de ce rendez-vous** depuis l'agenda (modèle Réunion, quand et où, projet deviné, tag « réunion », même RDV = même note) ; une note de plus de 250 mots (dictée) propose **Résumer** (résumé en tête, Annuler).
+- **État du Cockpit** en tête des Réglages : dépense de l'IA du mois et projection (cible 5 $, plafond du Worker), boîtes e-mail, synchro, notifications, avec un voyant chacun.
+- **Tests de parcours** (`e2e/`, Playwright, iPhone 14 simulé) : accueil, Jarvis crée une tâche et Annuler, bulle Jarvis, nouvelle note par `?go=note`, capture claire, e-mails (déplier, lire, spam, réponse rédigée puis attente), état du Cockpit, bilan de projet. Lancés à chaque PR (job `e2e`), le déploiement attend qu'ils passent. En local : `npm run e2e`.
+- **Synchro** : une réponse de forme inattendue donne un message clair au lieu d'une erreur JavaScript.
+- **Raccourci « Note rapide »** : pas-à-pas dans `CAPTURER_PARTOUT.md` §5 (widget Raccourcis ou bouton Action).
+
 ## V0.35 : tâches multiples rangées, notes triées, e-mails en attente
 
 - **Plusieurs tâches en une capture** : « Avant jeudi 18h • A • B » donne une tâche par puce, même échéance ; « titre : précisions » sépare titre et détails. Annuler retire tout.

@@ -685,7 +685,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
@@ -826,16 +826,19 @@ export function statCost(c: AiCallStat): number {
   return p ? (c.tin * p[0] + c.tout * p[1] + c.tcache * p[2]) / 1e6 + c.searches * 0.01 : 0
 }
 
-export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }> {
+/** V0.36 : dépense Claude du mois en cours (dollars) et plafond du Worker. */
+export interface AiMonth { usd: number; cap: number }
+
+export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string; today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[]; month?: AiMonth }> {
   try {
     const res = await fetchImpl(`${ep.url}/ai/status`, { cache: 'no-store', headers: { Authorization: `Bearer ${ep.token}` } })
     if (res.status === 503) return { ok: false, message: 'Clé Claude absente du Worker (secret ANTHROPIC_KEY, voir le guide)' }
     if (res.status === 401) return { ok: false, message: 'Clé de la boîte aux lettres refusée' }
     if (res.status === 404) return { ok: false, message: 'Worker trop ancien : redéploie la boîte aux lettres' }
     if (!res.ok) return { ok: false, message: `Erreur ${res.status}` }
-    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[] }
+    const j = (await res.json()) as { today?: Record<string, number>; days?: AiUsageDay[]; claude?: boolean; groq?: boolean; calls?: AiCallStat[]; month?: AiMonth }
     const dict = j.groq === false ? ' · dictée des mémos absente (secret GROQ_KEY)' : ''
-    return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [] }
+    return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [], ...(j.month ? { month: j.month } : {}) }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
 

@@ -167,7 +167,14 @@ export async function runDuePushes(env, now = new Date(), fetchImpl = fetch) {
   for (const r of results) {
     await env.DB.prepare('UPDATE push_queue SET sent = 1 WHERE id = ?').bind(r.id).run()
     if (now.getTime() - new Date(r.due).getTime() > 2 * 3600_000) continue
-    const res = await sendToAll(env, JSON.parse(r.body), fetchImpl)
+    const msg = JSON.parse(r.body)
+    // V0.36 : le résumé du matin dit aussi où en sont les e-mails (compté au moment d'envoyer)
+    if (String(r.id).startsWith('digest:morning')) {
+      const { mailDigest } = await import('./mailcenter.js')
+      const line = await mailDigest(env.DB, now)
+      if (line) msg.body = `${msg.body ? `${msg.body}\n` : ''}${line}`.slice(0, 700)
+    }
+    const res = await sendToAll(env, msg, fetchImpl)
     sent += res.ok
   }
   return { sent }

@@ -19,6 +19,7 @@ import { ShareSetup, SYNC_GUIDE, SyncSection } from './SyncSection'
 import { CAL_GUIDE, CalendarSection } from './CalendarSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { AI_GUIDE, AiSection } from './AiSection'
+import { HealthCard } from './HealthCard'
 import { JarvisRules } from './JarvisRules'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
@@ -93,6 +94,7 @@ export function SettingsView() {
     <>
       <Header title="Réglages" onBack={pop} />
       <div className="space-y-2 px-4">
+        <HealthCard />
         <div className="card space-y-3 p-4">
           <div className="segmented">
             {([['light', 'Clair'], ['auto', 'Auto'], ['dark', 'Sombre']] as Array<[ThemePref, string]>).map(([v, l]) => (
