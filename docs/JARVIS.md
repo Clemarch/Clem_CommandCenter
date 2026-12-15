@@ -2,6 +2,15 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.42 : autopilote, l'agenda qui se planifie seul
+
+- **Plan du jour chaque matin** : à ta première ouverture entre 6 h et 14 h, Jarvis prépare le plan de la journée et te le propose dans sa conversation (« Caler » ou « Laisser »). En Autonome, il le pose directement, avec Annuler. Réglages › Jarvis IA › Autopilote pour l'arrêter.
+- **Marge autour des rendez-vous** : 10 minutes par défaut (0, 5, 10 ou 15 au choix) avant et après chaque rendez-vous. Le plan du jour, « trouve-moi 1 h » et le recalage après un imprévu la respectent ; l'agenda affiché ne change pas.
+- **Durées apprises** : le temps passé en focus sur chaque tâche finie est comparé à son estimation. Dès 3 tâches mesurées, les estimations sont corrigées (« +30 % par rapport à tes estimations »). Une durée donnée à la main n'est jamais modifiée.
+- **Tes meilleures heures** : à partir des tâches importantes cochées et des séances de focus, Jarvis repère tes 3 heures d'affilée les plus productives ; le travail important y va d'abord (« tes meilleures heures » dans le plan).
+- **Que faire maintenant** : la carte « Maintenant » choisit la tâche la plus pressante qui tient dans le temps libre avant ton prochain rendez-vous (« 30 min · tu as 50 min avant « Point équipe » »), avec un bouton Focus.
+- **Annonces polies** : une annonce de Jarvis en arrière-plan attend qu'un bandeau avec Annuler ait disparu au lieu de l'écraser.
+
 ## V0.41 : hors ligne sans faille, listes fluides, gestes natifs
 
 - **Actions hors réseau** : archiver, Spam, corbeille, reporter… un e-mail sans réseau (métro, avion) marche quand même. L'action est gardée sur l'iPhone, le message disparaît de la liste, et tout part dans l'ordre dès que le réseau revient (Jarvis le signale). Une vraie erreur du serveur n'est jamais mise en attente : elle s'affiche tout de suite.

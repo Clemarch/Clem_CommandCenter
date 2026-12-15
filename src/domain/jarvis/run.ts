@@ -596,8 +596,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const now = new Date()
       const day = cmd.day === 'tomorrow' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8) : now
       const D = await import('./deepwork')
-      const w = D.deepWindow(await D.getDeepWork(), day)
-      const plan = planDay(all, now, { day, events: (await knownEvents()).filter((e) => !D.isDeepEvent(e)), ...(w ? { deep: [w] } : {}) })
+      const plan = planDay(all, now, await D.planOpts(await knownEvents(), day))
       if (!plan.blocks.length) return { ok: true, message: plan.freeMinutes < 30 ? 'Journée déjà pleine : rien à caser de plus' : 'Rien de pressant à caler', command: cmd }
       const r = await applyDayPlan(plan)
       const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
@@ -978,6 +977,7 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
     return journaled(said, opts, async () => ({ ok: true, ...(a.ai ? { ai: true } : {}), message: a.text }))
   }
   if (e.source === 'digest') return journaled(said, opts, () => answerDigest(option))
+  if (e.source === 'autoplan') return journaled(said, opts, async () => (option === 'Laisser' || option === OPT_NO ? { ok: true, message: 'D’accord, ta journée reste libre' } : applyProposedPlan(now)))
   if (e.source === 'replan') return journaled(said, opts, async () => (option === 'Laisser' || option === OPT_NO ? { ok: true, message: 'D’accord, je laisse comme c’est' } : replanNow(now)))
   if (e.source === 'check') {
     const { CHECK_SEE } = await import('./checkup')
@@ -1445,7 +1445,8 @@ export async function replanNow(now: Date = new Date()): Promise<JarvisResult> {
   const db = currentDb()
   const { replanConflicts } = await import('../rules/plan')
   const { knownEvents } = await import('../calendar')
-  const moves = replanConflicts(await db.tasks.toArray(), await knownEvents(), now)
+  const { rhythmOpts } = await import('../rhythm')
+  const moves = replanConflicts(await db.tasks.toArray(), await knownEvents(), now, await rhythmOpts(now))
   if (!moves.length) return { ok: true, message: 'Rien ne chevauche : ta journée tient' }
   const log = new UndoLog()
   for (const m of moves) {
@@ -1465,7 +1466,8 @@ export async function watchConflicts(now: Date = new Date()): Promise<JarvisResu
   const { replanConflicts } = await import('../rules/plan')
   const { knownEvents } = await import('../calendar')
   const D = await import('./deepwork')
-  const moves = replanConflicts(await db.tasks.toArray(), (await knownEvents()).filter((e) => !D.isDeepEvent(e)), now)
+  const { rhythmOpts } = await import('../rhythm')
+  const moves = replanConflicts(await db.tasks.toArray(), (await knownEvents()).filter((e) => !D.isDeepEvent(e)), now, await rhythmOpts(now))
   if (!moves.length) return null
   const key = moves.map((m) => `${m.taskId}@${m.from.toISOString()}`).sort().join('|')
   if ((await getMeta<string>('replanAsked')) === key) return null
@@ -1485,6 +1487,48 @@ export async function watchConflicts(now: Date = new Date()): Promise<JarvisResu
     : `${moves.length} tâches calées ne tiennent plus : ${moves.map((m) => `${m.title} (${why(m)}) → ${to(m)}`).join(' · ')}.`
   await addJournal({ id, at: now.toISOString(), said: 'Imprévu dans la journée', kind: 'question', reply, ok: true, source: 'replan', clarify: { question: 'Je décale ?', options: ['Décaler', 'Laisser'] } })
   return { ok: true, message: moves.length === 1 ? `« ${moves[0].title} » ne tient plus : je la décale ?` : `${moves.length} tâches ne tiennent plus : je les décale ?`, journalId: id, chat: 'Répondre' }
+}
+
+/**
+ * Autopilote (V0.42) : à la première ouverture de la journée (6 h à 14 h), Jarvis prépare le plan du jour avec ton
+ * rythme (marge autour des rendez-vous, durées corrigées, meilleures heures). En Autonome, il le pose (avec Annuler) ;
+ * sinon il le propose une fois dans sa conversation. Réglages › Jarvis › Autopilote pour l'arrêter.
+ */
+export async function watchDayPlan(now: Date = new Date()): Promise<JarvisResult | null> {
+  if ((await getMeta<boolean>('autoplan')) === false) return null
+  if (now.getHours() < 6 || now.getHours() >= 14) return null
+  const today = now.toDateString()
+  if ((await getMeta<string>('autoplanDay')) === today) return null
+  const db = currentDb()
+  const { planDay } = await import('../rules/plan')
+  const { knownEvents } = await import('../calendar')
+  const D = await import('./deepwork')
+  const plan = planDay(await db.tasks.toArray(), now, await D.planOpts(await knownEvents()))
+  // Rien à caler (ou une seule chose) : on ne dérange pas, on réessaiera demain
+  if (plan.blocks.length < 2) return null
+  await setMeta('autoplanDay', today)
+  const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
+  const lines = plan.blocks.map((b) => `${hm(b.start)} ${b.title}${b.why === 'tes meilleures heures' ? ' (tes meilleures heures)' : ''}`).join(' · ')
+  const id = uid()
+  if ((await getAutonomy()) === 'auto') {
+    const { applyDayPlan } = await import('./answer')
+    const r = await applyDayPlan(plan)
+    const message = `Journée calée : ${lines}`
+    await addJournal({ id, at: now.toISOString(), said: 'Plan du jour', kind: 'command', reply: message, ok: r.ok, source: 'autoplan' })
+    return { ...r, message, journalId: id, chat: 'Voir' }
+  }
+  await setMeta('autoplanBlocks', plan.blocks.map((b) => ({ ...b, start: b.start.toISOString(), end: b.end.toISOString() })))
+  await addJournal({ id, at: now.toISOString(), said: 'Plan du jour', kind: 'question', reply: `Je te propose : ${lines}.`, ok: true, source: 'autoplan', clarify: { question: 'Je cale ta journée ?', options: ['Caler', 'Laisser'] } })
+  return { ok: true, message: `Plan du jour prêt (${plan.blocks.length} blocs) : je le cale ?`, journalId: id, chat: 'Répondre' }
+}
+
+/** Réponse au plan proposé : les blocs gardés au moment de la proposition, s'ils sont encore à venir. */
+async function applyProposedPlan(now: Date): Promise<JarvisResult> {
+  const saved = (await getMeta<Array<{ taskId: string; title: string; start: string; end: string; minutes: number; why: string }>>('autoplanBlocks')) ?? []
+  const blocks = saved.filter((b) => new Date(b.start) > now).map((b) => ({ ...b, start: new Date(b.start), end: new Date(b.end) }))
+  if (!blocks.length) return { ok: true, message: 'Ces créneaux sont passés : demande « organise ma journée » pour un plan à jour' }
+  const { applyDayPlan } = await import('./answer')
+  return applyDayPlan({ blocks })
 }
 
 /** Briefing du prochain rendez-vous (V0.22), ou null s'il n'y en a pas dans les 24 h. */

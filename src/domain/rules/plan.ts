@@ -47,11 +47,21 @@ function hasClockOn(t: Task, day: Date): boolean {
  * Propose des blocs horaires pour une journée : les tâches les plus pressantes (focus d'abord),
  * dans les créneaux libres entre `startHour` et `endHour`, avec 15 min d'air entre deux blocs.
  */
-export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?: number; endHour?: number; max?: number; events?: CalEvent[]; deep?: Array<{ start: Date; end: Date }> } = {}): DayPlan {
+export interface PlanOpts {
+  day?: Date; startHour?: number; endHour?: number; max?: number; events?: CalEvent[]; deep?: Array<{ start: Date; end: Date }>
+  /** V0.42 : marge (minutes) gardée avant et après chaque rendez-vous */
+  buffer?: number
+  /** V0.42 : durée d'une tâche corrigée par ton rythme (sinon l'estimation) */
+  minutesOf?: (t: Task) => number
+  /** V0.42 : un créneau à tes meilleures heures, préféré pour le travail important */
+  prime?: (at: Date) => boolean
+}
+export function planDay(tasks: Task[], now: Date, opts: PlanOpts = {}): DayPlan {
   const day = opts.day ?? now
   const { startHour = 8, endHour = 20, max = 5 } = opts
   const ref = isSameDay(day, now) ? now : startOfDay(day)
-  const agenda = agendaOfDay(tasks, ref, { startHour, endHour, slotMin: 15, events: opts.events })
+  const agenda = agendaOfDay(tasks, ref, { startHour, endHour, slotMin: 15, events: opts.events, bufferMin: opts.buffer })
+  const minutesOf = opts.minutesOf ?? estimateMinutes
   // V0.22 : les plages de deep work sont réservées au travail de fond ; le reste va autour
   const deep = opts.deep ?? []
   const inDeep = (t: number) => deep.some((w) => t >= w.start.getTime() && t < w.end.getTime())
@@ -85,13 +95,17 @@ export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?
   for (const t of pool) {
     if (blocks.length >= max) { if (!extraIds.has(t.id)) left.push({ taskId: t.id, title: t.title }); continue }
     if (t.kind === 'thread') { if (thread) continue; thread = true }
-    const minutes = estimateMinutes(t)
+    const minutes = minutesOf(t)
     const wantsDeep = deep.length > 0 && isDeepTask(t)
-    const slot = (wantsDeep ? free.find((f) => f.deep && f.minutes >= minutes) : undefined) ?? free.find((f) => !f.deep && f.minutes >= minutes)
+    // V0.42 : le travail important va d'abord à tes meilleures heures, s'il y a la place
+    const wantsPrime = Boolean(opts.prime) && (t.importance >= 2 || isDeepTask(t))
+    const slot = (wantsDeep ? free.find((f) => f.deep && f.minutes >= minutes) : undefined)
+      ?? (wantsPrime ? primeSlot(free, minutes, opts.prime!) : undefined)
+      ?? free.find((f) => !f.deep && f.minutes >= minutes)
     if (!slot) { if (!extraIds.has(t.id)) left.push({ taskId: t.id, title: t.title }); continue }
     const start = slot.start
     const end = new Date(start.getTime() + minutes * 60_000)
-    const why = slot.deep ? 'deep work' : extraIds.has(t.id) ? 'si tu as le temps' : focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
+    const why = slot.deep ? 'deep work' : wantsPrime && opts.prime!(slot.start) ? 'tes meilleures heures' : extraIds.has(t.id) ? 'si tu as le temps' : focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
     blocks.push({ taskId: t.id, title: t.title, start, end, minutes, why })
     const next = ceil15(new Date(end.getTime() + STEP))
     slot.minutes = Math.round((slot.end.getTime() - next.getTime()) / 60_000)
@@ -99,6 +113,28 @@ export function planDay(tasks: Task[], now: Date, opts: { day?: Date; startHour?
   }
   blocks.sort((a, b) => a.start.getTime() - b.start.getTime())
   return { day, blocks, left, freeMinutes }
+}
+
+/**
+ * V0.42 : le premier créneau (hors deep work) où la tâche peut commencer à une de tes meilleures heures. Si ce moment
+ * tombe au milieu d'un trou, le trou est coupé : ce qui précède reste libre pour d'autres tâches.
+ */
+function primeSlot(free: Array<FreeSlot & { deep?: boolean }>, minutes: number, prime: (at: Date) => boolean): (FreeSlot & { deep?: boolean }) | undefined {
+  for (let i = 0; i < free.length; i++) {
+    const f = free[i]
+    if (f.deep) continue
+    for (let x = Math.ceil(f.start.getTime() / STEP) * STEP; x + minutes * 60_000 <= f.end.getTime(); x += STEP) {
+      if (!prime(new Date(x))) continue
+      if (x > f.start.getTime()) {
+        const before = Math.round((x - f.start.getTime()) / 60_000)
+        if (before >= 15) free.splice(i, 0, { start: f.start, end: new Date(x), minutes: before })
+        f.start = new Date(x)
+        f.minutes = Math.round((f.end.getTime() - x) / 60_000)
+      }
+      return f
+    }
+  }
+  return undefined
 }
 
 /** Premier créneau libre d'au moins `minutes`, à partir d'un jour donné (7 jours au plus). */
@@ -167,15 +203,20 @@ export interface Move { taskId: string; title: string; from: Date; to: Date; min
  * ou dont le créneau est passé sans être fait, glissent au prochain trou libre de la journée ;
  * sans place, à demain matin. Les rendez-vous ne bougent jamais ; à chevauchement égal, la plus importante garde sa place.
  */
-export function replanConflicts(tasks: Task[], events: CalEvent[], now: Date, opts: { startHour?: number; endHour?: number } = {}): Move[] {
-  const { startHour = 8, endHour = 20 } = opts
+export function replanConflicts(tasks: Task[], events: CalEvent[], now: Date, opts: { startHour?: number; endHour?: number; buffer?: number; minutesOf?: (t: Task) => number } = {}): Move[] {
+  const { startHour = 8, endHour = 20, buffer = 0 } = opts
+  const minutesOf = opts.minutesOf ?? estimateMinutes
   const day0 = startOfDay(now)
   const dayEnd = new Date(day0.getTime() + endHour * 3600_000)
   const timed = tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.kind === 'task' && hasClockOn(t, now))
-    .map((t) => ({ t, s: new Date(t.dueAt!).getTime(), m: estimateMinutes(t) }))
+    .map((t) => ({ t, s: new Date(t.dueAt!).getTime(), m: t.durationMin ? estimateMinutes(t) : minutesOf(t) }))
     .sort((a, b) => b.t.importance - a.t.importance || a.s - b.s)
-  const busy: Array<[number, number]> = events.filter((e) => !e.allDay && isSameDay(new Date(e.start), now)).map((e) => [new Date(e.start).getTime(), new Date(e.end).getTime()])
+  const meetings = events.filter((e) => !e.allDay && isSameDay(new Date(e.start), now)).map((e) => [new Date(e.start).getTime(), new Date(e.end).getTime()] as [number, number])
+  const busy: Array<[number, number]> = [...meetings]
   const overlaps = (s: number, e: number) => busy.some(([a, b]) => s < b && e > a)
+  // V0.42 : une tâche déplacée garde la marge autour des rendez-vous (le conflit, lui, reste le vrai chevauchement)
+  const pad = buffer * 60_000
+  const hold: Array<[number, number]> = meetings.map(([a, b]) => [a - pad, b + pad])
   const kept: typeof timed = []
   const toMove: Array<(typeof timed)[number] & { why: Move['why'] }> = []
   for (const x of timed) {
@@ -194,7 +235,7 @@ export function replanConflicts(tasks: Task[], events: CalEvent[], now: Date, op
     cursor = Math.ceil(cursor / STEP) * STEP
     let placed: number | null = null
     for (let guard = 0; guard < 200 && cursor + len <= dayEnd.getTime(); guard++) {
-      const hit = busy.filter(([a, b]) => cursor < b && cursor + len > a).sort((p, q) => q[1] - p[1])[0]
+      const hit = [...busy, ...hold].filter(([a, b]) => cursor < b && cursor + len > a).sort((p, q) => q[1] - p[1])[0]
       if (!hit) { placed = cursor; break }
       cursor = Math.ceil(hit[1] / STEP) * STEP
     }
