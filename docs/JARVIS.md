@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.40 : démarrage plus rapide, mesuré sur ton iPhone
+
+- **Démarrage instantané** : seul l'accueil est chargé au lancement. Les autres écrans (Listes, Notes, Suivi, Réglages, E-mails, Recherche, fiches…) et le Calendrier arrivent à l'ouverture, et sont préchargés en arrière-plan dès que l'app est au repos : la navigation reste immédiate, même hors ligne. Le fichier de démarrage passe de 1 167 ko à 859 ko (276 ko compressés).
+- **Budget surveillé** : la CI échoue si ce fichier dépasse 300 ko compressés (`npm run budget`).
+- **Mesure réelle** : chaque lancement note le temps jusqu'à l'accueil affiché (20 derniers, sur l'iPhone). « État du Cockpit » montre la médiane (vert sous 1,5 s, orange sous 3 s) et prévient si une nouvelle version démarre 30 % plus lentement.
+
 ## V0.39.1 : Spam à portée de pouce, pastilles de retard dans le widget
 
 - **E-mails** : **Spam** rejoint la rangée principale (Jarvis, Tâche, Archiver, Corbeille, Spam). « Lire » se fait en touchant l'aperçu déplié (« Lire le message ›»).
