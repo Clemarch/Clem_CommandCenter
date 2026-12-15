@@ -158,12 +158,49 @@ Les noms comptent : les deux boutons du widget Scriptable (V0.23) lancent `Jarvi
 
 Pourquoi un raccourci et pas un lien : iOS ouvre les liens d'un widget dans Safari, qui n'a pas les données de l'app installée ; le raccourci passe par la boîte aux lettres, comme « Vers Cockpit ».
 
+## 5 bis. Note Cockpit : à la place de l'app Notes (V0.39)
+
+Le but : que le geste qui ouvrait Notes ouvre désormais une note Cockpit, sans réfléchir. On ne combat pas le réflexe, on le détourne : mêmes endroits, même rapidité, mais la note arrive dans le Cockpit (rangée dans son projet si Jarvis le reconnaît).
+
+Les options comparées :
+
+| Geste | Vitesse | Hors app | Verdict |
+| --- | --- | --- | --- |
+| **Bouton Action** (iPhone 15 Pro et plus) | 1 appui, même verrouillé | oui | le meilleur s'il est libre |
+| **Centre de contrôle**, à la place de « Note rapide » d'Apple | 1 glissement + 1 toucher | oui | à faire dans tous les cas |
+| **Écran verrouillé**, commande du bas | 1 appui long | oui | très bien |
+| **Automatisation « quand j'ouvre Notes »** | 0 geste de plus | oui | le vrai casse-réflexe, à essayer |
+| Toucher le dos trois fois | 3 tapes | oui | bien si le bouton Action est pris |
+| Widget d'écran d'accueil, Siri | 1 toucher / la voix | oui | en complément |
+
+Le choix est clair : un raccourci **Note Cockpit** au clavier (le micro du clavier reste là pour dicter), posé à la place de chaque entrée vers Notes. Il marche sans ouvrir l'app et même hors ligne (iOS renvoie l'envoi plus tard s'il échoue, ou te le signale).
+
+**Créer « Note Cockpit »** (2 minutes)
+
+1. Appui long sur **Jarvis** (§5) › **Dupliquer**, renomme la copie exactement `Note Cockpit`.
+2. Touche l'action **Demander une entrée** : question `Note`, **Autoriser plusieurs lignes** activé.
+3. Dans l'action **Texte**, remplace `Jarvis ` par `Jarvis note : ` (garde *Entrée demandée* derrière).
+4. Touche l'icône du raccourci : choisis une couleur et le glyphe 📝, pour le reconnaître d'un coup d'œil.
+
+**Le poser là où va ton pouce**
+
+1. **Bouton Action** : Réglages › **Bouton Action** › fais défiler jusqu'à **Raccourci** › **Note Cockpit**.
+2. **Centre de contrôle** : ouvre-le › **＋** en haut à gauche › touche le **–** de **Note rapide** (Apple) pour la retirer › **Ajouter une commande** › **Raccourcis** › **Note Cockpit**. Mets-la à la même place que l'ancienne.
+3. **Écran verrouillé** : appui long › **Personnaliser** › écran verrouillé › touche la commande de gauche › **Raccourcis** › **Note Cockpit**.
+4. **Le casse-réflexe** (facultatif, mais redoutable) : Raccourcis › **Automatisation** › **＋** › **App** › **Notes** › **Est ouverte** › **Exécuter immédiatement** › **Note Cockpit**. Chaque fois que tu ouvres Notes par habitude, la note Cockpit s'ouvre par-dessus : écris, c'est rangé. Garde Notes pour relire tes anciennes notes ; quand tu n'en as plus besoin, sors Notes du Dock et mets le Cockpit à sa place.
+
+**Écrire dans le Cockpit**
+
+- La première ligne devient le titre. Tu peux écrire en mise en forme simple : `- ` pour une puce, `[ ] ` pour une case, `**gras**`.
+- Commence par le nom d'un projet (« Rénovation : appeler le carreleur ») pour que Jarvis la range dedans.
+- Pour une note longue avec photos, ouvre l'app : bouton **＋** › **Note**.
+
 ## 6. Accès rapides
 
 - **Centre de contrôle** (iOS 18 et plus) : ouvre le Centre de contrôle › **＋** en haut à gauche › **Ajouter une commande** › **Raccourcis** › choisis **Vers Cockpit**, **Photo → Cockpit** ou **Jarvis**.
 - **Écran verrouillé** : appui long sur l'écran verrouillé › **Personnaliser** › écran verrouillé › touche une des deux commandes du bas › **Raccourcis** › **Photo → Cockpit** ou **Jarvis**.
 - **Toucher le dos** : §3 (deux fois) ; trois fois peut lancer **Jarvis**.
-- **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Jarvis voix**, **Jarvis** ou **Note rapide**.
+- **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Note Cockpit** (§5 bis), **Jarvis voix**, **Jarvis** ou **Note rapide**.
 - **Widget Scriptable « Cockpit Widget »** (V0.23) : en taille moyenne ou grande, deux boutons **⌨︎ Écrire à Jarvis** et **🎙 Parler** lancent ces deux raccourcis. Mets à jour le script dans Scriptable avec `scriptable/Cockpit Widget.js`.
 - **Siri** : « Dis Siri, Jarvis voix ».
 - **Mac** (si tu en as un) : les raccourcis arrivent par iCloud. Vers Cockpit apparaît dans le menu **Partager** et dans **Actions rapides** du Finder.

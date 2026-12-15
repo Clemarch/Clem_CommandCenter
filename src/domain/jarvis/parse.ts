@@ -320,6 +320,28 @@ export function stripTaskOrder(raw: string): string {
   return m && m[0].trim() ? t.slice(m[0].length).replace(/^[\s,;:.-]+/, '').trim() : t
 }
 
+/**
+ * V0.39 : un titre de tâche n'est jamais une consigne. « Jarvis crée une tâche à partir de cet e-mail (ce que je
+ * dois faire…) » devient l'objet de l'e-mail (ou la précision donnée après « : »). Sert à la création et au rangement.
+ */
+const MAIL_ORDER = /^(?:[àa] partir d[eu']\s*|depuis\s+|pour\s+|avec\s+|sur\s+)?(?:cet|cette|ce|l'|le|un)\s*(?:e-?mail|mail|message|courriel)\b\s*(?:\([^)]*\)?)?\s*/i
+const MAIL_VERB = /^(?:trie|analyse|lis|traite)\s+(?:cet|ce|l')\s*(?:e-?mail|mail|message)\b\s*/i
+export function mailSubject(details: string): string {
+  const s = /^Objet\s*:\s*(.+)$/im.exec(details)?.[1]?.replace(/^(?:(?:re|tr|fwd?|fw|réf)\s*:\s*)+/i, '').trim() ?? ''
+  return s.length >= 3 ? s.slice(0, 90) : ''
+}
+export function cleanTaskTitle(title: string, details = ''): string {
+  const t = stripTaskOrder(stripWake(title))
+  const m = MAIL_ORDER.exec(t) ?? MAIL_VERB.exec(t)
+  const fromMail = Boolean(m && m[0].trim()) || (t !== title.trim() && !t)
+  let out = t
+  if (fromMail) {
+    const hint = m ? t.slice(m[0].length).replace(/^[\s:,;.-]+/, '').trim() : ''
+    out = hint.length >= 3 ? hint : mailSubject(details) || 'E-mail à traiter'
+  }
+  return out ? out[0].toUpperCase() + out.slice(1) : title
+}
+
 export function parseTask(raw: string, ctx: Ctx, now: Date = new Date()) {
   const c = buildTask(stripTaskOrder(stripWake(raw)).replace(/^(?:rappelle[- ]moi|n'oublie pas|il faut que je|je dois|penser? [àa])\s*(?:de |d'|que )?/i, ''), ctx, now)
   return c?.kind === 'task' ? c : null

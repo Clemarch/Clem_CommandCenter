@@ -9,10 +9,17 @@ test('l’accueil démarre et montre la navigation', async ({ page }) => {
 
 test('Jarvis crée une tâche depuis l’accueil, et Annuler la retire', async ({ page }) => {
   await openApp(page)
-  const box = page.getByLabel('Message pour Jarvis')
-  await box.fill('Appeler le plombier demain')
-  await box.press('Enter')
-  await expect(page.getByRole('status')).toContainText('Tâche créée : Appeler le plombier')
+  // V0.39 : plus de barre sur l'accueil, le bouton flottant ouvre Jarvis ; la vue se choisit dans l'entonnoir
+  await expect(page.getByLabel('Message pour Jarvis')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Filtrer la vue' }).click()
+  await expect(page.getByRole('menuitemradio', { name: /Aujourd’hui/ })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Filtrer la vue' }).click({ force: true })
+  await page.getByRole('button', { name: 'Écrire à Jarvis' }).click()
+  const chat = page.getByRole('dialog', { name: 'Jarvis' })
+  await chat.getByLabel('Message pour Jarvis').fill('Appeler le plombier demain')
+  await chat.getByRole('button', { name: 'Envoyer à Jarvis' }).click()
+  await expect(chat).toContainText('Appeler le plombier')
+  await chat.getByRole('button', { name: 'Fermer' }).click()
   await expect(page.getByRole('button', { name: 'Toutes les tâches 1' })).toBeVisible()
   await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click()
   await expect(page.getByRole('button', { name: 'Toutes les tâches 0' })).toBeVisible()

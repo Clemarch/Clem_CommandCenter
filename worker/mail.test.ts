@@ -10,7 +10,7 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
     const m = parseMail(PARCEL)
     expect(m.from).toBe('Mondial Relay <noreply@mondialrelay.fr>')
     expect(m.subject).toBe('Votre colis vous attend')
-    expect(m.text).toContain('Relais Tabac du Centre , 12 rue Mercière, Lyon.')
+    expect(m.text).toContain('**Relais Tabac du Centre**, 12 rue Mercière, Lyon.')
     expect(m.text).toContain('A retirer avant le 21/12.')
     expect(decodeWords('=?iso-8859-1?Q?R=E9servation?=')).toBe('Réservation')
     expect(worthReading(m)).toBe(true)

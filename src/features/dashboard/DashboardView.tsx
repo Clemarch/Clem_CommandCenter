@@ -12,10 +12,8 @@ import { MeetingCard } from './MeetingCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { Header } from '../../ui/primitives'
-import { IconChevron, IconGear, IconInbox, IconSearch } from '../../ui/icons'
+import { IconCheck, IconChevron, IconFilter, IconGear, IconInbox, IconMail, IconSearch } from '../../ui/icons'
 import { useAttachmentUrl } from '../../ui/Attachment'
-import { JarvisBar } from '../jarvis/JarvisBar'
 import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
 import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
@@ -43,6 +41,33 @@ type Seg = 'today' | 'calendar' | 'tasks'
 const SEGS: Array<[Seg, string]> = [['today', 'Aujourd’hui'], ['calendar', 'Calendrier'], ['tasks', 'Tâches']]
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
+
+/** V0.39 : mini rond en entonnoir : choisir la vue du Cockpit sans barre de filtres. */
+function ViewFilter({ seg, onSeg, today }: { seg: Seg; onSeg: (s: Seg) => void; today: number }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="relative shrink-0">
+      <button aria-label="Filtrer la vue" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
+        className={`flex h-9 w-9 items-center justify-center rounded-full ${seg === 'today' ? 'bg-bg-2 text-ink-2' : 'bg-accent text-accent-ink'}`}>
+        <IconFilter width={18} height={18} />
+      </button>
+      {open && (
+        <>
+          <button aria-hidden tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => setOpen(false)} />
+          <div role="menu" aria-label="Vue du Cockpit" className="card absolute top-11 left-0 z-30 w-48 overflow-hidden p-1 shadow-lg">
+            {SEGS.map(([k, label]) => (
+              <button key={k} role="menuitemradio" aria-checked={seg === k} onClick={() => { onSeg(k); setOpen(false) }}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-[15px] ${seg === k ? 'font-semibold text-accent' : ''} active:bg-bg-3`}>
+                <span>{label}{k === 'today' && today ? <span className="num ml-1 text-ink-3">{today}</span> : null}</span>
+                {seg === k && <IconCheck width={18} height={18} />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 const hm = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
 
 function Block({ title, right, children, onTitle }: { title: string; right?: ReactNode; children: ReactNode; onTitle?: () => void }) {
@@ -162,18 +187,24 @@ export function DashboardView() {
 
   return (
     <>
-      <Header
-        kicker={format(now, 'EEEE d MMMM', { locale: fr })}
-        title={GREETING[part]}
-        right={<>
-          <button className="tap relative flex items-center justify-center text-ink-2" aria-label={`Inbox, ${inboxCount} à trier`} onClick={() => push({ kind: 'inbox' })}>
-            <IconInbox />
-            {inboxCount > 0 && <span className="num absolute top-0.5 right-0 min-w-[17px] rounded-full bg-[#ff3b30] px-1 text-center text-[11px] leading-[17px] font-semibold text-white">{inboxCount}</span>}
-          </button>
-          <button className="tap flex items-center justify-center text-ink-2" aria-label="Rechercher" onClick={() => push({ kind: 'search' })}><IconSearch /></button>
-          <button className="tap flex items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>
-        </>}
-      />
+      {/* V0.39 : la date et le salut remontent au niveau des boutons ; les boîtes mail ont leur bouton */}
+      <header className="safe-top pr-3 pl-5 pb-1">
+        <div className="flex min-h-11 items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="kicker !text-[11.5px] leading-tight">{format(now, 'EEEE d MMMM', { locale: fr })}</div>
+            <h1 className="truncate text-[25px] leading-tight font-bold tracking-tight">{GREETING[part]}</h1>
+          </div>
+          <div className="flex shrink-0 items-center">
+            <button className="relative flex h-11 w-10 items-center justify-center text-ink-2" aria-label={`Inbox, ${inboxCount} à trier`} onClick={() => push({ kind: 'inbox' })}>
+              <IconInbox />
+              {inboxCount > 0 && <span className="num absolute top-0.5 right-0 min-w-[17px] rounded-full bg-[#ff3b30] px-1 text-center text-[11px] leading-[17px] font-semibold text-white">{inboxCount}</span>}
+            </button>
+            <button className="flex h-11 w-10 items-center justify-center text-ink-2" aria-label="E-mails" onClick={() => push({ kind: 'mail' })}><IconMail /></button>
+            <button className="flex h-11 w-10 items-center justify-center text-ink-2" aria-label="Rechercher" onClick={() => push({ kind: 'search' })}><IconSearch /></button>
+            <button className="flex h-11 w-10 items-center justify-center text-ink-2" aria-label="Réglages" onClick={() => push({ kind: 'settings' })}><IconGear /></button>
+          </div>
+        </div>
+      </header>
       <div className="px-4">
         {!isStandalone() && (
           <button onClick={() => push({ kind: 'settings' })} className="card mb-3 w-full px-4 py-3 text-left text-[14px]">
@@ -181,25 +212,28 @@ export function DashboardView() {
             <span className="text-ink-2"> : Partager › Sur l’écran d’accueil, puis ouvre-le depuis l’icône. Ici, dans Safari, les données ne sont pas celles de l’app.</span>
           </button>
         )}
-        <JarvisBar history />
-        <p className="mt-3 px-1 text-[16px] leading-snug" aria-live="polite">
+        {/* V0.39 : plus de barre Jarvis ici : le bouton flottant Jarvis (et le micro) reste toujours à portée */}
+        <p className="mt-1 px-1 text-[16px] leading-snug" aria-live="polite">
           {aiText ?? view.briefing}
           {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
         </p>
-        <div className="segmented mt-3" role="tablist" aria-label="Vue du Cockpit">
-          {SEGS.map(([k, label]) => <button key={k} role="tab" aria-pressed={seg === k} onClick={() => setSeg(k)}>{label}{k === 'today' && view.today.length ? <span className="num ml-1 text-ink-3">{view.today.length}</span> : null}</button>)}
+        {/* V0.39 : la vue (Aujourd’hui, Calendrier, Tâches) se choisit d'un rond en entonnoir, à côté des raccourcis */}
+        <div className="mt-3 flex items-center gap-1.5">
+          <ViewFilter seg={seg} onSeg={setSeg} today={view.today.length} />
+          {seg === 'today'
+            ? <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5">
+            {part !== 'evening'
+              ? <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
+              : <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
+            <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => openFocus()}>Focus</button>
+            <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
+            <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
+            {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
+              </div>
+            : <button className="rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px] font-semibold" onClick={() => setSeg('today')}>{SEGS.find(([k]) => k === seg)?.[1]} ✕</button>}
         </div>
         {seg === 'today' && (
           <>
-        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-          {part !== 'evening'
-            ? <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('organise ma journée')}>Organiser ma journée</button>
-            : <button className="shrink-0 rounded-full bg-accent/15 px-3 py-1.5 text-[13.5px] font-semibold text-accent" onClick={() => void askJarvis('fais-moi un plan pour demain')}>Préparer demain</button>}
-          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => openFocus()}>Focus</button>
-          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => void askJarvis('trouve-moi 1h')}>Trouve-moi 1 h</button>
-          <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => setNewEvent(true)}>＋ Événement</button>
-          {(now.getDay() === 0 || now.getDay() === 1 || part === 'evening') && <button className="shrink-0 rounded-full bg-bg-2 px-3 py-1.5 text-[13.5px]" onClick={() => push({ kind: 'review' })}>Ma semaine</button>}
-        </div>
             {order.map((k) => blocks[k])}
           </>
         )}

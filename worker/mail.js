@@ -14,6 +14,8 @@
  *   (situation, tâches calées sur l'agenda, événements, alertes, Inbox en cas de doute).
  */
 
+import { cleanMailText, htmlToMarkdown, safeHtml } from './mailtext.js'
+
 const MAX_PER_RUN = 30
 const FIRST_DAYS = 7
 const TEXT_BYTES = 12 * 1024
@@ -432,23 +434,15 @@ export function attachmentData(raw, index) {
   return { name: f.name, type: f.type, bytes }
 }
 
-const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', agrave: 'à', ccedil: 'ç', ecirc: 'ê', euro: '€', zwnj: '', zwj: '', shy: '', lrm: '', rlm: '', hellip: '…', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', ndash: '–', mdash: '—', bull: '•', middot: '·', copy: '©', reg: '®', trade: '™', ocirc: 'ô', icirc: 'î', ucirc: 'û', ugrave: 'ù', iuml: 'ï', euml: 'ë' }
-function htmlToText(h) {
-  return h.replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d|table)>/gi, '\n')
-    .replace(/<a\b[^>]*href="(https?:[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href, t) => `${t} (${href.slice(0, 120)})`)
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&(#\d+|#x[\da-f]+|\w+);/gi, (m, e) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e.toLowerCase()] ?? m))
-}
-
 // V0.31.2 : les newsletters remplissent l'aperçu de caractères invisibles (&zwnj;, espaces de largeur nulle)
 export const tidy = (t) => t.replace(/&(?:zwnj|zwj|shy|lrm|rlm);|[\u200b-\u200f\u00ad\u034f\u2060\ufeff]/g, '').replace(/\r/g, '').replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
 /** Message brut → expéditeur, objet, date, texte lisible (sans citations ni signature longue). */
-export function parseMail(raw) {
+export function parseMail(raw, max = TEXT_MAX) {
   const { headers } = splitHead(raw)
   const t = partText(raw)
-  let text = tidy(t.plain || htmlToText(t.html))
+  // V0.39 : du markdown simple (titres, puces, liens courts), sans reste de CSS ni adresse interminable
+  let text = cleanMailText(tidy(t.plain || htmlToMarkdown(t.html)))
   // Fil de réponses : on garde le nouveau message
   const cut = text.search(/\n(?:Le .{6,80} a écrit ?:|On .{6,80} wrote:|-----Original Message-----|De ?: .+\nEnvoyé ?:)/)
   if (cut > 200) text = text.slice(0, cut).trim()
@@ -461,9 +455,12 @@ export function parseMail(raw) {
     unsub: headers['list-unsubscribe']?.match(/<(https:[^>]+)>/)?.[1] ?? headers['list-unsubscribe']?.match(/<(mailto:[^>]+)>/i)?.[1] ?? '',
     // V0.32 : désabonnement en un geste (RFC 8058) : l'expéditeur accepte un simple POST, sans page à ouvrir
     oneClick: /one-click/i.test(headers['list-unsubscribe-post'] || ''),
-    text: text.slice(0, TEXT_MAX),
+    text: text.slice(0, max),
   }
 }
+
+/** V0.39 : la version d'origine (HTML nettoyé), pour la lire telle qu'envoyée. */
+export const mailHtml = (raw) => safeHtml(partText(raw).html)
 
 // ─── Tri local (0 €) ─────────────────────────────────────────────────────────
 

@@ -15,7 +15,7 @@ import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
 import { badgeSupported, enableBadge } from '../../lib/badge'
 import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
-import { ShareSetup, SYNC_GUIDE, SyncSection } from './SyncSection'
+import { CAPTURE_GUIDE, ShareSetup, SYNC_GUIDE, SyncSection } from './SyncSection'
 import { CAL_GUIDE, CalendarSection } from './CalendarSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { AI_GUIDE, AiSection } from './AiSection'
@@ -165,8 +165,9 @@ export function SettingsView() {
         </Block>
 
         <GroupTitle>Raccourcis iPhone et guides</GroupTitle>
-        <Fold title="Raccourcis, scripts et automatisations" hint="Siri, partage, Scriptable, focus, Rappels, e-mails, widget Claude : tout ce qui se règle une fois">
+        <Fold title="Raccourcis, scripts et automatisations" hint="Siri, note rapide, partage, Scriptable, focus, Rappels, e-mails, widget Claude : tout ce qui se règle une fois">
           <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">« Dis Siri, Jarvis » : créer le raccourci →</a>
+          <a className="block text-[14px] font-semibold text-accent" href={`${CAPTURE_GUIDE}#5-bis-note-cockpit--à-la-place-de-lapp-notes-v039`} target="_blank" rel="noreferrer">Note Cockpit : à la place de l’app Notes →</a>
           <ShareSetup />
           <a className="block text-[14px] font-semibold text-accent" href={SYNC_GUIDE} target="_blank" rel="noreferrer">Scripts Cockpit Sync et Cockpit Focus, automatisations →</a>
           <a className="block text-[14px] font-semibold text-accent" href={CAL_GUIDE} target="_blank" rel="noreferrer">Calendrier : mode d’emploi →</a>
