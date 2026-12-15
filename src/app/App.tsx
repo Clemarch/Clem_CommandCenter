@@ -69,7 +69,12 @@ function Shell() {
   // V0.24 : barre du bas et boutons flottants recollés au bas visible, même après le clavier
   useEffect(() => trackViewport(), [])
   // V0.40 : une fois l'accueil affiché, les autres écrans arrivent en arrière-plan
-  useEffect(() => { if (boot.ready) prefetchScreens() }, [boot.ready])
+  useEffect(() => {
+    if (!boot.ready) return
+    prefetchScreens()
+    // V0.40.1 : l'app s'affiche : les filets de secours (rechargement unique) sont réarmés pour la prochaine fois
+    sessionStorage.removeItem('cockpit.rescued'); sessionStorage.removeItem('cockpit.chunkReload')
+  }, [boot.ready])
   useEffect(() => {
     if (!boot.ready) return
     const go = () => {

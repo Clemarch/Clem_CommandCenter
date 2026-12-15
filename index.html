@@ -16,5 +16,17 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // V0.40.1 : filet de secours. Si l'app n'a rien affiché au bout de 10 s (fichiers introuvables, cache abîmé),
+      // on oublie le service worker et ses caches, puis on recharge une seule fois depuis le réseau.
+      setTimeout(function () {
+        var root = document.getElementById('root')
+        if (!root || root.hasChildNodes() || sessionStorage.getItem('cockpit.rescued')) return
+        sessionStorage.setItem('cockpit.rescued', '1')
+        var sw = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister() })) }) : Promise.resolve()
+        var cs = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k) })) }) : Promise.resolve()
+        Promise.all([sw, cs]).catch(function () {}).then(function () { location.reload() })
+      }, 10000)
+    </script>
   </body>
 </html>

@@ -27,9 +27,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npm run budget
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+      # V0.40.1 : le budget passe après le build, sans s'intercaler entre lui et son BASE_PATH (écran blanc de la V0.40)
+      - run: npm run budget
+      # Les fichiers de l'app doivent être servis sous /<dépôt>/ sur GitHub Pages, sinon écran blanc
+      - run: grep -q 'src="/${{ github.event.repository.name }}/assets/' dist/index.html
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

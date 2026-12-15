@@ -1,4 +1,8 @@
 /* Notifications de Jarvis (V0.23) : chargé par le service worker du Cockpit (workbox importScripts). */
+
+// V0.40.1 : une nouvelle version prend la main dès son installation. Une version cassée (écran blanc) ne pouvait plus
+// afficher le bouton « Mettre à jour » et restait coincée : désormais, rouvrir l'app suffit pour recevoir la correction.
+self.addEventListener('install', () => { self.skipWaiting() })
 self.addEventListener('push', (event) => {
   let m = {}
   try { m = event.data ? event.data.json() : {} } catch { m = { body: event.data ? event.data.text() : '' } }
