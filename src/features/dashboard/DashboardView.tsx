@@ -36,6 +36,8 @@ import { useAgendaData } from '../calendar/useAgendaData'
 import { TaskSections } from '../cockpit/CockpitView'
 import { isCritical } from '../../domain/rules/matrix'
 import { IconClock } from '../../ui/icons'
+import { nowPick, NEUTRAL_PACE, type NowPick, type Pace } from '../../domain/rules/autopilot'
+import { fmtDuration } from '../../domain/rules/plan'
 import { MailOfTheDay } from '../mail/MailPeek'
 
 type Seg = 'today' | 'calendar' | 'tasks'
@@ -111,6 +113,9 @@ export function DashboardView() {
   }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
 
   const cal = useAgendaData()
+  // V0.42 : ton rythme appris (durées réelles) corrige ce qui tient avant le prochain rendez-vous
+  const [pace, setPace] = useState<Pace>(NEUTRAL_PACE)
+  useEffect(() => { void import('../../domain/rhythm').then((m) => m.loadRhythm()).then((r) => setPace(r.pace)).catch(() => {}) }, [])
   const part = dayPart(now)
   const minute = Math.floor(now.getTime() / 60_000)
   const view = useMemo(() => {
@@ -123,15 +128,16 @@ export function DashboardView() {
     const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
     const review = dayReview(tasks, resolutions, entries, now)
     const tomorrow = live.filter((t) => t.kind === 'task' && t.dueAt && isSameDay(new Date(t.dueAt), addDays(now, 1))).length
+    const pick = nowPick(live, data.events, now, pace)
     return {
-      focus, today, agenda, radar: r, review, tomorrow,
+      focus, today, agenda, radar: r, review, tomorrow, pick,
       projects: activeProjects(projects, tasks, now),
       streaks: streakCards(resolutions, entries, now),
       briefing: localBriefing({ part, focus, radar: r, agenda, review, now }),
       facts: briefingFacts(part, focus, agenda, r, review, tomorrow, now),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, minute, part])
+  }, [data, minute, part, pace])
 
   // V0.40 : temps de démarrage réel, noté au premier affichage de l'accueil
   useEffect(() => { noteLaunch(APP_VERSION) }, [])
@@ -175,13 +181,13 @@ export function DashboardView() {
   const blocks: Record<string, ReactNode> = {
     trip: <TripCard key="trip" now={now} onNote={(id) => push({ kind: 'note', id })} onProject={(id) => push({ kind: 'project', id })} />,
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
-    now: part === 'day' && view.focus[0] && <NowCard key="now" task={view.focus[0]} next={view.agenda.free[0]} onDone={() => a.complete(view.focus[0])} onSnooze={() => a.setSnoozing(view.focus[0])} onOpen={() => a.open(view.focus[0])} />,
+    now: part === 'day' && (view.pick ?? view.focus[0]) && <NowCard key="now" task={view.pick?.task ?? view.focus[0]} pick={view.pick} next={view.agenda.free[0]} onDone={() => a.complete(view.pick?.task ?? view.focus[0])} onSnooze={() => a.setSnoozing(view.pick?.task ?? view.focus[0])} onOpen={() => a.open(view.pick?.task ?? view.focus[0])} onFocus={() => { const t = view.pick?.task ?? view.focus[0]; openFocus({ taskId: t.id, title: t.title }) }} />,
     calout: <CalendarOutCard key="calout" now={now} />,
     mail: <MailOfTheDay key="mail" />,
     meeting: <MeetingCard key="meeting" now={now} />,
     load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
-    focus: <TodayBlock key="focus" tasks={part === 'day' ? view.today.slice(1) : view.today} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
+    focus: <TodayBlock key="focus" tasks={part === 'day' ? view.today.filter((t) => t.id !== (view.pick?.task ?? view.focus[0])?.id) : view.today} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
@@ -344,14 +350,18 @@ function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) 
   )
 }
 
-function NowCard({ task, next, onDone, onSnooze, onOpen }: { task: Task; next?: { start: Date; end: Date }; onDone: () => void; onSnooze: () => void; onOpen: () => void }) {
+/** V0.42 : « que faire maintenant » = la tâche la plus pressante qui tient dans le temps libre avant le prochain rendez-vous. */
+function NowCard({ task, pick, next, onDone, onSnooze, onOpen, onFocus }: { task: Task; pick: NowPick | null; next?: { start: Date; end: Date }; onDone: () => void; onSnooze: () => void; onOpen: () => void; onFocus: () => void }) {
   return (
     <section className="card mt-5 p-4">
       <div className="kicker !text-[12px]">MAINTENANT</div>
       <button className="mt-1 block w-full text-left text-[20px] leading-tight font-semibold" onClick={onOpen}>{task.title}</button>
-      {next && <div className="mt-1 text-[13.5px] text-ink-3">Créneau libre {hm(next.start)}–{hm(next.end)}</div>}
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={onDone}>{task.kind === 'thread' ? 'Séance faite' : 'Fait'}</button>
+      {pick
+        ? <div className="mt-1 text-[13.5px] text-ink-3"><span className="num">{fmtDuration(pick.minutes)}</span> · tu as <span className="num">{fmtDuration(pick.free)}</span>{pick.before ? ` avant « ${pick.before} »` : ' de libre'}</div>
+        : next && <div className="mt-1 text-[13.5px] text-ink-3">Créneau libre {hm(next.start)}–{hm(next.end)}</div>}
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <button className="tap rounded-xl bg-accent font-semibold text-accent-ink" onClick={onFocus}>Focus</button>
+        <button className="tap rounded-xl bg-accent/12 font-semibold text-accent" onClick={onDone}>{task.kind === 'thread' ? 'Séance faite' : 'Fait'}</button>
         <button className="tap rounded-xl bg-bg-3" onClick={onSnooze}>Reporter</button>
       </div>
     </section>

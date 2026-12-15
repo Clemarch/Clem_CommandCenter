@@ -115,11 +115,12 @@ describe('V0.22 : étapes, dépendances, agenda', () => {
     await A.setMeta('calendar', { at: NOW.toISOString(), events: [{ id: 'e', title: 'Réunion', start: at(8, 13, 30), end: at(8, 15) }] })
     const w = await watchConflicts(NOW)
     expect(w?.message).toMatch(/je la décale/)
-    expect((await getJournal()).at(-1)?.reply).toMatch(/prévue à 14h00, tombe sur un rendez-vous\) : je propose 15h00/)
+    // V0.42 : 10 min de marge après la réunion (15 h), arrondi au quart d’heure
+    expect((await getJournal()).at(-1)?.reply).toMatch(/prévue à 14h00, tombe sur un rendez-vous\) : je propose 15h15/)
     expect((await getJournal()).at(-1)?.clarify?.options).toEqual(['Décaler', 'Laisser'])
     expect(await watchConflicts(NOW)).toBeNull()
     const r = await replanNow(NOW)
-    expect(r.message).toMatch(/15h00/)
+    expect(r.message).toMatch(/15h15/)
     expect(new Date((await db.tasks.get(id))!.dueAt!).getHours()).toBe(15)
   })
 

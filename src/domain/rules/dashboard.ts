@@ -82,8 +82,12 @@ export interface CalEvent { id: string; title: string; start: string; end: strin
  * Agenda du jour : tâches à heure précise (30 min par défaut) et deadlines du jour,
  * puis les créneaux libres d'au moins 1 h entre maintenant et 20 h.
  */
-export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number; endHour?: number; slotMin?: number; durationMin?: number; events?: CalEvent[] } = {}): Agenda {
-  const { startHour = 8, endHour = 20, slotMin = 60, durationMin = 30, events = [] } = opts
+export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number; endHour?: number; slotMin?: number; durationMin?: number; events?: CalEvent[]; bufferMin?: number } = {}): Agenda {
+  const { startHour = 8, endHour = 20, slotMin = 60, durationMin = 30, events = [], bufferMin = 0 } = opts
+  // V0.42 : les créneaux libres laissent une marge autour des rendez-vous (l'agenda affiché, lui, ne change pas)
+  const pad = bufferMin * 60_000
+  const from = (it: AgendaItem) => (it.kind === 'event' ? new Date(it.start.getTime() - pad) : it.start)
+  const to = (it: AgendaItem) => (it.kind === 'event' ? new Date(it.end.getTime() + pad) : it.end)
   const day0 = startOfDay(now)
   const dayStart = new Date(day0.getTime() + startHour * 3600_000)
   const dayEnd = new Date(day0.getTime() + endHour * 3600_000)
@@ -113,10 +117,10 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
   // Arrondi au quart d'heure suivant
   cursor = new Date(Math.ceil(cursor.getTime() / 900_000) * 900_000)
   for (const it of [...items, { start: dayEnd, end: dayEnd } as AgendaItem]) {
-    const end = it.start < dayEnd ? it.start : dayEnd
+    const end = from(it) < dayEnd ? from(it) : dayEnd
     const minutes = differenceInMinutes(end, cursor)
     if (minutes >= slotMin) free.push({ start: cursor, end, minutes })
-    if (it.end > cursor) cursor = it.end
+    if (to(it) > cursor) cursor = to(it)
     if (cursor >= dayEnd) break
   }
   return { items, free, dayStart, dayEnd, allDay }

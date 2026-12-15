@@ -21,11 +21,12 @@ import { haptic } from '../../lib/haptic'
 export function useJarvisToast() {
   const toast = useToast()
   const { push } = useNav()
-  const show = (r: JarvisResult, prefix = ''): void => toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
+  const show = (r: JarvisResult, prefix = '', later = false): void => toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
     undo: r.undo,
     choices: r.choices?.map((c) => ({ label: c.label, run: async () => show(await c.apply()) })),
     action: r.choices ? undefined : r.chat ? { label: r.chat, run: () => openJarvis({}) } : r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
       : !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
+    ...(later ? { later } : {}),
   })
   return show
 }
@@ -40,10 +41,11 @@ export function JarvisAnnouncer() {
       const all = takeAnnounced()
       for (const q of all.filter((r) => r.question)) void askJarvis(q.question!)
       const rs = all.filter((r) => !r.question)
-      if (rs.length === 1) show(rs[0])
+      // V0.42 : une annonce de fond attend qu'un Annuler en cours ait disparu
+      if (rs.length === 1) show(rs[0], '', true)
       else if (rs.length > 1) {
         const ok = rs.filter((r) => r.ok).length
-        toast.show(`Jarvis a rangé ${ok} capture${ok > 1 ? 's' : ''} venue${ok > 1 ? 's' : ''} de Rappels${rs.length > ok ? ` · ${rs.length - ok} à revoir dans l’Inbox` : ''}`, rs.length > ok ? { action: { label: 'Inbox', run: () => push({ kind: 'inbox' }) } } : undefined)
+        toast.show(`Jarvis a rangé ${ok} capture${ok > 1 ? 's' : ''} venue${ok > 1 ? 's' : ''} de Rappels${rs.length > ok ? ` · ${rs.length - ok} à revoir dans l’Inbox` : ''}`, { later: true, ...(rs.length > ok ? { action: { label: 'Inbox', run: () => push({ kind: 'inbox' }) } } : {}) })
       }
     }
     drain()

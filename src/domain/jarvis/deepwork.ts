@@ -8,7 +8,7 @@
 import { addDays, startOfDay } from 'date-fns'
 import { getMeta, setMeta } from '../actions'
 import type { CalEvent } from '../rules/dashboard'
-import { isDeepTask } from '../rules/plan'
+import { isDeepTask, type PlanOpts } from '../rules/plan'
 import { stripAccents } from '../../lib/text'
 
 export interface DeepWork { on: boolean; days: number[]; start: string; end: string; toCalendar?: boolean }
@@ -140,7 +140,9 @@ export function deepSlots(conf: DeepWork, now: Date): Array<{ id: string; start:
 
 
 /** Options du plan du jour : rendez-vous sans les plages de deep work, et la plage du jour à réserver au travail de fond. */
-export async function planOpts(events: CalEvent[], day?: Date): Promise<{ day?: Date; events: CalEvent[]; deep?: Array<{ start: Date; end: Date }> }> {
+/** V0.42 : avec ton rythme appris (marge autour des rendez-vous, durées corrigées, meilleures heures). */
+export async function planOpts(events: CalEvent[], day?: Date): Promise<PlanOpts> {
   const w = deepWindow(await getDeepWork(), day ?? new Date())
-  return { ...(day ? { day } : {}), events: events.filter((e) => !isDeepEvent(e)), ...(w ? { deep: [w] } : {}) }
+  const { rhythmOpts } = await import('../rhythm')
+  return { ...(await rhythmOpts()), ...(day ? { day } : {}), events: events.filter((e) => !isDeepEvent(e)), ...(w ? { deep: [w] } : {}) }
 }
