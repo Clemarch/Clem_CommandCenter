@@ -15,6 +15,7 @@ import { hasIntent, type Target } from '../../domain/jarvis/focused'
 import { db } from '../../db/schema'
 import { updateTask } from '../../domain/actions'
 import { essentialTitle } from '../../domain/rules/title'
+import { haptic } from '../../lib/haptic'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
 export function useJarvisToast() {
@@ -307,7 +308,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
         const tk = await recordVoice(() => void finishTake())
         takeRef.current = tk
         setTake(tk)
-        navigator.vibrate?.(8)
+        haptic(8)
       } catch {
         toast.show('Micro refusé : autorise-le dans Réglages › Safari › Micro, ou utilise la dictée 🎙 du clavier')
         input.current?.focus()

@@ -22,6 +22,7 @@ import { fromTemplate, NOTE_TEMPLATES } from '../../domain/notes/templates'
 import { compressImage } from '../../lib/image'
 import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 import { triageNote, type NoteTriage } from '../../domain/notes/triage'
+import { haptic } from '../../lib/haptic'
 
 /** V0.35 : tout ce qu'il faut pour proposer projet et fusion (sans IA). */
 async function triageFor(id: string): Promise<NoteTriage | null> {
@@ -177,7 +178,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     try {
       takeRef.current = await recordVoice(() => void stopVoice(), { silenceMs: 3000, maxMs: 180_000 })
       setVoice('rec')
-      navigator.vibrate?.(8)
+      haptic(8)
     } catch { toast.show('Micro refusé : autorise-le dans Réglages › Safari › Micro') }
   }
   useEffect(() => () => takeRef.current?.cancel(), [])

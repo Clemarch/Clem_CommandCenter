@@ -13,11 +13,14 @@ export function useBoot(): { ready: boolean; error?: string } {
   const [state, setState] = useState<{ ready: boolean; error?: string }>({ ready: false })
   useEffect(() => {
     let alive = true
+    // V0.41 : actions sur les e-mails faites hors réseau, envoyées au retour du réseau
+    const flushMail = () => void import('../domain/mail').then((m) => m.flushMailQueue()).then((r) => { if (r.sent) announce([{ ok: !r.failed, message: `${r.sent} action${r.sent > 1 ? 's' : ''} sur tes e-mails faite${r.sent > 1 ? 's' : ''} au retour du réseau${r.failed ? ` · ${r.failed} en échec` : ''}` }]) }).catch(() => {})
     const tick = async () => {
       await trackAppUsage()
       await sweepTasks()
       // V0.19 : demandes faites hors ligne, rejouées dès que le réseau est là
       void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {})
+      flushMail()
       // Commandes « Dis Siri, Jarvis… » arrivées par Rappels
       void runPendingAndAnnounce().catch(() => {}).then(() => refreshBadge())
       await refreshBadge()
@@ -90,7 +93,7 @@ export function useBoot(): { ready: boolean; error?: string } {
     const onUpdate = (mods: object) => { if (['dueAt', 'timed', 'durationMin', 'title', 'status', 'deletedAt', 'hardDeadline'].some((k) => k in mods)) calSoon() }
     db.tasks.hook('creating', onCreate)
     db.tasks.hook('updating', onUpdate)
-    const onOnline = () => void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {})
+    const onOnline = () => { void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {}); flushMail() }
     window.addEventListener('online', onOnline)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
     return () => { alive = false; db.tasks.hook('creating').unsubscribe(onCreate); db.tasks.hook('updating').unsubscribe(onUpdate); window.clearTimeout(calTimer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }

@@ -6,6 +6,7 @@
  * la ligne et avalait tous les appuis (les e-mails ne s'ouvraient plus et le balayage ne partait pas).
  */
 import { useRef, useState, type ReactNode } from 'react'
+import { haptic } from '../../lib/haptic'
 
 const THRESHOLD = 0.35
 
@@ -28,8 +29,8 @@ export function SwipeRow({ children, left, right, onLeft, onRight, disabled }: {
     if (!s || s.lock !== 'h') { setDx(0); return }
     const fast = Math.abs(dx) / Math.max(1, Date.now() - s.t) > 0.6 && Math.abs(dx) > 40
     const far = Math.abs(dx) > s.w * THRESHOLD
-    if ((far || fast) && dx < 0 && left) { setDx(-s.w); setTimeout(() => { setDx(0); onLeft?.() }, 160) }
-    else if ((far || fast) && dx > 0 && right) { setDx(s.w); setTimeout(() => { setDx(0); onRight?.() }, 160) }
+    if ((far || fast) && dx < 0 && left) { haptic(10); setDx(-s.w); setTimeout(() => { setDx(0); onLeft?.() }, 160) }
+    else if ((far || fast) && dx > 0 && right) { haptic(10); setDx(s.w); setTimeout(() => { setDx(0); onRight?.() }, 160) }
     else setDx(0)
   }
 

@@ -7,7 +7,7 @@
  * - V0.36 : la recherche lit aussi le texte des PDF joints aux notes.
  */
 import { ABOVE_NAV } from '../../lib/chrome'
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { Note } from '../../db/types'
@@ -65,15 +65,19 @@ export function NotesView() {
     return new Map(docs.filter((d) => d.text).map((d) => [d.id, d.text!]))
   }, [searching, notes], new Map<string, string>())
 
+  // V0.41 : listes longues fluides. Le texte de recherche de chaque note est préparé une fois (pas à chaque lettre),
+  // et la saisie reste prioritaire : le filtrage suit juste après (useDeferredValue)
+  const dq = useDeferredValue(q)
+  const filtering = dq.trim().length > 0
+  const hays = useMemo(() => (filtering ? new Map(notes.map((n) => [n.id, normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')} ${n.attachmentIds.map((id) => pdfText.get(id) ?? '').join(' ')}`)])) : null), [filtering, notes, pdfText])
   const shown = useMemo(() => {
-    const nq = normalizePhrase(q)
-    const hay = (n: Note) => normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')} ${n.attachmentIds.map((id) => pdfText.get(id) ?? '').join(' ')}`)
-    let list = nq ? notes.filter((n) => { const h = hay(n); return nq.split(' ').every((w) => h.includes(w)) }) : notes
+    const nq = normalizePhrase(dq)
+    let list = nq && hays ? notes.filter((n) => { const h = hays.get(n.id) ?? ''; return nq.split(' ').every((w) => h.includes(w)) }) : notes
     if (filter.kind === 'unsorted') list = list.filter(isUnsorted)
     else if (filter.kind === 'project') list = list.filter((n) => n.projectId === filter.id)
     else if (filter.kind === 'tag') list = list.filter((n) => n.tags.includes(filter.tag))
     return list
-  }, [notes, q, filter, pdfText])
+  }, [notes, dq, filter, hays])
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const sections = useMemo((): Array<{ title: string; notes: Note[]; project?: Project }> => {
     if (byProject && filter.kind !== 'useful' && filter.kind !== 'project') {
@@ -128,7 +132,7 @@ export function NotesView() {
 
         {shown.length === 0 && <Empty>{q ? 'Aucune note ne correspond.' : filter.kind === 'unsorted' ? 'Tout est classé.' : 'Pas encore de note. Touche ✎ pour écrire.'}</Empty>}
         {sections.map((s) => (
-          <section key={s.title} className="mt-4">
+          <section key={s.title} className="cv-auto mt-4">
             {s.project ? (
               <button className="mb-1.5 flex w-full items-center gap-2 px-1 text-left" onClick={() => setFilter({ kind: 'project', id: s.project!.id })}>
                 <span aria-hidden className="h-3 w-3 rounded-full" style={{ background: projectColor(s.project.id) }} />

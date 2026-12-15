@@ -4,6 +4,7 @@ import { useNav } from './nav'
 import { IconBack, IconMic, IconSpark } from '../ui/icons'
 import { openJarvis } from '../features/jarvis/JarvisChat'
 import { ABOVE_NAV, useFloatingHidden } from '../lib/chrome'
+import { haptic } from '../lib/haptic'
 
 /** Vrai quand la page a défilé au-delà de `px` (le bouton Retour de l'en-tête n'est plus visible). */
 function useScrolled(px = 90) {
@@ -105,7 +106,7 @@ export function EdgeSwipeBack() {
       setDx(cur)
     }
     const te = () => {
-      if (start && cur > 80) pop()
+      if (start && cur > 80) { haptic(10); pop() }
       start = null
       cur = 0
       setDx(0)

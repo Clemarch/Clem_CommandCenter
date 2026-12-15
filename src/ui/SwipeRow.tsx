@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { IconCheck, IconClock } from './icons'
+import { haptic } from '../lib/haptic'
 
 const THRESHOLD = 84
 
@@ -39,8 +40,8 @@ export function SwipeRow({ children, onDone, onSnooze, doneLabel = 'Fait', class
           if (s.locked === 'h') { moved.current = true; setDx(Math.max(-140, Math.min(140, ddx))) }
         }}
         onTouchEnd={() => {
-          if (dx > THRESHOLD) { navigator.vibrate?.(10); onDone() }
-          else if (dx < -THRESHOLD) onSnooze()
+          if (dx > THRESHOLD) { haptic(10); onDone() }
+          else if (dx < -THRESHOLD) { haptic(10); onSnooze() }
           setDx(0)
           start.current = null
         }}

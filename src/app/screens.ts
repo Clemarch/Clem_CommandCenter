@@ -19,13 +19,16 @@ export function lazyScreen<T extends ComponentType<any>>(load: () => Promise<{ d
   }))
 }
 
+/** Quand le navigateur n'a plus rien à faire (Safari n'a requestIdleCallback que depuis peu : sinon un délai). */
+export function whenIdle(run: () => void, timeout = 4000): void {
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout })
+  else window.setTimeout(run, 1500)
+}
+
 let started = false
 /** Précharge tous les écrans quand le navigateur n'a plus rien à faire (une seule fois). */
 export function prefetchScreens(): void {
   if (started) return
   started = true
-  const run = () => { for (const l of loaders) void l().catch(() => {}) }
-  // Safari n'a requestIdleCallback que depuis peu : sinon, un délai après le premier affichage
-  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 4000 })
-  else window.setTimeout(run, 1500)
+  whenIdle(() => { for (const l of loaders) void l().catch(() => {}) })
 }
