@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { noteLaunch } from '../../lib/perf'
+import { APP_VERSION } from '../../lib/version'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { SwipeRow } from '../../ui/SwipeRow'
 import { openFocus } from '../focus/Focus'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -30,7 +32,6 @@ import { PdfViewer } from '../../ui/PdfViewer'
 import { CalendarOutCard } from '../calendar/CalendarOutCard'
 import { EventSheet } from '../calendar/EventSheet'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
-import { CalendarView } from '../calendar/CalendarView'
 import { useAgendaData } from '../calendar/useAgendaData'
 import { TaskSections } from '../cockpit/CockpitView'
 import { isCritical } from '../../domain/rules/matrix'
@@ -39,6 +40,9 @@ import { MailOfTheDay } from '../mail/MailPeek'
 
 type Seg = 'today' | 'calendar' | 'tasks'
 const SEGS: Array<[Seg, string]> = [['today', 'Aujourd’hui'], ['calendar', 'Calendrier'], ['tasks', 'Tâches']]
+
+// V0.40 : le calendrier (gros composant) n'est chargé que si on choisit cette vue
+const CalendarView = lazy(() => import('../calendar/CalendarView').then((m) => ({ default: m.CalendarView })))
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
 
@@ -129,6 +133,8 @@ export function DashboardView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, minute, part])
 
+  // V0.40 : temps de démarrage réel, noté au premier affichage de l'accueil
+  useEffect(() => { noteLaunch(APP_VERSION) }, [])
   const [seg, setSegState] = useState<Seg>(() => (localStorage.getItem('cockpit.view') as Seg | null) ?? 'today')
   const setSeg = (v: Seg) => { setSegState(v); localStorage.setItem('cockpit.view', v) }
   const [aiText, setAiText] = useState<string | null>(null)
@@ -237,7 +243,7 @@ export function DashboardView() {
             {order.map((k) => blocks[k])}
           </>
         )}
-        {seg === 'calendar' && <CalendarView tasks={cal.tasks} events={cal.events} now={now} />}
+        {seg === 'calendar' && <Suspense fallback={null}><CalendarView tasks={cal.tasks} events={cal.events} now={now} /></Suspense>}
         {seg === 'tasks' && <TaskSections now={now} />}
         <EventSheet open={newEvent} onClose={() => setNewEvent(false)} />
         {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (

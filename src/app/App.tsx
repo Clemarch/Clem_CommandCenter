@@ -3,32 +3,35 @@ import { ToastProvider } from '../ui/Toast'
 import { BottomNav } from './BottomNav'
 import { PwaProvider, UpdateBanner } from './pwa'
 import { useBoot } from './lifecycle'
-import { CockpitView } from '../features/cockpit/CockpitView'
-import { ProjectsView } from '../features/projects/ProjectsView'
-import { ListView } from '../features/lists/ListView'
-import { NotesView } from '../features/notes/NotesView'
-import { NoteEditor } from '../features/notes/NoteEditor'
-import { ResolutionsView } from '../features/resolutions/ResolutionsView'
-import { InboxView } from '../features/inbox/InboxView'
 import { CaptureSheet } from '../features/inbox/CaptureSheet'
 import { JarvisAnnouncer } from '../features/jarvis/JarvisBar'
 import { JarvisChat, openJarvis } from '../features/jarvis/JarvisChat'
-import { useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
+import { lazyScreen, prefetchScreens } from './screens'
 import { trackViewport } from '../lib/viewport'
 import { CommandPalette } from '../features/jarvis/CommandPalette'
-import { TaskEditor } from '../features/cockpit/TaskEditor'
-import { ArchiveView } from '../features/cockpit/ArchiveView'
-import { TagsView } from '../features/settings/TagsView'
-import { SettingsView } from '../features/settings/SettingsView'
-import { SearchView } from '../features/search/SearchView'
-import { ProjectView } from '../features/projects/ProjectView'
 import { DashboardView } from '../features/dashboard/DashboardView'
-import { NetworkView } from '../features/network/NetworkView'
-import { ReviewView } from '../features/review/ReviewView'
-import { MailView } from '../features/mail/MailView'
 import { FocusHost } from '../features/focus/Focus'
 import { EdgeSwipeBack, FloatingButtons, JarvisWorking } from './Floating'
 import { Guard } from '../ui/Guard'
+
+// V0.40 : chaque écran se charge quand on l'ouvre ; l'accueil reste dans le premier fichier pour démarrer tout de suite.
+const CockpitView = lazyScreen(() => import('../features/cockpit/CockpitView').then((m) => ({ default: m.CockpitView })))
+const ProjectsView = lazyScreen(() => import('../features/projects/ProjectsView').then((m) => ({ default: m.ProjectsView })))
+const ListView = lazyScreen(() => import('../features/lists/ListView').then((m) => ({ default: m.ListView })))
+const NotesView = lazyScreen(() => import('../features/notes/NotesView').then((m) => ({ default: m.NotesView })))
+const NoteEditor = lazyScreen(() => import('../features/notes/NoteEditor').then((m) => ({ default: m.NoteEditor })))
+const ResolutionsView = lazyScreen(() => import('../features/resolutions/ResolutionsView').then((m) => ({ default: m.ResolutionsView })))
+const InboxView = lazyScreen(() => import('../features/inbox/InboxView').then((m) => ({ default: m.InboxView })))
+const TaskEditor = lazyScreen(() => import('../features/cockpit/TaskEditor').then((m) => ({ default: m.TaskEditor })))
+const ArchiveView = lazyScreen(() => import('../features/cockpit/ArchiveView').then((m) => ({ default: m.ArchiveView })))
+const TagsView = lazyScreen(() => import('../features/settings/TagsView').then((m) => ({ default: m.TagsView })))
+const SettingsView = lazyScreen(() => import('../features/settings/SettingsView').then((m) => ({ default: m.SettingsView })))
+const SearchView = lazyScreen(() => import('../features/search/SearchView').then((m) => ({ default: m.SearchView })))
+const ProjectView = lazyScreen(() => import('../features/projects/ProjectView').then((m) => ({ default: m.ProjectView })))
+const NetworkView = lazyScreen(() => import('../features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
+const ReviewView = lazyScreen(() => import('../features/review/ReviewView').then((m) => ({ default: m.ReviewView })))
+const MailView = lazyScreen(() => import('../features/mail/MailView').then((m) => ({ default: m.MailView })))
 
 function Screens() {
   const { tab, stack } = useNav()
@@ -54,7 +57,7 @@ function Screens() {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
   const key = top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab
-  return <main key={key} className="pb-nav min-h-dvh anim-screen"><Guard name="écran" screen resetKey={key}>{content}</Guard></main>
+  return <main key={key} className="pb-nav min-h-dvh anim-screen"><Guard name="écran" screen resetKey={key}><Suspense fallback={null}>{content}</Suspense></Guard></main>
 }
 
 function Shell() {
@@ -65,6 +68,8 @@ function Shell() {
   const { setCaptureOpen, push } = useNav()
   // V0.24 : barre du bas et boutons flottants recollés au bas visible, même après le clavier
   useEffect(() => trackViewport(), [])
+  // V0.40 : une fois l'accueil affiché, les autres écrans arrivent en arrière-plan
+  useEffect(() => { if (boot.ready) prefetchScreens() }, [boot.ready])
   useEffect(() => {
     if (!boot.ready) return
     const go = () => {
