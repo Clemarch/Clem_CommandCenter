@@ -32,7 +32,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToast(data)
     // Le temps de lire : plus le message est long, plus il reste (et un Annuler laisse le temps de réagir)
     const read = opts?.choices?.length ? 15000 : Math.min(9000, Math.max(opts?.undo || opts?.action ? 5500 : 2500, message.length * 60))
-    timer.current = window.setTimeout(() => { if (current.current?.id === id) close() }, read)
+    // V0.42 : un Annuler montré pendant une feuille ouverte (discussion Jarvis) s'efface avec elle, puis revient
+    // en bas une fois la feuille fermée, le temps de réagir (au plus une minute après l'action)
+    const dialogOpen = () => typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'))
+    const expire = (delay: number, waiting = false) => {
+      timer.current = window.setTimeout(() => {
+        if (current.current?.id !== id) return
+        if (opts?.undo && Date.now() - id < 60_000) {
+          if (dialogOpen()) { if (!waiting) setToast(null); expire(1000, true); return }
+          if (waiting) { setToast({ ...data, top: false }); expire(read); return }
+        }
+        close()
+      }, delay)
+    }
+    expire(read)
   }, [close])
   const showRef = useRef(show)
   showRef.current = show

@@ -21,6 +21,25 @@ describe('V0.42 : une annonce de fond n’écrase pas un Annuler', () => {
     expect(screen.getByRole('status').textContent).toContain('Plan du jour prêt')
   })
 
+  it('un Annuler montré pendant la discussion revient après sa fermeture', async () => {
+    vi.useFakeTimers()
+    const sheet = document.createElement('div')
+    sheet.setAttribute('role', 'dialog')
+    document.body.append(sheet)
+    render(<ToastProvider><Grab /></ToastProvider>)
+    act(() => api.show('Tâche créée', { undo: () => {} }))
+    await act(async () => { vi.advanceTimersByTime(20_000) })
+    // Effacé pendant que la discussion reste ouverte (elle montre déjà son propre Annuler)
+    expect(screen.queryByRole('button', { name: 'Annuler' })).toBeNull()
+    sheet.remove()
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(screen.getByRole('button', { name: 'Annuler' })).toBeTruthy()
+    await act(async () => { vi.advanceTimersByTime(3000) })
+    expect(screen.getByRole('button', { name: 'Annuler' })).toBeTruthy()
+    await act(async () => { vi.advanceTimersByTime(4000) })
+    expect(screen.queryByRole('button', { name: 'Annuler' })).toBeNull()
+  })
+
   it('une action de toi remplace toujours le bandeau', () => {
     render(<ToastProvider><Grab /></ToastProvider>)
     act(() => api.show('Tâche créée', { undo: () => {} }))
