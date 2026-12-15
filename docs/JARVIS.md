@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.40.1 : correctif de l'écran blanc
+
+- **Cause** : en ajoutant la vérification de taille à la CI (V0.40), le réglage qui indique à la publication l'adresse de l'app (`/Clem_CommandCenter/`) s'est retrouvé sur la mauvaise étape. L'app publiée cherchait ses fichiers à la racine du site, et l'écran restait blanc.
+- **Correctif** : le réglage est remis sur la publication, et la CI vérifie désormais que les fichiers sont bien servis sous `/Clem_CommandCenter/`.
+- **Filets de secours** : une nouvelle version prend la main dès qu'elle est installée (plus besoin d'un bouton qu'un écran cassé ne peut pas afficher). Si rien ne s'affiche au bout de 10 s, l'app vide son cache et recharge une fois. Un écran d'une ancienne version introuvable recharge l'app au lieu d'afficher une erreur.
+
 ## V0.40 : démarrage plus rapide, mesuré sur ton iPhone
 
 - **Démarrage instantané** : seul l'accueil est chargé au lancement. Les autres écrans (Listes, Notes, Suivi, Réglages, E-mails, Recherche, fiches…) et le Calendrier arrivent à l'ouverture, et sont préchargés en arrière-plan dès que l'app est au repos : la navigation reste immédiate, même hors ligne. Le fichier de démarrage passe de 1 167 ko à 859 ko (276 ko compressés).

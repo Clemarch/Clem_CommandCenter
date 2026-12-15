@@ -11,7 +11,12 @@ const loaders: Array<() => Promise<unknown>> = []
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- même contrainte que React.lazy
 export function lazyScreen<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
   loaders.push(load)
-  return lazy(load)
+  return lazy(() => load().catch((e: unknown) => {
+    // V0.40.1 : un écran d'une ancienne version n'existe plus sur le serveur (mise à jour entre-temps) :
+    // on recharge une fois pour prendre la version en ligne, plutôt que d'afficher une erreur
+    if (!sessionStorage.getItem('cockpit.chunkReload')) { sessionStorage.setItem('cockpit.chunkReload', '1'); location.reload() }
+    throw e
+  }))
 }
 
 let started = false
