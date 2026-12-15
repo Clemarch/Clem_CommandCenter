@@ -131,6 +131,19 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     } finally { setFormatting(false) }
   }
 
+  /** V0.36 : résumé en tête d'une note longue (dictée…), avec Annuler. */
+  const summarize = async () => {
+    setFormatting(true)
+    try {
+      await flush()
+      const { execute } = await import('../../domain/jarvis/run')
+      const r = await execute({ kind: 'noteSynth', noteId: id, mode: 'summary' })
+      const fresh = await db.notes.get(id)
+      if (fresh) setBody(fresh.body)
+      toast.show(r.message, r.undo ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) setBody(n.body) } } : undefined)
+    } finally { setFormatting(false) }
+  }
+
   // V0.31 : photo et dictée directement dans la note (comme l'app Notes)
   const photoInput = useRef<HTMLInputElement>(null)
   const cursor = useRef<number | null>(null)
@@ -253,7 +266,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             </div>
           </div>
         )}
-        {triage && (triage.project && !skipped.includes('p') || triage.twins.some((t) => !skipped.includes(t.note.id))) && (
+        {triage && (triage.project && !skipped.includes('p') || triage.twins.some((t) => !skipped.includes(t.note.id)) || (triage.long && !skipped.includes('long'))) && (
           <div className="card mt-3 space-y-2 p-3" aria-label="Suggestions de rangement">
             <p className="text-[13px] font-semibold text-ink-2">✨ Jarvis propose</p>
             {triage.project && !skipped.includes('p') && (
@@ -261,6 +274,13 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
                 <span className="min-w-0 flex-1 text-[14px]">Ranger dans <b>{triage.project.emoji ? `${triage.project.emoji} ` : ''}{triage.project.name}</b><span className="block truncate text-[12px] text-ink-3">mots reconnus : {triage.project.words.join(', ')}</span></span>
                 <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, 'p'])}>Non</button>
                 <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" onClick={() => fileIn(triage.project!.id, triage.project!.name)}>Ranger</Button>
+              </div>
+            )}
+            {triage.long && !skipped.includes('long') && (
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-[14px]">Note longue<span className="block truncate text-[12px] text-ink-3">{triage.long} mots : un résumé en tête, l’essentiel en 10 secondes</span></span>
+                <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, 'long'])}>Non</button>
+                <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" disabled={formatting} onClick={() => void summarize()}>Résumer</Button>
               </div>
             )}
             {triage.twins.filter((t) => !skipped.includes(t.note.id)).map((t) => (

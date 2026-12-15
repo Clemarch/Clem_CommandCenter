@@ -292,7 +292,7 @@ async function handleAi(request, env, path, fetchImpl) {
     const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10)
     const { results = [] } = await env.DB.prepare('SELECT day, kind, n FROM ai_usage WHERE day >= ? ORDER BY day').bind(since).all().catch(() => ({ results: [] }))
     const todayRows = results.filter((r) => r.day === today)
-    return reply(JSON.stringify({ ok: true, groq: Boolean(env.GROQ_KEY), claude: Boolean(env.ANTHROPIC_KEY), calls: await callStats(env.DB), today: Object.fromEntries(todayRows.map((r) => [r.kind, r.n])), days: results.map((r) => ({ day: r.day, kind: r.kind, n: r.n })) }), 200, 'application/json; charset=utf-8')
+    return reply(JSON.stringify({ ok: true, groq: Boolean(env.GROQ_KEY), claude: Boolean(env.ANTHROPIC_KEY), calls: await callStats(env.DB), month: { usd: Math.round((await monthCost(env.DB)) * 1000) / 1000, cap: Number(env.AI_MONTHLY_CAP ?? 10) }, today: Object.fromEntries(todayRows.map((r) => [r.kind, r.n])), days: results.map((r) => ({ day: r.day, kind: r.kind, n: r.n })) }), 200, 'application/json; charset=utf-8')
   }
   if (request.method !== 'POST') return reply('Méthode refusée', 405)
   if (path === '/ai/chat') {

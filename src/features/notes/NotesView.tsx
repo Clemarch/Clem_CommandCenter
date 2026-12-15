@@ -4,6 +4,7 @@
  * - Épinglées en tête, puis par date ; filtres « À classer », par projet, par tag.
  * - « À classer » : le projet est suggéré d'après le texte, rangé d'un geste.
  * - V0.35 : « Par projet » range tout par projet, chaque projet a sa couleur (pastille, bord, en-tête).
+ * - V0.36 : la recherche lit aussi le texte des PDF joints aux notes.
  */
 import { ABOVE_NAV } from '../../lib/chrome'
 import { useMemo, useState } from 'react'
@@ -54,14 +55,25 @@ export function NotesView() {
   }, [notes])
   const unsorted = useMemo(() => notes.filter(isUnsorted), [notes])
 
+  // V0.36 : texte des PDF joints, lu seulement pendant une recherche (jamais les fichiers eux-mêmes)
+  const searching = q.trim().length > 1
+  const pdfText = useLiveQuery(async () => {
+    if (!searching) return new Map<string, string>()
+    const ids = notes.flatMap((n) => n.attachmentIds)
+    if (!ids.length) return new Map<string, string>()
+    const docs = await db.attachments.where('id').anyOf(ids).toArray()
+    return new Map(docs.filter((d) => d.text).map((d) => [d.id, d.text!]))
+  }, [searching, notes], new Map<string, string>())
+
   const shown = useMemo(() => {
     const nq = normalizePhrase(q)
-    let list = nq ? notes.filter((n) => nq.split(' ').every((w) => normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')}`).includes(w))) : notes
+    const hay = (n: Note) => normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')} ${n.attachmentIds.map((id) => pdfText.get(id) ?? '').join(' ')}`)
+    let list = nq ? notes.filter((n) => { const h = hay(n); return nq.split(' ').every((w) => h.includes(w)) }) : notes
     if (filter.kind === 'unsorted') list = list.filter(isUnsorted)
     else if (filter.kind === 'project') list = list.filter((n) => n.projectId === filter.id)
     else if (filter.kind === 'tag') list = list.filter((n) => n.tags.includes(filter.tag))
     return list
-  }, [notes, q, filter])
+  }, [notes, q, filter, pdfText])
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const sections = useMemo((): Array<{ title: string; notes: Note[]; project?: Project }> => {
     if (byProject && filter.kind !== 'useful' && filter.kind !== 'project') {

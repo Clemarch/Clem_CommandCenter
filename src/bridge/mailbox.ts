@@ -97,7 +97,9 @@ export async function testSync(cfg: SyncConfig): Promise<void> {
 
 export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pushed'>> {
   const res = await call(cfg, '/box/to-cockpit?format=json')
-  const { cursor, entries } = (await res.json()) as { cursor: number; entries: MailboxEntry[] }
+  const { cursor, entries } = (await res.json()) as { cursor: number; entries?: MailboxEntry[] }
+  // V0.36 : une réponse d'une autre forme (Worker ancien, proxy) donne un message clair, pas une erreur JavaScript
+  if (!Array.isArray(entries)) throw new Error('Réponse inattendue de la boîte aux lettres : redéploie le Worker')
   const out: Omit<SyncSummary, 'pushed'> = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
   const { packet, plain, calendar, calBack } = splitEntries(entries)

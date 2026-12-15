@@ -512,6 +512,24 @@ export async function listMail(db, { view = 'todo', acc = '', sender = '', limit
   return { messages: results.map(ROW), counts, senders: senders.map((s) => ({ sender: s.sender, name: s.name, n: s.n, unsub: s.unsub || undefined, id: s.id || undefined, oneClick: Boolean(s.one) || undefined })), open: Object.fromEntries(perBox.map((b) => [b.acc, b.n])), week: { received: stats.received ?? 0, important: stats.important ?? 0, analysed: stats.analysed ?? 0, trashed: stats.trashed ?? 0, archived: stats.archived ?? 0 } }
 }
 
+/**
+ * V0.36 : la ligne « e-mails » du résumé du matin : à traiter, relances dues (attente échue), et le plus pressant.
+ * Rien si la boîte est vide ou pas réglée. Lit seulement la base : aucune connexion aux boîtes.
+ */
+export async function mailDigest(db, now = new Date()) {
+  try {
+    await ensure(db)
+    const t = now.toISOString()
+    const todo = (await db.prepare(`SELECT COUNT(*) AS n FROM mail_msgs WHERE ${VIEWS.todo}`).first())?.n ?? 0
+    const relaunch = (await db.prepare("SELECT COUNT(*) AS n FROM mail_msgs WHERE state = 'waiting' AND until <= ?").bind(t).first())?.n ?? 0
+    if (!todo && !relaunch) return ''
+    const top = await db.prepare(`SELECT from_, subject FROM mail_msgs WHERE ${VIEWS.todo} ORDER BY at DESC LIMIT 1`).first()
+    const who = top ? String(top.from_ ?? '').replace(/\s*<[^>]*>\s*/, '').replace(/"/g, '').trim() : ''
+    const parts = [todo ? `${todo} à traiter` : '', relaunch ? `${relaunch} relance${relaunch > 1 ? 's' : ''} à faire` : ''].filter(Boolean)
+    return `✉️ ${parts.join(' · ')}${top ? ` (dernier : ${who ? `${who}, ` : ''}« ${String(top.subject ?? '').slice(0, 60)} »)` : ''}`
+  } catch { return '' }
+}
+
 async function readOne(env, id, connectImpl, fetchImpl) {
   const [r] = await rowsFor(env.DB, [id])
   if (!r) throw new Error('Message inconnu')

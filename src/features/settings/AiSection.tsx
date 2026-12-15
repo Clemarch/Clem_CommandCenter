@@ -112,7 +112,7 @@ export function AiSection() {
 
 const KINDS: Array<[string, string]> = [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['escalade', 'passages à Sonnet'], ['search', 'recherches web'], ['transcribe', 'mémos'], ['vision', 'photos']]
 const isTokens = (k: string) => /^(in|out|cache):/.test(k) || k === 'web_search'
-const FEATURE: Record<string, string> = { commande: 'Commandes', question: 'Questions', briefing: 'Briefings', notes: 'Mise en forme', synthese: 'Synthèses de notes', coherence: 'Contrôle des notes', 'recherche-notes': 'Recherche dans les notes', liens: 'Liens entre notes', site: 'Recherche web', 'taches-note': 'Tâches tirées d’une note', photo: 'Photos partagées', banc: 'Banc d’essai', autre: 'Autres' }
+const FEATURE: Record<string, string> = { commande: 'Commandes', question: 'Questions', briefing: 'Briefings', notes: 'Mise en forme', synthese: 'Synthèses de notes', coherence: 'Contrôle des notes', 'recherche-notes': 'Recherche dans les notes', liens: 'Liens entre notes', site: 'Recherche web', 'taches-note': 'Tâches tirées d’une note', photo: 'Photos partagées', banc: 'Banc d’essai', 'reponse-mail': 'Réponses aux e-mails', autre: 'Autres' }
 const usd = (n: number) => (n < 0.01 ? '< 0,01 $' : `${n.toFixed(2).replace('.', ',')} $`)
 
 /** Usage de Claude compté par la boîte aux lettres : aujourd'hui, 14 jours, et le détail par fonction (30 jours). */

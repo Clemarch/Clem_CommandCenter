@@ -33,15 +33,18 @@ export const useNav = () => {
   return c
 }
 
-/** `?go=note` ouvre une note neuve, `?go=jarvis` la conversation ; le paramètre est retiré de l'adresse. */
+/** `?go=note` ouvre une note neuve, `?go=jarvis` la conversation, `?go=project&id=…` un projet (V0.36, notifications) ; les paramètres sont retirés de l'adresse. */
 function deepLink(): Screen[] {
   if (typeof window === 'undefined') return []
   const url = new URL(window.location.href)
   const go = url.searchParams.get('go')
   if (!go) return []
+  const id = url.searchParams.get('id')
   url.searchParams.delete('go')
+  url.searchParams.delete('id')
   window.history.replaceState(null, '', url.pathname + url.search + url.hash)
   if (go === 'note') return [{ kind: 'note' }]
+  if (go === 'project' && id) return [{ kind: 'project', id }]
   if (go === 'jarvis') setTimeout(() => void import('../features/jarvis/JarvisChat').then((m) => m.openJarvis({ keyboard: true })), 300)
   return []
 }
