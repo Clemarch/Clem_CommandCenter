@@ -37,7 +37,7 @@ const bytes = (t: string) => new TextEncoder().encode(t).length
 const split = (raw: string) => { const i = raw.indexOf('\r\n\r\n'); return { head: raw.slice(0, i + 2), text: raw.slice(i + 4) } }
 
 /** Serveur IMAP simulé : répond aux commandes du client, ligne par ligne (lecture, dossiers, déplacements). */
-export function fakeImap(mails: Record<number, string>, log: string[], refuse: boolean | ((user: string) => boolean) = false, opts: { move?: boolean; folders?: string[] } = {}) {
+export function fakeImap(mails: Record<number, string>, log: string[], refuse: boolean | ((user: string) => boolean) = false, opts: { move?: boolean; folders?: string[]; uidplus?: boolean } = {}) {
   let push: (s: string) => void = () => {}
   const readable = new ReadableStream<Uint8Array>({ start(c) { push = (s) => c.enqueue(new TextEncoder().encode(s)) } })
   const writable = new WritableStream<Uint8Array>({
@@ -48,8 +48,9 @@ export function fakeImap(mails: Record<number, string>, log: string[], refuse: b
       const [tag, ...rest] = line.split(' ')
       const cmd = rest.join(' ')
       if (/^LOGIN|^AUTHENTICATE/.test(cmd)) push((typeof refuse === 'function' ? refuse(cmd.split(' ')[1]) : refuse) ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK connecté\r\n`)
-      else if (/^EXAMINE|^SELECT/.test(cmd)) push(`* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n${tag} OK fait\r\n`)
-      else if (/^CAPABILITY/.test(cmd)) push(`* CAPABILITY IMAP4rev1 UIDPLUS${opts.move === false ? '' : ' MOVE'}\r\n${tag} OK\r\n`)
+      // La Réception a l'UIDVALIDITY 7, les autres dossiers 9 ; un message déplacé y prend l'UID 100 + le sien (V0.38)
+      else if (/^EXAMINE|^SELECT/.test(cmd)) push(`* 3 EXISTS\r\n* OK [UIDVALIDITY ${/^\S+ "?INBOX"?$/i.test(cmd) ? 7 : 9}] ok\r\n${tag} OK fait\r\n`)
+      else if (/^CAPABILITY/.test(cmd)) push(`* CAPABILITY IMAP4rev1${opts.uidplus === false ? '' : ' UIDPLUS'}${opts.move === false ? '' : ' MOVE'}\r\n${tag} OK\r\n`)
       else if (/^LIST/.test(cmd)) push(`${(opts.folders ?? ['* LIST (\\HasNoChildren) "/" "INBOX"', '* LIST (\\HasNoChildren \\Trash) "/" "Deleted Messages"', '* LIST (\\HasNoChildren \\Archive) "/" "Archive"', '* LIST (\\HasNoChildren) "/" "Factures"', '* LIST (\\HasNoChildren) "/" "&AMk-l&AOk-ments"']).join('\r\n')}\r\n${tag} OK\r\n`)
       else if (/^UID SEARCH/.test(cmd)) push(`* SEARCH ${Object.keys(mails).join(' ')}\r\n${tag} OK\r\n`)
       else if (/^UID FETCH \S+ \(UID FLAGS BODY\.PEEK\[HEADER/.test(cmd)) {
@@ -60,11 +61,15 @@ export function fakeImap(mails: Record<number, string>, log: string[], refuse: b
         push(`${tag} OK\r\n`)
       } else if (/^UID FETCH/.test(cmd)) {
         const uid = +cmd.split(' ')[2]
-        const raw = mails[uid]
+        const raw = mails[uid] ?? mails[uid - 100]
         push(`* ${uid} FETCH (UID ${uid} BODY[]<0> {${bytes(raw)}}\r\n`)
         push(raw)
         push(`)\r\n${tag} OK\r\n`)
-      } else if (/^UID (MOVE|COPY|STORE|EXPUNGE)|^EXPUNGE|^CREATE/.test(cmd)) push(`${tag} OK\r\n`)
+      } else if (/^UID (MOVE|COPY) /.test(cmd)) {
+        const set = cmd.split(' ')[2].split(',').map(Number).filter((u) => mails[u] || mails[u - 100])
+        const copyuid = set.length ? `[COPYUID ${/"?INBOX"?$/i.test(cmd) ? 7 : 9} ${set.join(',')} ${set.map((u) => (u > 100 ? u - 100 : u + 100)).join(',')}] ` : ''
+        push(/^UID MOVE/.test(cmd) ? `${copyuid ? `* OK ${copyuid}déplacé\r\n` : ''}${tag} OK\r\n` : `${tag} OK ${copyuid}copié\r\n`)
+      } else if (/^UID (STORE|EXPUNGE)|^EXPUNGE|^CREATE/.test(cmd)) push(`${tag} OK\r\n`)
       else if (/^LOGOUT/.test(cmd)) push(`* BYE\r\n${tag} OK\r\n`)
       else push(`${tag} BAD inconnu\r\n`)
     },
