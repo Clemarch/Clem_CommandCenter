@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.42.1 : « Annuler » survit à la fermeture
+
+- Fermer la discussion juste après une action (moins d'une minute) montre son bandeau « Annuler » : avant, il n'apparaissait que si la réponse arrivait après la fermeture.
+- Un bandeau « Annuler » qui expire pendant qu'une fenêtre est ouverte réapparaît en bas à sa fermeture (60 s au plus).
+
 ## V0.42 : autopilote, l'agenda qui se planifie seul
 
 - **Plan du jour chaque matin** : à ta première ouverture entre 6 h et 14 h, Jarvis prépare le plan de la journée et te le propose dans sa conversation (« Caler » ou « Laisser »). En Autonome, il le pose directement, avec Annuler. Réglages › Jarvis IA › Autopilote pour l'arrêter.

@@ -21,6 +21,8 @@ interface Pending { id: string; q: string; at: string; focus?: Mention[]; work?:
 let pending: Pending[] = []
 const rich = new Map<string, { a: Answer; done?: Record<number, boolean> }>()
 let open = false
+/** Ouverture en cours : ce qui a été fait depuis garde son « Annuler » quand on ferme. */
+let openedAt = ''
 let page: { type: 'task' | 'note' | 'project'; id: string } | undefined
 let prefill: { text: string; focus?: Mention[]; n: number } | undefined
 const subs = new Set<() => void>()
@@ -40,6 +42,7 @@ let wantKeys = false
  * Le choix revient toujours à l'utilisateur : le bouton Jarvis ouvre le clavier, le bouton micro dicte.
  */
 export function openJarvis(opts: { page?: typeof page; listen?: boolean; keyboard?: boolean; prefill?: string } = {}): void {
+  if (!open) openedAt = new Date().toISOString()
   open = true
   page = opts.page
   if (opts.prefill) prefill = { text: opts.prefill, n: (prefill?.n ?? 0) + 1 }
@@ -139,6 +142,7 @@ export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: M
   const t = trace(opts.attached)
   const e: Pending = { id: uid(), q, at: new Date().toISOString(), ...(opts.focus?.length ? { focus: opts.focus } : {}), ...(t ? { attached: t } : {}) }
   pending = [...pending, e]
+  if (!open) openedAt = e.at
   open = true
   emit()
   let a: Answer
@@ -213,6 +217,13 @@ const Typing = ({ label }: { label: string }) => (
   </div>
 )
 
+/** Dernière action annulable faite depuis l'ouverture (et il y a moins d'une minute). */
+export async function undoOnClose(since: string, now = Date.now()): Promise<JournalEntry | undefined> {
+  const last = (await getJournal().catch(() => [] as JournalEntry[])).at(-1)
+  if (!last || !since || last.at < since || now - Date.parse(last.at) > 60_000 || !canUndoLater(last)) return undefined
+  return last
+}
+
 export function JarvisChat() {
   const snap = useSyncExternalStore(store.subscribe, store.get)
   const journal = useLiveQuery(getJournal, [], [] as JournalEntry[])
@@ -232,7 +243,18 @@ export function JarvisChat() {
   const { push, setTab } = useNav()
   const [q, setQ] = useState('')
   // Stable : le panneau fige la page dessous une seule fois (pas à chaque rendu, ce qui faisait sauter iOS)
-  const close = useCallback(() => { open = false; prefill = undefined; emit() }, [])
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const close = useCallback(() => {
+    open = false
+    prefill = undefined
+    emit()
+    // V0.42.1 : la dernière action faite pendant la discussion garde son « Annuler » une fois fermée
+    void undoOnClose(openedAt).then((e) => {
+      const t = toastRef.current
+      if (e && !isJarvisOpen()) t.show(e.reply.replace(/^Jarvis IA · /, ''), { undo: async () => { const r = await undoJournal(e.id); t.show(r.message) } })
+    })
+  }, [])
 
   const run = async (id: string, i: number) => {
     const r = rich.get(id)
