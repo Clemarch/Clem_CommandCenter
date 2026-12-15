@@ -22,7 +22,6 @@ test('e-mails : déplier, lire en entier, classer en indésirable', async ({ pag
   await expect(page.getByText('Arrivée : 10 h 45, Lille Europe.')).toBeHidden()
 
   await page.getByText('Projet de groupe').click()
-  await page.getByRole('button', { name: 'Plus', exact: true }).click()
   await page.getByRole('button', { name: 'Spam', exact: true }).first().click()
   await expect.poll(() => calls.some((c) => c.url === '/mail/act' && /"spam"/.test(c.body ?? '') && /a3/.test(c.body ?? ''))).toBe(true)
   await expect(page.getByText(/1 indésirable/)).toBeVisible()
@@ -76,7 +75,6 @@ test('dossiers de la boîte : proposés à l’ouverture, et Spam repart tout se
   await expect(sheet).toBeHidden()
   // Spam échoue faute de dossier : l'écran revient, on choisit, l'action repart
   await page.getByText('Projet de groupe').click()
-  await page.getByRole('button', { name: 'Plus', exact: true }).click()
   await page.getByRole('button', { name: 'Spam', exact: true }).first().click()
   await expect(sheet).toBeVisible()
   await sheet.getByLabel('Dossier pour Spam').selectOption('QUARANTAINE')

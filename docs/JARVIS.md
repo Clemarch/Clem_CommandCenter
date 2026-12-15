@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.39.1 : Spam à portée de pouce, pastilles de retard dans le widget
+
+- **E-mails** : **Spam** rejoint la rangée principale (Jarvis, Tâche, Archiver, Corbeille, Spam). « Lire » se fait en touchant l'aperçu déplié (« Lire le message ›»).
+- **Widget Claude** : au bout de chaque ligne, une pastille : ✓ verte dans les temps, horloge orange un peu en retard, ⚠ rouge très en retard. Le retard est pesé par l'importance (une tâche importante en retard d'un jour est déjà rouge, une petite tâche le devient à 3 jours ; échéance ferme dépassée = rouge). Les lignes vont du plus rouge au plus vert.
+
 ## V0.39 : e-mails lisibles, accueil allégé, Note Cockpit
 
 - **Titres des tâches** : une tâche créée depuis un e-mail ne prend plus la consigne donnée à Jarvis (« analyse ce mail… ») comme titre. Le titre vient de ta précision, sinon de l'objet de l'e-mail. Les titres déjà abîmés sont réparés au prochain bilan du jour.

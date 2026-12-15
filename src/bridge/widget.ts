@@ -15,37 +15,67 @@ import { currentDb, getMeta, setMeta } from '../domain/actions'
 import { shortHash } from './remindersBridge'
 import type { SyncConfig } from './mailbox'
 
+/** V0.39.1 : pastille du widget : 0 dans les temps (vert), 1 un peu en retard (orange), 2 très à la bourre (rouge). */
+export type Pressure = 0 | 1 | 2
+
 export interface WidgetSnapshot {
   at: string
   day: string
-  focus: Array<{ t: string; due?: string }>
-  next: Array<{ h: string; t: string; ev?: 1 }>
+  focus: Array<{ t: string; due?: string; p?: Pressure }>
+  next: Array<{ h: string; t: string; ev?: 1; p?: Pressure }>
   inbox: number
   late: number
   alerts: string[]
   streaks: Array<{ n: string; c: number; ok: 0 | 1 }>
   /** V0.37 : en attente de quelqu'un (titre, jours d'attente). */
-  wait?: Array<{ t: string; d: number }>
+  wait?: Array<{ t: string; d: number; p?: Pressure }>
   /** V0.37 : fils continus (nom, jours depuis la dernière séance, à reprendre maintenant). */
-  threads?: Array<{ n: string; d: number; due: 0 | 1 }>
+  threads?: Array<{ n: string; d: number; due: 0 | 1; p?: Pressure }>
   /** V0.37 : projets datés qui finissent dans les 14 jours (nom, jours restants, tâches ouvertes). */
-  ends?: Array<{ n: string; d: number; open: number }>
+  ends?: Array<{ n: string; d: number; open: number; p?: Pressure }>
 }
+
+const DAY = 86_400_000
+/**
+ * Retard d'une tâche, pesé par son importance :
+ * - rouge : échéance ferme dépassée, ou en retard et importante (ou de 3 jours et plus), ou reportée 3 fois et importante ;
+ * - orange : en retard, échéance ferme dans les 24 h pour une tâche importante, ou reportée 3 fois ;
+ * - vert : dans les temps.
+ */
+export function taskPressure(t: Task, now: Date): Pressure {
+  const important = Math.max(t.importance, t.urgency) >= 2
+  const hard = t.hardDeadline ? new Date(t.hardDeadline).getTime() : undefined
+  const due = t.dueAt ? new Date(t.dueAt) : undefined
+  const lateDays = due ? differenceInCalendarDays(now, due) : 0
+  if (hard !== undefined && hard < now.getTime()) return 2
+  if (lateDays > 0 && (important || lateDays >= 3)) return 2
+  if (t.snoozeCount >= 3 && important) return 2
+  if (lateDays > 0 || t.snoozeCount >= 3) return 1
+  if (hard !== undefined && important && hard - now.getTime() < DAY) return 1
+  return 0
+}
+/** Attendre quelqu'un : une semaine (ou 3 jours si c'est important) commence à peser. */
+const waitPressure = (d: number, important: boolean): Pressure => (d >= 7 ? (important ? 2 : 1) : d >= 3 && important ? 1 : 0)
+/** Un fil continu à reprendre : orange ; laissé deux fois trop longtemps : rouge. */
+const threadPressure = (t: Task, d: number, due: boolean): Pressure => (d >= 2 * (t.nudgeEveryDays ?? 7) ? 2 : due ? 1 : 0)
+/** Un projet qui finit : rouge à 2 jours avec du travail ouvert, orange à 7 jours avec plus de 3 tâches. */
+const endPressure = (d: number, open: number): Pressure => (d <= 2 && open > 0 ? 2 : d <= 7 && open > 3 ? 1 : 0)
 
 export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox: number; resolutions: Parameters<typeof streakCards>[0]; entries: Parameters<typeof streakCards>[1]; projects: Parameters<typeof radar>[0]['projects'] }, now: Date): WidgetSnapshot {
   const hm = (d: Date) => format(d, 'HH:mm')
-  const focus = focusOfDay(input.tasks, now).map((t) => ({ t: t.title.slice(0, 60), ...(t.dueAt && new Date(t.dueAt).toDateString() === now.toDateString() ? { due: hm(new Date(t.dueAt)) } : {}) }))
+  const focus = focusOfDay(input.tasks, now).map((t) => ({ t: t.title.slice(0, 60), ...(t.dueAt && new Date(t.dueAt).toDateString() === now.toDateString() ? { due: hm(new Date(t.dueAt)) } : {}), p: taskPressure(t, now) }))
+  const byId = new Map(input.tasks.map((t) => [t.id, t]))
   const a = agendaOfDay(input.tasks, now, { events: input.events })
-  const next = a.items.filter((i) => i.end > now).slice(0, 6).map((i) => ({ h: hm(i.kind === 'deadline' ? i.end : i.start), t: i.title.slice(0, 60), ...(i.kind === 'event' ? { ev: 1 as const } : {}) }))
+  const next = a.items.filter((i) => i.end > now).slice(0, 6).map((i) => { const task = i.kind === 'event' ? undefined : byId.get(i.id); return { h: hm(i.kind === 'deadline' ? i.end : i.start), t: i.title.slice(0, 60), ...(i.kind === 'event' ? { ev: 1 as const } : {}), p: task ? taskPressure(task, now) : 0 as Pressure } })
   const late = input.tasks.filter((t) => t.status === 'active' && ((t.hardDeadline && new Date(t.hardDeadline) < now) || (t.dueAt && new Date(t.dueAt) < new Date(now.getFullYear(), now.getMonth(), now.getDate())))).length
   const r = radar({ tasks: input.tasks, projects: input.projects, resolutions: input.resolutions, entries: input.entries, now }).filter((x) => x.tone === 'alert').slice(0, 2).map((x) => `${x.label} · ${x.detail}`.slice(0, 70))
   const streaks = streakCards(input.resolutions, input.entries, now).filter((c) => c.state).slice(0, 3).map((c) => ({ n: c.resolution.name.slice(0, 20), c: c.state!.current, ok: (c.state!.doneThisPeriod ? 1 : 0) as 0 | 1 }))
   const open = input.tasks.filter((t) => !t.deletedAt && t.status === 'active')
   const wait = open.filter((t) => t.kind === 'task' && isWaitingTask(t)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).slice(0, 6)
-    .map((t) => ({ t: t.title.slice(0, 60), d: Math.max(0, differenceInCalendarDays(now, new Date(t.updatedAt))) }))
-  const threads = open.filter((t) => t.kind === 'thread').map((t) => ({ n: t.title.slice(0, 40), d: Math.max(0, differenceInCalendarDays(now, new Date(t.lastSessionAt ?? t.createdAt))), due: (threadIsDue(t, now) ? 1 : 0) as 0 | 1 }))
+    .map((t) => { const d = Math.max(0, differenceInCalendarDays(now, new Date(t.updatedAt))); return { t: t.title.slice(0, 60), d, p: waitPressure(d, Math.max(t.importance, t.urgency) >= 2) } })
+  const threads = open.filter((t) => t.kind === 'thread').map((t) => { const d = Math.max(0, differenceInCalendarDays(now, new Date(t.lastSessionAt ?? t.createdAt))), due = threadIsDue(t, now); return { n: t.title.slice(0, 40), d, due: (due ? 1 : 0) as 0 | 1, p: threadPressure(t, d, due) } })
     .sort((a, b) => b.due - a.due || b.d - a.d).slice(0, 6)
-  const ends = input.projects.filter((p) => !p.deletedAt && p.status === 'active' && p.targetDate).map((p) => ({ n: `${p.emoji ? `${p.emoji} ` : ''}${p.name}`.slice(0, 40), d: differenceInCalendarDays(new Date(p.targetDate!), now), open: open.filter((t) => t.projectId === p.id).length }))
+  const ends = input.projects.filter((p) => !p.deletedAt && p.status === 'active' && p.targetDate).map((p) => { const d = differenceInCalendarDays(new Date(p.targetDate!), now), n = open.filter((t) => t.projectId === p.id).length; return { n: `${p.emoji ? `${p.emoji} ` : ''}${p.name}`.slice(0, 40), d, open: n, p: endPressure(d, n) } })
     .filter((p) => p.d >= 0 && p.d <= 14).sort((a, b) => a.d - b.d).slice(0, 3)
   return { at: now.toISOString(), day: format(now, 'yyyy-MM-dd'), focus, next, inbox: input.inbox, late, alerts: r, streaks, wait, threads, ends }
 }
