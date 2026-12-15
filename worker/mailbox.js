@@ -529,14 +529,15 @@ async function handleCapture(request, env, fetchImpl) {
   return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${contenu.length > 90 ? '…' : ''} »` : ''}`)
 }
 
-export async function handle(request, env, fetchImpl = fetch) {
-  const res = await route(request, env, fetchImpl)
+/** `connectImpl` : pour les tests seulement (fausse boîte IMAP) ; en vrai, la connexion TCP de Cloudflare. */
+export async function handle(request, env, fetchImpl = fetch, connectImpl) {
+  const res = await route(request, env, fetchImpl, connectImpl)
   const origin = allowedOrigin(request.headers.get('Origin'), env)
   try { res.headers.set('Access-Control-Allow-Origin', origin) } catch { /* en-têtes figés : on garde ceux d'origine */ }
   return res
 }
 
-async function route(request, env, fetchImpl) {
+async function route(request, env, fetchImpl, connectImpl) {
   const url = new URL(request.url)
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (url.pathname === '/health') {
@@ -592,7 +593,7 @@ async function route(request, env, fetchImpl) {
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
   }
   // V0.27 → V0.31 : centre e-mails (relève, index, actions dans la boîte, comptes Google) : voir mailcenter.js
-  if (path.startsWith('/mail/')) return handleMail(request, env, path, url, reply, fetchImpl)
+  if (path.startsWith('/mail/')) return handleMail(request, env, path, url, reply, fetchImpl, connectImpl)
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
   const m = url.pathname.match(/^\/box\/([a-z-]+)(\/ack)?\/?$/)

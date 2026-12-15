@@ -105,7 +105,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!cfg) throw new Error('Boîte aux lettres non configurée (Réglages › Synchro)')
   const res = await fetch(`${cfg.url}${path}`, { ...init, cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' } })
   if (!res.ok) {
-    const msg = res.status === 422 ? await res.text().catch(() => '') : ''
+    const text = res.status === 422 || res.status === 404 ? await res.text().catch(() => '') : ''
+    // 404 : soit une boîte que le Worker ne connaît pas (il le dit), soit un Worker d'une version plus ancienne
+    const msg = res.status === 422 || text === 'Boîte inconnue' ? text : ''
     throw new Error(msg || (res.status === 404 ? 'Boîte aux lettres pas encore à jour (redéploie le Worker)' : `Erreur ${res.status}`))
   }
   return (await res.json()) as T

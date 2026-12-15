@@ -31,6 +31,10 @@ describe('V0.37.1 : dossiers de la boîte (Spam, Corbeille, Archiver)', () => {
     const r1 = await actOn(env, [id], 'spam', undefined, imap)
     expect(r1.failed[0].error).toBe('Dossier Indésirables introuvable : choisis-le dans « Dossiers de la boîte »')
 
+    // V0.37.2 : par la vraie route (le GET « Ranger dans… » du même chemin ne doit pas prendre le POST)
+    const viaRoute = await call('/mail/folders', { acc: 'imap' })
+    expect(viaRoute.status).toBe(200)
+    expect((await viaRoute.json()).folders.map((x: { label: string }) => x.label)).toEqual(['INBOX', 'Courrier frauduleux', 'Corbeille'])
     const list = await boxFolders(env, 'imap', imap)
     expect(list.folders.map((x: { label: string }) => x.label)).toEqual(['INBOX', 'Courrier frauduleux', 'Corbeille'])
     expect(list.guess).toEqual({ junk: '', trash: 'Corbeille', archive: '' })
