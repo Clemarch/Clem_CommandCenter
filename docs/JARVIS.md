@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.37.1 : dossiers de chaque boîte (Spam, Corbeille, Archiver)
+
+- **Le bug** : « Dossier Indésirables introuvable dans cette boîte » (La Poste). Le Cockpit devinait le dossier par son attribut IMAP ou un nom exact ; La Poste ne marque pas ses dossiers et les range sous un chemin.
+- **Dossiers de la boîte** : à la première ouverture d'une boîte (et pour toute nouvelle boîte), un écran liste ses vrais dossiers et propose la correspondance (Spam, Corbeille, Archiver ; « Créer « Archives » » par défaut). Tu confirmes une fois, c'est gardé par boîte (`/mail/folders`, `/mail/folders/save`). Toujours accessible dans E-mails › ⚙︎ › Dossiers de chaque boîte.
+- **Si un dossier manque quand même** : l'écran s'ouvre au lieu de l'erreur, et l'action (Spam, Corbeille…, aussi « pour tous » depuis la fiche expéditeur) repart toute seule après l'enregistrement.
+- **Devinette élargie** : noms reconnus n'importe où dans le chemin (« INBOX/Indésirables », « Pourriels », « Quarantaine »…).
+
 ## V0.37 : le résumé du Cockpit dans Google Drive, pour le widget Claude de l'iPhone
 
 - **Pourquoi** : un widget fait par Claude ne peut pas garder la clé du Cockpit. Il lit donc un fichier de ton Google Drive avec le connecteur Google Drive de ton compte Claude, qui s'identifie à ta place.

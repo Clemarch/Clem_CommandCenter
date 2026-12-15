@@ -13,12 +13,13 @@ import { useToast } from '../../ui/Toast'
 import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
-  actMail, actSender, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
+  actMail, actSender, needsFolderMap, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
   swipeActions, unsubscribeMail, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
 import { MailSheet, RULE_LABEL } from './MailSheet'
 import { MailSettings } from './MailSettings'
+import { FolderMapSheet } from './FolderMapSheet'
 import { MailHelp } from './MailHelp'
 import { MailActions } from './MailActions'
 import { SenderSheet } from './SenderSheet'
@@ -70,6 +71,9 @@ export function MailView() {
   // V0.32 : une boîte à la fois si on veut (« » = toutes), recherche dans la liste, lots plus anciens
   const [acc, setAcc] = useState('')
   const [q, setQ] = useState('')
+  // V0.37.1 : « Dossiers de la boîte » (proposé à la première ouverture d'une boîte, et quand un dossier manque)
+  const [mapAcc, setMapAcc] = useState<string | null>(null)
+  const retry = useRef<{ ids: string[]; action: MailAction } | null>(null)
   const [older, setOlder] = useState<'idle' | 'loading' | 'none' | 'error'>('idle')
   const olderTried = useRef(new Set<string>())
 
@@ -103,6 +107,11 @@ export function MailView() {
       else if (!auto) toast.show(r.boxes.find((b) => b.error)?.error ?? 'Plus rien d’ancien dans ta boîte de réception')
     } catch (e) { setOlder('error'); if (!auto) toast.show(e instanceof Error ? e.message : 'Relève impossible') }
   }, [acc, view, load, toast])
+  useEffect(() => {
+    const b = st?.boxes?.find((x) => x.mapped === false && x.state === 'ok' && !sessionStorage.getItem(`mail:folders:later:${x.key}`))
+    if (b && !mapAcc) setMapAcc(b.key)
+  }, [st, mapAcc])
+  const closeMap = () => { if (mapAcc) sessionStorage.setItem(`mail:folders:later:${mapAcc}`, '1'); retry.current = null; setMapAcc(null) }
   const empty = data ? data.counts.todo + data.counts.important + data.counts.aside === 0 : false
   useEffect(() => {
     if (!empty || offline || !st?.configured || olderTried.current.has(acc)) return
@@ -137,13 +146,21 @@ export function MailView() {
   const act = async (ids: string[], action: MailAction, target?: string) => {
     if (!ids.length) return
     setExpanded(null)
+    const accOf = new Map((data?.messages ?? []).map((m) => [m.id, m.acc]))
     // Optimiste : la ligne disparaît de la vue tout de suite
     setData((d) => (d ? { ...d, messages: d.messages.filter((m) => !ids.includes(m.id) || action === 'seen'), counts: d.counts } : d))
     setPicked(new Set()); setSelecting(false)
     try {
       const r = await actMail(ids, action, target)
       const label = action === 'analyse' && target ? 'Jarvis crée la tâche' : ACTION_DONE[action]
-      toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}`)
+      const missing = r.failed.find((f) => needsFolderMap(f.error))
+      if (missing) {
+        // Dossier introuvable : on ouvre la correspondance, puis l'action repart toute seule
+        const box = accOf.get(missing.id)
+        retry.current = { ids: r.failed.map((f) => f.id), action }
+        if (box) setMapAcc(box)
+        toast.show(`${ACTION_DONE[action] ?? 'Action'} : choisis d’abord le dossier de la boîte`)
+      } else toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}`)
       if (action === 'analyse' && r.done.length) await afterJarvis()
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Action impossible') }
     await load(view, acc)
@@ -155,6 +172,13 @@ export function MailView() {
     setData((d) => (d ? { ...d, messages: d.messages.filter((m) => m.sender !== sender), senders: d.senders.filter((x) => x.sender !== sender) } : d))
     try {
       const r = await actSender(sender, action, ruleKind)
+      // V0.37.1 : dossier introuvable : la correspondance s'ouvre, puis les messages restants repartent
+      const missing = r.failed.filter((f) => needsFolderMap(f.error))
+      if (missing.length) {
+        retry.current = { ids: missing.map((f) => f.id), action }
+        const box = st?.boxes?.find((b) => !b.mapped)?.key ?? st?.boxes?.[0]?.key
+        if (box) setMapAcc(box)
+      }
       const n = r.done.length, s = n > 1 ? 's' : ''
       const what = action === 'trash' ? 'à la corbeille' : action === 'spam' ? `signalé${s} indésirable${s}` : `archivé${s}`
       toast.show(`${n} message${s} ${what}${ruleKind ? ` · ${RULE_LABEL[ruleKind].toLowerCase()} à l’avenir` : ''}${r.failed.length ? ` · ${r.failed.length} en échec : ${r.failed[0].error}` : ''}`)
@@ -384,7 +408,14 @@ export function MailView() {
       <SenderSheet sender={who} onClose={() => setWho(null)} onOpen={(m) => { setWho(null); setOpen(m) }} onAll={(s, a, k) => void cleanSender(s, a, k)} onRule={rule}
         onUnsubscribe={(m) => unsubscribe({ sender: m.sender, unsub: m.unsub, id: m.id, oneClick: m.oneClick })} />
       <MailHelp open={help} onClose={() => setHelp(false)} />
-      <MailSettings open={settings} status={st} onClose={() => setSettings(false)} onChanged={() => void mailStatus().then(setSt).catch(() => {})} />
+      <MailSettings open={settings} status={st} onClose={() => setSettings(false)} onChanged={() => void mailStatus().then(setSt).catch(() => {})} onFolders={(k) => { setSettings(false); setMapAcc(k) }} />
+      <FolderMapSheet acc={mapAcc} onClose={closeMap} onSaved={() => {
+        const again = retry.current
+        retry.current = null
+        setMapAcc(null)
+        void mailStatus().then(setSt).catch(() => {})
+        if (again) void act(again.ids, again.action)
+      }} />
     </>
   )
 }

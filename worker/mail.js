@@ -238,37 +238,48 @@ export async function listFolders(imap) {
   return out
 }
 
-const TRASH_NAME = /^(?:\[gmail\]\/|inbox[./])?(trash|corbeille|deleted messages|deleted items|éléments supprimés|bin)$/i
-const ARCHIVE_NAME = /^(?:inbox[./])?(archives?)$/i
+// V0.37.1 : noms reconnus n'importe où dans le chemin (« INBOX/Indésirables », « Dossiers.Spam »…)
+const TRASH_NAME = /(^|[./])(trash|corbeille|deleted messages|deleted items|éléments supprimés|bin)$/i
+const ARCHIVE_NAME = /(^|[./])(archives?)$/i
+const JUNK_NAME = /(^|[./])(junk|junk e-?mail|spam|pourriels?|ind[ée]sirables?|courrier ind[ée]sirable|bulk mail|quarantaine)$/i
 
-/** Le dossier qui sert de corbeille ou d'archive (attribut spécial d'abord, puis le nom). */
-const JUNK_NAME = /^(?:INBOX[./])?(junk|spam|ind[ée]sirables?|courrier ind[ée]sirable|bulk mail)$/i
+/** Le dossier qui sert d'indésirables, de corbeille ou d'archive (attribut spécial d'abord, puis le nom). */
 export function findFolder(folders, kind) {
   if (kind === 'junk') return folders.find((f) => f.use === 'junk') ?? folders.find((f) => JUNK_NAME.test(f.label))
   if (kind === 'trash') return folders.find((f) => f.use === 'trash') ?? folders.find((f) => TRASH_NAME.test(f.label))
   return folders.find((f) => f.use === 'archive') ?? folders.find((f) => ARCHIVE_NAME.test(f.label)) ?? folders.find((f) => f.use === 'all')
 }
 
+/** Correspondance proposée (actions du Cockpit → dossiers de la boîte), à confirmer par toi. */
+export function guessFolders(folders) {
+  return { junk: findFolder(folders, 'junk')?.name ?? '', trash: findFolder(folders, 'trash')?.name ?? '', archive: findFolder(folders, 'archive')?.name ?? '' }
+}
+
+/** Le message qui renvoie vers l'écran de correspondance (reconnu par l'app). */
+export const MAP_HINT = 'choisis-le dans « Dossiers de la boîte »'
+
 /**
  * Agit sur des messages de la boîte de réception : corbeille, archive, autre dossier, lu.
  * Rien d'irréversible : « supprimer » déplace dans la corbeille de la boîte.
  */
-export async function applyAction(imap, { uids, validity, action, folder }) {
+export async function applyAction(imap, { uids, validity, action, folder, map }) {
   const caps = (await imap.cmd('CAPABILITY')).join(' ').toUpperCase()
   const sel = (await imap.cmd('SELECT INBOX')).join('\n')
   const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
   if (validity && v !== validity) throw new Error('La boîte a été réorganisée : relève-la puis réessaie')
   const set = uids.join(',')
   if (action === 'seen') { await imap.cmd(`UID STORE ${set} +FLAGS.SILENT (\\Seen)`); return { folder: null } }
-  let target = folder
+  const kind = action === 'trash' ? 'trash' : action === 'spam' ? 'junk' : 'archive'
+  // V0.37.1 : le dossier choisi pour cette boîte (écran « Dossiers de la boîte ») passe avant toute devinette
+  let target = folder || map?.[kind] || ''
   if (!target) {
     const folders = await listFolders(imap)
-    let f = findFolder(folders, action === 'trash' ? 'trash' : action === 'spam' ? 'junk' : 'archive')
+    let f = findFolder(folders, kind)
     if (!f && action === 'archive') {
       await imap.cmd('CREATE "Archives"')
       f = { name: 'Archives', label: 'Archives' }
     }
-    if (!f) throw new Error(action === 'spam' ? 'Dossier Indésirables introuvable dans cette boîte' : 'Corbeille introuvable dans cette boîte')
+    if (!f) throw new Error(`${action === 'spam' ? 'Dossier Indésirables' : 'Corbeille'} introuvable : ${MAP_HINT}`)
     target = f.name
   }
   if (caps.includes(' MOVE')) await imap.cmd(`UID MOVE ${set} ${quote(target)}`)

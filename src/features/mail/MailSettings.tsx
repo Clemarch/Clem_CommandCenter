@@ -19,7 +19,7 @@ const LESSON_LABEL: Record<MailGuide['lessons'][number]['verdict'], string> = { 
 
 export const MAIL_GUIDE = 'https://claude.ai/artifact/WhYeMyxkv2qqtGxDoufB8c'
 
-export function MailSettings({ open, status, onClose, onChanged }: { open: boolean; status: MailStatus | null; onClose: () => void; onChanged: () => void }) {
+export function MailSettings({ open, status, onClose, onChanged, onFolders }: { open: boolean; status: MailStatus | null; onClose: () => void; onChanged: () => void; /** V0.37.1 : ouvrir « Dossiers de la boîte » */ onFolders?: (acc: string) => void }) {
   const toast = useToast()
   const [rules, setRules] = useState<MailRules | null>(null)
   const [newRule, setNewRule] = useState<{ kind: RuleKind; text: string } | null>(null)
@@ -89,6 +89,18 @@ export function MailSettings({ open, status, onClose, onChanged }: { open: boole
               </span>
               <input type="checkbox" className="h-6 w-6 accent-[var(--color-accent)]" checked={status.auto !== false} onChange={(e) => void auto(e.target.checked)} />
             </label>
+          )}
+
+          {onFolders && (status?.boxes?.length ?? 0) > 0 && (
+            <div className="space-y-2 px-1">
+              <p className="text-[15px] font-semibold">Dossiers de chaque boîte</p>
+              <p className="text-[12.5px] text-ink-3">Où vont Spam, Corbeille et Archiver dans ta boîte.</p>
+              {status!.boxes!.map((b) => (
+                <button key={b.key} className="flex w-full items-center justify-between rounded-xl bg-bg-2 px-3 py-2.5 text-left text-[14px]" onClick={() => onFolders(b.key)}>
+                  <span className="truncate">{b.box}</span><span className={`shrink-0 text-[13px] ${b.mapped ? 'text-ink-3' : 'font-semibold text-urg'}`}>{b.mapped ? 'Choisis ›' : 'À choisir ›'}</span>
+                </button>
+              ))}
+            </div>
           )}
 
           <div className="space-y-2 px-1">

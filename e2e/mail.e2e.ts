@@ -58,3 +58,26 @@ test('Réglages : l’état du Cockpit (budget IA, boîtes, synchro)', async ({ 
   await expect(card.getByText('Synchro')).toBeVisible()
   await expect(card.getByText(/^Dernière/)).toBeVisible()
 })
+
+test('dossiers de la boîte : proposés à l’ouverture, et Spam repart tout seul une fois le dossier choisi', async ({ page }) => {
+  const calls = await mockMailbox(page, { unmapped: true })
+  await openApp(page)
+  await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
+  await page.reload()
+  await page.getByRole('button', { name: 'Réglages' }).first().click()
+  await page.getByText('Ouvrir les e-mails').first().click()
+  // Première ouverture d'une boîte sans dossiers choisis : l'écran s'ouvre seul, avec ce qui est deviné
+  const sheet = page.getByRole('dialog', { name: 'Dossiers de La Poste' })
+  await expect(sheet.getByLabel('Dossier pour Corbeille')).toHaveValue('Corbeille')
+  await sheet.getByRole('button', { name: 'Plus tard' }).click()
+  await expect(sheet).toBeHidden()
+  // Spam échoue faute de dossier : l'écran revient, on choisit, l'action repart
+  await page.getByText('Projet de groupe').click()
+  await page.getByRole('button', { name: 'Spam', exact: true }).first().click()
+  await expect(sheet).toBeVisible()
+  await sheet.getByLabel('Dossier pour Spam').selectOption('QUARANTAINE')
+  await sheet.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect.poll(() => calls.filter((c) => c.url === '/mail/act' && /"spam"/.test(c.body ?? '')).length).toBe(2)
+  expect(calls.find((c) => c.url === '/mail/folders/save')?.body).toContain('"junk":"QUARANTAINE"')
+  await expect(page.getByText(/1 indésirable/)).toBeVisible()
+})

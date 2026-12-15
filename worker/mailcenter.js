@@ -22,7 +22,7 @@
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
 import { publishFile } from './files.js'
-import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, fetchFull, fetchNew, fetchOlder, hostFor, listFolders, mailEntry, openImap, parseMail, triage } from './mail.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, fetchFull, fetchNew, fetchOlder, guessFolders, hostFor, listFolders, mailEntry, openImap, parseMail, triage } from './mail.js'
 
 const KEEP_DAYS = 90
 // V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
@@ -429,9 +429,10 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
           if (n) done.push(...part.map((r) => r.id))
           continue
         }
+        const map = await folderMap(env.DB, acc.key)
         const r = await withLogin(acc, async (auth) => {
           const imap = await openImap(open(), auth)
-          try { return await applyAction(imap, { uids: part.map((x) => x.uid), validity, action, folder }) } finally { await imap.close() }
+          try { return await applyAction(imap, { uids: part.map((x) => x.uid), validity, action, folder, map }) } finally { await imap.close() }
         })
         if (action === 'spam') await learn(env.DB, part, 'spam')
         const state = action === 'seen' ? null : action === 'trash' ? 'trashed' : action === 'archive' ? 'archived' : action === 'spam' ? 'spam' : 'moved'
@@ -446,6 +447,33 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
     }
   }
   return { done, failed }
+}
+
+// ─── Dossiers de la boîte (V0.37.1) ──────────────────────────────────────────
+// Chaque boîte nomme ses dossiers à sa façon : tu choisis une fois où vont Spam, Corbeille et Archiver.
+
+const FOLDER_KINDS = ['junk', 'trash', 'archive']
+export async function folderMap(db, key) {
+  const m = await mailState(db, `folders:${key}`)
+  return m.at ? m : null
+}
+
+/** Les dossiers de la boîte (une connexion), la correspondance enregistrée et celle proposée. */
+export async function boxFolders(env, key, connectImpl, fetchImpl = fetch) {
+  const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === key)
+  if (!acc) throw new Error('Boîte inconnue')
+  const open = opener(await connector(connectImpl), acc)
+  const folders = await withLogin(acc, async (auth) => {
+    const imap = await openImap(open(), auth)
+    try { return await listFolders(imap) } finally { await imap.close() }
+  })
+  return { acc: key, box: acc.label, folders: folders.map((f) => ({ name: f.name, label: f.label, ...(f.use ? { use: f.use } : {}) })), map: await folderMap(env.DB, key), guess: guessFolders(folders) }
+}
+
+export async function saveFolderMap(db, key, map, now = new Date()) {
+  const clean = Object.fromEntries(FOLDER_KINDS.map((k) => [k, String(map?.[k] ?? '').slice(0, 200)]))
+  await saveMailState(db, `folders:${key}`, { ...clean, at: now.toISOString() })
+  return clean
 }
 
 /** Garde les 30 dernières corrections (expéditeur, objet, verdict) : elles guident l'IA et suggèrent des règles. */
@@ -664,7 +692,8 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
       const error = acc.host ? st.error : 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix
       const state = st.paused ? 'paused' : error ? (acc.host ? (st.kind ?? diagnose(error)) : 'config') : st.okAt || st.at ? 'ok' : 'unknown'
       // V0.34.1 : en pause, ou identifiants refusés et plus aucun essai (disjoncteur)
-      boxes.push({ key: acc.key, box: acc.label, user: acc.user, ...(acc.google ? { google: true } : {}), ...(st.paused ? { paused: true } : acc.blocked ? { held: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
+      const mapped = Boolean(await folderMap(env.DB, acc.key))
+      boxes.push({ key: acc.key, box: acc.label, user: acc.user, mapped, ...(acc.google ? { google: true } : {}), ...(st.paused ? { paused: true } : acc.blocked ? { held: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
     }
     const error = boxes.find((x) => x.error)?.error
     const prefs = await mailState(env.DB, 'prefs')
@@ -774,6 +803,18 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
     try { return json(reply, { url: await googleStart(env, url.origin, input?.hint, input?.drive === true) }) } catch (e) { return reply(String(e?.message ?? e), 422) }
+  }
+  if (path === '/mail/folders') {
+    if (!post) return reply('Méthode refusée', 405)
+    const input = await body()
+    try { return json(reply, await boxFolders(env, String(input?.acc ?? ''), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e).slice(0, 200), 502) }
+  }
+  if (path === '/mail/folders/save') {
+    if (!post) return reply('Méthode refusée', 405)
+    const input = await body()
+    const key = String(input?.acc ?? '')
+    if (!(await mailAccounts(env, fetchImpl)).some((a) => a.key === key)) return reply('Boîte inconnue', 404)
+    return json(reply, { acc: key, map: await saveFolderMap(env.DB, key, input?.map) })
   }
   if (path === '/mail/drive/remove') {
     if (!post) return reply('Méthode refusée', 405)
