@@ -6,7 +6,9 @@ export const BOX = 'https://box.example'
 interface Mail { id: string; acc: string; box: string; at: string; from: string; sender: string; subject: string; snippet: string; kind: 'jarvis' | 'aside'; cat: string; seen: boolean; state: string; why?: string; unsub?: string; oneClick?: boolean }
 export interface Call { url: string; body: string | null }
 
-export async function mockMailbox(page: Page): Promise<Call[]> {
+/** `unmapped` : la boîte n'a pas encore ses dossiers (Spam échoue tant qu'ils ne sont pas choisis). */
+export async function mockMailbox(page: Page, opts: { unmapped?: boolean } = {}): Promise<Call[]> {
+  let mapped = !opts.unmapped
   const iso = (h: number) => new Date(Date.now() - h * 3600e3).toISOString()
   const msgs: Mail[] = [
     { id: 'a1', acc: 'imap', box: 'La Poste', at: iso(1), from: 'Veepee <news@veepee.fr>', sender: 'veepee.fr', subject: 'Ventes privées : -70 % ce soir', snippet: 'Découvrez nos ventes du jour.', kind: 'aside', cat: 'newsletter', seen: false, state: 'new', unsub: 'https://veepee.fr/unsub', oneClick: true },
@@ -26,15 +28,18 @@ export async function mockMailbox(page: Page): Promise<Call[]> {
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     calls.push({ url: url.pathname + url.search, body: req.postData() })
     const json = (v: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(v), headers: cors })
-    if (url.pathname === '/mail/status' || url.pathname === '/mail/probe') return json({ configured: true, boxes: [{ key: 'imap', box: 'La Poste', read: 3, kept: 2, aside: 1, state: 'ok' }] })
+    if (url.pathname === '/mail/status' || url.pathname === '/mail/probe') return json({ configured: true, boxes: [{ key: 'imap', box: 'La Poste', read: 3, kept: 2, aside: 1, state: 'ok', mapped }] })
     if (url.pathname === '/mail/list') {
       const view = url.searchParams.get('view') ?? 'todo'
       const counts = Object.fromEntries(Object.entries(VIEWS).map(([k, f]) => [k, msgs.filter(f).length]))
       return json({ messages: msgs.filter(VIEWS[view] ?? VIEWS.todo), counts, senders: [], open: { imap: 2 }, week: { received: 3, important: 1, analysed: 0, trashed: 0, archived: 0 } })
     }
     if (url.pathname === '/mail/read') return json({ ...msgs[1], text: 'Bonjour,\n\nVotre réservation est confirmée.\nArrivée : 10 h 45, Lille Europe.', attachments: [] })
+    if (url.pathname === '/mail/folders') return json({ acc: 'imap', box: 'La Poste', folders: [{ name: 'INBOX', label: 'INBOX' }, { name: 'QUARANTAINE', label: 'QUARANTAINE' }, { name: 'Corbeille', label: 'Corbeille' }], map: null, guess: { junk: '', trash: 'Corbeille', archive: '' } })
+    if (url.pathname === '/mail/folders/save') { mapped = true; return json({ acc: 'imap', map: JSON.parse(req.postData() ?? '{}').map }) }
     if (url.pathname === '/mail/act') {
       const b = JSON.parse(req.postData() ?? '{}') as { ids?: string[]; action?: string }
+      if (b.action === 'spam' && !mapped) return json({ done: [], failed: (b.ids ?? []).map((id) => ({ id, error: 'Dossier Indésirables introuvable : choisis-le dans « Dossiers de la boîte »' })) })
       const hit = msgs.filter((m) => b.ids?.includes(m.id))
       for (const m of hit) if (b.action && STATE[b.action]) m.state = STATE[b.action]
       return json({ done: hit.map((m) => m.id), failed: [] })

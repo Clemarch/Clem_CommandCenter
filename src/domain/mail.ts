@@ -15,7 +15,7 @@ export type RuleKind = keyof MailRules
 /** V0.31.1 : ok, auth (de ton côté : mot de passe changé, accès retiré), service (panne du fournisseur ou du réseau), config (réglage manquant). */
 export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown' | 'paused'
 /** V0.34.1 : `paused` = mise en pause par toi ; `held` = identifiants refusés, le Cockpit ne réessaie plus seul. */
-export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
+export interface MailBoxStatus { key: string; box: string; user?: string; /** V0.37.1 : dossiers Spam/Corbeille/Archives choisis pour cette boîte */ mapped?: boolean; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
 /** V0.37 : Google Drive connecté pour le widget Claude (jamais le jeton). */
 export interface DriveStatus { user: string; wrote?: string; error?: string }
 export interface MailStatus { configured: boolean; google?: boolean; drive?: DriveStatus | null; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
@@ -123,6 +123,14 @@ export const setAutoAnalyse = (auto: boolean) => call<{ auto: boolean }>('/mail/
 export interface MailAttachment { index: number; name: string; type: string; size: number }
 export const readMail = (id: string) => call<MailMsg & { text: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
 export const googleConnect = (hint?: string, drive = false) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint, ...(drive ? { drive: true } : {}) }) })
+/** V0.37.1 : dossiers de la boîte et correspondance avec les actions du Cockpit. */
+export type FolderKind = 'junk' | 'trash' | 'archive'
+export type FolderMap = Record<FolderKind, string>
+export interface BoxFolders { acc: string; box: string; folders: Array<{ name: string; label: string; use?: string }>; map: (FolderMap & { at: string }) | null; guess: FolderMap }
+export const boxFolders = (acc: string) => call<BoxFolders>('/mail/folders', { method: 'POST', body: JSON.stringify({ acc }) })
+export const saveBoxFolders = (acc: string, map: FolderMap) => call<{ acc: string; map: FolderMap }>('/mail/folders/save', { method: 'POST', body: JSON.stringify({ acc, map }) })
+/** Une action a échoué faute de dossier : l'app propose l'écran de correspondance. */
+export const needsFolderMap = (error: string) => /Dossiers de la boîte/.test(error)
 export const driveRemove = () => call<{ ok: boolean }>('/mail/drive/remove', { method: 'POST' })
 export const googleRemove = (user: string) => call<{ ok: boolean }>('/mail/google/remove', { method: 'POST', body: JSON.stringify({ user }) })
 
