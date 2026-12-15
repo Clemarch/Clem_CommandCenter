@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.37.2 : l'écran des dossiers s'ouvre vraiment, et un guide e-mails + widget
+
+- **Correctif :** l'écran « Dossiers de la boîte » affichait « Boîte aux lettres pas encore à jour (redéploie le Worker) » pour chaque boîte. Sa demande arrivait sur l'ancienne liste « Ranger dans… », qui porte le même chemin. Chaque méthode a maintenant sa route, et un test passe par le vrai routeur du Worker.
+- **Guide** [E-mails et widget Claude](MAIL_ET_WIDGET.md), aussi dans Réglages › Raccourcis iPhone et guides. Il explique ce que chaque action change dans ta vraie boîte, quoi choisir pour chaque fournisseur, et pas à pas : Google Cloud, Cockpit, Claude, widget.
+
 ## V0.37.1 : dossiers de chaque boîte (Spam, Corbeille, Archiver)
 
 - **Le bug** : « Dossier Indésirables introuvable dans cette boîte » (La Poste). Le Cockpit devinait le dossier par son attribut IMAP ou un nom exact ; La Poste ne marque pas ses dossiers et les range sous un chemin.

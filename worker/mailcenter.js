@@ -765,7 +765,8 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (['aside', 'ignore', 'important'].includes(input?.rule)) await addRule(env.DB, input.rule, sender)
     return json(reply, { ...r, rule: input?.rule ?? null })
   }
-  if (path === '/mail/folders') {
+  // GET : la liste pour « Ranger dans… » ; le POST (écran « Dossiers de la boîte ») est plus bas
+  if (path === '/mail/folders' && !post) {
     const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === url.searchParams.get('acc'))
     if (!acc) return reply('Boîte inconnue', 404)
     const connect = await connector(connectImpl)

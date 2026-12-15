@@ -23,6 +23,7 @@ import { HealthCard } from './HealthCard'
 import { JarvisRules } from './JarvisRules'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
+const MAIL_WIDGET_GUIDE = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/MAIL_ET_WIDGET.md'
 const DOC_URL = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/IOS_REMINDERS_BRIDGE.md'
 
 function Block({ children }: { children: ReactNode }) {
@@ -164,12 +165,14 @@ export function SettingsView() {
         </Block>
 
         <GroupTitle>Raccourcis iPhone et guides</GroupTitle>
-        <Fold title="Raccourcis, scripts et automatisations" hint="Siri, partage, Scriptable, focus, Rappels : tout ce qui se règle une fois">
+        <Fold title="Raccourcis, scripts et automatisations" hint="Siri, partage, Scriptable, focus, Rappels, e-mails, widget Claude : tout ce qui se règle une fois">
           <a className="block text-[14px] font-semibold text-accent" href={JARVIS_DOC} target="_blank" rel="noreferrer">« Dis Siri, Jarvis » : créer le raccourci →</a>
           <ShareSetup />
           <a className="block text-[14px] font-semibold text-accent" href={SYNC_GUIDE} target="_blank" rel="noreferrer">Scripts Cockpit Sync et Cockpit Focus, automatisations →</a>
           <a className="block text-[14px] font-semibold text-accent" href={CAL_GUIDE} target="_blank" rel="noreferrer">Calendrier : mode d’emploi →</a>
           <a className="block text-[14px] font-semibold text-accent" href={AI_GUIDE} target="_blank" rel="noreferrer">Activer l’IA : le guide des clés →</a>
+          <a className="block text-[14px] font-semibold text-accent" href={MAIL_WIDGET_GUIDE} target="_blank" rel="noreferrer">E-mails : ce qui change dans tes boîtes, dossiers →</a>
+          <a className="block text-[14px] font-semibold text-accent" href={`${MAIL_WIDGET_GUIDE}#3-le-widget-claude`} target="_blank" rel="noreferrer">Widget Claude (Google Drive) : l’installer →</a>
           {badgeSupported() && isStandalone() && (
             typeof Notification !== 'undefined' && Notification.permission === 'granted'
               ? <p className="text-[13.5px] text-ok">Badge sur l’icône actif ✓</p>

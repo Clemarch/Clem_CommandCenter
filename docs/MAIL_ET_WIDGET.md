@@ -1,0 +1,95 @@
+# E-mails et widget Claude : mode d'emploi (V0.37.2)
+
+Ce guide est aussi accessible depuis le Cockpit : **Réglages › Raccourcis iPhone et guides**.
+
+---
+
+## 1. Ce que tes actions du Cockpit changent dans ta vraie boîte
+
+Le Cockpit fait deux choses différentes. Il **trie pour toi**, et ce tri n'existe que dans le Cockpit. Il **range dans la boîte** quand tu le lui demandes, et là le changement se voit partout (Mail sur iPhone, webmail, Outlook…).
+
+| Ce que tu touches dans le Cockpit | Dans ta vraie boîte |
+|---|---|
+| **Corbeille** (ou balayer pour supprimer) | Le message part dans la Corbeille de la boîte. Rien n'est effacé pour de bon. |
+| **Archiver** | Le message quitte la Réception et va dans le dossier d'archives choisi (Gmail : « Tous les messages »). |
+| **Spam** | Le message part dans le dossier Indésirables / Spam, et le Cockpit retient l'expéditeur. |
+| **Ranger dans…** | Le message va dans le dossier de ton choix. |
+| **Lu** | Le message est marqué comme lu. |
+| **Ménage rapide** (« Tout archiver », « Tout supprimer » d'un expéditeur) | Comme Archiver ou Corbeille, pour tous ses messages d'un coup. |
+| Onglets **Jarvis / À lire**, **Garder**, **Plus tard**, **En attente**, **Reclasser** | **Rien.** Le message reste dans ta Réception. C'est le tri du Cockpit, pas celui de la boîte. |
+| Règle **Ignorer** un expéditeur | Rien dans la boîte : le Cockpit ne te le montre plus, c'est tout. |
+
+**Ce qu'il faut retenir :**
+- **Tu n'as pas besoin de réorganiser tes boîtes toi-même.** Le Cockpit lit seulement ta Réception et fait le tri à ta place. Tes dossiers actuels peuvent rester comme ils sont.
+- Pour que ta Réception se vide vraiment, utilise **Archiver**, **Corbeille** ou **Spam**. **Garder** et **Plus tard** ne déplacent rien.
+- Si une action échoue avec « Dossier … introuvable », c'est que le Cockpit ne sait pas encore quel dossier utiliser dans cette boîte : voir la section 2.
+
+## 2. L'écran « Dossiers de la boîte » (une fois par boîte)
+
+Chaque fournisseur nomme ses dossiers à sa façon. Tu indiques une fois où vont Spam, Corbeille et Archiver, et le Cockpit s'en souvient.
+
+**Quand il s'ouvre :** tout seul, la première fois que tu ouvres E-mails avec une boîte pas encore réglée, ou quand une action ne trouve pas son dossier. Il est aussi dans **Réglages › E-mails › Dossiers de chaque boîte**.
+
+**Que choisir :**
+
+| Boîte | Spam | Corbeille | Archiver |
+|---|---|---|---|
+| **La Poste** | Indésirables | Corbeille | un dossier de « Mes dossiers » (crée « Archives » sur laposte.net si tu n'en as pas) |
+| **Gmail / Google (dont l'école)** | [Gmail]/Spam | [Gmail]/Corbeille | [Gmail]/Tous les messages |
+| **Outlook / Hotmail** | Courrier indésirable | Éléments supprimés | Archives |
+| **iCloud** | Junk | Deleted Messages | Archive |
+
+Ensuite, touche **Enregistrer**. Si tu n'es pas sûr, choisis « Plus tard » : l'écran reviendra à la première action qui en a besoin.
+
+**Si l'écran affiche « Boîte aux lettres pas encore à jour (redéploie le Worker) » :** c'était un bug du Cockpit, corrigé en V0.37.2. Une fois la mise à jour en ligne, ferme et rouvre le Cockpit pour que la liste de tes dossiers s'affiche. Si le message revient quand même, va sur Cloudflare › Workers › cockpit-mailbox › Deployments et vérifie que le dernier déploiement est réussi.
+
+## 3. Le widget Claude
+
+Le widget est créé par Claude et lit un seul fichier, **« Cockpit widget.json »**, que le Cockpit écrit dans ton Google Drive.
+
+```
+Cockpit (iPhone) → ta boîte aux lettres (Worker) → « Cockpit widget.json » dans Mon Drive → widget Claude
+```
+
+### A. Google Cloud (une fois)
+
+Utilise **le même projet** que pour la connexion Gmail du Cockpit.
+
+1. **API et services › Bibliothèque** › « Google Drive API » › **Activer**. Si tu l'as déjà fait, passe à la suite.
+2. **Les champs d'application : rien à faire.** Le Cockpit demande le droit `drive.file` (seulement les fichiers qu'il crée lui-même). Google le range parmi les droits **non sensibles**. Il n'a donc pas besoin d'être validé, ni même d'être ajouté à la liste « Accès aux données » : le Cockpit le demande au moment de la connexion.
+3. **Le bandeau jaune « Votre application doit être validée » et « Votre branding n'est pas visible » : ignore-les.** La validation de Google sert seulement aux applis publiques, utilisées par des inconnus. Le Centre de validation l'indique lui-même : « La validation n'est pas requise ». Ton appli est pour toi seul.
+4. **Audience › Utilisateurs de test :** vérifie que l'adresse Google qui recevra le fichier y figure, si l'appli est en mode « Test ».
+   - En mode « Test », Google déconnecte l'appli au bout de 7 jours. Si le widget s'arrête au bout d'une semaine, reconnecte Drive dans le Cockpit.
+   - Pour éviter ça, passe l'appli **En production** (Audience › Publier l'application). Elle reste privée, et Google affichera juste « Google n'a pas validé cette application » à la connexion : touche **Paramètres avancés › Accéder à … (non sécurisé)**.
+
+### B. Le Cockpit
+
+1. **Réglages › État du Cockpit › « Widget Claude : Google Drive » › Connecter.**
+2. Choisis ton compte Google. Si Google affiche « Google n'a pas validé cette application », touche **Paramètres avancés**, puis **Accéder à …**. C'est ton appli, c'est normal.
+3. Coche l'accès demandé, puis **Continuer**. La page « Google Drive connecté ✓ » s'affiche.
+4. Reviens dans le Cockpit et fais une petite modification (coche une tâche, par exemple) : le résumé part et le fichier est créé.
+5. Dans l'app Google Drive, **Mon Drive** (tout en haut) : « Cockpit widget.json » apparaît.
+   - Ne le modifie pas et ne le supprime pas. Tu peux le déplacer dans un dossier si tu veux.
+   - Ne crée jamais ce fichier à la main : le Cockpit ne le verrait pas et en créerait un second.
+
+### C. Claude
+
+1. claude.ai › **Paramètres › Connecteurs** › **Google Drive** connecté avec **le même compte Google**.
+2. Sur l'iPhone, il te faut iOS 26.4 ou plus et la dernière version de l'app Claude. Ouvre l'app, puis va dans Artifacts › « Cockpit du jour ».
+3. Écran d'accueil : appui long › **Modifier › Ajouter un widget › Claude** › Widgets. Ensuite, appui long sur le widget › **Modifier le widget** › choisis « Cockpit du jour ». Touche **Autoriser** pour Google Drive.
+4. Écran verrouillé : appui long › **Personnaliser** › ajoute « Widgets » de Claude › choisis « Cockpit du jour ».
+
+**Ce qu'il affiche :**
+- Les compteurs : focus, en retard, mails, en attente.
+- Puis le tableau de la journée : rendez-vous à venir, focus, fins de projet, tâches en attente, fils à reprendre et e-mails à traiter.
+
+**Quand il se met à jour :** le widget relit le fichier toutes les 30 minutes environ (iOS décide du moment exact), ou quand tu touches ↻. Le fichier, lui, change quand tu ouvres le Cockpit. « Pas à jour » veut dire que le Cockpit n'a pas été ouvert aujourd'hui.
+
+## 4. Si ça coince
+
+| Ce que tu vois | Quoi faire |
+|---|---|
+| Widget : « Fichier introuvable » | Le fichier n'existe pas encore dans Mon Drive. Refais l'étape B, puis vérifie que Claude utilise le même compte Google (étape C1). |
+| Réglages › État du Cockpit : une erreur Drive | Reconnecte Google Drive (bouton de la même ligne). En mode « Test », c'est à refaire tous les 7 jours (voir A4). |
+| Google : « accès bloqué » / « app non autorisée » | Ton adresse n'est pas dans les utilisateurs de test (A4). |
+| E-mails : une action reste dans « Échec » | Ouvre Réglages › E-mails › Dossiers de chaque boîte et vérifie les trois dossiers de cette boîte. |
