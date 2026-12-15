@@ -22,7 +22,8 @@
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
 import { publishFile } from './files.js'
-import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, encodeFolder, fetchFull, fetchNew, fetchOlder, guessFolders, hostFor, listFolders, mailEntry, moveBetween, openImap, parseMail, triage } from './mail.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, encodeFolder, fetchFull, fetchNew, fetchOlder, guessFolders, hostFor, listFolders, mailEntry, mailHtml, moveBetween, openImap, parseMail, triage } from './mail.js'
+import { plainSnippet } from './mailtext.js'
 
 const KEEP_DAYS = 90
 // V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
@@ -236,7 +237,7 @@ async function store(db, acc, validity, { uid, raw, seen }, rules, now) {
     if ((waited?.meta?.changes ?? waited?.changes ?? 0) > 0) { kind = 'jarvis'; why = 'Réponse à un e-mail que tu attendais' }
   }
   await db.prepare('INSERT OR IGNORE INTO mail_msgs (id, acc, box, uid, validity, at, from_, sender, subject, snippet, kind, cat, unsub, seen, state, updated, why, unsub1) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(`${acc.key}:${validity}:${uid}`, acc.key, acc.label, uid, validity, isoDate(m.date, now.toISOString()), m.from, senderKey(m.from), m.subject, m.text.replace(/\s+/g, ' ').slice(0, 300), kind, categoryOf(m), m.unsub || '', seen ? 1 : 0, state, now.toISOString(), why, m.oneClick && m.unsub ? 1 : 0).run()
+    .bind(`${acc.key}:${validity}:${uid}`, acc.key, acc.label, uid, validity, isoDate(m.date, now.toISOString()), m.from, senderKey(m.from), m.subject, plainSnippet(m.text), kind, categoryOf(m), m.unsub || '', seen ? 1 : 0, state, now.toISOString(), why, m.oneClick && m.unsub ? 1 : 0).run()
   return kind
 }
 
@@ -569,7 +570,7 @@ export async function suggestRules(db) {
 
 // ─── Lecture ─────────────────────────────────────────────────────────────────
 
-const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: tidy(r.snippet || '').replace(/\s+/g, ' '), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, until: r.until || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
+const ROW = (r) => ({ id: r.id, acc: r.acc, box: r.box, at: r.at, from: r.from_, sender: r.sender, subject: r.subject, snippet: plainSnippet(tidy(r.snippet || '')), kind: r.kind, cat: r.cat, unsub: r.unsub || undefined, seen: Boolean(r.seen), state: r.state, folder: r.folder || undefined, until: r.until || undefined, why: r.why || undefined, oneClick: Boolean(r.unsub1) || undefined })
 
 export async function listMail(db, { view = 'todo', acc = '', sender = '', limit = 200 } = {}, now = new Date()) {
   await ensure(db)
@@ -621,6 +622,7 @@ export async function mailDigestCounts(db, now = new Date()) {
   } catch { return null }
 }
 
+const READ_MAX = 20_000
 async function readOne(env, id, connectImpl, fetchImpl) {
   const [r] = await rowsFor(env.DB, [id])
   if (!r) throw new Error('Message inconnu')
@@ -631,8 +633,9 @@ async function readOne(env, id, connectImpl, fetchImpl) {
   const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [w.uid], validity: w.validity, folder: w.from }))
   const raw = full.get(w.uid)
   if (!raw) throw new Error('Message introuvable : déplacé ou supprimé depuis')
-  const m = parseMail(raw)
-  return { ...ROW(r), text: m.text, attachments: attachmentsOf(raw) }
+  // V0.39 : texte entier mis en forme (jusqu'à 20 000 signes) et version d'origine à la demande
+  const m = parseMail(raw, READ_MAX)
+  return { ...ROW(r), text: m.text, html: mailHtml(raw) || undefined, attachments: attachmentsOf(raw) }
 }
 
 const ATTACH_MAX = 6 * 1024 * 1024

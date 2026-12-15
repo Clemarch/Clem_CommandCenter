@@ -2,6 +2,15 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.39 : e-mails lisibles, accueil allégé, Note Cockpit
+
+- **Titres des tâches** : une tâche créée depuis un e-mail ne prend plus la consigne donnée à Jarvis (« analyse ce mail… ») comme titre. Le titre vient de ta précision, sinon de l'objet de l'e-mail. Les titres déjà abîmés sont réparés au prochain bilan du jour.
+- **Aperçu des e-mails** : plus de restes de HTML ni de CSS, les liens « protégés » (urldefense, Safe Links, Google) retrouvent leur vraie adresse et s'affichent en court (« colissimo.fr » ou leur libellé). Le message ouvert est mis en forme comme une note (titres, puces, gras, liens), la partie citée se replie, et l'onglet **Original** montre l'e-mail tel qu'envoyé, sans script, images bloquées jusqu'à **Afficher les images**.
+- **Boutons d'un e-mail** : une rangée avec icônes (Lire, Jarvis, Tâche, Archiver, Corbeille) ; le reste derrière **Plus**, rangé par intention (plus tard, indésirable et expéditeur).
+- **Accueil** : la date et le salut remontent au niveau des boutons, un bouton **E-mails** rejoint l'Inbox en haut à droite, la barre Jarvis laisse la place au bouton flottant (toujours visible), et la vue Aujourd'hui / Calendrier / Tâches se choisit d'un rond en entonnoir.
+- **Widget Claude** : plus de colonne « Focus / Fil » ni de « Focus du jour » ; l'heure seulement quand il y en a une, 6 lignes en grand (10 en très grand, 3 en moyen), bandeau des compteurs affiné.
+- **Note Cockpit** : le raccourci pour remplacer le réflexe de l'app Notes (bouton Action, Centre de contrôle, écran verrouillé, et l'automatisation « quand j'ouvre Notes »). Guide : [Capturer partout §5 bis](CAPTURER_PARTOUT.md#5-bis-note-cockpit--à-la-place-de-lapp-notes-v039).
+
 ## V0.38 : le tri du Cockpit se voit dans ta boîte (dossier « À lire »)
 
 - **Nouveau choix dans « Dossiers de la boîte » : À lire.** Par défaut, le Cockpit crée ce dossier dans la boîte. Ce qu'il met de côté (onglet À lire, expéditeurs ignorés) quitte alors la Réception : tout de suite pour l'existant, puis à chaque relève. « Ne pas ranger » garde l'ancien comportement.

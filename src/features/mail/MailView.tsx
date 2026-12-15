@@ -237,10 +237,12 @@ export function MailView() {
           <span className="shrink-0 text-[12px] text-ink-3">{new Date(m.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
         </span>
         <span className="block truncate pl-3.5 text-[14px]">{m.subject || '(sans objet)'}</span>
-        <span className={`block pl-3.5 text-[12.5px] text-ink-3 ${expanded === m.id ? 'line-clamp-6' : 'truncate'}`}>
-          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : (m.state === 'snoozed' || m.state === 'waiting') && m.until ? `${m.state === 'waiting' ? 'Attend une réponse · relance ' : 'Revient '} ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet ? ` · ${m.snippet}` : ''}
+        <span className="block truncate pl-3.5 text-[12.5px] text-ink-3">
+          {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : (m.state === 'snoozed' || m.state === 'waiting') && m.until ? `${m.state === 'waiting' ? 'Attend une réponse · relance ' : 'Revient '} ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet && expanded !== m.id ? ` · ${m.snippet}` : ''}
         </span>
-        {expanded === m.id && m.why && <span className="mt-0.5 block pl-3.5 text-[12px] text-ink-3">Pourquoi ici : {m.why}</span>}
+        {/* V0.39 : aperçu déplié lisible (texte seul, sans liens ni HTML) ; « Lire » ouvre le message entier mis en forme */}
+        {expanded === m.id && m.snippet && <span className="mt-1.5 ml-3.5 block line-clamp-5 rounded-xl bg-bg-2 px-3 py-2 text-[14px] leading-snug text-ink-2">{m.snippet}{m.snippet.length >= 299 ? '…' : ''}</span>}
+        {expanded === m.id && m.why && <span className="mt-1 block pl-3.5 text-[12px] text-ink-3">Pourquoi ici : {m.why}</span>}
       </button>
       {expanded === m.id && !selecting && (
         <div className="px-3 pb-3">

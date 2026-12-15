@@ -167,7 +167,7 @@ export function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, va
  * « @ » cite encore un objet si on veut, mais ce n'est plus nécessaire : Jarvis retrouve seul ce dont tu parles.
  * `chat` : dans la conversation, Retour va à la ligne sur iPhone et un bouton envoie ; le trombone joint un PDF.
  */
-export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, history, chat }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string }; seed?: Mention[]; prefill?: string; history?: boolean; chat?: boolean } = {}) {
+export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string }; seed?: Mention[]; prefill?: string; chat?: boolean } = {}) {
   const toast = useToast()
   const submitTo = useJarvisSubmit()
   const [text, setText] = useState(prefill ?? '')
@@ -397,7 +397,6 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, hist
             autoCorrect="on"
             spellCheck
           />
-          {history && <button type="button" onClick={(e) => { e.stopPropagation(); openJarvis() }} className="shrink-0 self-center px-1 text-[15px] text-ink-3" aria-label="Historique de Jarvis">🕘</button>}
           {!chat && <button type="button" onClick={(e) => { e.stopPropagation(); setHelp(true) }} className="shrink-0 self-center px-1 text-[13px] font-semibold text-ink-3" aria-label="Exemples Jarvis">?</button>}
         </div>
         {hasContent && !take && !listening ? (

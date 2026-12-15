@@ -123,7 +123,7 @@ export const getRules = () => call<MailRules>('/mail/rules')
 export const saveRules = (r: MailRules) => call<MailRules>('/mail/rules', { method: 'POST', body: JSON.stringify(r) })
 export const setAutoAnalyse = (auto: boolean) => call<{ auto: boolean }>('/mail/prefs', { method: 'POST', body: JSON.stringify({ auto }) })
 export interface MailAttachment { index: number; name: string; type: string; size: number }
-export const readMail = (id: string) => call<MailMsg & { text: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+export const readMail = (id: string) => call<MailMsg & { text: string; html?: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
 export const googleConnect = (hint?: string, drive = false) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint, ...(drive ? { drive: true } : {}) }) })
 /** V0.37.1 : dossiers de la boîte et correspondance avec les actions du Cockpit. */
 /** V0.38 : `aside` = dossier « À lire » de la boîte (vide : le tri reste dans le Cockpit). */

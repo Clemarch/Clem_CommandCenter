@@ -1,5 +1,5 @@
 /**
- * Un e-mail ouvert : le texte entier se charge tout seul (V0.34), toutes les décisions sont en haut
+ * Un e-mail ouvert : le texte entier se charge tout seul (V0.34), mis en forme avec sa version d'origine (V0.39), toutes les décisions sont en haut
  * (les mêmes que dans la liste), puis la réponse rédigée par Jarvis (V0.36), les pièces jointes à ranger et la règle pour la suite.
  */
 import { useEffect, useState } from 'react'
@@ -11,6 +11,7 @@ import { useToast } from '../../ui/Toast'
 import { suggestProject } from '../../domain/notes/organize'
 import { CAT_LABEL, STATE_LABEL, fileMailAttachment, readMail, senderName, type MailAction, type MailAttachment, type MailMsg, type RuleKind } from '../../domain/mail'
 import { MailActions } from './MailActions'
+import { MailBody } from './MailBody'
 import { ReplyBox } from './ReplyBox'
 
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} ko`)
@@ -27,7 +28,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
   /** V0.34 : fiche de l'expéditeur (ses derniers e-mails) */
   onSender?: (sender: string) => void
 }) {
-  const [text, setText] = useState<{ id: string; text: string; attachments: MailAttachment[] } | null>(null)
+  const [text, setText] = useState<{ id: string; text: string; html?: string; attachments: MailAttachment[] } | null>(null)
   const [filing, setFiling] = useState<MailAttachment | null>(null)
   const [saving, setSaving] = useState(false)
   const [reading, setReading] = useState(false)
@@ -44,7 +45,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
     let live = true
     setReading(true); setError(''); setFiling(null)
     readMail(id)
-      .then((r) => { if (live) setText({ id, text: r.text, attachments: r.attachments ?? [] }) })
+      .then((r) => { if (live) setText({ id, text: r.text, html: r.html, attachments: r.attachments ?? [] }) })
       .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Lecture impossible') })
       .finally(() => { if (live) setReading(false) })
     return () => { live = false }
@@ -80,7 +81,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
             onAct={(action, target) => { const mid = msg.id; close(); onAct([mid], action, target) }}
             onUnsubscribe={onUnsubscribe ? () => { const m = msg; close(); onUnsubscribe(m) } : undefined} />
           {shown ? (
-            <div className="max-h-[50vh] overflow-y-auto rounded-xl bg-bg-2 p-3 text-[14px] break-words whitespace-pre-wrap text-ink-2">{shown.text || '(message vide)'}</div>
+            <MailBody key={shown.id} text={shown.text} html={shown.html} />
           ) : (
             <div className="rounded-xl bg-bg-2 p-3 text-[14px] text-ink-2">
               {msg.snippet}{msg.snippet.length >= 299 ? '…' : ''}

@@ -92,6 +92,8 @@ describe('centre e-mails (interface)', () => {
   it('V0.35 : « Attendre… » met le message en attente de réponse jusqu’à la date choisie', async () => {
     ui()
     fireEvent.click(await screen.findByText('Soldes'))
+    // V0.39 : les gestes moins courants attendent derrière « Plus »
+    fireEvent.click(await screen.findByText('Plus'))
     fireEvent.click(await screen.findByText('Attendre…'))
     fireEvent.click(await screen.findByText('Dans 4 jours'))
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toMatchObject({ ids: ['2'], action: 'wait', until: expect.any(String) }))
@@ -156,6 +158,8 @@ describe('centre e-mails (interface)', () => {
   it('V0.33 : « Reporter » remet le message à la date choisie', async () => {
     ui()
     fireEvent.click(await screen.findByText('Soldes'))
+    // V0.39 : les gestes moins courants attendent derrière « Plus »
+    fireEvent.click(await screen.findByText('Plus'))
     fireEvent.click(await screen.findByText('Reporter…'))
     fireEvent.click(await screen.findByText('Dans une semaine'))
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/mail/act'))?.body).toMatchObject({ ids: ['2'], action: 'snooze', until: expect.any(String) }))

@@ -16,7 +16,7 @@ import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrg
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { findDuplicates } from '../rules/duplicates'
-import { extractReminderOptions } from '../jarvis/parse'
+import { cleanTaskTitle, extractReminderOptions } from '../jarvis/parse'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
 import { computeLinks, keywordsOf, buildIdf, type LinkDoc } from '../rules/linking'
@@ -390,6 +390,14 @@ export async function tidyTasks(): Promise<{ repaired: number; removed: number; 
   let repaired = 0
   const tasks = await DB.tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.kind === 'task').toArray()
   for (const t of tasks) {
+    // V0.39 : une consigne restée en titre (« Jarvis crée une tâche à partir de cet e-mail… ») devient l'objet du mail
+    const clean = cleanTaskTitle(t.title, t.details ?? '')
+    if (clean !== t.title) {
+      await log.track(DB.tasks, t.id)
+      await DB.tasks.update(t.id, { title: clean, updatedAt: nowIso() })
+      t.title = clean
+      repaired++
+    }
     const short = essentialTitle(t.title)
     if (short !== t.title) {
       await log.track(DB.tasks, t.id)

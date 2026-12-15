@@ -20,7 +20,7 @@ import {
   addListItem, captureInbox, createList, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
   createResolution, deleteProject, updateProject, deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
-import { parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
+import { cleanTaskTitle, parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
 import { aiBriefing, askAi, looksMulti, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
@@ -204,8 +204,9 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         }
       }
       // Filet : une consigne (« crée une tâche pour… ») ne reste jamais dans le titre, d'où qu'il vienne
-      const bare = stripTaskOrder(cmd.title)
-      if (bare && bare !== cmd.title) cmd.title = bare[0].toUpperCase() + bare.slice(1)
+      // V0.39 : y compris la consigne d'un e-mail (« Jarvis crée une tâche à partir de cet e-mail… ») : l'objet du mail la remplace
+      const bare = cleanTaskTitle(cmd.title, cmd.details ?? '')
+      if (bare && bare !== cmd.title) cmd.title = bare
       // La même tâche existe déjà (même titre, ou V0.31 : même situation : n° de colis, de dossier, titre voisin récent) :
       // on la met à jour (date, nouvelles précisions) au lieu de faire un doublon
       if (!cmd.thread) {
