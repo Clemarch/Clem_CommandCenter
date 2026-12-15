@@ -123,7 +123,56 @@ export const getRules = () => call<MailRules>('/mail/rules')
 export const saveRules = (r: MailRules) => call<MailRules>('/mail/rules', { method: 'POST', body: JSON.stringify(r) })
 export const setAutoAnalyse = (auto: boolean) => call<{ auto: boolean }>('/mail/prefs', { method: 'POST', body: JSON.stringify({ auto }) })
 export interface MailAttachment { index: number; name: string; type: string; size: number }
-export const readMail = (id: string) => call<MailMsg & { text: string; html?: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+export type MailRead = MailMsg & { text: string; html?: string; attachments?: MailAttachment[] }
+
+/**
+ * V0.41 : hors ligne sans faille. Les derniers e-mails lus (et les premiers à traiter, lus d'avance) restent
+ * lisibles sans réseau ; une action faite hors réseau attend dans l'app et part dès que le réseau revient.
+ */
+const READ_CACHE = 'mailRead'
+const READ_KEEP = 40
+const HTML_KEEP = 80_000
+export const PREFETCH = 3
+type ReadCache = Array<{ id: string; at: string; r: MailRead }>
+/** Garde les `READ_KEEP` lectures les plus récentes ; la version d'origine trop lourde n'est pas gardée. */
+export function keepRead(cache: ReadCache, r: MailRead, at = new Date().toISOString()): ReadCache {
+  const slim = r.html && r.html.length > HTML_KEEP ? { ...r, html: undefined } : r
+  return [{ id: r.id, at, r: slim }, ...cache.filter((c) => c.id !== r.id)].slice(0, READ_KEEP)
+}
+const readCache = async () => (await getMeta<ReadCache>(READ_CACHE).catch(() => undefined)) ?? []
+export const cachedRead = async (id: string) => (await readCache()).find((c) => c.id === id)?.r
+/** Fetch refusé sans réponse (pas de réseau, serveur injoignable) : pas une erreur du serveur. */
+export const isNetworkError = (e: unknown) => e instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)
+
+export async function readMail(id: string): Promise<MailRead & { offline?: boolean }> {
+  try {
+    const r = await call<MailRead>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+    await setMeta(READ_CACHE, keepRead(await readCache(), r)).catch(() => {})
+    return r
+  } catch (e) {
+    const kept = isNetworkError(e) ? await cachedRead(id) : undefined
+    if (kept) return { ...kept, offline: true }
+    throw isNetworkError(e) ? new Error('Hors ligne : ce message n’a pas encore été lu sur cet iPhone') : e
+  }
+}
+
+/** Lit d'avance les premiers messages à traiter (une fois chacun), pour les ouvrir sans réseau. */
+export async function prefetchMail(list: MailList): Promise<number> {
+  const have = new Set((await readCache()).map((c) => c.id))
+  const next = list.messages.filter((m) => !have.has(m.id)).slice(0, PREFETCH)
+  let n = 0
+  for (const m of next) {
+    try { await readMail(m.id); n++ } catch { break }
+  }
+  return n
+}
+
+interface QueuedAct { ids: string[]; action: MailAction; target?: string; at: string }
+const ACT_QUEUE = 'mailActQueue'
+export const queuedActs = async () => (await getMeta<QueuedAct[]>(ACT_QUEUE).catch(() => undefined)) ?? []
+/** Les messages qui attendent une action : la liste connue hors réseau les cache déjà. */
+export const queuedIds = async () => new Set((await queuedActs()).flatMap((q) => q.ids))
+export const withoutQueued = (list: MailList, ids: Set<string>): MailList => (ids.size ? { ...list, messages: list.messages.filter((m) => !ids.has(m.id)) } : list)
 export const googleConnect = (hint?: string, drive = false) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint, ...(drive ? { drive: true } : {}) }) })
 /** V0.37.1 : dossiers de la boîte et correspondance avec les actions du Cockpit. */
 /** V0.38 : `aside` = dossier « À lire » de la boîte (vide : le tri reste dans le Cockpit). */
@@ -182,8 +231,37 @@ export function swipeActions(view: MailView): { left?: MailAction; right?: MailA
 }
 
 /** `target` : la date de retour (ISO) pour « snooze », la consigne pour « analyse » (V0.34), le dossier pour « move ». */
-export const actMail = (ids: string[], action: MailAction, target?: string) =>
+const sendAct = (ids: string[], action: MailAction, target?: string) =>
   call<ActResult>('/mail/act', { method: 'POST', body: JSON.stringify({ ids, action, ...(target ? (action === 'snooze' || action === 'wait' ? { until: target } : { folder: target }) : {}) }) })
+
+/** V0.41 : sans réseau, l'action est gardée (`queued`) et rejouée par `flushMailQueue` au retour du réseau. */
+export async function actMail(ids: string[], action: MailAction, target?: string): Promise<ActResult & { queued?: boolean }> {
+  try { return await sendAct(ids, action, target) } catch (e) {
+    if (!isNetworkError(e)) throw e
+    await setMeta(ACT_QUEUE, [...(await queuedActs()), { ids, action, ...(target ? { target } : {}), at: new Date().toISOString() }])
+    return { done: [], failed: [], queued: true }
+  }
+}
+
+type Flushed = { sent: number; failed: number; left: number }
+let flushing: Promise<Flushed> | null = null
+/** Rejoue les actions gardées, dans l'ordre ; s'arrête au premier échec réseau (le reste attend). Un seul envoi à la fois. */
+export function flushMailQueue(): Promise<Flushed> {
+  flushing ??= replayQueue().finally(() => { flushing = null })
+  return flushing
+}
+async function replayQueue(): Promise<Flushed> {
+  const q = await queuedActs()
+  let i = 0, failed = 0
+  for (; i < q.length; i++) {
+    try { failed += (await sendAct(q[i].ids, q[i].action, q[i].target)).failed.length } catch (e) {
+      if (isNetworkError(e)) break
+      failed += q[i].ids.length
+    }
+  }
+  if (i) await setMeta(ACT_QUEUE, q.slice(i))
+  return { sent: i, failed, left: q.length - i }
+}
 
 /** V0.33 : choix de report d'un e-mail (GTD : on le revoit quand il redevient utile). */
 /** V0.35 : « J'attends une réponse » : sans réponse à cette date, le message revient À traiter (relancer). */

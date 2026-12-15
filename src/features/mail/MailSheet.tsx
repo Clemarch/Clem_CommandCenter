@@ -28,7 +28,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
   /** V0.34 : fiche de l'expéditeur (ses derniers e-mails) */
   onSender?: (sender: string) => void
 }) {
-  const [text, setText] = useState<{ id: string; text: string; html?: string; attachments: MailAttachment[] } | null>(null)
+  const [text, setText] = useState<{ id: string; text: string; html?: string; attachments: MailAttachment[]; offline?: boolean } | null>(null)
   const [filing, setFiling] = useState<MailAttachment | null>(null)
   const [saving, setSaving] = useState(false)
   const [reading, setReading] = useState(false)
@@ -45,7 +45,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
     let live = true
     setReading(true); setError(''); setFiling(null)
     readMail(id)
-      .then((r) => { if (live) setText({ id, text: r.text, html: r.html, attachments: r.attachments ?? [] }) })
+      .then((r) => { if (live) setText({ id, text: r.text, html: r.html, attachments: r.attachments ?? [], offline: r.offline }) })
       .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Lecture impossible') })
       .finally(() => { if (live) setReading(false) })
     return () => { live = false }
@@ -80,6 +80,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
           <MailActions msg={msg}
             onAct={(action, target) => { const mid = msg.id; close(); onAct([mid], action, target) }}
             onUnsubscribe={onUnsubscribe ? () => { const m = msg; close(); onUnsubscribe(m) } : undefined} />
+          {shown?.offline && <p className="px-1 text-[12.5px] text-ink-3">Hors ligne : copie gardée sur cet iPhone</p>}
           {shown ? (
             <MailBody key={shown.id} text={shown.text} html={shown.html} />
           ) : (

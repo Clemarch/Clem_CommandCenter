@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.41 : hors ligne sans faille, listes fluides, gestes natifs
+
+- **Actions hors réseau** : archiver, Spam, corbeille, reporter… un e-mail sans réseau (métro, avion) marche quand même. L'action est gardée sur l'iPhone, le message disparaît de la liste, et tout part dans l'ordre dès que le réseau revient (Jarvis le signale). Une vraie erreur du serveur n'est jamais mise en attente : elle s'affiche tout de suite.
+- **E-mails lisibles hors ligne** : les 40 derniers e-mails ouverts restent lisibles sans réseau (« copie gardée sur cet iPhone »), et les 3 premiers à traiter sont lus d'avance quand l'app est au repos (sans les marquer comme lus dans ta boîte).
+- **Listes longues fluides** : les blocs hors de l'écran (jours d'e-mails, sections de notes) ne sont plus mis en page ni dessinés, et la recherche (notes, e-mails, recherche globale) ne ralentit plus la saisie : le texte de chaque note est préparé une fois, le filtrage suit juste après la frappe.
+- **Gestes natifs** : ouvrir un écran glisse depuis la droite, revenir glisse depuis la gauche, changer d'onglet est un fondu. Au retour, l'écran précédent reprend à l'endroit où tu l'avais laissé. Retour haptique sur iPhone (iOS 18) quand un balayage valide une action ou un retour.
+
 ## V0.40.1 : correctif de l'écran blanc
 
 - **Cause** : en ajoutant la vérification de taille à la CI (V0.40), le réglage qui indique à la publication l'adresse de l'app (`/Clem_CommandCenter/`) s'est retrouvé sur la mauvaise étape. L'app publiée cherchait ses fichiers à la racine du site, et l'écran restait blanc.

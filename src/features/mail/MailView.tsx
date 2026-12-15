@@ -6,7 +6,7 @@
  * V0.34 : un appui sur une ligne la déplie avec toutes les actions (plus besoin d'ouvrir le message),
  * l'expéditeur a sa fiche (ses derniers e-mails), et les indésirables ont leur propre liste.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { Header, Button, Empty, SectionTitle } from '../../ui/primitives'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
@@ -14,9 +14,10 @@ import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
   actMail, actSender, needsFolderMap, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
-  swipeActions, unsubscribeMail, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
+  swipeActions, unsubscribeMail, flushMailQueue, isNetworkError, prefetchMail, queuedActs, queuedIds, withoutQueued, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
+import { whenIdle } from '../../app/screens'
 import { MailSheet, RULE_LABEL } from './MailSheet'
 import { MailSettings } from './MailSettings'
 import { FolderMapSheet } from './FolderMapSheet'
@@ -79,10 +80,16 @@ export function MailView() {
 
   const load = useCallback(async (v: View, a = '') => {
     setLoading(true)
-    try { setData(await listMail(v, a)); setOffline('') } catch (e) {
+    try {
+      // V0.41 : actions faites hors réseau d'abord, puis la liste ; les premiers à traiter sont lus d'avance
+      if ((await queuedActs()).length) await flushMailQueue().catch(() => null)
+      const list = await listMail(v, a)
+      setData(withoutQueued(list, await queuedIds())); setOffline('')
+      if (v === 'todo' || v === 'important') whenIdle(() => void prefetchMail(list).catch(() => 0))
+    } catch (e) {
       const cached = await cachedMail(v, a)
-      if (cached) setData(cached)
-      setOffline(e instanceof Error ? e.message : 'Hors ligne')
+      if (cached) setData(withoutQueued(cached, await queuedIds()))
+      setOffline(isNetworkError(e) ? 'pas de réseau' : e instanceof Error ? e.message : 'Hors ligne')
     } finally { setLoading(false) }
   }, [])
   // V0.31.1 : état réel des boîtes à l'ouverture (connexion testée, pas seulement la dernière relève), puis chaque minute
@@ -152,6 +159,7 @@ export function MailView() {
     setPicked(new Set()); setSelecting(false)
     try {
       const r = await actMail(ids, action, target)
+      if (r.queued) { toast.show('Hors ligne : action gardée, elle part dès le retour du réseau'); await load(view, acc); return }
       const label = action === 'analyse' && target ? 'Jarvis crée la tâche' : ACTION_DONE[action]
       const missing = r.failed.find((f) => needsFolderMap(f.error))
       if (missing) {
@@ -210,7 +218,8 @@ export function MailView() {
 
   const boxes = st?.boxes ?? []
   const all = data?.messages ?? []
-  const messages = q ? all.filter((m) => matchMail(m, q)) : all
+  const dq = useDeferredValue(q)
+  const messages = dq ? all.filter((m) => matchMail(m, dq)) : all
   const swipe = swipeActions(view)
   const laterCount = data?.counts.later ?? 0
   const spamCount = data?.counts.spam ?? 0
@@ -363,7 +372,7 @@ export function MailView() {
           <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
         )}
         {groupByDay(messages).map((g) => (
-          <div key={g.day}>
+          <div key={g.day} className="cv-auto">
             <div className="mt-3 mb-1 px-1 text-[12.5px] font-semibold text-ink-3 uppercase">{g.day}</div>
             <div className="card overflow-hidden">{g.messages.map(row)}</div>
           </div>

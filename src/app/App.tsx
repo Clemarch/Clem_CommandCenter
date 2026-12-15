@@ -34,7 +34,7 @@ const ReviewView = lazyScreen(() => import('../features/review/ReviewView').then
 const MailView = lazyScreen(() => import('../features/mail/MailView').then((m) => ({ default: m.MailView })))
 
 function Screens() {
-  const { tab, stack } = useNav()
+  const { tab, stack, motion } = useNav()
   const top = stack[stack.length - 1]
   let content
   if (top) {
@@ -57,7 +57,7 @@ function Screens() {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
   const key = top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab
-  return <main key={key} className="pb-nav min-h-dvh anim-screen"><Guard name="écran" screen resetKey={key}><Suspense fallback={null}>{content}</Suspense></Guard></main>
+  return <main key={key} className={`pb-nav min-h-dvh ${motion === 'push' ? 'anim-screen' : motion === 'pop' ? 'anim-back' : 'anim-fade'}`}><Guard name="écran" screen resetKey={key}><Suspense fallback={null}>{content}</Suspense></Guard></main>
 }
 
 function Shell() {

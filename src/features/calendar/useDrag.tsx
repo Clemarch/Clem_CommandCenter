@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { haptic } from '../../lib/haptic'
 
 /**
  * Glisser-déposer au doigt (V0.18), pensé pour Safari sur iPhone :
@@ -55,7 +56,7 @@ export function useDrag(onDrop: (item: DragItem, target: DropTarget) => void) {
     s.active = true
     document.body.style.setProperty('-webkit-user-select', 'none')
     document.body.style.setProperty('user-select', 'none')
-    navigator.vibrate?.(8)
+    haptic(8)
     move(s.x, s.y)
     // Défilement automatique près des bords
     const tick = () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { searchByMeaning, type MeaningHit } from '../../domain/jarvis/run'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -19,7 +19,9 @@ export function SearchView({ initial }: { initial?: string }) {
     const docs = attachments.map(({ id, name, text, mime }) => ({ id, name, text, mime }))
     return { aliases, tasks, items, lists, notes, projects, inbox, docs }
   }, [])
-  const groups = useMemo(() => (data ? searchAll(data, q) : null), [data, q])
+  // V0.41 : la saisie d'abord, la recherche juste après (pas de lettre qui traîne sur une grosse base)
+  const dq = useDeferredValue(q)
+  const groups = useMemo(() => (data ? searchAll(data, dq) : null), [data, dq])
 
   // V0.22 : par le sens (mots proches et liens), puis, à la demande, avec l'IA (synonymes, tri par pertinence)
   const [meaning, setMeaning] = useState<{ q: string; hits: MeaningHit[]; ai: boolean } | null>(null)
