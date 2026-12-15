@@ -16,7 +16,9 @@ export type RuleKind = keyof MailRules
 export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown' | 'paused'
 /** V0.34.1 : `paused` = mise en pause par toi ; `held` = identifiants refusés, le Cockpit ne réessaie plus seul. */
 export interface MailBoxStatus { key: string; box: string; user?: string; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
-export interface MailStatus { configured: boolean; google?: boolean; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
+/** V0.37 : Google Drive connecté pour le widget Claude (jamais le jeton). */
+export interface DriveStatus { user: string; wrote?: string; error?: string }
+export interface MailStatus { configured: boolean; google?: boolean; drive?: DriveStatus | null; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
 
 export type MailView = 'todo' | 'important' | 'aside' | 'done' | 'later' | 'spam' | 'waiting'
 export type MailCat = 'action' | 'personne' | 'newsletter' | 'notification'
@@ -120,7 +122,8 @@ export const saveRules = (r: MailRules) => call<MailRules>('/mail/rules', { meth
 export const setAutoAnalyse = (auto: boolean) => call<{ auto: boolean }>('/mail/prefs', { method: 'POST', body: JSON.stringify({ auto }) })
 export interface MailAttachment { index: number; name: string; type: string; size: number }
 export const readMail = (id: string) => call<MailMsg & { text: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
-export const googleConnect = (hint?: string) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint }) })
+export const googleConnect = (hint?: string, drive = false) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint, ...(drive ? { drive: true } : {}) }) })
+export const driveRemove = () => call<{ ok: boolean }>('/mail/drive/remove', { method: 'POST' })
 export const googleRemove = (user: string) => call<{ ok: boolean }>('/mail/google/remove', { method: 'POST', body: JSON.stringify({ user }) })
 
 /** Liste d'une vue (V0.32 : d'une seule boîte si `acc`) ; la dernière réponse est gardée pour l'afficher hors réseau. */

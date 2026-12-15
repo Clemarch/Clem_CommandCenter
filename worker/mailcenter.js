@@ -86,7 +86,7 @@ export function senderKey(from) {
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token'
 
 /** Jeton d'accès Google à partir du jeton de renouvellement (valable une heure, jamais stocké). */
-async function googleAccess(env, refresh, fetchImpl) {
+export async function googleAccess(env, refresh, fetchImpl) {
   const res = await fetchImpl(GOOGLE_TOKEN, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -517,17 +517,25 @@ export async function listMail(db, { view = 'todo', acc = '', sender = '', limit
  * Rien si la boîte est vide ou pas réglée. Lit seulement la base : aucune connexion aux boîtes.
  */
 export async function mailDigest(db, now = new Date()) {
+  const c = await mailDigestCounts(db, now)
+  if (!c || (!c.todo && !c.relaunch)) return ''
+  const top = c.top[0]
+  const parts = [c.todo ? `${c.todo} à traiter` : '', c.relaunch ? `${c.relaunch} relance${c.relaunch > 1 ? 's' : ''} à faire` : ''].filter(Boolean)
+  return `✉️ ${parts.join(' · ')}${top ? ` (dernier : ${top.f ? `${top.f}, ` : ''}« ${top.s.slice(0, 60)} »)` : ''}`
+}
+
+/** V0.37 : les chiffres des e-mails (à traiter, relances dues, en attente) et les 3 derniers à traiter, pour le résumé et le widget. */
+export async function mailDigestCounts(db, now = new Date()) {
   try {
     await ensure(db)
     const t = now.toISOString()
     const todo = (await db.prepare(`SELECT COUNT(*) AS n FROM mail_msgs WHERE ${VIEWS.todo}`).first())?.n ?? 0
     const relaunch = (await db.prepare("SELECT COUNT(*) AS n FROM mail_msgs WHERE state = 'waiting' AND until <= ?").bind(t).first())?.n ?? 0
-    if (!todo && !relaunch) return ''
-    const top = await db.prepare(`SELECT from_, subject FROM mail_msgs WHERE ${VIEWS.todo} ORDER BY at DESC LIMIT 1`).first()
-    const who = top ? String(top.from_ ?? '').replace(/\s*<[^>]*>\s*/, '').replace(/"/g, '').trim() : ''
-    const parts = [todo ? `${todo} à traiter` : '', relaunch ? `${relaunch} relance${relaunch > 1 ? 's' : ''} à faire` : ''].filter(Boolean)
-    return `✉️ ${parts.join(' · ')}${top ? ` (dernier : ${who ? `${who}, ` : ''}« ${String(top.subject ?? '').slice(0, 60)} »)` : ''}`
-  } catch { return '' }
+    const waiting = (await db.prepare(`SELECT COUNT(*) AS n FROM mail_msgs WHERE ${VIEWS.waiting}`).first())?.n ?? 0
+    const { results = [] } = await db.prepare(`SELECT from_, subject, at FROM mail_msgs WHERE ${VIEWS.todo} ORDER BY at DESC LIMIT 3`).all()
+    const top = results.map((r) => ({ f: String(r.from_ ?? '').replace(/\s*<[^>]*>\s*/, '').replace(/"/g, '').trim().slice(0, 40), s: String(r.subject ?? '').slice(0, 80), at: r.at }))
+    return { todo, relaunch, waiting, top }
+  } catch { return null }
 }
 
 async function readOne(env, id, connectImpl, fetchImpl) {
@@ -570,19 +578,22 @@ function randomState() {
   return Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-export async function googleStart(env, origin, hint) {
+export async function googleStart(env, origin, hint, driveOnly = false) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new Error('Ajoute d’abord les secrets GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET (guide e-mails)')
   const state = randomState()
   const pending = (await mailState(env.DB, 'oauthState')).pending ?? {}
   const now = Date.now()
   for (const [k, t] of Object.entries(pending)) if (now - t > STATE_TTL) delete pending[k]
   pending[state] = now
-  await saveMailState(env.DB, 'oauthState', { pending })
+  const drive = Object.fromEntries(Object.entries((await mailState(env.DB, 'oauthState')).drive ?? {}).filter(([k]) => k in pending))
+  if (driveOnly) drive[state] = 1
+  await saveMailState(env.DB, 'oauthState', { pending, drive })
   const q = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: `${origin}/oauth/google/callback`,
     response_type: 'code',
-    scope: 'https://mail.google.com/ openid email',
+    // V0.37 : connexion « Drive seul » pour le widget Claude : « drive.file » ne voit que les fichiers créés par le Cockpit
+    scope: driveOnly ? 'https://www.googleapis.com/auth/drive.file openid email' : 'https://mail.google.com/ openid email',
     access_type: 'offline',
     prompt: 'consent',
     state,
@@ -603,6 +614,8 @@ export async function googleCallback(env, url, fetchImpl = fetch) {
   const at = st.pending?.[state]
   if (!state || !at || Date.now() - at > STATE_TTL) return page('Lien expiré', 'Relance la connexion depuis le Cockpit (Réglages › Jarvis › E-mails).', 400)
   delete st.pending[state]
+  const driveOnly = Boolean(st.drive?.[state])
+  if (st.drive) delete st.drive[state]
   await saveMailState(env.DB, 'oauthState', st)
   const res = await fetchImpl(GOOGLE_TOKEN, {
     method: 'POST',
@@ -614,6 +627,11 @@ export async function googleCallback(env, url, fetchImpl = fetch) {
   let user = ''
   try { user = JSON.parse(atob(String(data.id_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email } catch { /* rien */ }
   if (!user) return page('Connexion incomplète', 'Google n’a pas indiqué l’adresse du compte. Recommence en autorisant l’accès à ton adresse e-mail.', 400)
+  if (driveOnly) {
+    // Compte Drive du widget Claude : gardé à part, jamais relevé comme boîte e-mail
+    await saveMailState(env.DB, 'drive', { user, refresh: data.refresh_token, at: new Date().toISOString() })
+    return page('Google Drive connecté ✓', `Le Cockpit écrira « Cockpit widget.json » dans le Drive de ${esc(user)} (et rien d’autre : il ne voit que ce fichier). Utilise ce même compte dans le connecteur Google Drive de Claude. Tu peux fermer cette page.`)
+  }
   const g = await mailState(env.DB, 'google')
   const accounts = (g.accounts ?? []).filter((a) => a.user !== user)
   accounts.push({ user, refresh: data.refresh_token, at: new Date().toISOString() })
@@ -634,7 +652,9 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     }
     const accounts = await mailAccounts(env, fetchImpl)
     const google = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
-    if (!accounts.length) return json(reply, { configured: false, google })
+    const d = await mailState(env.DB, 'drive')
+    const drive = d.user ? { user: d.user, ...(d.wrote ? { wrote: d.wrote } : {}), ...(d.error ? { error: d.error } : {}) } : null
+    if (!accounts.length) return json(reply, { configured: false, google, drive })
     const boxes = []
     let read = 0, kept = 0, aside = 0, at = ''
     for (const acc of accounts) {
@@ -648,7 +668,7 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     }
     const error = boxes.find((x) => x.error)?.error
     const prefs = await mailState(env.DB, 'prefs')
-    return json(reply, { configured: true, google, auto: prefs.auto !== false, at, read, kept, aside, boxes, ...(error ? { error } : {}) })
+    return json(reply, { configured: true, google, drive, auto: prefs.auto !== false, at, read, kept, aside, boxes, ...(error ? { error } : {}) })
   }
   // V0.34.1 : mettre une boîte en pause (plus aucune connexion) ou la réactiver
   if (path === '/mail/pause') {
@@ -753,7 +773,12 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
   if (path === '/mail/google/start') {
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
-    try { return json(reply, { url: await googleStart(env, url.origin, input?.hint) }) } catch (e) { return reply(String(e?.message ?? e), 422) }
+    try { return json(reply, { url: await googleStart(env, url.origin, input?.hint, input?.drive === true) }) } catch (e) { return reply(String(e?.message ?? e), 422) }
+  }
+  if (path === '/mail/drive/remove') {
+    if (!post) return reply('Méthode refusée', 405)
+    await saveMailState(env.DB, 'drive', {})
+    return json(reply, { ok: true })
   }
   if (path === '/mail/google/remove') {
     if (!post) return reply('Méthode refusée', 405)

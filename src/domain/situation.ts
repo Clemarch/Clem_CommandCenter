@@ -44,6 +44,8 @@ export interface Situation {
   suggestEnd?: string
 }
 
+/** V0.36 : tâche « en attente » (de quelqu'un d'autre) : par son titre ou le tag #attente. Partagé avec le widget. */
+export const isWaitingTask = (t: Pick<Task, 'title' | 'tags'>) => WAITING.test(t.title) || t.tags.some((x) => /^(attente|waiting)$/i.test(x))
 const WAITING = /^(attendre|relancer|en attente|attente d[eu']|recevoir)\b|\b(en attente|attendre la r[ée]ponse|attendre le retour)\b/i
 const fold = (t: string) => stripAccents(t.toLowerCase())
 const dueOf = (t: Task) => t.hardDeadline ?? t.dueAt
@@ -69,7 +71,7 @@ export function situationOf(p: Project, data: { tasks: Task[]; notes: Note[]; ev
   const open = tasks.filter((t) => t.status === 'active' || t.status === 'drift')
   const plain = tasks.filter((t) => t.kind === 'task')
   const done = plain.filter((t) => t.status === 'done')
-  const waiting = open.filter((t) => WAITING.test(t.title) || t.tags.some((x) => /^(attente|waiting)$/i.test(x)))
+  const waiting = open.filter(isWaitingTask)
   const late = open.filter((t) => !waiting.includes(t) && dueOf(t) && new Date(dueOf(t)!) < now)
     .sort((a, b) => dueOf(a)!.localeCompare(dueOf(b)!))
   // Un même rendez-vous peut venir deux fois (iPhone + brouillon de Jarvis) : un seul par titre et par jour
