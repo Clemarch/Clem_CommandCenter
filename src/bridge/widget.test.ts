@@ -19,4 +19,22 @@ describe('résumé pour le widget', () => {
     expect(s.inbox).toBe(2)
     expect(JSON.stringify(s).length).toBeLessThan(4000)
   })
+
+  it('V0.37 : en attente, fils continus (à reprendre d’abord) et projets qui finissent', () => {
+    const now = new Date(2026, 11, 15, 9, 0)
+    const s = widgetSnapshot({
+      tasks: [
+        task({ title: 'Attendre le devis du plombier', updatedAt: at(12, 10) }),
+        task({ title: 'Relancer la banque', tags: [], updatedAt: at(14, 10) }),
+        task({ title: 'Valise', projectId: 'p' }),
+        task({ title: 'Sport', kind: 'thread', lastSessionAt: at(14, 18), nudgeEveryDays: 7 }),
+        task({ title: 'Écriture', kind: 'thread', lastSessionAt: at(1, 9), nudgeEveryDays: 7 }),
+      ],
+      events: [], inbox: 0, resolutions: [], entries: [],
+      projects: [{ id: 'p', name: 'Hua Hin', emoji: '🏖️', status: 'active', description: '', order: 0, createdAt: at(1, 9), updatedAt: at(1, 9), targetDate: at(18, 0) }],
+    }, now)
+    expect(s.wait).toEqual([{ t: 'Attendre le devis du plombier', d: 3 }, { t: 'Relancer la banque', d: 1 }])
+    expect(s.threads).toEqual([{ n: 'Écriture', d: 14, due: 1 }, { n: 'Sport', d: 1, due: 0 }])
+    expect(s.ends).toEqual([{ n: '🏖️ Hua Hin', d: 3, open: 1 }])
+  })
 })

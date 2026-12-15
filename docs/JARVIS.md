@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.37 : le résumé du Cockpit dans Google Drive, pour le widget Claude de l'iPhone
+
+- **Pourquoi** : un widget fait par Claude ne peut pas garder la clé du Cockpit. Il lit donc un fichier de ton Google Drive avec le connecteur Google Drive de ton compte Claude, qui s'identifie à ta place.
+- **Connecter** : Réglages › État du Cockpit › « Widget Claude : connecter Google Drive ». Connexion « Drive seul » (droit `drive.file` : le Cockpit ne voit que le fichier qu'il crée), séparée des boîtes e-mail (rien n'est relevé). Prends le même compte Google que ton Drive dans Claude.
+- **Le fichier** « Cockpit widget.json » est réécrit à chaque résumé (synchro, quand quelque chose change, au plus une fois par heure sinon) : focus du jour, prochains rendez-vous (6), retards, Inbox, alertes, séries, et maintenant **tâches en attente** (jours d'attente), **fils continus** (jours depuis la dernière séance, à reprendre d'abord), **projets qui finissent dans les 14 jours**, et les **e-mails** comptés par le Worker (à traiter, relances, en attente, 3 derniers).
+- **Déconnecter** : toucher la ligne Drive dans État du Cockpit.
+
 ## V0.36 : répondre aux e-mails, fins de projet, état du Cockpit, tests de parcours
 
 - **Répondre avec Jarvis** (e-mail ouvert) : une consigne facultative (« ok pour mardi »), Haiku rédige 3 à 8 lignes dans le ton de l'expéditeur (tutoiement compris), tu retouches, **Ouvrir dans Mail** prépare destinataire, « Re: » et texte. Le Cockpit n'envoie rien lui-même. Après l'envoi, l'e-mail passe **En attente de réponse** 4 jours : la réponse clôt l'attente, sinon il revient « relance ». Pas de bouton pour les robots (no-reply) ni les newsletters. Sans IA : une trame à compléter. Fonction « Réponses aux e-mails » dans l'usage de l'IA.

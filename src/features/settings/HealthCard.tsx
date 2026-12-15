@@ -7,7 +7,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { aiStatus, type AiMonth } from '../../domain/jarvis/ai'
-import { boxHealth, mailStatus, type MailBoxStatus } from '../../domain/mail'
+import { boxHealth, driveRemove, googleConnect, mailStatus, type DriveStatus, type MailBoxStatus } from '../../domain/mail'
+import { isStandalone } from '../../lib/voice'
+import { useToast } from '../../ui/Toast'
 import { budgetOutlook, syncTone, type Tone } from '../../domain/health'
 import { ago } from '../../lib/format'
 import { useNav } from '../../app/nav'
@@ -31,14 +33,26 @@ export function HealthCard() {
   }, [], null)
   const [month, setMonth] = useState<AiMonth | null>(null)
   const [boxes, setBoxes] = useState<MailBoxStatus[] | null>(null)
+  const [drive, setDrive] = useState<DriveStatus | null | undefined>(undefined)
+  const toast = useToast()
   useEffect(() => {
     if (!meta?.configured) return
     let live = true
     void getSyncConfig().then((cfg) => cfg && aiStatus(cfg)).then((s) => { if (live && s?.month) setMonth(s.month) })
-    void mailStatus().then((s) => { if (live) setBoxes(s.boxes ?? []) }).catch(() => {})
+    void mailStatus().then((s) => { if (live) { setBoxes(s.boxes ?? []); setDrive(s.drive ?? null) } }).catch(() => {})
     return () => { live = false }
   }, [meta?.configured])
   if (!meta?.configured) return null
+
+  // V0.37 : Google Drive pour le widget Claude (le Cockpit y écrit son résumé, le widget le lit)
+  const connectDrive = async () => {
+    const tab = isStandalone() ? null : window.open('', '_blank')
+    try {
+      const { url } = await googleConnect(undefined, true)
+      if (tab && !tab.closed) { tab.opener = null; tab.location.href = url } else window.location.assign(url)
+    } catch (e) { tab?.close(); toast.show(e instanceof Error ? e.message : 'Connexion impossible') }
+  }
+  const unlinkDrive = async () => { await driveRemove(); setDrive(null); toast.show('Google Drive déconnecté') }
 
   const b = month ? budgetOutlook(month) : null
   const usd = (n: number) => `${n.toFixed(2).replace('.', ',')} $`
@@ -61,6 +75,9 @@ export function HealthCard() {
             detail={health.map((x) => `${x.h.dot} ${x.box.box} ${x.h.label}`).join(' · ')} onClick={() => push({ kind: 'mail' })} />
         )}
         <Row tone={syncTone(meta.lastSyncAt, meta.lastSyncError)} title="Synchro" detail={meta.lastSyncError ? `Erreur : ${meta.lastSyncError}` : meta.lastSyncAt ? `Dernière ${ago(meta.lastSyncAt)}` : 'Pas encore faite'} />
+        {drive !== undefined && (drive
+          ? <Row tone={drive.error ? 'bad' : drive.wrote ? 'ok' : 'warn'} title="Widget Claude : Google Drive" detail={drive.error ? `Erreur : ${drive.error}` : drive.wrote ? `${drive.user} · écrit ${ago(drive.wrote)} · touche pour déconnecter` : `${drive.user} · premier envoi à la prochaine synchro`} onClick={() => toast.show('Déconnecter Google Drive ? Le widget Claude ne se mettra plus à jour.', { action: { label: 'Déconnecter', run: () => void unlinkDrive() } })} />
+          : <Row tone="warn" title="Widget Claude : connecter Google Drive" detail="Le Cockpit y écrit son résumé (un seul fichier) pour le widget de l’iPhone. Même compte que ton Drive dans Claude." onClick={() => void connectDrive()} />)}
         <Row tone={meta.push ? 'ok' : 'warn'} title={meta.push ? 'Notifications actives' : 'Notifications coupées'} detail={meta.push ? 'Digest, briefings, fins de projet' : 'Active-les dans Jarvis ci-dessous'} />
       </div>
     </section>

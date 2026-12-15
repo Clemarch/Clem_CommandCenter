@@ -620,6 +620,15 @@ async function route(request, env, fetchImpl) {
     const count = await db.prepare('SELECT COUNT(*) AS n FROM entries WHERE box = ?').bind(box).first()
     if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : relève-le d’abord', 429)
     const r = await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind(box, new Date().toISOString(), body).run()
+    // V0.37 : le résumé du widget part aussi dans Google Drive (widget Claude), si un Drive est connecté
+    if (box === 'widget') {
+      const { mirrorWidget } = await import('./drive.js')
+      await mirrorWidget(env, body, fetchImpl).catch(async (e) => {
+        const { mailState, saveMailState } = await import('./mailcenter.js')
+        const d = await mailState(db, 'drive')
+        if (d.user) await saveMailState(db, 'drive', { ...d, error: String(e?.message ?? e).slice(0, 200) })
+      })
+    }
     return reply(`ok ${r.meta?.last_row_id ?? ''}`.trim())
   }
 
