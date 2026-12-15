@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.38 : le tri du Cockpit se voit dans ta boîte (dossier « À lire »)
+
+- **Nouveau choix dans « Dossiers de la boîte » : À lire.** Par défaut, le Cockpit crée ce dossier dans la boîte. Ce qu'il met de côté (onglet À lire, expéditeurs ignorés) quitte alors la Réception : tout de suite pour l'existant, puis à chaque relève. « Ne pas ranger » garde l'ancien comportement.
+- **Chaque message rangé reste suivi** (son dossier et son adresse là-bas, donnés par le serveur). Le relire, ouvrir une pièce jointe, Archiver, Corbeille, Spam ou l'envoyer à Jarvis marchent comme avant. **Reclasser → À traiter** le ramène dans la Réception.
+- Une boîte qui ne sait pas dire où elle range (pas d'UIDPLUS) n'est pas touchée. L'écran des dossiers l'explique.
+- **Widget Claude :** Google Drive renvoie le fichier en Markdown (`[` devient `\[`). Le widget le relit correctement : c'était la cause de « Pas de données ».
+- Les boîtes réglées en V0.37 reproposent l'écran une fois, pour le choix « À lire ».
+
 ## V0.37.2 : l'écran des dossiers s'ouvre vraiment, et un guide e-mails + widget
 
 - **Correctif :** l'écran « Dossiers de la boîte » affichait « Boîte aux lettres pas encore à jour (redéploie le Worker) » pour chaque boîte. Sa demande arrivait sur l'ancienne liste « Ranger dans… », qui porte le même chemin. Chaque méthode a maintenant sa route, et un test passe par le vrai routeur du Worker.

@@ -126,11 +126,14 @@ export interface MailAttachment { index: number; name: string; type: string; siz
 export const readMail = (id: string) => call<MailMsg & { text: string; attachments?: MailAttachment[] }>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
 export const googleConnect = (hint?: string, drive = false) => call<{ url: string }>('/mail/google/start', { method: 'POST', body: JSON.stringify({ hint, ...(drive ? { drive: true } : {}) }) })
 /** V0.37.1 : dossiers de la boîte et correspondance avec les actions du Cockpit. */
-export type FolderKind = 'junk' | 'trash' | 'archive'
+/** V0.38 : `aside` = dossier « À lire » de la boîte (vide : le tri reste dans le Cockpit). */
+export type FolderKind = 'junk' | 'trash' | 'archive' | 'aside'
 export type FolderMap = Record<FolderKind, string>
-export interface BoxFolders { acc: string; box: string; folders: Array<{ name: string; label: string; use?: string }>; map: (FolderMap & { at: string }) | null; guess: FolderMap }
+export interface BoxFolders { acc: string; box: string; folders: Array<{ name: string; label: string; use?: string }>; map: (Partial<FolderMap> & { at: string; asideError?: string }) | null; guess: Partial<FolderMap> }
+export interface SavedFolders { acc: string; map: FolderMap; tidied?: number; tidyError?: string }
 export const boxFolders = (acc: string) => call<BoxFolders>('/mail/folders', { method: 'POST', body: JSON.stringify({ acc }) })
-export const saveBoxFolders = (acc: string, map: FolderMap) => call<{ acc: string; map: FolderMap }>('/mail/folders/save', { method: 'POST', body: JSON.stringify({ acc, map }) })
+/** `createAside` : le Worker crée « À lire » dans la boîte ; ce qui est déjà mis de côté y part tout de suite. */
+export const saveBoxFolders = (acc: string, map: FolderMap, createAside = false) => call<SavedFolders>('/mail/folders/save', { method: 'POST', body: JSON.stringify({ acc, map, createAside }) })
 /** Une action a échoué faute de dossier : l'app propose l'écran de correspondance. */
 export const needsFolderMap = (error: string) => /Dossiers de la boîte/.test(error)
 export const driveRemove = () => call<{ ok: boolean }>('/mail/drive/remove', { method: 'POST' })

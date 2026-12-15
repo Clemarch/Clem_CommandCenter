@@ -76,8 +76,11 @@ test('dossiers de la boîte : proposés à l’ouverture, et Spam repart tout se
   await page.getByRole('button', { name: 'Spam', exact: true }).first().click()
   await expect(sheet).toBeVisible()
   await sheet.getByLabel('Dossier pour Spam').selectOption('QUARANTAINE')
+  // V0.38 : « À lire » proposé à la création, pour que la Réception de la boîte suive le tri du Cockpit
+  await expect(sheet.getByLabel('Dossier pour À lire')).toHaveValue('\u0000create')
   await sheet.getByRole('button', { name: 'Enregistrer' }).click()
   await expect.poll(() => calls.filter((c) => c.url === '/mail/act' && /"spam"/.test(c.body ?? '')).length).toBe(2)
   expect(calls.find((c) => c.url === '/mail/folders/save')?.body).toContain('"junk":"QUARANTAINE"')
+  expect(calls.find((c) => c.url === '/mail/folders/save')?.body).toContain('"createAside":true')
   await expect(page.getByText(/1 indésirable/)).toBeVisible()
 })

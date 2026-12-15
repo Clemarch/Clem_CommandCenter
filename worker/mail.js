@@ -76,6 +76,8 @@ export class Imap {
       if (r.startsWith('+')) { await this.writer.write(enc.encode('\r\n')); continue }
       if (r.startsWith(`${tag} `)) {
         if (!/^\S+ OK/i.test(r)) throw new Error(`IMAP : ${r.slice(tag.length + 1, 120).replace(/LOGIN.*/i, 'connexion refusée')}`)
+        // V0.38 : la ligne finale porte parfois une information utile (COPYUID après un UID COPY)
+        this.done = r
         return untagged
       }
       untagged.push(r)
@@ -95,6 +97,8 @@ export class Imap {
 }
 
 const quote = (s) => `"${String(s).replace(/(["\\])/g, '\\$1')}"`
+/** Un dossier à ouvrir : INBOX tel quel (comme toujours), les autres entre guillemets. */
+const mailbox = (f) => (/^inbox$/i.test(f) ? 'INBOX' : quote(f))
 const imapDate = (d) => `${d.getUTCDate()}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}-${d.getUTCFullYear()}`
 
 const HEAD_FIELDS = 'FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE'
@@ -192,10 +196,11 @@ export async function fetchOlder(socket, auth, { validity, before, max = MAX_PER
 }
 
 /** Messages entiers, lus à la demande (« Lire », « Analyser avec Jarvis ») : uid → message brut. */
-export async function fetchFull(socket, auth, { uids, validity, max = FULL_BYTES }) {
+export async function fetchFull(socket, auth, { uids, validity, max = FULL_BYTES, folder = 'INBOX' }) {
   const imap = await openImap(socket, auth)
   try {
-    const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
+    // V0.38 : un message rangé par le Cockpit (dossier « À lire ») se relit dans son dossier
+    const sel = (await imap.cmd(`EXAMINE ${mailbox(folder)}`)).join('\n')
     const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
     if (validity && v !== validity) throw new Error('Message introuvable : la boîte a été réorganisée')
     const out = new Map()
@@ -262,9 +267,9 @@ export const MAP_HINT = 'choisis-le dans « Dossiers de la boîte »'
  * Agit sur des messages de la boîte de réception : corbeille, archive, autre dossier, lu.
  * Rien d'irréversible : « supprimer » déplace dans la corbeille de la boîte.
  */
-export async function applyAction(imap, { uids, validity, action, folder, map }) {
+export async function applyAction(imap, { uids, validity, action, folder, map, from = 'INBOX' }) {
   const caps = (await imap.cmd('CAPABILITY')).join(' ').toUpperCase()
-  const sel = (await imap.cmd('SELECT INBOX')).join('\n')
+  const sel = (await imap.cmd(`SELECT ${mailbox(from)}`)).join('\n')
   const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
   if (validity && v !== validity) throw new Error('La boîte a été réorganisée : relève-la puis réessaie')
   const set = uids.join(',')
@@ -289,6 +294,52 @@ export async function applyAction(imap, { uids, validity, action, folder, map })
     await imap.cmd(caps.includes('UIDPLUS') ? `UID EXPUNGE ${set}` : 'EXPUNGE')
   }
   return { folder: target }
+}
+
+/** « 1:3,7 » → [1, 2, 3, 7] (ensembles d'UID d'une réponse COPYUID). */
+const uidSet = (s) => String(s).split(',').flatMap((p) => {
+  const [a, b] = p.split(':').map(Number)
+  return b >= a ? Array.from({ length: Math.min(b - a + 1, 1000) }, (_, i) => a + i) : [a]
+}).filter((n) => n > 0)
+
+/**
+ * V0.38 : déplace des messages d'un dossier à un autre et dit où ils sont arrivés (UID dans le dossier cible).
+ * Sans UIDPLUS, le serveur ne dit pas où ils arrivent : rien n'est déplacé (`moved: null`), pour ne pas perdre leur trace.
+ */
+export async function moveBetween(imap, { uids, validity, from = 'INBOX', target }) {
+  const caps = (await imap.cmd('CAPABILITY')).join(' ').toUpperCase()
+  if (!caps.includes('UIDPLUS')) return { moved: null, validity: 0 }
+  const sel = (await imap.cmd(`SELECT ${mailbox(from)}`)).join('\n')
+  if (validity && +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0) !== validity) return { moved: null, validity: 0 }
+  const set = uids.join(',')
+  imap.done = ''
+  let lines
+  if (caps.includes(' MOVE')) lines = await imap.cmd(`UID MOVE ${set} ${quote(target)}`)
+  else {
+    lines = await imap.cmd(`UID COPY ${set} ${quote(target)}`)
+    lines = [...lines, imap.done]
+    await imap.cmd(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`)
+    await imap.cmd(`UID EXPUNGE ${set}`)
+  }
+  const moved = new Map()
+  let dest = 0
+  for (const l of [...lines, imap.done ?? '']) {
+    const m = String(l).match(/\[COPYUID (\d+) ([\d:,]+) ([\d:,]+)\]/i)
+    if (!m) continue
+    dest = +m[1]
+    const a = uidSet(m[2]), b = uidSet(m[3])
+    a.forEach((u, i) => { if (b[i]) moved.set(u, b[i]) })
+  }
+  return { moved, validity: dest }
+}
+
+/** Texte → nom de dossier IMAP (UTF-7 modifié, RFC 3501) : « À lire » → « &AMA- lire ». */
+export function encodeFolder(text) {
+  return String(text).replace(/&/g, '&-').replace(/[^\x20-\x7e]+/g, (run) => {
+    let bytes = ''
+    for (let i = 0; i < run.length; i++) { const c = run.charCodeAt(i); bytes += String.fromCharCode(c >> 8, c & 0xff) }
+    return `&${btoa(bytes).replace(/=+$/, '').replace(/\//g, ',')}-`
+  })
 }
 
 // ─── Lecture MIME ────────────────────────────────────────────────────────────

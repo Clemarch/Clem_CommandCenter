@@ -22,7 +22,7 @@
  * envoies toi-même. Supprimer = mettre dans la corbeille de la boîte : rien n'est effacé pour de bon.
  */
 import { publishFile } from './files.js'
-import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, fetchFull, fetchNew, fetchOlder, guessFolders, hostFor, listFolders, mailEntry, openImap, parseMail, triage } from './mail.js'
+import { applyAction, attachmentData, attachmentsOf, categoryOf, tidy, domainLabel, encodeFolder, fetchFull, fetchNew, fetchOlder, guessFolders, hostFor, listFolders, mailEntry, moveBetween, openImap, parseMail, triage } from './mail.js'
 
 const KEEP_DAYS = 90
 // V0.31.2 : la méthode du Cockpit (GTD + Inbox Zero + courrier gris) :
@@ -57,7 +57,8 @@ async function ensure(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS mail_msgs (id TEXT PRIMARY KEY, acc TEXT NOT NULL, box TEXT, uid INTEGER NOT NULL, validity INTEGER NOT NULL, at TEXT, from_ TEXT, sender TEXT, subject TEXT, snippet TEXT, kind TEXT, cat TEXT, unsub TEXT, seen INTEGER DEFAULT 0, state TEXT NOT NULL DEFAULT 'new', folder TEXT, updated TEXT)").run()
   await db.prepare('CREATE INDEX IF NOT EXISTS mail_msgs_state ON mail_msgs (state, at)').run()
   // V0.32 : pourquoi le tri l'a rangé là, et désabonnement en un geste possible
-  for (const col of ['why TEXT', 'unsub1 INTEGER DEFAULT 0', 'until TEXT']) {
+  // V0.38 : `place` = dossier où le Cockpit a rangé le message (« À lire »), avec son UID là-bas ; « - » : plus suivi
+  for (const col of ['why TEXT', 'unsub1 INTEGER DEFAULT 0', 'until TEXT', 'place TEXT', 'place_uid INTEGER', 'place_validity INTEGER']) {
     try { await db.prepare(`ALTER TABLE mail_msgs ADD COLUMN ${col}`).run() } catch { /* déjà là */ }
   }
   ready.add(db)
@@ -255,7 +256,9 @@ async function pollAccount(env, acc, rules, prefs, connect, now, fetchImpl) {
     // Les messages « pour Jarvis » partent entiers (le début lu à la relève peut n'être que du code HTML)
     if (toAnalyse.length) await sendToJarvis(env, acc, open, toAnalyse.map((uid) => ({ uid, validity: got.state.validity, id: `${acc.key}:${got.state.validity}:${uid}` })), now)
     await saveMailState(env.DB, acc.key, health({ ...st, imap: got.state, at: now.toISOString(), read: (st.read ?? 0) + got.messages.length, kept: (st.kept ?? 0) + kept, aside: (st.aside ?? 0) + aside }, now, '', acc))
-    return { box: acc.label, read: got.messages.length, kept, aside }
+    // V0.38 : ce que le Cockpit met de côté quitte aussi la Réception de la boîte (si tu as choisi un dossier « À lire »)
+    const tidied = await tidyAside(env, acc, open, now).catch(async (e) => { await saveMailState(env.DB, `folders:${acc.key}`, { ...(await folderMap(env.DB, acc.key)), asideError: hide(e, acc) }); return 0 })
+    return { box: acc.label, read: got.messages.length, kept, aside, ...(tidied ? { tidied } : {}) }
   } catch (e) {
     const error = hide(e, acc)
     if (!acc.blocked) await saveMailState(env.DB, acc.key, health({ ...st, at: now.toISOString() }, now, error, acc))
@@ -294,7 +297,7 @@ function withFiles(entry, raw, id) {
  * V0.34 : `consigne` remplace « trie cet e-mail » (« crée une tâche : payer avant le 20 »).
  */
 async function sendToJarvis(env, acc, open, msgs, now, consigne = '') {
-  const full = await withLogin(acc, (auth) => fetchFull(open(), auth, { uids: msgs.map((x) => x.uid), validity: msgs[0].validity }))
+  const full = await withLogin(acc, (auth) => fetchFull(open(), auth, { uids: msgs.map((x) => x.uid), validity: msgs[0].validity, folder: msgs[0].from ?? 'INBOX' }))
   let n = 0
   for (const x of msgs) {
     const raw = full.get(x.uid)
@@ -379,6 +382,9 @@ export async function unsubscribe(env, id, fetchImpl = fetch) {
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
+/** V0.38 : où se trouve le message dans la boîte : Réception, ou le dossier où le Cockpit l'a rangé. */
+const where = (r) => (r.place && r.place !== '-' && r.place_uid ? { from: r.place, uid: r.place_uid, validity: r.place_validity } : { from: 'INBOX', uid: r.uid, validity: r.validity })
+
 const rowsFor = async (db, ids) => {
   const clean = ids.filter((x) => typeof x === 'string').slice(0, 200)
   if (!clean.length) return []
@@ -414,30 +420,35 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
     if (action === 'toRead' || action === 'toInbox') {
       for (const r of list) await env.DB.prepare("UPDATE mail_msgs SET kind = ?, state = 'new', updated = ? WHERE id = ?").bind(action === 'toRead' ? 'aside' : 'jarvis', now.toISOString(), r.id).run()
       await learn(env.DB, list, action)
+      // V0.38 : « À traiter » ramène dans la Réception un message que le Cockpit avait rangé dans « À lire »
+      const back = action === 'toInbox' && acc ? list.filter((r) => where(r).from !== 'INBOX') : []
+      if (back.length) await bringBack(env, acc, back, connectImpl).catch(() => 0)
       done.push(...list.map((r) => r.id))
       continue
     }
     if (!acc) { failed.push(...list.map((r) => ({ id: r.id, error: 'Boîte retirée' }))); continue }
     const open = opener(await connector(connectImpl), acc)
     try {
-      // Une même boîte peut avoir changé d'UIDVALIDITY entre deux relèves : on agit par lot homogène
-      const byValidity = new Map()
-      for (const r of list) byValidity.set(r.validity, [...(byValidity.get(r.validity) ?? []), r])
-      for (const [validity, part] of byValidity) {
+      // Une même boîte peut avoir changé d'UIDVALIDITY entre deux relèves, et un message peut être rangé
+      // dans « À lire » (V0.38) : on agit par lot homogène (même dossier, même UIDVALIDITY)
+      const groups = new Map()
+      for (const r of list) { const w = where(r), k = `${w.from}\n${w.validity}`; groups.set(k, [...(groups.get(k) ?? []), r]) }
+      for (const part of groups.values()) {
+        const { from, validity } = where(part[0])
         if (action === 'analyse') {
-          const n = await sendToJarvis(env, acc, open, part.map((r) => ({ uid: r.uid, validity, id: r.id })), now, folder)
+          const n = await sendToJarvis(env, acc, open, part.map((r) => ({ uid: where(r).uid, validity, id: r.id, from })), now, folder)
           if (n) done.push(...part.map((r) => r.id))
           continue
         }
         const map = await folderMap(env.DB, acc.key)
         const r = await withLogin(acc, async (auth) => {
           const imap = await openImap(open(), auth)
-          try { return await applyAction(imap, { uids: part.map((x) => x.uid), validity, action, folder, map }) } finally { await imap.close() }
+          try { return await applyAction(imap, { uids: part.map((x) => where(x).uid), validity, action, folder, map, from }) } finally { await imap.close() }
         })
         if (action === 'spam') await learn(env.DB, part, 'spam')
         const state = action === 'seen' ? null : action === 'trash' ? 'trashed' : action === 'archive' ? 'archived' : action === 'spam' ? 'spam' : 'moved'
         for (const x of part) {
-          if (state) await env.DB.prepare('UPDATE mail_msgs SET state = ?, folder = ?, updated = ? WHERE id = ?').bind(state, r.folder, now.toISOString(), x.id).run()
+          if (state) await env.DB.prepare('UPDATE mail_msgs SET state = ?, folder = ?, place = NULL, updated = ? WHERE id = ?').bind(state, r.folder, now.toISOString(), x.id).run()
           else await env.DB.prepare('UPDATE mail_msgs SET seen = 1, updated = ? WHERE id = ?').bind(now.toISOString(), x.id).run()
         }
         done.push(...part.map((x) => x.id))
@@ -452,7 +463,50 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
 // ─── Dossiers de la boîte (V0.37.1) ──────────────────────────────────────────
 // Chaque boîte nomme ses dossiers à sa façon : tu choisis une fois où vont Spam, Corbeille et Archiver.
 
-const FOLDER_KINDS = ['junk', 'trash', 'archive']
+// V0.38 : « aside » = dossier « À lire » (facultatif) : ce que le Cockpit met de côté quitte la Réception
+const FOLDER_KINDS = ['junk', 'trash', 'archive', 'aside']
+export const ASIDE_FOLDER = 'À lire'
+const TIDY_MAX = 100
+
+/**
+ * V0.38 : range dans le dossier « À lire » de la boîte ce que le Cockpit a mis de côté (onglet À lire,
+ * expéditeurs ignorés), encore dans la Réception. Une connexion au plus, seulement s'il y a quelque chose à ranger.
+ * Chaque message garde son adresse dans le dossier (UID), pour Archiver, Corbeille ou le relire ensuite.
+ */
+export async function tidyAside(env, acc, open, now = new Date()) {
+  const map = await folderMap(env.DB, acc.key)
+  const validity = (await mailState(env.DB, acc.key)).imap?.validity
+  if (!map?.aside || !validity) return 0
+  const { results = [] } = await env.DB.prepare("SELECT id, uid FROM mail_msgs WHERE acc = ? AND validity = ? AND place IS NULL AND ((state = 'new' AND kind = 'aside') OR state = 'ignored') ORDER BY uid DESC LIMIT ?").bind(acc.key, validity, TIDY_MAX).all()
+  if (!results.length) return 0
+  const r = await withLogin(acc, async (auth) => {
+    const imap = await openImap(open(), auth)
+    try { return await moveBetween(imap, { uids: results.map((x) => x.uid), validity, target: map.aside }) } finally { await imap.close() }
+  })
+  // Sans suivi possible (pas d'UIDPLUS), rien n'a bougé : on ne réessaie pas à chaque relève
+  if (!r.moved) await saveMailState(env.DB, `folders:${acc.key}`, { ...map, aside: '', asideError: 'Ta boîte ne permet pas au Cockpit de ranger « À lire » : le tri reste dans le Cockpit' })
+  for (const x of results) {
+    const u = r.moved?.get(x.uid)
+    if (r.moved) await env.DB.prepare('UPDATE mail_msgs SET place = ?, place_uid = ?, place_validity = ? WHERE id = ?').bind(u ? map.aside : '-', u ?? null, u ? r.validity : null, x.id).run()
+  }
+  return r.moved?.size ?? 0
+}
+
+/** V0.38 : remet dans la Réception des messages rangés dans « À lire » (reclassés « À traiter »). */
+async function bringBack(env, acc, rows, connectImpl) {
+  const open = opener(await connector(connectImpl), acc)
+  const { from, validity } = where(rows[0])
+  const part = rows.filter((x) => where(x).from === from && where(x).validity === validity)
+  const r = await withLogin(acc, async (auth) => {
+    const imap = await openImap(open(), auth)
+    try { return await moveBetween(imap, { uids: part.map((x) => where(x).uid), validity, from, target: 'INBOX' }) } finally { await imap.close() }
+  })
+  for (const x of part) {
+    const u = r.moved?.get(where(x).uid)
+    if (u) await env.DB.prepare('UPDATE mail_msgs SET uid = ?, validity = ?, place = NULL, place_uid = NULL, place_validity = NULL WHERE id = ?').bind(u, r.validity, x.id).run()
+  }
+  return r.moved?.size ?? 0
+}
 export async function folderMap(db, key) {
   const m = await mailState(db, `folders:${key}`)
   return m.at ? m : null
@@ -472,6 +526,7 @@ export async function boxFolders(env, key, connectImpl, fetchImpl = fetch) {
 
 export async function saveFolderMap(db, key, map, now = new Date()) {
   const clean = Object.fromEntries(FOLDER_KINDS.map((k) => [k, String(map?.[k] ?? '').slice(0, 200)]))
+  if (clean.aside && /^inbox$/i.test(clean.aside)) clean.aside = ''
   await saveMailState(db, `folders:${key}`, { ...clean, at: now.toISOString() })
   return clean
 }
@@ -572,8 +627,9 @@ async function readOne(env, id, connectImpl, fetchImpl) {
   const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
   if (!acc) throw new Error('Boîte retirée')
   const connect = await connector(connectImpl)
-  const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [r.uid], validity: r.validity }))
-  const raw = full.get(r.uid)
+  const w = where(r)
+  const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [w.uid], validity: w.validity, folder: w.from }))
+  const raw = full.get(w.uid)
   if (!raw) throw new Error('Message introuvable : déplacé ou supprimé depuis')
   const m = parseMail(raw)
   return { ...ROW(r), text: m.text, attachments: attachmentsOf(raw) }
@@ -587,8 +643,9 @@ async function readAttachment(env, id, index, connectImpl, fetchImpl, origin = '
   const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
   if (!acc) throw new Error('Boîte retirée')
   const connect = await connector(connectImpl)
-  const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [r.uid], validity: r.validity, max: Math.ceil(ATTACH_MAX * 1.4) }))
-  const raw = full.get(r.uid)
+  const w = where(r)
+  const full = await withLogin(acc, (auth) => fetchFull(opener(connect, acc)(), auth, { uids: [w.uid], validity: w.validity, folder: w.from, max: Math.ceil(ATTACH_MAX * 1.4) }))
+  const raw = full.get(w.uid)
   if (!raw) throw new Error('Message introuvable : déplacé ou supprimé depuis')
   const f = attachmentData(raw, index)
   if (!f || !f.bytes.length) throw new Error('Pièce jointe introuvable (trop lourde ?)')
@@ -692,7 +749,9 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
       const error = acc.host ? st.error : 'Serveur inconnu : ajoute le secret IMAP_HOST' + acc.suffix
       const state = st.paused ? 'paused' : error ? (acc.host ? (st.kind ?? diagnose(error)) : 'config') : st.okAt || st.at ? 'ok' : 'unknown'
       // V0.34.1 : en pause, ou identifiants refusés et plus aucun essai (disjoncteur)
-      const mapped = Boolean(await folderMap(env.DB, acc.key))
+      // V0.38 : une boîte réglée avant « À lire » repropose l'écran une fois, pour ce nouveau choix
+      const fm = await folderMap(env.DB, acc.key)
+      const mapped = Boolean(fm && typeof fm.aside === 'string')
       boxes.push({ key: acc.key, box: acc.label, user: acc.user, mapped, ...(acc.google ? { google: true } : {}), ...(st.paused ? { paused: true } : acc.blocked ? { held: true } : {}), at: st.at, read: st.read ?? 0, kept: st.kept ?? 0, aside: st.aside ?? 0, state, ...(st.okAt ? { okAt: st.okAt } : {}), ...(st.checkedAt ? { checkedAt: st.checkedAt } : {}), ...(error ? { error, since: st.since ?? st.checkedAt } : {}) })
     }
     const error = boxes.find((x) => x.error)?.error
@@ -814,8 +873,24 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
     const key = String(input?.acc ?? '')
-    if (!(await mailAccounts(env, fetchImpl)).some((a) => a.key === key)) return reply('Boîte inconnue', 404)
-    return json(reply, { acc: key, map: await saveFolderMap(env.DB, key, input?.map) })
+    const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === key)
+    if (!acc) return reply('Boîte inconnue', 404)
+    // V0.38 : « À lire » : dossier choisi, ou créé ici ; puis ce qui est déjà mis de côté y part tout de suite
+    const want = { ...(input?.map ?? {}) }
+    const open = want.aside || input?.createAside === true ? opener(await connector(connectImpl), acc) : null
+    if (input?.createAside === true) {
+      want.aside = encodeFolder(ASIDE_FOLDER)
+      try {
+        await withLogin(acc, async (auth) => {
+          const imap = await openImap(open(), auth)
+          try { await imap.cmd(`CREATE "${want.aside}"`) } catch (e) { if (!/exist/i.test(String(e?.message))) throw e } finally { await imap.close() }
+        })
+      } catch (e) { return reply(`Dossier « ${ASIDE_FOLDER} » impossible à créer : ${hide(e, acc)}. Crée-le dans ta boîte, puis choisis-le ici.`.slice(0, 300), 422) }
+    }
+    const map = await saveFolderMap(env.DB, key, want)
+    let tidied = 0, tidyError = ''
+    if (map.aside) { try { tidied = await tidyAside(env, acc, open) } catch (e) { tidyError = hide(e, acc) } }
+    return json(reply, { acc: key, map, tidied, ...(tidyError ? { tidyError } : {}) })
   }
   if (path === '/mail/drive/remove') {
     if (!post) return reply('Méthode refusée', 405)

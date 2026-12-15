@@ -1,4 +1,4 @@
-# E-mails et widget Claude : mode d'emploi (V0.37.2)
+# E-mails et widget Claude : mode d'emploi (V0.38)
 
 Ce guide est aussi accessible depuis le Cockpit : **Réglages › Raccourcis iPhone et guides**.
 
@@ -16,17 +16,21 @@ Le Cockpit fait deux choses différentes. Il **trie pour toi**, et ce tri n'exis
 | **Ranger dans…** | Le message va dans le dossier de ton choix. |
 | **Lu** | Le message est marqué comme lu. |
 | **Ménage rapide** (« Tout archiver », « Tout supprimer » d'un expéditeur) | Comme Archiver ou Corbeille, pour tous ses messages d'un coup. |
-| Onglets **Jarvis / À lire**, **Garder**, **Plus tard**, **En attente**, **Reclasser** | **Rien.** Le message reste dans ta Réception. C'est le tri du Cockpit, pas celui de la boîte. |
-| Règle **Ignorer** un expéditeur | Rien dans la boîte : le Cockpit ne te le montre plus, c'est tout. |
+| Onglet **À lire** et expéditeurs **ignorés** (V0.38) | Si tu as choisi un dossier « À lire » (section 2) : ils quittent ta Réception et vont dans ce dossier, à chaque relève. Sinon, rien ne bouge. |
+| **Reclasser → À traiter** un message rangé dans « À lire » | Il revient dans ta Réception. |
+| Onglet **Jarvis**, **Garder**, **Plus tard**, **En attente** | **Rien.** Le message reste dans ta Réception : c'est le tri du Cockpit. |
 
 **Ce qu'il faut retenir :**
-- **Tu n'as pas besoin de réorganiser tes boîtes toi-même.** Le Cockpit lit seulement ta Réception et fait le tri à ta place. Tes dossiers actuels peuvent rester comme ils sont.
-- Pour que ta Réception se vide vraiment, utilise **Archiver**, **Corbeille** ou **Spam**. **Garder** et **Plus tard** ne déplacent rien.
+- **Tu n'as pas besoin de réorganiser tes boîtes toi-même.** Le Cockpit lit ta Réception et fait le tri à ta place. Tes dossiers actuels peuvent rester comme ils sont.
+- **Avec le dossier « À lire »**, ta Réception (dans Mail, le webmail…) ne garde que ce qui compte : newsletters et promos partent dans « À lire » toutes seules.
+- Pour vider le reste, utilise **Archiver**, **Corbeille** ou **Spam**. **Garder** et **Plus tard** ne déplacent rien.
 - Si une action échoue avec « Dossier … introuvable », c'est que le Cockpit ne sait pas encore quel dossier utiliser dans cette boîte : voir la section 2.
 
 ## 2. L'écran « Dossiers de la boîte » (une fois par boîte)
 
-Chaque fournisseur nomme ses dossiers à sa façon. Tu indiques une fois où vont Spam, Corbeille et Archiver, et le Cockpit s'en souvient.
+Chaque fournisseur nomme ses dossiers à sa façon. Tu indiques une fois où vont Spam, Corbeille, Archiver et À lire, et le Cockpit s'en souvient.
+
+**À lire (V0.38) :** laisse « Créer « À lire » dans la boîte » (le choix proposé). En touchant Enregistrer, le Cockpit crée le dossier et y range tout de suite ce qui est déjà dans son onglet À lire (100 messages par relève au plus). Ensuite, chaque relève fait pareil pour les nouveaux. Tu préfères garder ta Réception telle quelle : choisis « Ne pas ranger ». Une boîte réglée avant la V0.38 te repropose l'écran une fois, pour ce nouveau choix.
 
 **Quand il s'ouvre :** tout seul, la première fois que tu ouvres E-mails avec une boîte pas encore réglée, ou quand une action ne trouve pas son dossier. Il est aussi dans **Réglages › E-mails › Dossiers de chaque boîte**.
 
