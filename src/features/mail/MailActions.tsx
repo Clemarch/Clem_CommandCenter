@@ -1,8 +1,8 @@
 /**
  * V0.34 : toutes les décisions sur un e-mail, au même endroit : depuis l'aperçu dans la liste (sans l'ouvrir)
  * et depuis le message ouvert. « Tâche… » et « Plus tard… » se déplient sur place.
- * V0.39 : une rangée de gestes courants, chacun avec son icône (Lire, Jarvis, Tâche, Archiver, Corbeille) ;
- * le reste attend derrière « Plus », rangé par intention : plus tard, indésirable, expéditeur.
+ * V0.39 : une rangée de gestes courants, chacun avec son icône ; le reste attend derrière « Plus ».
+ * V0.39.1 : Spam rejoint la rangée (geste fréquent) ; « Lire » se fait en touchant l'aperçu.
  */
 import { useState, type ReactNode } from 'react'
 import { snoozeChoices, taskConsigne, waitChoices, type MailAction, type MailMsg } from '../../domain/mail'
@@ -20,13 +20,11 @@ function Big({ icon, label, tone = 'plain', on = false, onClick }: { icon: React
   )
 }
 
-export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
+export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
   msg: MailMsg
   onAct: (action: MailAction, target?: string) => void
   onUnsubscribe?: () => void
   onSender?: () => void
-  /** Dans la liste : ouvrir le message en entier */
-  onRead?: () => void
 }) {
   const [open, setOpen] = useState<'task' | 'later' | 'wait' | 'more' | null>(null)
   const [hint, setHint] = useState('')
@@ -38,13 +36,13 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
   return (
     <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
       <div className="flex gap-1.5">
-        {onRead && <Big icon={<IconBook {...ic} />} label="Lire" onClick={onRead} />}
         {msg.state !== 'sent' && <Big icon={<IconSpark {...ic} />} label="Jarvis" tone="accent" onClick={() => onAct('analyse')} />}
         <Big icon={<IconCheck {...ic} />} label="Tâche…" on={open === 'task'} onClick={() => toggle('task')} />
         {inBox
           ? <Big icon={<IconArchive {...ic} />} label="Archiver" onClick={() => onAct('archive')} />
           : msg.state !== 'new' && <Big icon={<IconInbox {...ic} />} label="À traiter" onClick={() => onAct('restore')} />}
         {inBox && <Big icon={<IconTrash {...ic} />} label="Corbeille" tone="danger" onClick={() => onAct('trash')} />}
+        {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" onClick={() => onAct('spam')} />}
         <Big icon={<IconMore {...ic} />} label="Plus" on={more} onClick={() => setOpen(more ? null : 'more')} />
       </div>
       {open === 'task' && (
@@ -80,11 +78,10 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender, onRead }: {
               {snoozeChoices().map((c) => <button key={c.label} className="rounded-full bg-accent/12 px-3 py-1.5 text-[13px] text-accent" onClick={() => { setOpen(null); onAct('snooze', c.until) }}>{c.label}</button>)}
             </div>
           )}
-          {(inBox || (msg.unsub && onUnsubscribe) || onSender) && (
+          {((msg.unsub && onUnsubscribe) || onSender) && (
             <div>
-              <p className="mb-1 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase">Indésirable et expéditeur</p>
+              <p className="mb-1 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase">Désabonnement et expéditeur</p>
               <div className="flex flex-wrap gap-1.5">
-                {inBox && <button className={`${pill} bg-imp/10 text-imp`} onClick={() => onAct('spam')}><IconBan width={16} height={16} />Spam</button>}
                 {msg.unsub && onUnsubscribe && <button className={`${pill} bg-urg/12 text-urg`} onClick={onUnsubscribe}><IconBan width={16} height={16} />Désabonner</button>}
                 {onSender && <button className={`${pill} bg-bg-3`} onClick={onSender}><IconUser width={16} height={16} />Expéditeur</button>}
               </div>

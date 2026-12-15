@@ -73,7 +73,7 @@ describe('centre e-mails (interface)', () => {
   it('V0.34 : « Lire » ouvre le message et charge son texte entier tout seul', async () => {
     ui()
     fireEvent.click(await screen.findByText('Soldes'))
-    fireEvent.click(await screen.findByText('Lire'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Lire' }))
     expect(await screen.findByText('Le texte entier du message, bien plus long que l’aperçu.')).toBeTruthy()
     expect(calls.find((c) => c.url.endsWith('/mail/read'))!.body).toEqual({ id: '2' })
     expect(screen.queryByText('Dossier…')).toBeNull()

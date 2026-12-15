@@ -240,13 +240,16 @@ export function MailView() {
         <span className="block truncate pl-3.5 text-[12.5px] text-ink-3">
           {acc ? '' : `${m.box} · `}{m.state === 'new' ? CAT_LABEL[m.cat] : (m.state === 'snoozed' || m.state === 'waiting') && m.until ? `${m.state === 'waiting' ? 'Attend une réponse · relance ' : 'Revient '} ${new Date(m.until).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : STATE_LABEL[m.state]}{m.snippet && expanded !== m.id ? ` · ${m.snippet}` : ''}
         </span>
-        {/* V0.39 : aperçu déplié lisible (texte seul, sans liens ni HTML) ; « Lire » ouvre le message entier mis en forme */}
-        {expanded === m.id && m.snippet && <span className="mt-1.5 ml-3.5 block line-clamp-5 rounded-xl bg-bg-2 px-3 py-2 text-[14px] leading-snug text-ink-2">{m.snippet}{m.snippet.length >= 299 ? '…' : ''}</span>}
-        {expanded === m.id && m.why && <span className="mt-1 block pl-3.5 text-[12px] text-ink-3">Pourquoi ici : {m.why}</span>}
       </button>
       {expanded === m.id && !selecting && (
-        <div className="px-3 pb-3">
-          <MailActions msg={m} onAct={(a, t) => void act([m.id], a, t)} onRead={() => setOpen(m)} onSender={() => setWho(m.sender)}
+        <div className="space-y-1.5 px-3 pb-3">
+          {/* V0.39.1 : l'aperçu déplié est le bouton « Lire » : un toucher ouvre le message entier mis en forme */}
+          <button aria-label="Lire" className="ml-3.5 block w-[calc(100%-0.875rem)] rounded-xl bg-bg-2 px-3 py-2 text-left active:opacity-70" onClick={() => setOpen(m)}>
+            {m.snippet && <span className="block line-clamp-5 text-[14px] leading-snug text-ink-2">{m.snippet}{m.snippet.length >= 299 ? '…' : ''}</span>}
+            <span className="mt-0.5 block text-[13px] font-semibold text-accent">Lire le message ›</span>
+          </button>
+          {m.why && <p className="pl-3.5 text-[12px] text-ink-3">Pourquoi ici : {m.why}</p>}
+          <MailActions msg={m} onAct={(a, t) => void act([m.id], a, t)} onSender={() => setWho(m.sender)}
             onUnsubscribe={m.unsub ? () => unsubscribe({ sender: m.sender, unsub: m.unsub, id: m.id, oneClick: m.oneClick }) : undefined} />
         </div>
       )}

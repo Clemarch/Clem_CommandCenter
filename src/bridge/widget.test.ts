@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../db/types'
-import { widgetSnapshot } from './widget'
+import { taskPressure, widgetSnapshot } from './widget'
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
 const task = (p: Partial<Task>): Task => ({ id: Math.random().toString(36), kind: 'task', title: 'x', status: 'active', importance: 1, importanceSource: 'rule', urgency: 1, urgencySource: 'rule', snoozeCount: 0, tags: [], createdAt: at(1, 9), updatedAt: at(1, 9), ...p })
@@ -14,7 +14,7 @@ describe('résumé pour le widget', () => {
       inbox: 2, resolutions: [], entries: [], projects: [],
     }, now)
     expect(s.focus.map((f) => f.t)).toContain('Impôts')
-    expect(s.next).toEqual([{ h: '14:00', t: 'Réunion', ev: 1 }, { h: '18:00', t: 'Impôts' }])
+    expect(s.next).toEqual([{ h: '14:00', t: 'Réunion', ev: 1, p: 0 }, { h: '18:00', t: 'Impôts', p: 1 }])
     expect(s.late).toBe(1)
     expect(s.inbox).toBe(2)
     expect(JSON.stringify(s).length).toBeLessThan(4000)
@@ -33,8 +33,19 @@ describe('résumé pour le widget', () => {
       events: [], inbox: 0, resolutions: [], entries: [],
       projects: [{ id: 'p', name: 'Hua Hin', emoji: '🏖️', status: 'active', description: '', order: 0, createdAt: at(1, 9), updatedAt: at(1, 9), targetDate: at(18, 0) }],
     }, now)
-    expect(s.wait).toEqual([{ t: 'Attendre le devis du plombier', d: 3 }, { t: 'Relancer la banque', d: 1 }])
-    expect(s.threads).toEqual([{ n: 'Écriture', d: 14, due: 1 }, { n: 'Sport', d: 1, due: 0 }])
-    expect(s.ends).toEqual([{ n: '🏖️ Hua Hin', d: 3, open: 1 }])
+    expect(s.wait).toEqual([{ t: 'Attendre le devis du plombier', d: 3, p: 0 }, { t: 'Relancer la banque', d: 1, p: 0 }])
+    expect(s.threads).toEqual([{ n: 'Écriture', d: 14, due: 1, p: 2 }, { n: 'Sport', d: 1, due: 0, p: 0 }])
+    expect(s.ends).toEqual([{ n: '🏖️ Hua Hin', d: 3, open: 1, p: 0 }])
+  })
+
+  it('V0.39.1 : pastille selon le retard et l’importance', () => {
+    const now = new Date(2026, 11, 15, 9, 0)
+    expect(taskPressure(task({ dueAt: at(15, 8) }), now)).toBe(0)
+    expect(taskPressure(task({ dueAt: at(14, 10) }), now)).toBe(1)
+    expect(taskPressure(task({ dueAt: at(14, 10), importance: 3 }), now)).toBe(2)
+    expect(taskPressure(task({ dueAt: at(11, 10) }), now)).toBe(2)
+    expect(taskPressure(task({ hardDeadline: at(15, 8) }), now)).toBe(2)
+    expect(taskPressure(task({ snoozeCount: 3 }), now)).toBe(1)
+    expect(taskPressure(task({ snoozeCount: 3, urgency: 2 }), now)).toBe(2)
   })
 })
