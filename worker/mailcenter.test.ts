@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error module JS autonome, sans types
-import { handle } from './mailbox.js'
+import { handle, MailGate } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { actOn, diagnose, handleMail, olderMail, suggestRules, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey, unsubscribe } from './mailcenter.js'
+import { actOn, diagnose, handleMail, keepSessions, olderMail, suggestRules, googleCallback, googleStart, mailAccounts, pollMail, probeMail, senderKey, unsubscribe } from './mailcenter.js'
 // @ts-expect-error module JS autonome, sans types
 import { attachmentData, attachmentsOf, classify, categoryOf, decodeFolder, parseMail, fetchParts, findFolder } from './mail.js'
 import { fakeD1, fakeImap, PARCEL, PROMO } from './testkit'
@@ -294,7 +294,8 @@ describe('V0.34.1 : ne jamais faire bloquer un compte', () => {
     await pollMail(env, refuse, new Date(2026, 11, 13, 9, 15))
     expect(tries.filter((l) => /LOGIN/.test(l))).toHaveLength(1)
     let st = await (await call('/mail/status')).json()
-    expect(st.boxes[0]).toMatchObject({ state: 'auth', held: true, checkedAt: new Date(2026, 11, 13, 9).toISOString() })
+    // V0.43 : un seul nouvel essai automatique, 6 h plus tard
+    expect(st.boxes[0]).toMatchObject({ state: 'auth', checkedAt: new Date(2026, 11, 13, 9).toISOString(), retryAt: new Date(2026, 11, 13, 15).toISOString() })
     // « Réessayer » : un essai, à la demande
     await probeMail(env, refuse, new Date(2026, 11, 13, 10), fetch, true)
     expect(tries.filter((l) => /LOGIN/.test(l))).toHaveLength(2)
@@ -414,5 +415,128 @@ describe('V0.33 : reporter un e-mail', () => {
     expect((await list('aside')).messages.some((m: { id: string }) => m.id === id)).toBe(true)
     const bad = await actOn(env, [id], 'snooze', '2020-01-01T00:00:00Z', () => fakeImap({}, []))
     expect(bad.failed[0].error).toBe('Date de retour invalide')
+  })
+})
+
+describe('V0.43 : La Poste ne bloque plus le compte', () => {
+  const at = (h: number, m = 0) => new Date(2026, 11, 16, h, m)
+  const laposte = () => ({ TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' })
+  const logins = (log: string[]) => log.filter((l) => /LOGIN/.test(l)).length
+
+  it('« NO Invalid login » est un refus (plus une « panne ») : pas d’essai seul avant 6 h, puis 24 h, puis plus rien', async () => {
+    expect(diagnose('IMAP : NO Invalid connexion refusée')).toBe('auth')
+    const env = laposte()
+    const log: string[] = []
+    const refuse = () => fakeImap({ 11: PARCEL }, log, true, { refusal: 'Invalid login or password' })
+    const r = await pollMail(env, refuse, at(9), fetch, true)
+    expect(r.error).toMatch(/connexion refusée par le serveur \(NO Invalid login or password\)/)
+    const st = await mailAccounts(env, fetch, false, at(9, 5))
+    expect(st[0].blocked).toBeTruthy()
+    // Relèves automatiques, vérifications de l'écran E-mails, gestes : rien n'est tenté pendant 6 h
+    for (const h of [9.25, 10, 12, 14.75]) {
+      await pollMail(env, refuse, at(Math.floor(h), (h % 1) * 60), fetch, true)
+      await probeMail(env, refuse, at(Math.floor(h), (h % 1) * 60))
+    }
+    expect(logins(log)).toBe(1)
+    await pollMail(env, refuse, at(15), fetch, true)
+    expect(logins(log)).toBe(2)
+    // Deuxième refus : 24 h ; troisième : plus aucun essai seul (« Réessayer » ou nouveau mot de passe)
+    await pollMail(env, refuse, new Date(2026, 11, 17, 14, 59), fetch, true)
+    expect(logins(log)).toBe(2)
+    await pollMail(env, refuse, new Date(2026, 11, 17, 15), fetch, true)
+    expect(logins(log)).toBe(3)
+    await pollMail(env, refuse, new Date(2026, 11, 25, 9), fetch, true)
+    expect(logins(log)).toBe(3)
+    const ok: string[] = []
+    env.IMAP_PASS = 'nouveau'
+    await pollMail(env, () => fakeImap({ 11: PARCEL }, ok), new Date(2026, 11, 25, 9, 15), fetch, true)
+    expect(logins(ok)).toBe(1)
+  })
+
+  it('une panne espace les essais : 15 min, 30 min, 1 h…', async () => {
+    const env = { TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.example', IMAP_USER: 'moi@icloud.example', IMAP_PASS: 'secret' }
+    let tries = 0
+    const down = () => { tries++; return { readable: new ReadableStream({ start(c) { c.close() } }), writable: new WritableStream(), close() {} } }
+    await pollMail(env, down, at(9), fetch, true)
+    expect(tries).toBe(1)
+    await pollMail(env, down, at(9, 10), fetch, true)
+    expect(tries).toBe(1)
+    await pollMail(env, down, at(9, 15), fetch, true)
+    expect(tries).toBe(2)
+    await pollMail(env, down, at(9, 30), fetch, true)
+    expect(tries).toBe(2)
+    await pollMail(env, down, at(9, 45), fetch, true)
+    expect(tries).toBe(3)
+    const st = await (await handle(new Request('https://w.dev/mail/status', { headers: auth }), env)).json()
+    expect(st.boxes[0]).toMatchObject({ state: 'service', retryAt: at(10, 45).toISOString() })
+  })
+
+  it('une seule connexion par relève, un message relu sans se reconnecter, plafond de 4 connexions par 10 min', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(at(9, 1))
+    try { await budget() } finally { vi.useRealTimers() }
+  })
+  async function budget() {
+    const env = laposte()
+    const log: string[] = []
+    const mails = { 11: PARCEL, 12: PROMO, 13: NEWS(1), 14: NEWS(2) }
+    const imap = () => fakeImap(mails, log)
+    // Relève + analyse du colis par Jarvis (message entier) : une connexion
+    await pollMail(env, imap, at(9))
+    expect(logins(log)).toBe(1)
+    const list = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    const id = (s: string) => list.find((m: { subject: string }) => m.subject.includes(s)).id
+    const read = (x: string) => handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: x }) }), env, fetch, imap) as Promise<Response>
+    // Le colis a déjà été lu en entier pour Jarvis : l'ouvrir ne reconnecte pas
+    expect((await read(id('colis'))).status).toBe(200)
+    expect(logins(log)).toBe(1)
+    // Les autres : une connexion la première fois, aucune ensuite
+    expect((await read(id('s 1'))).status).toBe(200)
+    expect((await read(id('s 1'))).status).toBe(200)
+    expect(logins(log)).toBe(2)
+    expect((await read(id('s 2'))).status).toBe(200)
+    expect((await read(id('-50%'))).status).toBe(200)
+    expect(logins(log)).toBe(4)
+    // Cinquième connexion en 10 minutes : refusée par le Cockpit lui-même, sans rien tenter
+    const r = await actOn(env, [id('s 1')], 'archive', undefined, imap, fetch, at(9, 5))
+    expect(r.failed[0].error).toMatch(/4 connexions en 10 min, le Cockpit attend \d+ min/)
+    expect(logins(log)).toBe(4)
+    // Le plafond ne note pas de panne : la boîte reste « ok »
+    const st = await (await handle(new Request('https://w.dev/mail/status', { headers: auth }), env)).json()
+    expect(st.boxes[0].state).toBe('ok')
+  }
+
+  it('dans la boîte aux lettres e-mails, une connexion ouverte sert aux gestes qui s’enchaînent', async () => {
+    const { env, mails } = await setup()
+    const log: string[] = []
+    const imap = () => fakeImap(mails, log)
+    const list = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    keepSessions(true)
+    try {
+      await actOn(env, [list[0].id], 'seen', undefined, imap)
+      await actOn(env, [list[1].id], 'archive', undefined, imap)
+      await actOn(env, [list[2].id], 'trash', undefined, imap)
+      expect(logins(log)).toBe(1)
+      // Deux gestes simultanés : jamais deux connexions à la fois
+      await Promise.all([actOn(env, [list[3].id], 'seen', undefined, imap), actOn(env, [list[3].id], 'seen', undefined, imap)])
+      expect(logins(log)).toBe(1)
+    } finally { keepSessions(false) }
+  })
+
+  it('les connexions passent par la boîte aux lettres e-mails, créée en Europe de l’Ouest', async () => {
+    const env: Record<string, unknown> = { TOKEN: 'k', DB: fakeD1() }
+    const seen: { name: string; hint?: string; path: string }[] = []
+    env.MAILGATE = {
+      idFromName: (name: string) => name,
+      get: (name: string, o: { locationHint?: string }) => ({
+        fetch: async (req: Request) => { seen.push({ name, hint: o?.locationHint, path: new URL(req.url).pathname }); return new MailGate({}, env).fetch(req) },
+      }),
+    }
+    try {
+      const r = await handle(new Request('https://w.dev/mail/check', { method: 'POST', headers: auth }), env)
+      expect(await r.json()).toEqual({ configured: false })
+      await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)
+      expect(seen).toEqual([{ name: 'boites-mail', hint: 'weur', path: '/mail/check' }])
+    } finally { keepSessions(false) }
   })
 })
