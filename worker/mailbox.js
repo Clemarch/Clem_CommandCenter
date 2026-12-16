@@ -666,7 +666,10 @@ const GATE_PATHS = new Set(['/mail/probe', '/mail/check', '/mail/read', '/mail/a
 function mailGate(env) {
   const ns = env.MAILGATE
   if (!ns?.idFromName) return null
-  return ns.get(ns.idFromName('boites-mail'), { locationHint: 'weur' })
+  // V0.43.1 : région réglable (variable MAIL_REGION : weur par défaut, apac pendant un long séjour en Asie…).
+  // Un objet durable ne déménage jamais : changer de région en crée un nouveau, là-bas.
+  const region = /^(weur|eeur|enam|wnam|apac|apac-ne|apac-se|oc)$/.test(env.MAIL_REGION ?? '') ? env.MAIL_REGION : 'weur'
+  return ns.get(ns.idFromName(region === 'weur' ? 'boites-mail' : `boites-mail-${region}`), { locationHint: region })
 }
 
 export class MailGate {

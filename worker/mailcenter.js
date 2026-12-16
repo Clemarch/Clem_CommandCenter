@@ -149,7 +149,14 @@ async function fingerprint(secret) {
 async function guard(env, acc, force, now) {
   if (!env.DB) return acc
   acc.fp = await fingerprint(acc.secret)
-  const st = await mailState(env.DB, acc.key)
+  let st = await mailState(env.DB, acc.key)
+  // V0.43.1 : un refus noté par une version d'avant (« NO Invalid connexion refusée » classé en panne, sans empreinte)
+  // compte comme un refus avec ce mot de passe : pas de nouvel essai seul avant 6 h après lui
+  if (st.error && !st.authFp && diagnose(st.error) === 'auth') {
+    const t = Date.parse(st.checkedAt ?? st.at ?? '') || now.getTime()
+    st = { ...st, kind: 'auth', authFp: acc.fp, authFails: 1, retryAt: new Date(t + AUTH_RETRY[0]).toISOString() }
+    await saveMailState(env.DB, acc.key, st)
+  }
   if (st.paused) acc.blocked = `${acc.label} en pause dans le Cockpit : aucune connexion tant que tu ne la réactives pas`
   // V0.43 : un refus n'arrête plus tout pour de bon : un seul nouvel essai seul après 6 h, puis après 24 h
   // (un blocage temporaire La Poste se lève seul, mais chaque essai pendant le blocage le prolonge)
@@ -211,7 +218,7 @@ const hide = (e, acc) => String(e && e.message ? e.message : e).replaceAll(acc.s
 const SENSITIVE = (acc) => /laposte\.net$/i.test(acc.host ?? '')
 export const BUDGET = { short: 4, shortMs: 10 * 60_000, day: 30 }
 const AUTH_RETRY = [6 * 3600_000, 24 * 3600_000]
-const SERVICE_RETRY = (n) => Math.min(15 * 60_000 * 2 ** Math.max(0, n - 1), 3 * 3600_000)
+const SERVICE_RETRY = (n, sensitive) => Math.min(15 * 60_000 * 2 ** Math.max(0, n - 1), (sensitive ? 6 : 3) * 3600_000)
 const IDLE_MS = 90_000
 
 /** Dans la boîte aux lettres e-mails (objet durable), une connexion ouverte sert aux gestes suivants. */
@@ -328,7 +335,7 @@ function health(st, now, error, acc, kindOf) {
     return { ...base, ...(acc?.fp ? { authFp: acc.fp } : {}), authFails: n, ...(wait ? { retryAt: new Date(now.getTime() + wait).toISOString() } : {}) }
   }
   const n = (st.kind === kind ? (st.fails ?? 0) : 0) + 1
-  return { ...base, fails: n, retryAt: new Date(now.getTime() + SERVICE_RETRY(n)).toISOString() }
+  return { ...base, fails: n, retryAt: new Date(now.getTime() + SERVICE_RETRY(n, acc && SENSITIVE(acc))).toISOString() }
 }
 
 const PROBE_MS = 12_000
@@ -766,7 +773,11 @@ export async function mailDigestCounts(db, now = new Date()) {
 }
 
 const READ_MAX = 20_000
-async function readOne(env, id, connectImpl, fetchImpl) {
+/**
+ * V0.43.1 : `soft` = lecture d'avance (pour lire hors ligne) : jamais de connexion à une boîte sensible
+ * pour ça, seulement ce qui est déjà gardé. Ouvrir le message toi-même, lui, se connecte si besoin.
+ */
+async function readOne(env, id, connectImpl, fetchImpl, soft = false) {
   const [r] = await rowsFor(env.DB, [id])
   if (!r) throw new Error('Message inconnu')
   const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
@@ -774,7 +785,9 @@ async function readOne(env, id, connectImpl, fetchImpl) {
   const connect = await connector(connectImpl)
   const w = where(r)
   // V0.43 : un message déjà lu (ou analysé) se relit sans se reconnecter
-  const full = (await allKept(env.DB, [r.id]))
+  const kept = await allKept(env.DB, [r.id])
+  if (soft && !kept && SENSITIVE(acc)) throw Object.assign(new Error('Pas lu d’avance : boîte ménagée'), { soft: true })
+  const full = kept
     ? await fullOf(env.DB, null, [{ id: r.id, uid: w.uid }], { validity: w.validity, folder: w.from })
     : await withImap(env, acc, connect, (imap) => fullOf(env.DB, imap, [{ id: r.id, uid: w.uid }], { validity: w.validity, folder: w.from }))
   const raw = full.get(w.uid)
@@ -929,7 +942,7 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
   if (path === '/mail/read') {
     if (!post) return reply('Méthode refusée', 405)
     const input = await body()
-    try { return json(reply, await readOne(env, String(input?.id ?? ''), connectImpl, fetchImpl)) } catch (e) { return reply(String(e?.message ?? e), 422) }
+    try { return json(reply, await readOne(env, String(input?.id ?? ''), connectImpl, fetchImpl, input?.soft === true)) } catch (e) { return e?.soft ? json(reply, { skipped: true }, 409) : reply(String(e?.message ?? e), 422) }
   }
   if (path === '/mail/older') {
     if (request.method !== 'POST') return reply('POST attendu', 405)

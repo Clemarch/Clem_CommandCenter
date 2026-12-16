@@ -539,4 +539,34 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
       expect(seen).toEqual([{ name: 'boites-mail', hint: 'weur', path: '/mail/check' }])
     } finally { keepSessions(false) }
   })
+
+  it('V0.43.1 : un refus noté par l’ancienne version compte comme un refus ; la lecture d’avance ne contacte jamais La Poste', async () => {
+    const env = laposte()
+    // État laissé par la V0.42 : refus pris pour une panne, sans empreinte du mot de passe
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS mail_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run()
+    await env.DB.prepare('INSERT INTO mail_state (k, v) VALUES (?, ?)').bind('imap', JSON.stringify({ error: 'IMAP : NO Invalid connexion refusée', kind: 'service', checkedAt: at(8).toISOString(), at: at(8).toISOString() })).run()
+    const log: string[] = []
+    const imap = () => fakeImap({ 11: PARCEL, 13: NEWS(1) }, log)
+    await pollMail(env, imap, at(10), fetch, true)
+    await probeMail(env, imap, at(10, 30))
+    expect(logins(log)).toBe(0)
+    await pollMail(env, imap, at(14, 1), fetch, true)
+    expect(logins(log)).toBe(1)
+    // Lecture d'avance : rien de gardé, boîte sensible → 409 sans connexion ; ouverture volontaire → connexion
+    const list = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    const news = list.find((m: { subject: string }) => m.subject.includes('s 1'))
+    const soft = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: news.id, soft: true }) }), env, fetch, imap)
+    expect(soft.status).toBe(409)
+    expect(logins(log)).toBe(1)
+  })
+
+  it('V0.43.1 : région de la boîte aux lettres e-mails réglable (MAIL_REGION)', async () => {
+    const seen: string[] = []
+    const env: Record<string, unknown> = { TOKEN: 'k', DB: fakeD1(), MAIL_REGION: 'apac' }
+    env.MAILGATE = { idFromName: (n: string) => n, get: (n: string, o: { locationHint: string }) => ({ fetch: async () => { seen.push(`${n}@${o.locationHint}`); return new Response('{}') } }) }
+    await handle(new Request('https://w.dev/mail/check', { method: 'POST', headers: auth }), env)
+    env.MAIL_REGION = 'n importe quoi'
+    await handle(new Request('https://w.dev/mail/check', { method: 'POST', headers: auth }), env)
+    expect(seen).toEqual(['boites-mail-apac@apac', 'boites-mail@weur'])
+  })
 })

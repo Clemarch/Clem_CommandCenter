@@ -132,7 +132,7 @@ export function MailView() {
   }
   const togglePause = async (key: string, paused: boolean) => {
     setBusy(true)
-    try { await pauseBox(key, paused); setSt(await mailStatus()); toast.show(paused ? 'En pause : plus aucune connexion à cette boîte' : 'Réactivée : prochaine relève dans 15 minutes au plus') } catch (e) { toast.show(e instanceof Error ? e.message : 'Impossible') } finally { setBusy(false) }
+    try { await pauseBox(key, paused); setSt(await mailStatus()); toast.show(paused ? 'En pause : plus aucune connexion à cette boîte' : 'Réactivée : prochaine relève automatique au plus tard dans une heure') } catch (e) { toast.show(e instanceof Error ? e.message : 'Impossible') } finally { setBusy(false) }
   }
   const check = async () => {
     setBusy(true)

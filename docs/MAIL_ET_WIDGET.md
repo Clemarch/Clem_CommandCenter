@@ -105,6 +105,10 @@ La Poste bloque un compte (« Votre compte est temporairement bloqué pour des r
 | Refus « NO Invalid login » pris pour une panne : nouvel essai tous les quarts d'heure | Reconnu comme refus : un essai seul 6 h plus tard, puis 24 h, puis plus rien (« Réessayer » ou nouveau mot de passe) |
 | Panne : nouvel essai tous les quarts d'heure | Essais espacés : 15 min, 30 min, 1 h, 2 h, 3 h |
 | Pas de limite | Plafond La Poste : 4 connexions par 10 min, 30 par 24 h (le Cockpit attend au-delà, sans rien tenter) |
+| Ouvrir la liste lisait d'avance 3 messages (3 connexions, V0.41) | La lecture d'avance ne contacte jamais La Poste : seulement les messages déjà gardés par le serveur (V0.43.1) |
+| Refus noté par une ancienne version (« NO Invalid connexion refusée ») | Reconnu comme refus dès la mise à jour : pas de nouvel essai seul avant 6 h après lui (V0.43.1) |
+
+**Région :** les connexions partent d'Europe de l'Ouest. Pendant un long séjour à l'étranger, tu peux ajouter dans Cloudflare la variable `MAIL_REGION` (par exemple `apac` pour l'Asie) : le Cockpit se connecte alors depuis cette région, plus proche de ton iPhone. Retire-la au retour.
 
 **Si le compte est bloqué :**
 1. Ne touche pas « Réessayer » tout de suite, et ferme l'app Mail de l'iPhone si la boîte y est aussi configurée (elle réessaie en boucle).

@@ -144,9 +144,9 @@ export const cachedRead = async (id: string) => (await readCache()).find((c) => 
 /** Fetch refusé sans réponse (pas de réseau, serveur injoignable) : pas une erreur du serveur. */
 export const isNetworkError = (e: unknown) => e instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)
 
-export async function readMail(id: string): Promise<MailRead & { offline?: boolean }> {
+export async function readMail(id: string, soft = false): Promise<MailRead & { offline?: boolean }> {
   try {
-    const r = await call<MailRead>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+    const r = await call<MailRead>('/mail/read', { method: 'POST', body: JSON.stringify(soft ? { id, soft: true } : { id }) })
     await setMeta(READ_CACHE, keepRead(await readCache(), r)).catch(() => {})
     return r
   } catch (e) {
@@ -162,7 +162,8 @@ export async function prefetchMail(list: MailList): Promise<number> {
   const next = list.messages.filter((m) => !have.has(m.id)).slice(0, PREFETCH)
   let n = 0
   for (const m of next) {
-    try { await readMail(m.id); n++ } catch { break }
+    // V0.43.1 : lecture d'avance « douce » : La Poste n'est jamais contactée pour ça (seulement ce que le serveur a déjà)
+    try { await readMail(m.id, true); n++ } catch (e) { if (isNetworkError(e)) break }
   }
   return n
 }
