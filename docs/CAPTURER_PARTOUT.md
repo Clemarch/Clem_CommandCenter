@@ -202,8 +202,24 @@ Le choix est clair : un raccourci **Note Cockpit** au clavier (le micro du clavi
 - **Toucher le dos** : §3 (deux fois) ; trois fois peut lancer **Jarvis**.
 - **Bouton Action** (iPhone 15 Pro et plus) : Réglages › **Bouton Action** › **Raccourci** › **Note Cockpit** (§5 bis), **Jarvis voix**, **Jarvis** ou **Note rapide**.
 - **Widget Scriptable « Cockpit Widget »** (V0.23) : en taille moyenne ou grande, deux boutons **⌨︎ Écrire à Jarvis** et **🎙 Parler** lancent ces deux raccourcis. Mets à jour le script dans Scriptable avec `scriptable/Cockpit Widget.js`.
+- **Écran verrouillé, compte à rebours** (V0.44) : appui long sur l'écran verrouillé › **Personnaliser** › widgets › **Scriptable** (rectangulaire, rond, ou au-dessus de l'heure) › touche-le › Script **Cockpit Widget**. Le prochain rendez-vous s'affiche avec « dans 25 min », mis à jour par iOS à la minute.
 - **Siri** : « Dis Siri, Jarvis voix ».
 - **Mac** (si tu en as un) : les raccourcis arrivent par iCloud. Vers Cockpit apparaît dans le menu **Partager** et dans **Actions rapides** du Finder.
+
+## 6 bis. Rappels par lieu (V0.44)
+
+En arrivant au supermarché, à la pharmacie, au bureau… l'iPhone te montre ce que le Cockpit a pour cet endroit.
+
+**Ce qui compte pour un lieu**
+- la liste qui porte son nom (« Courses » pour le supermarché) ;
+- les tâches avec son tag : `courses`, `pharmacie`, `bureau`, `maison`, `colis` (poste, point relais), `bricolage`, `gare`, `boulangerie`, ou un tag libre `lieu-garage` ;
+- Jarvis pose le tag tout seul : « quand je serai à la pharmacie, prendre du Doliprane », « au garage, demander le devis ».
+
+**Installer (une fois)**
+1. Scriptable › **＋** › colle `scriptable/Cockpit Ici.js` › nomme-le **Cockpit Ici** (il utilise la clé déjà enregistrée par Cockpit Sync).
+2. Raccourcis › **Automatisation** › **＋** › **Arriver** › choisis le lieu (ton supermarché) › **Exécuter immédiatement**.
+3. Action **Scriptable › Run Script** : Script **Cockpit Ici**, Parameter : `courses` (ou `pharmacie`, `bureau`, `garage`…). Décoche « Run In App ».
+4. Recommence pour chaque lieu. Rien à faire là-bas : pas de notification.
 
 ## 7. Si ça coince
 

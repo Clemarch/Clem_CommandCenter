@@ -31,6 +31,17 @@ export function InboxView() {
     const screen: Screen | undefined = target === 'task' ? { kind: 'task', id: r.id } : target === 'note' ? { kind: 'note', id: r.id } : target === 'list' && refId ? { kind: 'list', id: refId } : undefined
     toast.show(LABEL[target], { undo: r.undo, action: screen ? { label: 'Ouvrir', run: () => push(screen) } : undefined })
   }
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const toAgenda = async (item: InboxItem) => {
+    const text = (item.text ?? '').replace('\n— lu sur l’image —\n', '\n').replace(/^Jarvis [^\n]*\n---\n/, '').trim()
+    if (!text) return
+    setBusyId(item.id)
+    try {
+      const { routeTo } = await import('../../domain/jarvis/dest')
+      const r = await routeTo(text, 'event', { inboxId: item.id })
+      toast.show(r.message, { undo: r.undo })
+    } finally { setBusyId(null) }
+  }
   const dismiss = async (item: InboxItem) => toast.show('Jeté', { undo: await dismissInbox(item.id) })
 
   return (
@@ -75,10 +86,12 @@ export function InboxView() {
                 {it.suggestion.label}<span className="text-[12px] font-normal opacity-70">· {it.suggestion.reason}</span>
               </Button>
             )}
-            <div className="mt-2 grid grid-cols-5 gap-1.5 text-[13px]">
+            {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte) */}
+            <div className="mt-2 grid grid-cols-3 gap-1.5 text-[13px]">
               <Button className="!px-1" onClick={() => triage(it, 'task')}>Tâche</Button>
-              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'list' })}>Liste</Button>
+              <Button className="!px-1" disabled={!it.text?.trim() || busyId === it.id} onClick={() => toAgenda(it)}>{busyId === it.id ? '…' : 'Agenda'}</Button>
               <Button className="!px-1" onClick={() => triage(it, 'note')}>Note</Button>
+              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'list' })}>Liste</Button>
               <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'resolution' })}>Suivi</Button>
               <Button className="!px-1" variant="ghost" onClick={() => dismiss(it)}>Jeter</Button>
             </div>

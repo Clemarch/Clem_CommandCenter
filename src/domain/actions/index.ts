@@ -16,7 +16,7 @@ import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrg
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { findDuplicates } from '../rules/duplicates'
-import { cleanTaskTitle, extractReminderOptions } from '../jarvis/parse'
+import { cleanTaskTitle, extractReminderOptions, stripTaskLabel } from '../jarvis/parse'
 import { buildNextOccurrence } from '../rules/recurrence'
 import { suggestTriage } from '../rules/inboxRules'
 import { computeLinks, keywordsOf, buildIdf, type LinkDoc } from '../rules/linking'
@@ -155,6 +155,8 @@ export interface TaskInput {
   alarm?: boolean
 }
 
+const capFirst = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x)
+
 export async function createTask(input: TaskInput, log?: UndoLog): Promise<string> {
   const now = new Date()
   const id = uid()
@@ -162,7 +164,8 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
   let task: Task = {
     id,
     kind,
-    title: essentialTitle(input.title.trim()) || 'Sans titre',
+    // V0.44 : jamais « Tâche : … » en tête de titre, d'où que vienne la tâche (Jarvis, IA, Inbox, e-mail)
+    title: capFirst(essentialTitle(stripTaskLabel(input.title.trim()))) || 'Sans titre',
     details: input.details,
     status: 'active',
     importance: input.importance ?? 0,
@@ -204,6 +207,7 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Undo
   const t = await DB.tasks.get(id)
   if (!t) throw new Error('Tâche introuvable')
   let next: Task = { ...t, ...patch, updatedAt: nowIso() }
+  if (typeof patch.title === 'string') next.title = capFirst(stripTaskLabel(patch.title.trim())) || t.title
   // Une nouvelle date sans précision : l'heure « calée » ne tient plus (V0.18)
   if ('dueAt' in patch && !('timed' in patch)) delete next.timed
   if (next.recurrence && !next.seriesId) next.seriesId = next.id
@@ -385,6 +389,22 @@ export async function shortenTitles(): Promise<{ count: number; examples: string
  * (« …, rappel 5 min après » devient une vraie relance), puis fusionne les doublons
  * (la première formulation est gardée et reprend les réglages des autres). Un seul Annuler.
  */
+/**
+ * V0.44 : une seule fois, les titres déjà enregistrés avec « Tâche : … » en tête sont corrigés.
+ * Ne touche qu'au début du titre (l'étiquette), jamais au reste.
+ */
+export async function repairTaskLabels(): Promise<number> {
+  if (await getMeta<boolean>('labelFix44')) return 0
+  let n = 0
+  const open = await DB.tasks.filter((t) => !t.deletedAt && t.status !== 'done').toArray()
+  for (const t of open) {
+    const clean = stripTaskLabel(t.title)
+    if (clean && clean !== t.title) { await DB.tasks.update(t.id, { title: clean[0].toUpperCase() + clean.slice(1), updatedAt: nowIso() }); n++ }
+  }
+  await setMeta('labelFix44', true)
+  return n
+}
+
 export async function tidyTasks(): Promise<{ repaired: number; removed: number; titles: string[]; undo: Undo }> {
   const log = new UndoLog()
   let repaired = 0

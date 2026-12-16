@@ -11,6 +11,7 @@ import type { InboxItem, Project, Resolution, ResolutionEntry, Task } from '../.
 import type { TripRecord } from '../../domain/tripImport'
 import { useNow } from '../../app/lifecycle'
 import { MeetingCard } from './MeetingCard'
+import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
@@ -102,15 +103,15 @@ export function DashboardView() {
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
       db.resolutionEntries.toArray(),
       db.inbox.where('status').equals('new').toArray(),
-      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut']),
+      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut', 'nowCard']),
     ])
     // Les événements capturés pas encore dans le Calendrier comptent déjà dans l'agenda du jour
     const drafts = (backup[3]?.value as CalDraft[] | undefined) ?? []
     // Les créneaux des tâches (V0.15) reviennent du Calendrier : la tâche est déjà dans l'agenda
     const mine = taskEventIds(drafts)
     const events = [...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
-    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events }
-  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[] })
+    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events, nowCard: backup[4]?.value === true }
+  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[], nowCard: false })
 
   const cal = useAgendaData()
   // V0.42 : ton rythme appris (durées réelles) corrige ce qui tient avant le prochain rendez-vous
@@ -181,21 +182,23 @@ export function DashboardView() {
   const blocks: Record<string, ReactNode> = {
     trip: <TripCard key="trip" now={now} onNote={(id) => push({ kind: 'note', id })} onProject={(id) => push({ kind: 'project', id })} />,
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
-    now: part === 'day' && (view.pick ?? view.focus[0]) && <NowCard key="now" task={view.pick?.task ?? view.focus[0]} pick={view.pick} next={view.agenda.free[0]} onDone={() => a.complete(view.pick?.task ?? view.focus[0])} onSnooze={() => a.setSnoozing(view.pick?.task ?? view.focus[0])} onOpen={() => a.open(view.pick?.task ?? view.focus[0])} onFocus={() => { const t = view.pick?.task ?? view.focus[0]; openFocus({ taskId: t.id, title: t.title }) }} />,
+    // V0.44 : masquée par défaut (Réglages › Jarvis › Autopilote pour la remettre)
+    now: data.nowCard && part === 'day' && (view.pick ?? view.focus[0]) && <NowCard key="now" task={view.pick?.task ?? view.focus[0]} pick={view.pick} next={view.agenda.free[0]} onDone={() => a.complete(view.pick?.task ?? view.focus[0])} onSnooze={() => a.setSnoozing(view.pick?.task ?? view.focus[0])} onOpen={() => a.open(view.pick?.task ?? view.focus[0])} onFocus={() => { const t = view.pick?.task ?? view.focus[0]; openFocus({ taskId: t.id, title: t.title }) }} />,
     calout: <CalendarOutCard key="calout" now={now} />,
     mail: <MailOfTheDay key="mail" />,
     meeting: <MeetingCard key="meeting" now={now} />,
+    context: <ContextCard key="context" now={now} />,
     load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
-    focus: <TodayBlock key="focus" tasks={part === 'day' ? view.today.filter((t) => t.id !== (view.pick?.task ?? view.focus[0])?.id) : view.today} title={part === 'day' ? 'ENSUITE' : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
+    focus: <TodayBlock key="focus" tasks={part === 'day' && data.nowCard ? view.today.filter((t) => t.id !== (view.pick?.task ?? view.focus[0])?.id) : view.today} title={part === 'day' ? (data.nowCard ? 'ENSUITE' : 'AUJOURD’HUI') : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
-  const order = part === 'morning' ? ['meeting', 'focus', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : ['meeting', 'review', 'focus', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
+  const order = part === 'morning' ? ['meeting', 'focus', 'context', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'context', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['meeting', 'review', 'focus', 'context', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>

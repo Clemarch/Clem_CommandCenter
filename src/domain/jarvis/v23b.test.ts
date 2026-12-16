@@ -49,7 +49,9 @@ describe('V0.23 : Claude, mémoire, revue, réponses rapides, notifications', ()
     for (const t of ['appeler maman ce soir', 'ajoute du lait', 'rdv dentiste jeudi 14h']) expect(tierOf(t), t).toBe('fast')
     expect(tierOf('appeler le garage demain')).toBe('fast')
     expect(tierOf('organise ma semaine : déplace toutes les tâches en retard, garde mes matinées libres et préviens-moi des conflits avec les rendez-vous')).toBe('heavy')
-    expect(tierOf('range ça', 'un long contenu joint')).toBe('heavy')
+    // V0.44 : un contenu joint court reste à Haiku ; un long (plus de 3 000 signes) passe à Sonnet
+    expect(tierOf('range ça', 'un court contenu joint')).toBe('fast')
+    expect(tierOf('range ça', 'x'.repeat(3001))).toBe('heavy')
   })
 
   it('mémoire : « retiens que… » est compris, sans doublon, et s’annule', async () => {

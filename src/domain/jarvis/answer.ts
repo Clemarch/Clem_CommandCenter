@@ -458,7 +458,7 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, 'fast'))
   try {
-    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, HEAVY_WORDS.test(question) || question.length > 200 ? 'heavy' : 'fast', 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
+    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, HEAVY_WORDS.test(question) || question.length > 280 || (attached?.length ?? 0) > 3000 ? 'heavy' : 'fast', 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
     if (!res.ok) throw new AiError(res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
     return ((await res.json()) as { content?: string }).content ?? ''
   } catch (e) {

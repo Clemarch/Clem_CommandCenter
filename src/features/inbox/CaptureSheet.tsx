@@ -11,6 +11,7 @@ import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
 import { runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { useJarvisToast } from '../jarvis/JarvisBar'
+import { DEST_LABEL, routeTo, type Dest } from '../../domain/jarvis/dest'
 
 export function CaptureSheet() {
   const { captureOpen, setCaptureOpen, push } = useNav()
@@ -26,6 +27,8 @@ export function CaptureSheet() {
     return next
   })
   const [busy, setBusy] = useState(false)
+  // V0.44 : destination choisie à la capture (Auto = Jarvis décide, comme avant)
+  const [dest, setDest] = useState<'auto' | Dest>('auto')
   const [rec, setRec] = useState<Recording | null>(null)
   const [recMs, setRecMs] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -56,6 +59,12 @@ export function CaptureSheet() {
     if (!t) return
     setBusy(true)
     try {
+      if (dest !== 'auto') {
+        const r = await routeTo(t, dest)
+        if (r.ok || !r.keepText) { setText(''); setDest('auto'); close() }
+        showJarvis(r)
+        return
+      }
       if (isJarvisText(t)) {
         // « Jarvis, … » tapé ou dicté dans la capture : exécuté tout de suite
         const r = await runJarvis(t)
@@ -144,19 +153,6 @@ export function CaptureSheet() {
     }
   }
 
-  /** V0.31 : « En note » → une vraie note tout de suite, sans passer par l'Inbox ni l'IA. */
-  const toNote = async () => {
-    const t = text.trim()
-    if (!t) return
-    setBusy(true)
-    try {
-      const { quickNote } = await import('../../domain/notes/organize')
-      const n = await quickNote(t)
-      setText(''); close()
-      toast.show('Note créée', { action: { label: 'Ouvrir', run: () => push({ kind: 'note', id: n.id }) } })
-    } finally { setBusy(false) }
-  }
-
   const s = Math.floor(recMs / 1000)
   return (
     <Sheet open={captureOpen} onClose={close} title="Capture">
@@ -170,6 +166,15 @@ export function CaptureSheet() {
         enterKeyHint="send"
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitText() } }}
       />
+      <div role="radiogroup" aria-label="Où ça va" className="mt-2 flex items-center gap-1.5 text-[13.5px]">
+        <span className="text-ink-3">Vers</span>
+        {(['auto', 'task', 'event', 'note'] as const).map((k) => (
+          <button key={k} role="radio" aria-checked={dest === k} onClick={() => setDest(k)}
+            className={`tap rounded-full px-3 py-1 ${dest === k ? 'bg-accent font-semibold text-accent-ink' : 'bg-bg-2 text-ink-2'}`}>
+            {k === 'auto' ? 'Auto' : DEST_LABEL[k]}
+          </button>
+        ))}
+      </div>
       <div className="mt-3 flex items-center gap-2">
         <Button aria-label="Photo" onClick={() => fileRef.current?.click()} disabled={busy || !!rec}><IconCamera /></Button>
         <Button aria-label={rec ? 'Arrêter' : 'Mémo vocal'} onClick={toggleRec} disabled={busy} className={rec ? '!bg-accent !text-accent-ink' : ''}>
@@ -178,12 +183,11 @@ export function CaptureSheet() {
         <Button aria-label="Coller" onClick={paste} disabled={busy || !!rec}><IconLink /></Button>
         <Button aria-label="Importer un PDF" onClick={() => pdfRef.current?.click()} disabled={busy || !!rec} className="text-[14px] font-semibold">PDF</Button>
         <div className="flex-1" />
-        <Button onClick={toNote} disabled={busy || !text.trim() || !!rec} className="text-[14px] font-semibold">En note</Button>
-        <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>Capturer</Button>
+        <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>{dest === 'auto' ? 'Capturer' : 'Ranger'}</Button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
       <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => onPdf(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. Le tri se fait ensuite dans l’Inbox ; « En note » l’enregistre directement comme note. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches ; tout autre PDF (facture, courrier, devis…) devient une note avec le PDF joint, lisible dans l’app.</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. « Vers » choisit la destination : Auto laisse Jarvis ranger (ou l’Inbox s’il hésite), Tâche, Agenda (un événement daté) ou Note la range tout de suite. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches ; tout autre PDF (facture, courrier, devis…) devient une note avec le PDF joint, lisible dans l’app.</p>
     </Sheet>
   )
 }

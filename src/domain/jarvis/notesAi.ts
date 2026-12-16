@@ -26,7 +26,8 @@ avec une durée estimée entre parenthèses quand c'est utile (ex. « (30 min) �
 export async function aiText(ep: AiEndpoint, system: string, user: string, opts: { json?: boolean; maxTokens?: number; fetchImpl?: typeof fetch; tier?: 'fast' | 'heavy'; feature?: AiFeature } = {}): Promise<string> {
   const f = opts.fetchImpl ?? fetch
   const ctrl = new AbortController()
-  const tier = opts.tier ?? 'heavy'
+  // V0.44 : Haiku par défaut (synthèse, cohérence) ; Sonnet seulement si l'appelant le demande
+  const tier = opts.tier ?? 'fast'
   const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, tier))
   try {
     const res = await f(`${ep.url}/ai/chat`, {

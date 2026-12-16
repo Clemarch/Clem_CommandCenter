@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: tachometer-alt;
-// ===== COCKPIT WIDGET — VERSION V0.23 (09/12/2026) =====
+// ===== COCKPIT WIDGET — VERSION V0.44 (16/12/2026) =====
 
 /**
  * Cockpit Widget : le résumé du jour sur l'écran d'accueil (ou l'écran verrouillé).
@@ -18,6 +18,10 @@
  * Ils lancent les raccourcis « Jarvis » et « Jarvis voix » (à créer une fois, docs/CAPTURER_PARTOUT.md §5) :
  * ta phrase part dans la boîte aux lettres sans ouvrir l'app. Toucher ailleurs ouvre le Cockpit.
  * En petite taille et sur l'écran verrouillé, le widget lance « Jarvis ».
+ *
+ * V0.44 : écran verrouillé avec compte à rebours jusqu'au prochain rendez-vous, tenu à jour par iOS
+ * à la minute près (« dans 25 min ») même sans rafraîchir le widget. Trois formats :
+ * rectangulaire (rendez-vous + compte à rebours + priorité), rond (minutes restantes), en ligne (prochain rendez-vous au-dessus de l'heure).
  */
 
 const APP_URL = 'https://clemarch.github.io/Clem_CommandCenter/'
@@ -57,11 +61,38 @@ function build(s, family) {
   const today = s.day === now.toISOString().slice(0, 10) || new Date(s.at).toDateString() === now.toDateString()
 
   if (family === 'accessoryRectangular' || family === 'small') w.url = JARVIS_KEYS
+  // V0.44 : le prochain rendez-vous à venir, avec son heure de début (compte à rebours tenu par iOS)
+  const upcoming = (s.next || []).find((n) => n && n.at && new Date(n.at) > now)
   if (family === 'accessoryRectangular') {
-    const first = (s.next || []).find(Boolean)
-    line(w, first ? first.h + ' ' + first.t : (s.focus[0] ? s.focus[0].t : 'Rien de prévu'), { bold: true, size: 13 })
-    if (s.focus[0] && first) line(w, '› ' + s.focus[0].t, { size: 12 })
-    if (s.inbox || s.late) line(w, [s.late ? s.late + ' en retard' : '', s.inbox ? s.inbox + ' à trier' : ''].filter(Boolean).join(' · '), { size: 11 })
+    if (upcoming) {
+      line(w, upcoming.h + ' ' + upcoming.t, { bold: true, size: 13 })
+      const d = w.addDate(new Date(upcoming.at))
+      d.applyRelativeStyle()
+      d.font = Font.systemFont(12)
+      d.lineLimit = 1
+    } else line(w, s.focus[0] ? s.focus[0].t : 'Rien de prévu', { bold: true, size: 13 })
+    if (s.focus[0] && upcoming) line(w, '› ' + s.focus[0].t, { size: 11 })
+    else if (s.inbox || s.late) line(w, [s.late ? s.late + ' en retard' : '', s.inbox ? s.inbox + ' à trier' : ''].filter(Boolean).join(' · '), { size: 11 })
+    if (upcoming) w.refreshAfterDate = new Date(upcoming.at)
+    return w
+  }
+  if (family === 'accessoryCircular') {
+    w.url = APP_URL
+    const mins = upcoming ? Math.max(0, Math.round((new Date(upcoming.at) - now) / 60000)) : null
+    const big = w.addText(mins === null ? '–' : mins >= 120 ? Math.round(mins / 60) + 'h' : String(mins))
+    big.font = Font.boldSystemFont(16)
+    big.centerAlignText()
+    const small = w.addText(mins === null ? 'libre' : mins >= 120 ? 'avant rdv' : 'min')
+    small.font = Font.systemFont(9)
+    small.centerAlignText()
+    w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000)
+    return w
+  }
+  if (family === 'accessoryInline') {
+    // Une seule ligne au-dessus de l'heure : iOS n'en affiche qu'une
+    w.url = APP_URL
+    w.addText(upcoming ? upcoming.h + ' ' + upcoming.t : (s.focus[0] ? '○ ' + s.focus[0].t : 'Rien de prévu'))
+    if (upcoming) w.refreshAfterDate = new Date(upcoming.at)
     return w
   }
 

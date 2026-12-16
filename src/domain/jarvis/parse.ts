@@ -36,6 +36,8 @@ export interface Ctx {
   wordRules?: WordRule[]
   /** Ce que Jarvis sait de l'utilisateur (V0.23), en phrases courtes. */
   memory?: string[]
+  /** V0.44 : fiche « Mon contexte » (résumé court), pour que Jarvis connaisse ta vie. */
+  life?: string
   /** Derniers échanges avec Jarvis, en texte court (V0.18) : pour comprendre « tu t'es trompé, c'était l'autre ». */
   history?: string
   /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
@@ -317,7 +319,32 @@ const TASK_ORDER = /^(?:(?:est-ce que )?(?:tu peux|peux-tu|pourrais-tu|tu pourra
 export function stripTaskOrder(raw: string): string {
   const t = raw.trim()
   const m = TASK_ORDER.exec(t) ?? TASK_WANT.exec(t)
-  return m && m[0].trim() ? t.slice(m[0].length).replace(/^[\s,;:.-]+/, '').trim() : t
+  return stripTaskLabel(m && m[0].trim() ? t.slice(m[0].length).replace(/^[\s,;:.-]+/, '').trim() : t)
+}
+
+/**
+ * V0.44 : un titre ne commence jamais par l'étiquette de ce qu'il est. « Tâche : appeler maman », « Tâche appeler
+ * le garage », « Nouvelle tâche - payer la facture », « Rappel : rappeler Paul », « To-do : laver » → l'action seule.
+ * « Tâches administratives » (un sujet) ou « Rappel vaccin » (sans séparateur ni verbe) restent tels quels.
+ */
+const LABEL_HEAD = /^(?:(?:une?|la|ma|nouvelle|petite|autre)\s+)?(?:t[âa]che|todo|to-do|rappel|[àa] faire|action|reminder)(?:\s+(?:[àa] faire|de rappel|importante|urgente|rapide|simple))?/i
+const INFINITIVE = String.raw`(?:(?:me|m'|se|s'|te|t')\s*)?\p{L}+(?<!è)(?:er|ir|re|oir)\b`
+const LABEL_SEP = new RegExp(String.raw`^\s*(?:[:\-–—>»|«"“]+\s*|\s+(?:pour|afin\s+de|afin\s+d'|qui\s+consiste\s+[àa]|consistant\s+[àa]|de|d')\s*(?=${INFINITIVE})|\s+(?=${INFINITIVE}))`, 'iu')
+export function stripTaskLabel(raw: string): string {
+  let t = raw.trim()
+  for (let i = 0; i < 2; i++) {
+    const h = LABEL_HEAD.exec(t)
+    if (!h) break
+    const after = t.slice(h[0].length)
+    const s = LABEL_SEP.exec(after)
+    if (!s) break
+    // « Rappel loyer », « Rappel dossier » : après « rappel », seul un séparateur (« : », « - », « pour ») compte
+    if (/^(?:\S+\s+)?(?:rappel|reminder)$/i.test(h[0].trim()) && !/[:\-–—>»|«"“]|pour|afin|de|d'/i.test(s[0])) break
+    const rest = after.slice(s[0].length).replace(/^[\s,;:.\-–—«"“]+/, '').replace(/\s*[»"”]\s*$/, '').trim()
+    if (rest.length < 3) break
+    t = rest
+  }
+  return t
 }
 
 /**

@@ -11,7 +11,7 @@
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
-import type { Command, Ctx, RichItem, TaskPatch } from './parse'
+import { stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
 import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
@@ -104,6 +104,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     const soft = focus.every((f) => (f as { auto?: boolean }).auto)
     if (named.length) lines.push(soft ? `OBJET OUVERT À L'ÉCRAN (la phrase en parle si elle dit « ça », « la », « supprime », « c'est fait »… ; sinon c'est une nouvelle demande) : ${named.join(' ; ')}` : `OBJETS CITÉS PAR L'UTILISATEUR (la phrase parle d'eux) : ${named.join(' ; ')}`)
   }
+  if (ctx.life) lines.push(`Fiche « Mon contexte » de l'utilisateur (sa vie, ses proches, ses échéances ; à respecter, ne la recopie pas) :\n${ctx.life}`)
   if (ctx.memory?.length) lines.push('Ce que tu sais de l\'utilisateur (préférences, vocabulaire, habitudes ; à respecter) :\n' + ctx.memory.slice(0, 40).map((m) => `- ${m.slice(0, 220)}`).join('\n'))
   if (ctx.lessons?.length) {
     lines.push('Corrections passées (ne refais pas ces erreurs) :\n' + ctx.lessons.slice(0, 8).map((l) => `- « ${l.said.slice(0, 100)} » : pas « ${l.wrong.slice(0, 80)} », mais « ${l.right.slice(0, 80)} »`).join('\n'))
@@ -123,7 +124,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
+- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
 - {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact, document, voice ; "NEW" = la liste créée par une action "list" plus haut)
 - {"type":"list","name":"Recommandations Thaïlande","project":"P1"|"NEW"?}  (créer une liste thématique quand aucune liste listée ne correspond)
 - {"type":"listCheck","item":"I1"}
@@ -202,6 +203,7 @@ Règles :
 - Ne crée une tâche que pour une NOUVELLE chose à faire. Titre = l'action seule, jamais la phrase entière.
 - Utilise seulement les identifiants fournis (L1, I2, R3, P1, T4…). N'invente jamais d'identifiant.
 - Une phrase peut contenir plusieurs actions : une action par chose demandée.
+- LIEU (« quand je serai au supermarché », « en arrivant au bureau », « à la pharmacie, prendre… ») = task SANS date avec "tags" = le lieu : courses (supermarché, magasin), pharmacie, bureau, maison, colis (poste, point relais), bricolage, gare, boulangerie, sinon "lieu-<mot>" (« au garage » → "lieu-garage"). Le Cockpit la montre en arrivant sur place. Le lieu ne reste pas dans le titre.
 - "rappelle-moi de…", "il faut…", "penser à…" = task. "demain matin" = 09:00 sauf heure donnée, "ce soir" = 19:00.
 - "avant/d'ici/au plus tard" = deadline. "relance N min" = followUpMin. "sonnerie/alarme/réveil" = alarm.
 - "j'ai fait…" sur un suivi = increment ; sur une tâche en cours = complete ; sur un fil = session.
@@ -209,6 +211,7 @@ Règles :
 - Si la phrase corrige la dernière action (« non », « tu t'es trompé », « je voulais », « plutôt »), modifie l'élément de la « Dernière action » (edit, toNote, toList, moveItem, delete) au lieu d'en créer un nouveau.
 - Pour changer l'heure d'une tâche existante : snooze avec une date. Pour ses réglages (relance, sonnerie, niveaux, titre) : edit. Ne recrée jamais une tâche qui existe déjà dans la liste.
 - Titre de tâche : court, commence par un verbe à l'infinitif, majuscule au début.
+- Un titre ne commence JAMAIS par « Tâche », « Tâche : », « Nouvelle tâche », « Rappel : », « To-do », « À faire » ni par le nom de l'action : l'app sait déjà que c'est une tâche. « Tâche : appeler maman » est faux, « Appeler maman » est juste. Pareil pour un événement (jamais « Événement : … ») et une note (jamais « Note : … »).
 - TITRE PROPRE : un titre ne contient jamais un mot de réglage. Intensités (hyper, très, super, méga, assez, plutôt, un peu, pas), niveaux (important, urgent, prioritaire), fréquence (parfois, souvent, tous les jours, de temps en temps), nature (continu, en continu, au long cours, récurrent), effort (rapide, vite fait, léger, gros morceau), moments et dates : ils deviennent des champs (importance, urgency, thread, nudgeEveryDays, every, durationMin, due) et disparaissent du titre. « tâche continue » ou « en continu » = "thread":true ; « parfois » ou « de temps en temps » = "thread":true et "nudgeEveryDays":7.
 - MOTS-RÈGLES de l'utilisateur (liste « Mots-règles » du contexte) : ils priment sur ces valeurs par défaut.
 - RENOMMER SELON UNE CONSIGNE (« renomme-le, il doit être court, clair, efficace », « reformule le titre », « rends-le actionnable ») : "edit" (ou "noteEdit"/"projectEdit") avec un NOUVEAU titre qui réécrit le titre ACTUEL de la cible selon la consigne. Ne recopie jamais la consigne dans le titre. Ex. cible « Continue de trier mes photos avec mon app de triage. Rappel tous les 2 » + « il doit être succinct, clair et efficace » → "title":"Trier mes photos".
@@ -277,7 +280,8 @@ function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
 export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, busy: Busy[] = []): Command | null {
   switch (a.type) {
     case 'task': {
-      const title = str(a.title, 140)
+      // V0.44 : « Tâche : appeler maman » → « Appeler maman »
+      const title = str(a.title, 140) && stripTaskLabel(str(a.title, 140)!)
       if (!title) return null
       const followUp = typeof a.followUpMin === 'number' && a.followUpMin > 0 && a.followUpMin <= 240 ? Math.round(a.followUpMin) : undefined
       return {
@@ -352,7 +356,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
       return taskId ? { kind: 'session', taskId, ...(str(a.note) ? { note: str(a.note, 500) } : {}) } : null
     }
     case 'note': {
-      const title = str(a.title, 120)
+      const title = str(a.title, 120)?.replace(/^(?:nouvelle\s+)?note\s*[:\-–—]\s*/i, '').trim()
       if (!title) return null
       return { kind: 'note', title, body: str(a.body, 4000) ?? '', projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags), ...(a.project === 'NEW' ? { newProject: true } : {}) }
     }
@@ -431,7 +435,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
     }
     case 'tidy': return { kind: 'tidy' }
     case 'event': {
-      const title = str(a.title, 140)
+      const title = str(a.title, 140)?.replace(/^(?:nouvel?\s+)?(?:[ée]v[ée]nement|rdv|agenda)\s*[:\-–—]\s*/i, '').trim()
       const start = dateOf(a.start, now)
       if (!title || !start) return null
       const end = dateOf(a.end, now)
@@ -685,7 +689,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
@@ -710,14 +714,29 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
 }
 
 /**
- * Demande difficile (V0.23) → Sonnet 5.5 ; le reste → Haiku 5.5. Décidé sur l'iPhone, sans appel à l'IA :
- * contenu joint, texte long, plusieurs demandes enchaînées, actions en chaîne (« toutes », « range »),
- * planning et replanification, découpage de projet, scénarios « et si », synthèse et arbitrage.
+ * Demande difficile → Sonnet 5.5 ; le reste → Haiku 5.5. Décidé sur l'iPhone, sans appel à l'IA.
+ * V0.44 : Haiku plus souvent, pour réduire les coûts. Sonnet seulement pour ce qui demande vraiment de raisonner :
+ * planifier ou replanifier, découper, scénarios « et si », synthèse et arbitrage, longue consigne (plus de 280 signes),
+ * long contenu joint (itinéraire, PDF, plus de 3 000 signes) ou au moins 3 demandes enchaînées.
+ * « range », « toutes les… », « cale », « semaine », « bilan », un e-mail court ou une capture restent à Haiku.
  */
-export const HEAVY_WORDS = /\b(?:toutes?|tous|chaque|range|r[ée]organise|nettoie|trie|fais le m[ée]nage|organise|planifie|replanifie|re-?planifie|d[ée]cale tout|cale|time[- ]?block|d[ée]coupe|d[ée]compose|[ée]tapes|semaine|et si|what[- ]if|impact|arbitre|priorise|compare|synth[èe]se|contradictions?|bilan)\b/i
-export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
-  return attached || text.length > 160 || looksMulti(text) || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
+export const HEAVY_WORDS = /\b(?:r[ée]organise|organise|planifie|replanifie|re-?planifie|d[ée]cale tout|time[- ]?block|d[ée]coupe|d[ée]compose|et si|what[- ]if|arbitre|priorise|synth[èe]se|contradictions?)\b/i
+/** Contenu joint au-delà duquel Sonnet lit mieux (itinéraire, long PDF, fil d'e-mails). */
+export const HEAVY_ATTACHED = 3000
+/** Nombre de demandes enchaînées dans une phrase (« ajoute…, puis reporte…, et note… »). */
+export function multiCount(text: string): number {
+  const t = text.toLowerCase()
+  const verbs = "rappelle|ajoute|mets|met|note|cr[ée]e|coche|reporte|d[ée]cale|j'ai|il faut|pense|penser|appelle|ach[eè]te|prends|prendre|supprime|range"
+  return 1 + (t.match(new RegExp(`(?:\\b(?:et|puis|ensuite|aussi)\\b|[.;,])\\s*(?:aussi\\s+)?(?:${verbs})`, 'g'))?.length ?? 0)
 }
+export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
+  if (attached && (attached.length > HEAVY_ATTACHED || TRIP_LIKE.test(attached))) return 'heavy'
+  return text.length > 280 || multiCount(text) >= 3 || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
+}
+/** Itinéraire ou programme : plusieurs étapes à poser dans l'agenda, Sonnet les suit mieux. */
+const TRIP_LIKE = /\b(?:itin[ée]raire|programme du s[ée]jour|carnet de voyage|jour\s*\d+\s*:)/i
+/** V0.44 : Haiku passe la main à Sonnet seulement s'il ne trouve rien ou s'il devine vraiment (avant : sous 0,75). */
+export const ESCALATE_BELOW = 0.5
 
 export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy'): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
@@ -729,7 +748,7 @@ export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = 
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
   // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
   const settled = plan.warning || (plan.say && !plan.commands.length)
-  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && (!plan.commands.length || plan.confidence < SURE)) {
+  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && (!plan.commands.length || plan.confidence < ESCALATE_BELOW)) {
     return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy')
   }
   return plan
