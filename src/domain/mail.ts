@@ -15,7 +15,7 @@ export type RuleKind = keyof MailRules
 /** V0.31.1 : ok, auth (de ton côté : mot de passe changé, accès retiré), service (panne du fournisseur ou du réseau), config (réglage manquant). */
 export type BoxState = 'ok' | 'auth' | 'service' | 'config' | 'unknown' | 'paused'
 /** V0.34.1 : `paused` = mise en pause par toi ; `held` = identifiants refusés, le Cockpit ne réessaie plus seul. */
-export interface MailBoxStatus { key: string; box: string; user?: string; /** V0.37.1 : dossiers Spam/Corbeille/Archives choisis pour cette boîte */ mapped?: boolean; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string }
+export interface MailBoxStatus { key: string; box: string; user?: string; /** V0.37.1 : dossiers Spam/Corbeille/Archives choisis pour cette boîte */ mapped?: boolean; google?: boolean; paused?: boolean; held?: boolean; at?: string; read: number; kept: number; aside: number; error?: string; state?: BoxState; okAt?: string; checkedAt?: string; since?: string; /** V0.43 : prochain essai automatique après un refus ou une panne */ retryAt?: string }
 /** V0.37 : Google Drive connecté pour le widget Claude (jamais le jeton). */
 export interface DriveStatus { user: string; wrote?: string; error?: string }
 export interface MailStatus { configured: boolean; google?: boolean; drive?: DriveStatus | null; auto?: boolean; at?: string; read?: number; kept?: number; aside?: number; boxes?: MailBoxStatus[]; error?: string }
@@ -144,9 +144,9 @@ export const cachedRead = async (id: string) => (await readCache()).find((c) => 
 /** Fetch refusé sans réponse (pas de réseau, serveur injoignable) : pas une erreur du serveur. */
 export const isNetworkError = (e: unknown) => e instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)
 
-export async function readMail(id: string): Promise<MailRead & { offline?: boolean }> {
+export async function readMail(id: string, soft = false): Promise<MailRead & { offline?: boolean }> {
   try {
-    const r = await call<MailRead>('/mail/read', { method: 'POST', body: JSON.stringify({ id }) })
+    const r = await call<MailRead>('/mail/read', { method: 'POST', body: JSON.stringify(soft ? { id, soft: true } : { id }) })
     await setMeta(READ_CACHE, keepRead(await readCache(), r)).catch(() => {})
     return r
   } catch (e) {
@@ -162,7 +162,8 @@ export async function prefetchMail(list: MailList): Promise<number> {
   const next = list.messages.filter((m) => !have.has(m.id)).slice(0, PREFETCH)
   let n = 0
   for (const m of next) {
-    try { await readMail(m.id); n++ } catch { break }
+    // V0.43.1 : lecture d'avance « douce » : La Poste n'est jamais contactée pour ça (seulement ce que le serveur a déjà)
+    try { await readMail(m.id, true); n++ } catch (e) { if (isNetworkError(e)) break }
   }
   return n
 }
@@ -300,6 +301,13 @@ const hm = (iso: string, now: Date) => {
   return d.toDateString() === now.toDateString() ? `à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
 }
 
+/** V0.43 : une heure à venir : « à 15:00 » aujourd'hui, « le 17 déc. à 15:00 » sinon. */
+function whenAt(iso: string, now: Date): string {
+  const d = new Date(iso)
+  const t = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  return d.toDateString() === now.toDateString() ? `à ${t}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${t}`
+}
+
 /** Pastille, libellé court et explication de l'état d'une boîte (V0.31.1). */
 export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; label: string; detail: string } {
   const state = b.state ?? (b.error ? 'service' : b.at ? 'ok' : 'unknown')
@@ -307,9 +315,16 @@ export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; to
   const lastOk = b.okAt ? ` Dernière connexion réussie ${hm(b.okAt, now)}.` : ' Jamais connectée.'
   switch (state) {
     case 'ok': return { dot: '🟢', tone: 'ok', label: `connectée${b.checkedAt ? ` · ${hm(b.checkedAt, now)}` : ''}`, detail: `${b.box} est connectée et répond.${b.checkedAt ? ` Vérifiée ${hm(b.checkedAt, now)}.` : ''}${b.at ? ` Dernière relève ${hm(b.at, now)}.` : ''}` }
-    case 'auth': return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse les identifiants enregistrés dans le Cockpit (mot de passe changé, mot de passe d'app révoqué ou autorisation Google retirée). ${b.held ? 'Pour ne pas faire bloquer ton compte, le Cockpit ne réessaie plus seul : il repart quand le secret change, ou avec « Réessayer ». ' : ''}${b.google ? 'Reconnecte le compte dans ⚙︎.' : 'Remplace le secret dans Cloudflare.'}${lastOk} Détail : ${b.error ?? ''}` }
+    case 'auth': {
+      // V0.43 : un refus peut aussi être un blocage temporaire du compte (La Poste) ; chaque essai le prolonge
+      const poste = /la poste/i.test(b.box)
+      const why = b.google ? 'autorisation Google retirée ou expirée' : poste ? 'compte bloqué temporairement par La Poste pour sécurité, ou mot de passe changé' : "mot de passe changé ou mot de passe d'app révoqué"
+      const next = b.retryAt && new Date(b.retryAt) > now ? `Pour ne pas prolonger un blocage, le Cockpit ne réessaie pas seul avant ${whenAt(b.retryAt, now)}. ` : b.held ? 'Le Cockpit ne réessaie plus seul : il repart dès que le secret change, ou avec « Réessayer ». ' : ''
+      const fix = b.google ? 'Reconnecte le compte dans ⚙︎.' : poste ? 'Si La Poste t’affiche « compte temporairement bloqué » : connecte-toi sur laposte.net depuis le navigateur, change le mot de passe, puis mets-le dans le secret Cloudflare de la boîte : le Cockpit repart tout seul avec le nouveau.' : 'Remplace le secret dans Cloudflare.'
+      return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse la connexion (${why}). ${next}${fix}${lastOk} Détail : ${b.error ?? ''}` }
+    }
     case 'paused': return { dot: '⏸️', tone: 'idle', label: 'en pause', detail: `${b.box} est en pause : le Cockpit ne s'y connecte plus du tout (ni relève, ni vérification).${lastOk}` }
-    case 'service': return { dot: '🟠', tone: 'warn', label: `service indisponible${since}`, detail: `${b.box} ne répond pas : panne du fournisseur ou du réseau, rien à faire de ton côté. Nouvel essai automatique toutes les 15 minutes.${lastOk} Détail : ${b.error ?? ''}` }
+    case 'service': return { dot: '🟠', tone: 'warn', label: `service indisponible${since}`, detail: `${b.box} ne répond pas : panne du fournisseur ou du réseau, rien à faire de ton côté. ${b.retryAt && new Date(b.retryAt) > now ? `Nouvel essai automatique ${whenAt(b.retryAt, now)} (les essais s'espacent pour ménager la boîte).` : 'Nouvel essai à la prochaine relève.'}${lastOk} Détail : ${b.error ?? ''}` }
     case 'config': return { dot: '⚪️', tone: 'bad', label: 'réglage manquant', detail: `${b.box} : ${b.error ?? 'réglage manquant'}` }
     default: return { dot: '⚪️', tone: 'idle', label: 'pas encore vérifiée', detail: `${b.box} n'a pas encore été vérifiée : touche Vérifier.` }
   }

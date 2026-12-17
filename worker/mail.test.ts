@@ -93,9 +93,9 @@ describe('V0.27 : e-mails relevés en IMAP et triés', () => {
     const log: string[] = []
     // iCloud refuse le nom court : la boîte réessaie avec l'adresse complète
     const r = await pollMail(env, (o: { hostname: string }) => { hosts.push(o.hostname); return fakeImap({ 11: PARCEL, 12: PROMO }, log, (u) => u === '"c"') }, new Date(2026, 11, 12, 9))
-    // Relève, puis relecture complète des colis : l'iCloud réessaie avec l'adresse complète à chaque connexion
-    expect(hosts).toEqual(['imap.gmail.com', 'imap.gmail.com', 'imap.laposte.net', 'imap.laposte.net', 'imap.mail.me.com', 'imap.mail.me.com', 'imap.mail.me.com', 'imap.mail.me.com'])
-    expect(log.filter((l) => l.includes('LOGIN')).map((l) => l.replace(/^\S+ /, ''))).toEqual(['LOGIN "a@gmail.com" ***', 'LOGIN "a@gmail.com" ***', 'LOGIN "b@laposte.net" ***', 'LOGIN "b@laposte.net" ***', 'LOGIN "c" ***', 'LOGIN "c@icloud.com" ***', 'LOGIN "c" ***', 'LOGIN "c@icloud.com" ***'])
+    // V0.43 : relève et relecture complète des colis sur la même connexion ; l'iCloud réessaie avec l'adresse complète
+    expect(hosts).toEqual(['imap.gmail.com', 'imap.laposte.net', 'imap.mail.me.com', 'imap.mail.me.com'])
+    expect(log.filter((l) => l.includes('LOGIN')).map((l) => l.replace(/^\S+ /, ''))).toEqual(['LOGIN "a@gmail.com" ***', 'LOGIN "b@laposte.net" ***', 'LOGIN "c" ***', 'LOGIN "c@icloud.com" ***'])
     // La pub est ignorée partout (règle), le colis part trois fois vers Jarvis
     expect(r).toMatchObject({ configured: true, read: 6, kept: 3, aside: 0 })
         expect(r.boxes.map((b: { box: string }) => b.box)).toEqual(['Gmail', 'La Poste', 'iCloud'])
