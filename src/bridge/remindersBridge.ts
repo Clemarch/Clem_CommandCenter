@@ -81,7 +81,9 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
   const q = quadrant(t)
   const priority: ReminderPriority = q === 'IU' ? 'Haute' : q === 'I' ? 'Moyenne' : q === 'U' ? 'Basse' : 'Aucune'
   let due: string | undefined
-  if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? now.toISOString()
+  // V0.44.1 : sans date, l'échéance est la création de la tâche (stable). Avec « maintenant », le paquet changeait
+  // à chaque minute : Rappels recevait un nouveau dépôt à chaque synchro, et un test échouait à cheval sur une minute.
+  if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? t.createdAt ?? now.toISOString()
   else if (q === 'I') {
     const next9 = atHour(now) > now ? atHour(now) : atHour(addDays(now, 1))
     due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : next9.toISOString()

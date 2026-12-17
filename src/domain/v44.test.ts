@@ -298,3 +298,13 @@ describe('V0.44 audit : garde-fous', () => {
     expect(await A.getMeta('geoCache')).toBeUndefined()
   })
 })
+
+describe('V0.44.1 : paquet vers Rappels stable', () => {
+  it('une tâche importante et urgente sans date garde la même échéance d’une minute à l’autre', async () => {
+    const { selectForExport, buildExportPacket } = await import('../bridge/remindersBridge')
+    const t = { id: 'x', kind: 'task', title: 'Déclarer les impôts', status: 'active', importance: 3, urgency: 3, importanceSource: 'user', urgencySource: 'user', snoozeCount: 0, tags: [], createdAt: '2026-12-16T08:00:00.000Z', updatedAt: '2026-12-16T08:00:00.000Z' } as unknown as Task
+    const at = (m: number) => new Date(2026, 11, 16, 9, m, 59)
+    const body = (now: Date) => buildExportPacket(selectForExport({ tasks: [t], lists: [], listItems: [] }, now), now).split('\n').slice(1).join('\n')
+    expect(body(at(1))).toBe(body(at(2)))
+  })
+})
