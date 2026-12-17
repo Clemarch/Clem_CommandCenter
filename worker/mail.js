@@ -19,7 +19,7 @@ import { cleanMailText, htmlToMarkdown, safeHtml } from './mailtext.js'
 const MAX_PER_RUN = 30
 const FIRST_DAYS = 7
 const TEXT_BYTES = 12 * 1024
-const FULL_BYTES = 300 * 1024
+export const FULL_BYTES = 300 * 1024
 const TEXT_MAX = 6000
 export const MAIL_CONSIGNE = 'trie cet e-mail'
 
@@ -77,7 +77,9 @@ export class Imap {
       // Continuation (« + ») : seulement après un AUTHENTICATE refusé ; une ligne vide clôt l'échange
       if (r.startsWith('+')) { await this.writer.write(enc.encode('\r\n')); continue }
       if (r.startsWith(`${tag} `)) {
-        if (!/^\S+ OK/i.test(r)) throw new Error(`IMAP : ${r.slice(tag.length + 1, 120).replace(/LOGIN.*/i, 'connexion refusée')}`)
+        // V0.43 : la réponse du serveur est gardée telle quelle (elle ne contient jamais le mot de passe) :
+        // « NO Invalid login » devenait « NO Invalid connexion refusée » et passait pour une panne du service
+        if (!/^\S+ OK/i.test(r)) throw new Error(`IMAP : ${r.slice(tag.length + 1, 160)}`)
         // V0.38 : la ligne finale porte parfois une information utile (COPYUID après un UID COPY)
         this.done = r
         return untagged
@@ -86,11 +88,18 @@ export class Imap {
     }
   }
   /** Connexion : mot de passe (LOGIN) ou jeton Google (XOAUTH2). */
+  /** V0.43 : un refus à cette étape est marqué `login` : identifiants refusés ou compte bloqué par le fournisseur. */
   async login(auth) {
-    if (auth.token) {
-      const sasl = btoa(`user=${auth.user}\x01auth=Bearer ${auth.token}\x01\x01`)
-      await this.cmd(`AUTHENTICATE XOAUTH2 ${sasl}`)
-    } else await this.cmd(`LOGIN ${quote(auth.user)} ${quote(auth.pass)}`)
+    try {
+      if (auth.token) {
+        const sasl = btoa(`user=${auth.user}\x01auth=Bearer ${auth.token}\x01\x01`)
+        await this.cmd(`AUTHENTICATE XOAUTH2 ${sasl}`)
+      } else await this.cmd(`LOGIN ${quote(auth.user)} ${quote(auth.pass)}`)
+    } catch (e) {
+      const said = String(e?.message ?? e).replace(/^IMAP : /, '')
+      if (/connexion fermée|ne répond pas/.test(said)) throw e
+      throw Object.assign(new Error(`IMAP : connexion refusée par le serveur (${said})`), { login: true })
+    }
   }
   async close() {
     try { await this.cmd('LOGOUT') } catch { /* déjà fermée */ }
@@ -124,6 +133,16 @@ export function fetchParts(r) {
   return out
 }
 
+/**
+ * V0.43 : une session déjà ouverte (`Imap`) est réutilisée telle quelle et laissée ouverte ;
+ * sinon `src` est une connexion neuve : on s'y connecte puis on la ferme. Une seule connexion par relève.
+ */
+async function using(src, auth, run) {
+  if (src instanceof Imap) return run(src)
+  const imap = await openImap(src, auth)
+  try { return await run(imap) } finally { await imap.close() }
+}
+
 export async function openImap(socket, auth) {
   const imap = new Imap(socket)
   try {
@@ -141,8 +160,7 @@ export async function openImap(socket, auth) {
  * Une seule commande FETCH : en-têtes utiles + début du texte. Renvoie les messages bruts et le nouvel état.
  */
 export async function fetchNew(socket, auth, state = {}, now = new Date()) {
-  const imap = await openImap(socket, auth)
-  try {
+  return using(socket, auth, async (imap) => {
     const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
     const validity = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
     const fresh = !state.last || state.validity !== validity
@@ -162,9 +180,7 @@ export async function fetchNew(socket, auth, state = {}, now = new Date()) {
     }
     const last = uids.length ? Math.max(uids[uids.length - 1], state.last ?? 0) : (fresh ? 0 : state.last)
     return { messages, state: { validity, last } }
-  } finally {
-    await imap.close()
-  }
+  })
 }
 
 /**
@@ -172,8 +188,7 @@ export async function fetchNew(socket, auth, state = {}, now = new Date()) {
  * les `max` plus récents parmi ceux d'UID inférieur à `before`. Ils sont encore là, donc pas encore traités.
  */
 export async function fetchOlder(socket, auth, { validity, before, max = MAX_PER_RUN }) {
-  const imap = await openImap(socket, auth)
-  try {
+  return using(socket, auth, async (imap) => {
     const sel = (await imap.cmd('EXAMINE INBOX')).join('\n')
     const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
     if (validity && v !== validity) return { messages: [], validity: v, more: false, before: 0 }
@@ -192,15 +207,12 @@ export async function fetchOlder(socket, auth, { validity, before, max = MAX_PER
       }
     }
     return { messages, validity: v, more: uids.length > take.length, before: take.length ? take[0] : before }
-  } finally {
-    await imap.close()
-  }
+  })
 }
 
 /** Messages entiers, lus à la demande (« Lire », « Analyser avec Jarvis ») : uid → message brut. */
 export async function fetchFull(socket, auth, { uids, validity, max = FULL_BYTES, folder = 'INBOX' }) {
-  const imap = await openImap(socket, auth)
-  try {
+  return using(socket, auth, async (imap) => {
     // V0.38 : un message rangé par le Cockpit (dossier « À lire ») se relit dans son dossier
     const sel = (await imap.cmd(`EXAMINE ${mailbox(folder)}`)).join('\n')
     const v = +(sel.match(/UIDVALIDITY (\d+)/i)?.[1] ?? 0)
@@ -213,9 +225,7 @@ export async function fetchFull(socket, auth, { uids, validity, max = FULL_BYTES
       if (p.full) out.set(uid, p.full)
     }
     return out
-  } finally {
-    await imap.close()
-  }
+  })
 }
 
 // ─── Dossiers et actions dans la boîte (V0.31) ───────────────────────────────

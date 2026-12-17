@@ -56,7 +56,7 @@ import { handleBackup } from './backup.js'
 import Anthropic from '@anthropic-ai/sdk'
 import { handlePush, runDuePushes } from './push.js'
 import { instagramCode, readPage, safeUrl } from './read.js'
-import { googleCallback, handleMail, pollMail } from './mailcenter.js'
+import { googleCallback, handleMail, keepSessions, pollMail } from './mailcenter.js'
 import { handleShare, servePublicShare } from './share.js'
 import { deleteFile, servePublicFile } from './files.js'
 
@@ -544,7 +544,8 @@ async function route(request, env, fetchImpl, connectImpl) {
     const base = env.DB ? 'base OK' : 'base D1 manquante (liaison DB)'
     const cle = env.TOKEN ? 'clé OK' : 'clé manquante (secret TOKEN)'
     const raccourci = env.SHORTCUT_TOKEN ? ' · clé raccourcis OK' : ''
-    return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}${raccourci}`)
+    const gate = env.MAILGATE ? ' · e-mails relevés depuis l’Europe' : ''
+    return reply(`ok cockpit-mailbox 2 · ${base} · ${cle}${raccourci}${gate}`)
   }
   // V0.30 : liste partagée en lecture seule, le seul accès public (lien impossible à deviner)
   const pub = url.pathname.match(/^\/s\/([^/]+)\/?$/)
@@ -593,7 +594,12 @@ async function route(request, env, fetchImpl, connectImpl) {
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
   }
   // V0.27 → V0.31 : centre e-mails (relève, index, actions dans la boîte, comptes Google) : voir mailcenter.js
-  if (path.startsWith('/mail/')) return handleMail(request, env, path, url, reply, fetchImpl, connectImpl)
+  // V0.43 : tout ce qui se connecte à une boîte passe par la boîte aux lettres e-mails (objet durable en Europe)
+  if (path.startsWith('/mail/')) {
+    const g = GATE_PATHS.has(path) ? mailGate(env) : null
+    if (g) { const r = await g.fetch(request); return new Response(r.body, r) }
+    return handleMail(request, env, path, url, reply, fetchImpl, connectImpl)
+  }
   if (url.pathname.startsWith('/push/')) return handlePush(request, env, url.pathname.replace(/\/$/, ''), CORS, fetchImpl)
 
   const m = url.pathname.match(/^\/box\/([a-z-]+)(\/ack)?\/?$/)
@@ -647,6 +653,43 @@ async function route(request, env, fetchImpl, connectImpl) {
 
 export { pollMail }
 
+// ─── Boîte aux lettres e-mails (V0.43) ───────────────────────────────────────
+/*
+ * Un Worker ordinaire tourne dans le centre Cloudflare le plus proche de qui l'appelle (Bangkok, Singapour,
+ * Paris…) et le déclencheur planifié n'importe où : La Poste voyait des connexions venir de pays différents
+ * à quelques minutes d'écart, le signe d'un compte piraté. Toutes les connexions aux boîtes passent
+ * désormais par un objet durable unique, créé une fois pour toutes en Europe de l'Ouest : même endroit,
+ * une opération à la fois, et une connexion ouverte resservie aux gestes qui s'enchaînent.
+ * Sans la liaison MAILGATE (wrangler.toml), tout fonctionne comme avant, depuis le Worker.
+ */
+const GATE_PATHS = new Set(['/mail/probe', '/mail/check', '/mail/read', '/mail/attachment', '/mail/act', '/mail/sender', '/mail/folders', '/mail/folders/save', '/mail/older'])
+function mailGate(env) {
+  const ns = env.MAILGATE
+  if (!ns?.idFromName) return null
+  // V0.43.1 : région réglable (variable MAIL_REGION : weur par défaut, apac pendant un long séjour en Asie…).
+  // Un objet durable ne déménage jamais : changer de région en crée un nouveau, là-bas.
+  const region = /^(weur|eeur|enam|wnam|apac|apac-ne|apac-se|oc)$/.test(env.MAIL_REGION ?? '') ? env.MAIL_REGION : 'weur'
+  return ns.get(ns.idFromName(region === 'weur' ? 'boites-mail' : `boites-mail-${region}`), { locationHint: region })
+}
+
+export class MailGate {
+  constructor(state, env) {
+    this.state = state
+    this.env = env
+    keepSessions(true)
+  }
+  async fetch(request) {
+    const url = new URL(request.url)
+    const path = url.pathname.replace(/\/$/, '')
+    try {
+      if (path === '/gate/poll') return reply(JSON.stringify(await pollMail(this.env, undefined, new Date(), fetch, true)), 200, 'application/json; charset=utf-8')
+      return await handleMail(request, this.env, path, url, reply, fetch)
+    } catch (e) {
+      return reply(`Erreur : ${e && e.message ? e.message : e}`, 500)
+    }
+  }
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -659,6 +702,10 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runDuePushes(env).catch(() => null))
     // V0.27 : les e-mails, tous les quarts d'heure
-    if (new Date().getUTCMinutes() % 15 < 5) ctx.waitUntil(pollMail(env, undefined, new Date(), fetch, true).catch(() => null))
+    // V0.43 : relevés depuis la boîte aux lettres e-mails (Europe), jamais depuis le centre où tombe le déclencheur
+    if (new Date().getUTCMinutes() % 15 < 5) {
+      const g = mailGate(env)
+      ctx.waitUntil((g ? g.fetch('https://boites-mail/gate/poll', { method: 'POST' }) : pollMail(env, undefined, new Date(), fetch, true)).catch(() => null))
+    }
   },
 }

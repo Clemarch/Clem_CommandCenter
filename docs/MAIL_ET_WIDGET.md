@@ -89,11 +89,39 @@ Utilise **le même projet** que pour la connexion Gmail du Cockpit.
 
 **Quand il se met à jour :** le widget relit le fichier toutes les 30 minutes environ (iOS décide du moment exact), ou quand tu touches ↻. Le fichier, lui, change quand tu ouvres le Cockpit. « Pas à jour » veut dire que le Cockpit n'a pas été ouvert aujourd'hui.
 
-## 4. Si ça coince
+## 4. La Poste : ne plus faire bloquer le compte (V0.43)
+
+La Poste bloque un compte (« Votre compte est temporairement bloqué pour des raisons de sécurité ») quand elle voit des connexions trop nombreuses, trop rapprochées ou venues de pays différents. Chaque nouvel essai pendant le blocage le prolonge.
+
+**Ce que fait le Cockpit depuis la V0.43 :**
+
+| Avant | Maintenant |
+|---|---|
+| Jusqu'à 3 connexions par relève (relève, message entier pour Jarvis, rangement « À lire ») | 1 seule |
+| 1 connexion par geste (lire, archiver, analyser…) | 1 par lot ; les gestes qui s'enchaînent en moins de 90 s réutilisent la même |
+| Relire un message = se reconnecter | Un message déjà lu ou analysé se relit sans connexion (gardé 14 jours) |
+| Écran E-mails ouvert : une « vérification » toutes les 10 min | Jamais pour La Poste : l'état est celui de la dernière relève |
+| Connexions depuis le centre Cloudflare le plus proche (Asie en voyage, ailleurs pour la relève automatique) | Toujours depuis le même endroit, en Europe de l'Ouest (boîte aux lettres e-mails, liaison `MAILGATE`) |
+| Refus « NO Invalid login » pris pour une panne : nouvel essai tous les quarts d'heure | Reconnu comme refus : un essai seul 6 h plus tard, puis 24 h, puis plus rien (« Réessayer » ou nouveau mot de passe) |
+| Panne : nouvel essai tous les quarts d'heure | Essais espacés : 15 min, 30 min, 1 h, 2 h, 3 h |
+| Pas de limite | Plafond La Poste : 4 connexions par 10 min, 30 par 24 h (le Cockpit attend au-delà, sans rien tenter) |
+| Ouvrir la liste lisait d'avance 3 messages (3 connexions, V0.41) | La lecture d'avance ne contacte jamais La Poste : seulement les messages déjà gardés par le serveur (V0.43.1) |
+| Refus noté par une ancienne version (« NO Invalid connexion refusée ») | Reconnu comme refus dès la mise à jour : pas de nouvel essai seul avant 6 h après lui (V0.43.1) |
+
+**Région :** les connexions partent d'Europe de l'Ouest. Pendant un long séjour à l'étranger, tu peux ajouter dans Cloudflare la variable `MAIL_REGION` (par exemple `apac` pour l'Asie) : le Cockpit se connecte alors depuis cette région, plus proche de ton iPhone. Retire-la au retour.
+
+**Si le compte est bloqué :**
+1. Ne touche pas « Réessayer » tout de suite, et ferme l'app Mail de l'iPhone si la boîte y est aussi configurée (elle réessaie en boucle).
+2. Connecte-toi sur laposte.net depuis Safari : La Poste demande de changer le mot de passe.
+3. Mets le nouveau mot de passe dans Cloudflare › cockpit-mailbox › Settings › Variables and Secrets, secret `IMAP_PASS` (ou `IMAP_PASS_2`… selon la boîte). Le Cockpit repart seul à la relève suivante.
+4. Garde une seule app qui relève La Poste en continu. Si la boîte est aussi dans Mail sur l'iPhone, règle Réglages › Mail › Comptes › Nouvelles données sur « Manuellement » pour ce compte.
+
+## 5. Si ça coince
 
 | Ce que tu vois | Quoi faire |
 |---|---|
 | Widget : « Fichier introuvable » | Le fichier n'existe pas encore dans Mon Drive. Refais l'étape B, puis vérifie que Claude utilise le même compte Google (étape C1). |
 | Réglages › État du Cockpit : une erreur Drive | Reconnecte Google Drive (bouton de la même ligne). En mode « Test », c'est à refaire tous les 7 jours (voir A4). |
 | Google : « accès bloqué » / « app non autorisée » | Ton adresse n'est pas dans les utilisateurs de test (A4). |
+| E-mails : « 4 connexions en 10 min, le Cockpit attend… » | Normal : le plafond La Poste protège le compte. L'action marchera après l'attente indiquée. |
 | E-mails : une action reste dans « Échec » | Ouvre Réglages › E-mails › Dossiers de chaque boîte et vérifie les trois dossiers de cette boîte. |

@@ -128,11 +128,11 @@ export function MailView() {
   /** V0.34.1 : un seul essai, à ta demande, après un refus d'identifiants. */
   const retryBox = async () => {
     setBusy(true)
-    try { const r = await probeMail(true); setSt(r); toast.show(r.boxes?.some((x) => x.state === 'auth') ? 'Toujours refusé : rien ne sera retenté seul' : 'Connexion rétablie') } catch (e) { toast.show(e instanceof Error ? e.message : 'Essai impossible') } finally { setBusy(false) }
+    try { const r = await probeMail(true); setSt(r); toast.show(r.boxes?.some((x) => x.state === 'auth') ? 'Toujours refusé : le Cockpit attend avant de réessayer seul' : 'Connexion rétablie') } catch (e) { toast.show(e instanceof Error ? e.message : 'Essai impossible') } finally { setBusy(false) }
   }
   const togglePause = async (key: string, paused: boolean) => {
     setBusy(true)
-    try { await pauseBox(key, paused); setSt(await mailStatus()); toast.show(paused ? 'En pause : plus aucune connexion à cette boîte' : 'Réactivée : prochaine relève dans 15 minutes au plus') } catch (e) { toast.show(e instanceof Error ? e.message : 'Impossible') } finally { setBusy(false) }
+    try { await pauseBox(key, paused); setSt(await mailStatus()); toast.show(paused ? 'En pause : plus aucune connexion à cette boîte' : 'Réactivée : prochaine relève automatique au plus tard dans une heure') } catch (e) { toast.show(e instanceof Error ? e.message : 'Impossible') } finally { setBusy(false) }
   }
   const check = async () => {
     setBusy(true)
@@ -369,7 +369,7 @@ export function MailView() {
         )}
         {loading && !data && <Empty>Chargement…</Empty>}
         {data && messages.length === 0 && !empty && (
-          <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (toutes les 15 minutes).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
+          <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (tous les quarts d’heure, toutes les heures pour La Poste).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
         )}
         {groupByDay(messages).map((g) => (
           <div key={g.day} className="cv-auto">

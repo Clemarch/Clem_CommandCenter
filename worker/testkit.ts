@@ -37,7 +37,7 @@ const bytes = (t: string) => new TextEncoder().encode(t).length
 const split = (raw: string) => { const i = raw.indexOf('\r\n\r\n'); return { head: raw.slice(0, i + 2), text: raw.slice(i + 4) } }
 
 /** Serveur IMAP simulé : répond aux commandes du client, ligne par ligne (lecture, dossiers, déplacements). */
-export function fakeImap(mails: Record<number, string>, log: string[], refuse: boolean | ((user: string) => boolean) = false, opts: { move?: boolean; folders?: string[]; uidplus?: boolean } = {}) {
+export function fakeImap(mails: Record<number, string>, log: string[], refuse: boolean | ((user: string) => boolean) = false, opts: { move?: boolean; folders?: string[]; uidplus?: boolean; refusal?: string } = {}) {
   let push: (s: string) => void = () => {}
   const readable = new ReadableStream<Uint8Array>({ start(c) { push = (s) => c.enqueue(new TextEncoder().encode(s)) } })
   const writable = new WritableStream<Uint8Array>({
@@ -47,7 +47,7 @@ export function fakeImap(mails: Record<number, string>, log: string[], refuse: b
       log.push(line.replace(/LOGIN (\S+) .*/, 'LOGIN $1 ***').replace(/XOAUTH2 \S+/, 'XOAUTH2 ***'))
       const [tag, ...rest] = line.split(' ')
       const cmd = rest.join(' ')
-      if (/^LOGIN|^AUTHENTICATE/.test(cmd)) push((typeof refuse === 'function' ? refuse(cmd.split(' ')[1]) : refuse) ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK connecté\r\n`)
+      if (/^LOGIN|^AUTHENTICATE/.test(cmd)) push((typeof refuse === 'function' ? refuse(cmd.split(' ')[1]) : refuse) ? `${tag} NO ${opts.refusal ?? '[AUTHENTICATIONFAILED] Invalid credentials'}\r\n` : `${tag} OK connecté\r\n`)
       // La Réception a l'UIDVALIDITY 7, les autres dossiers 9 ; un message déplacé y prend l'UID 100 + le sien (V0.38)
       else if (/^EXAMINE|^SELECT/.test(cmd)) push(`* 3 EXISTS\r\n* OK [UIDVALIDITY ${/^\S+ "?INBOX"?$/i.test(cmd) ? 7 : 9}] ok\r\n${tag} OK fait\r\n`)
       else if (/^CAPABILITY/.test(cmd)) push(`* CAPABILITY IMAP4rev1${opts.uidplus === false ? '' : ' UIDPLUS'}${opts.move === false ? '' : ' MOVE'}\r\n${tag} OK\r\n`)
