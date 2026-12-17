@@ -14,6 +14,8 @@ import { isWaitingTask } from '../domain/situation'
 import { currentDb, getMeta, setMeta } from '../domain/actions'
 import { shortHash } from './remindersBridge'
 import type { SyncConfig } from './mailbox'
+import { hereSnapshot, type Here } from '../domain/here'
+import type { List, ListItem } from '../db/types'
 
 /** V0.39.1 : pastille du widget : 0 dans les temps (vert), 1 un peu en retard (orange), 2 très à la bourre (rouge). */
 export type Pressure = 0 | 1 | 2
@@ -22,7 +24,8 @@ export interface WidgetSnapshot {
   at: string
   day: string
   focus: Array<{ t: string; due?: string; p?: Pressure }>
-  next: Array<{ h: string; t: string; ev?: 1; p?: Pressure }>
+  /** V0.44 : `at` = début (ISO), pour le compte à rebours de l'écran verrouillé. */
+  next: Array<{ h: string; t: string; ev?: 1; p?: Pressure; at?: string }>
   inbox: number
   late: number
   alerts: string[]
@@ -33,6 +36,8 @@ export interface WidgetSnapshot {
   threads?: Array<{ n: string; d: number; due: 0 | 1; p?: Pressure }>
   /** V0.37 : projets datés qui finissent dans les 14 jours (nom, jours restants, tâches ouvertes). */
   ends?: Array<{ n: string; d: number; open: number; p?: Pressure }>
+  /** V0.44 : ce qu'il y a à faire par lieu (courses, pharmacie…), pour le script « Cockpit Ici ». */
+  here?: Here
 }
 
 const DAY = 86_400_000
@@ -61,14 +66,15 @@ const threadPressure = (t: Task, d: number, due: boolean): Pressure => (d >= 2 *
 /** Un projet qui finit : rouge à 2 jours avec du travail ouvert, orange à 7 jours avec plus de 3 tâches. */
 const endPressure = (d: number, open: number): Pressure => (d <= 2 && open > 0 ? 2 : d <= 7 && open > 3 ? 1 : 0)
 
-export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox: number; resolutions: Parameters<typeof streakCards>[0]; entries: Parameters<typeof streakCards>[1]; projects: Parameters<typeof radar>[0]['projects'] }, now: Date): WidgetSnapshot {
+export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox: number; resolutions: Parameters<typeof streakCards>[0]; entries: Parameters<typeof streakCards>[1]; projects: Parameters<typeof radar>[0]['projects']; lists?: List[]; items?: ListItem[]; weather?: string[] }, now: Date): WidgetSnapshot {
   const hm = (d: Date) => format(d, 'HH:mm')
   const focus = focusOfDay(input.tasks, now).map((t) => ({ t: t.title.slice(0, 60), ...(t.dueAt && new Date(t.dueAt).toDateString() === now.toDateString() ? { due: hm(new Date(t.dueAt)) } : {}), p: taskPressure(t, now) }))
   const byId = new Map(input.tasks.map((t) => [t.id, t]))
   const a = agendaOfDay(input.tasks, now, { events: input.events })
-  const next = a.items.filter((i) => i.end > now).slice(0, 6).map((i) => { const task = i.kind === 'event' ? undefined : byId.get(i.id); return { h: hm(i.kind === 'deadline' ? i.end : i.start), t: i.title.slice(0, 60), ...(i.kind === 'event' ? { ev: 1 as const } : {}), p: task ? taskPressure(task, now) : 0 as Pressure } })
+  const next = a.items.filter((i) => i.end > now).slice(0, 6).map((i) => { const task = i.kind === 'event' ? undefined : byId.get(i.id); return { h: hm(i.kind === 'deadline' ? i.end : i.start), t: i.title.slice(0, 60), ...(i.kind === 'event' ? { ev: 1 as const } : {}), p: task ? taskPressure(task, now) : 0 as Pressure, at: (i.kind === 'deadline' ? i.end : i.start).toISOString() } })
   const late = input.tasks.filter((t) => t.status === 'active' && ((t.hardDeadline && new Date(t.hardDeadline) < now) || (t.dueAt && new Date(t.dueAt) < new Date(now.getFullYear(), now.getMonth(), now.getDate())))).length
-  const r = radar({ tasks: input.tasks, projects: input.projects, resolutions: input.resolutions, entries: input.entries, now }).filter((x) => x.tone === 'alert').slice(0, 2).map((x) => `${x.label} · ${x.detail}`.slice(0, 70))
+  // V0.44 : une alerte météo sur une sortie passe en tête des alertes
+  const r = [...(input.weather ?? []), ...radar({ tasks: input.tasks, projects: input.projects, resolutions: input.resolutions, entries: input.entries, now }).filter((x) => x.tone === 'alert').map((x) => `${x.label} · ${x.detail}`)].slice(0, 2).map((x) => x.slice(0, 70))
   const streaks = streakCards(input.resolutions, input.entries, now).filter((c) => c.state).slice(0, 3).map((c) => ({ n: c.resolution.name.slice(0, 20), c: c.state!.current, ok: (c.state!.doneThisPeriod ? 1 : 0) as 0 | 1 }))
   const open = input.tasks.filter((t) => !t.deletedAt && t.status === 'active')
   const wait = open.filter((t) => t.kind === 'task' && isWaitingTask(t)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).slice(0, 6)
@@ -77,17 +83,21 @@ export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox
     .sort((a, b) => b.due - a.due || b.d - a.d).slice(0, 6)
   const ends = input.projects.filter((p) => !p.deletedAt && p.status === 'active' && p.targetDate).map((p) => { const d = differenceInCalendarDays(new Date(p.targetDate!), now), n = open.filter((t) => t.projectId === p.id).length; return { n: `${p.emoji ? `${p.emoji} ` : ''}${p.name}`.slice(0, 40), d, open: n, p: endPressure(d, n) } })
     .filter((p) => p.d >= 0 && p.d <= 14).sort((a, b) => a.d - b.d).slice(0, 3)
-  return { at: now.toISOString(), day: format(now, 'yyyy-MM-dd'), focus, next, inbox: input.inbox, late, alerts: r, streaks, wait, threads, ends }
+  const here = input.lists && input.items ? hereSnapshot({ tasks: input.tasks, lists: input.lists, items: input.items }) : undefined
+  return { at: now.toISOString(), day: format(now, 'yyyy-MM-dd'), focus, next, inbox: input.inbox, late, alerts: r, streaks, wait, threads, ends, ...(here && Object.keys(here).length ? { here } : {}) }
 }
 
 /** Dépose le résumé s'il a changé (ou au changement de jour). */
 export async function pushWidget(cfg: SyncConfig, now: Date = new Date()): Promise<boolean> {
   const db = currentDb()
-  const [tasks, projects, resolutions, entries, inbox, cal] = await Promise.all([
+  const [tasks, projects, resolutions, entries, inbox, cal, lists, items, wx] = await Promise.all([
     db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(), db.resolutions.filter((r) => !r.deletedAt).toArray(),
     db.resolutionEntries.toArray(), db.inbox.where('status').equals('new').count(), db.meta.get('calendar'),
+    db.lists.filter((l) => !l.deletedAt).toArray(), db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(), db.meta.get('weatherAlerts'),
   ])
-  const snap = widgetSnapshot({ tasks, projects, resolutions, entries, inbox, events: ((cal?.value as { events?: CalEvent[] } | undefined)?.events ?? []) }, now)
+  const weather = ((wx?.value as { alerts?: Array<{ start: string; what: string; title: string; icon: string }> } | undefined)?.alerts ?? [])
+    .filter((a) => new Date(a.start).getTime() > now.getTime() && new Date(a.start).getTime() - now.getTime() < 2 * 86_400_000).map((a) => `${a.icon} ${a.what} · ${a.title}`)
+  const snap = widgetSnapshot({ tasks, projects, resolutions, entries, inbox, events: ((cal?.value as { events?: CalEvent[] } | undefined)?.events ?? []), lists, items, weather }, now)
   const fp = shortHash(JSON.stringify({ ...snap, at: '' }) + format(now, 'HH'))
   if (fp === (await getMeta<string>('widgetPushHash'))) return false
   const res = await fetch(`${cfg.url}/box/widget?replace=1`, { method: 'POST', cache: 'no-store', body: JSON.stringify(snap), headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'text/plain; charset=utf-8' } })

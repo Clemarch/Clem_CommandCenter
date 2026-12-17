@@ -20,6 +20,7 @@ import { CAL_GUIDE, CalendarSection } from './CalendarSection'
 import { runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { AI_GUIDE, AiSection } from './AiSection'
 import { HealthCard } from './HealthCard'
+import { LifeCard } from './LifeCard'
 import { JarvisRules } from './JarvisRules'
 
 const JARVIS_DOC = 'https://github.com/Clemarch/Clem_CommandCenter/blob/main/docs/JARVIS.md'
@@ -125,6 +126,9 @@ export function SettingsView() {
             <div className="mt-2"><JarvisRules /></div>
           </details>
         </Block>
+
+        <GroupTitle>Mon contexte</GroupTitle>
+        <LifeCard />
 
         <GroupTitle>Calendrier</GroupTitle>
         <CalendarSection />

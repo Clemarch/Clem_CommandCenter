@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import { seed } from '../db/seed'
-import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles, cleanupJarvisMistakes } from '../domain/actions'
+import { setMeta, sweepTasks, trackAppUsage, getMeta, purgeTrash, recomputeAllNoteLinks, shortenTitles, cleanupJarvisMistakes, repairTaskLabels } from '../domain/actions'
 import { refreshBadge } from '../lib/badge'
 import { nowIso, uid } from '../lib/ids'
 import { addJournal } from '../domain/jarvis/journal'
@@ -55,6 +55,11 @@ export function useBoot(): { ready: boolean; error?: string } {
         const r = await cleanupJarvisMistakes()
         if (r.titles.length) announce([{ ok: true, message: `Jarvis a réparé son erreur : supprimé ${r.titles.map((t) => `« ${t.length > 40 ? `${t.slice(0, 39)}…` : t} »`).join(' et ')}`, undo: r.undo }])
       }
+      // V0.44 : une fois, « Tâche : appeler maman » devient « Appeler maman » dans les tâches déjà créées
+      const fixed = await repairTaskLabels().catch(() => 0)
+      if (fixed) announce([{ ok: true, message: `${fixed} titre${fixed > 1 ? 's' : ''} de tâche nettoyé${fixed > 1 ? 's' : ''} (plus de « Tâche : » en tête)` }])
+      // V0.44 : fiche « Mon contexte » relue chaque jour (échéances de vie, anniversaires, météo des sorties)
+      setTimeout(() => void import('../domain/life/daily').then((m) => m.runLifeDaily()).then((r) => { if (r) announce([r]) }).catch(() => {}), 10000)
       // V0.21 : contrôle quotidien des données par Jarvis (résultat dans sa conversation et dans Suivi)
       setTimeout(() => void runDataCheck().catch(() => {}), 4000)
       // V0.22 : un rendez-vous arrivé sur une tâche calée, ou un créneau passé → replanifier (ou le proposer)

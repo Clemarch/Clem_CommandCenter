@@ -14,7 +14,8 @@ describe('résumé pour le widget', () => {
       inbox: 2, resolutions: [], entries: [], projects: [],
     }, now)
     expect(s.focus.map((f) => f.t)).toContain('Impôts')
-    expect(s.next).toEqual([{ h: '14:00', t: 'Réunion', ev: 1, p: 0 }, { h: '18:00', t: 'Impôts', p: 1 }])
+    // V0.44 : `at` (début ISO) sert au compte à rebours de l'écran verrouillé
+    expect(s.next.map(({ at: _at, ...x }) => x)).toEqual([{ h: '14:00', t: 'Réunion', ev: 1, p: 0 }, { h: '18:00', t: 'Impôts', p: 1 }])
     expect(s.late).toBe(1)
     expect(s.inbox).toBe(2)
     expect(JSON.stringify(s).length).toBeLessThan(4000)

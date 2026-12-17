@@ -80,7 +80,7 @@ export function AiSection() {
               <button key={k} type="button" aria-pressed={engine === k} onClick={() => void setAiEngine(k)}>{l}</button>
             ))}
           </div>
-          <p className="mt-1.5 text-[12.5px] text-ink-3">{engine === 'auto' ? 'Claude Haiku 5.5 pour le quotidien (rapide, moins d’un centime pour 10 demandes). Sonnet 5.5 prend le relais pour planifier, replanifier, découper un projet, synthétiser des notes, plusieurs actions à la fois, et dès que Haiku hésite.' : 'Claude Sonnet 5.5 pour tout : le plus fiable, environ 1,5 centime par demande.'}{usage && !usage.claude ? ' Clé Claude absente du Worker : ajoute le secret ANTHROPIC_KEY (voir le guide).' : ''}</p>
+          <p className="mt-1.5 text-[12.5px] text-ink-3">{engine === 'auto' ? 'Claude Haiku 5.5 pour presque tout (rapide, moins d’un centime pour 10 demandes) : tâches, captures, e-mails, rangement, mise en forme, synthèses courtes. Sonnet 5.5 ne prend le relais que pour planifier ou replanifier, découper un projet, arbitrer, un long document joint, trois demandes ou plus dans une phrase, ou quand Haiku ne trouve rien.' : 'Claude Sonnet 5.5 pour tout : le plus fiable, environ 1,5 centime par demande.'}{usage && !usage.claude ? ' Clé Claude absente du Worker : ajoute le secret ANTHROPIC_KEY (voir le guide).' : ''}</p>
         </div>
         <div>
           <div className="mb-1.5 text-[14px] text-ink-2">Autonomie de Jarvis</div>

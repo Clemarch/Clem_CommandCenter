@@ -348,7 +348,7 @@ describe('Scriptable « Cockpit Sync »', () => {
 
 describe('scripts Scriptable : version visible en haut', () => {
   it('chaque script annonce sa version juste après l’en-tête, et Cockpit Sync affiche la même', () => {
-    for (const name of ['Cockpit Sync', 'Cockpit Focus', 'Cockpit Widget']) {
+    for (const name of ['Cockpit Sync', 'Cockpit Focus', 'Cockpit Widget', 'Cockpit Ici']) {
       const lines = readFileSync(new URL(`../scriptable/${name}.js`, import.meta.url), 'utf8').split('\n')
       expect(lines[3]).toMatch(new RegExp(`^// ===== ${name.toUpperCase()} — VERSION V\\d+\\.\\d+ \\(\\d{2}/\\d{2}/\\d{4}\\) =====$`))
     }

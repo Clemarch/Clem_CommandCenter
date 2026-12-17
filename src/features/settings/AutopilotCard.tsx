@@ -9,9 +9,9 @@ const BUFFERS = [0, 5, 10, 15] as const
 
 export function AutopilotCard() {
   const conf = useLiveQuery(async () => {
-    const rows = await db.meta.bulkGet(['autoplan', 'bufferMin'])
-    return { on: rows[0]?.value !== false, buffer: (rows[1]?.value as number | undefined) ?? BUFFER_MIN }
-  }, [], { on: true, buffer: BUFFER_MIN })
+    const rows = await db.meta.bulkGet(['autoplan', 'bufferMin', 'nowCard'])
+    return { on: rows[0]?.value !== false, buffer: (rows[1]?.value as number | undefined) ?? BUFFER_MIN, nowCard: rows[2]?.value === true }
+  }, [], { on: true, buffer: BUFFER_MIN, nowCard: false })
   const [rhythm, setRhythm] = useState<Rhythm | null>(null)
   useEffect(() => { void import('../../domain/rhythm').then((m) => m.loadRhythm()).then(setRhythm).catch(() => {}) }, [])
   const setBuffer = async (n: number) => {
@@ -23,6 +23,11 @@ export function AutopilotCard() {
       <label className="flex items-center justify-between gap-3">
         <span className="text-[15px]">Autopilote : plan du jour chaque matin</span>
         <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={conf.on} onChange={(e) => void db.meta.put({ key: 'autoplan', value: e.target.checked })} />
+      </label>
+      {/* V0.44 : la carte « Maintenant » de l'accueil est masquée par défaut (fonction n°33 écartée) */}
+      <label className="flex items-center justify-between gap-3">
+        <span className="text-[15px]">Carte « Maintenant » sur l’accueil</span>
+        <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={conf.nowCard} onChange={(e) => void db.meta.put({ key: 'nowCard', value: e.target.checked })} />
       </label>
       <div>
         <div className="mb-1.5 text-[14px] text-ink-2">Marge autour des rendez-vous</div>

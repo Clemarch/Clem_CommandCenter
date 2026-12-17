@@ -122,6 +122,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const events = await import('../calendar').then((c) => c.knownEvents()).catch(() => [])
   const memory = await import('./memory').then((m) => m.getMemory()).catch(() => [])
   const wordRules = await import('./wordRules').then((w) => w.getWordRules()).catch(() => undefined)
+  const life = await import('../life/store').then((l) => l.lifeSummary()).catch(() => '')
   const horizon = now.getTime() + 14 * 864e5
   const soon = events.filter((e) => new Date(e.end).getTime() >= now.getTime() - 3600_000 && new Date(e.start).getTime() <= horizon)
     .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30)
@@ -140,6 +141,7 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
     ...(lessons.length ? { lessons } : {}),
     ...(memory.length ? { memory: memory.map((f) => f.text) } : {}),
     ...(wordRules ? { wordRules } : {}),
+    ...(life ? { life } : {}),
   }
 }
 
