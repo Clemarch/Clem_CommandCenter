@@ -369,7 +369,7 @@ export function MailView() {
         )}
         {loading && !data && <Empty>Chargement…</Empty>}
         {data && messages.length === 0 && !empty && (
-          <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (tous les quarts d’heure, toutes les heures pour La Poste).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
+          <Empty>{q ? `Rien pour « ${q} ».` : view === 'todo' ? 'Rien à traiter. Les nouveaux messages arrivent ici à chaque relève (tous les quarts d’heure, toutes les 2 h pour La Poste).' : view === 'done' ? 'Rien de traité ces 90 derniers jours.' : 'Aucun message ici.'}</Empty>
         )}
         {groupByDay(messages).map((g) => (
           <div key={g.day} className="cv-auto">
