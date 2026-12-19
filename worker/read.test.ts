@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error module JS autonome, sans types
 import { handle } from './mailbox.js'
 // @ts-expect-error module JS autonome, sans types
-import { decode, htmlText, instagramCaption, instagramVideo, readPage, safeUrl } from './read.js'
+import { decode, htmlText, instagramCaption, instagramData, instagramVideo, readPage, safeUrl, trimCaption } from './read.js'
 
 function fakeD1() {
   const sql = new DatabaseSync(':memory:')
@@ -142,5 +142,65 @@ describe('V0.25 : lecteur de liens (page web, Instagram)', () => {
     expect(r.media).toBe('reel')
     expect(bodies[0].model).toBe('claude-haiku-5-5')
     expect(bodies[0].tools?.map((t) => t.type)).toEqual(['web_fetch_20260318', 'web_search_20260318'])
+  })
+})
+
+/** Page embed d'Instagram telle qu'elle arrive en 2026 : les données de la publication dans « contextJSON », échappées deux fois. */
+function embedWith(media: Record<string, unknown>, blocked: boolean) {
+  const ctx = JSON.stringify({ context: { type: 'GraphVideo', shortcode: 'DAbc123', copyright_blocked: blocked }, gql_data: { shortcode_media: { __typename: 'GraphVideo', is_video: true, product_type: 'clips', ...media } } })
+  return `<div class="Caption"><a class="CaptionUsername">x</a> légende HTML</div><script>s.handle({"contextJSON":${JSON.stringify(ctx)}})</script>`
+}
+
+describe('V0.47 : Reels lus depuis les données de la page embed', () => {
+  const media = {
+    owner: { username: 'lyon.food' },
+    edge_media_to_caption: { edges: [{ node: { text: 'Le meilleur bouchon de Lyon 🍷\nDaniel et Denise, 156 rue de Créqui\nMenu à 39 €\n\n#lyon #bouchon #food #foodie #france #restaurant #miam #gastronomie #lyonnais #weekend' } }] },
+    display_url: 'https://cdn.example/cover.jpg',
+    video_duration: 31.5,
+    clips_music_attribution_info: { song_name: 'Original audio', artist_name: 'lyon.food', uses_original_audio: true },
+  }
+
+  it('données : auteur, légende complète, vidéo, musique', () => {
+    const d = instagramData(embedWith({ ...media, video_url: 'https://cdn.example/r.mp4?a=1&b=2' }, false))
+    expect(d.user).toBe('lyon.food')
+    expect(d.caption).toContain('156 rue de Créqui')
+    expect(d.video).toBe('https://cdn.example/r.mp4?a=1&b=2')
+    expect(d.blocked).toBe(false)
+    expect(d.song).toBe('')
+    expect(instagramData('<div>rien</div>')).toBeNull()
+    expect(instagramData('"contextJSON":"pas du json"')).toBeNull()
+  })
+
+  it('légende : la traîne de hashtags est raccourcie, le texte gardé', () => {
+    expect(trimCaption('Le bouchon 🍷\nMenu à 39 €\n\n#a #b #c #d #e #f #g #h #i #j')).toBe('Le bouchon 🍷\nMenu à 39 €\n#a #b #c #d #e #f #g #h')
+    expect(trimCaption('Super spot #a #b #c #d #e')).toBe('Super spot\n#a #b #c #d #e')
+    expect(trimCaption('Va au #Louvre le soir')).toBe('Va au #Louvre le soir')
+  })
+
+  it('Reel à voix off : la vidéo du JSON est écoutée, la couverture pas décrite si l’audio suffit', async () => {
+    const embed = embedWith({ ...media, video_url: 'https://cdn.example/r.mp4' }, false)
+    const { f, seen } = fetchFor({ '/embed/captioned/': { body: embed }, 'cdn.example/r.mp4': { body: 'video', type: 'video/mp4' }, 'cdn.example/cover.jpg': { body: 'jpg', type: 'image/jpeg' } })
+    const r = await readPage('https://www.instagram.com/reel/DAbc123/?igsh=xyz', f, {
+      transcribe: async () => 'Ici on mange le meilleur tablier de sapeur de Lyon, réservez deux jours avant, c’est toujours plein le samedi soir.',
+      describe: async () => 'Une assiette de quenelles.',
+    })
+    expect(r.title).toBe('Reel de @lyon.food')
+    expect(r.transcribed).toBe(true)
+    expect(r.audio).toBe('transcribed')
+    expect(r.text).toContain('Daniel et Denise, 156 rue de Créqui')
+    expect(r.text).toContain('Transcription de l\'audio du Reel : Ici on mange')
+    expect(r.text).not.toContain('#weekend')
+    expect(seen.some((x) => x.url.includes('cover.jpg'))).toBe(false)
+  })
+
+  it('Reel avec une musique : pas de vidéo, la couverture est décrite et l’IA sait pourquoi', async () => {
+    const embed = embedWith({ ...media, clips_music_attribution_info: { song_name: 'Womxn', artist_name: 'Låpsley', uses_original_audio: false } }, true)
+    const { f } = fetchFor({ '/embed/captioned/': { body: embed }, 'instagram.com/reel/': { body: '<meta property="og:title" content="Lyon Food on Instagram: &quot;Le meilleur bouchon…&quot;">' }, 'cdn.example/cover.jpg': { body: 'jpg', type: 'image/jpeg' } })
+    const r = await readPage('https://www.instagram.com/reel/DAbc123/', f, { transcribe: async () => 'rien', describe: async () => 'Texte à l’écran : « TOP 3 bouchons de Lyon ».' })
+    expect(r.audio).toBe('blocked')
+    expect(r.transcribed).toBeUndefined()
+    expect(r.title).toBe('Reel de @lyon.food')
+    expect(r.text).toContain('« Womxn — Låpsley »')
+    expect(r.text).toContain('Ce que montre l\'image : Texte à l’écran')
   })
 })

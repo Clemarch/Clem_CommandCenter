@@ -117,10 +117,58 @@ export function instagramCaption(html) {
   return { user, caption: htmlText(part).trim() }
 }
 
+/**
+ * V0.47 : données de la publication glissées par Instagram dans sa page embed (« contextJSON ») : légende complète,
+ * auteur, vidéo (quand la musique ne la bloque pas), durée, musique, texte alternatif, image de couverture.
+ * null : pas de données (page changée, publication privée).
+ */
+export function instagramData(embedHtml) {
+  const m = String(embedHtml ?? '').match(/"contextJSON"\s*:\s*"((?:[^"\\]|\\.)*)"/)
+  if (!m) return null
+  let d
+  try { d = JSON.parse(JSON.parse(`"${m[1]}"`)) } catch { return null }
+  const sm = d?.gql_data?.shortcode_media
+  if (!sm || typeof sm !== 'object') return null
+  const str = (v) => (typeof v === 'string' ? v.trim() : '')
+  const music = sm.clips_music_attribution_info
+  const song = music && !music.uses_original_audio ? [str(music.song_name), str(music.artist_name)].filter(Boolean).join(' — ') : ''
+  return {
+    user: str(sm.owner?.username),
+    caption: str(sm.edge_media_to_caption?.edges?.[0]?.node?.text),
+    isVideo: sm.is_video === true,
+    reel: sm.product_type === 'clips',
+    video: str(sm.video_url),
+    blocked: d?.context?.copyright_blocked === true,
+    duration: Number(sm.video_duration) || 0,
+    song,
+    alt: str(sm.accessibility_caption),
+    image: str(sm.display_url) || str(sm.thumbnail_src),
+    location: str(sm.location?.name),
+  }
+}
+
+/** Une légende sans sa traîne de hashtags (gardés, mais 8 au plus). */
+export function trimCaption(text) {
+  const lines = String(text ?? '').split('\n')
+  const tags = []
+  while (lines.length && /^[\s.•·]*(?:#[\p{L}\p{N}_]+[\s.•·]*)+$/u.test(lines[lines.length - 1]) || (lines.length && !lines[lines.length - 1].trim())) {
+    const l = lines.pop()
+    tags.unshift(...(l.match(/#[\p{L}\p{N}_]+/gu) ?? []))
+  }
+  let body = lines.join('\n').trim()
+  // Hashtags collés à la fin de la dernière phrase
+  const tail = body.match(/(?:\s+#[\p{L}\p{N}_]+){4,}\s*$/u)
+  if (tail) { tags.unshift(...(tail[0].match(/#[\p{L}\p{N}_]+/gu) ?? [])); body = body.slice(0, tail.index).trim() }
+  return [body, tags.length ? tags.slice(0, 8).join(' ') : ''].filter(Boolean).join('\n')
+}
+
 /** Adresse de la vidéo d'un Reel dans la page embed ou les balises de partage. */
 export function instagramVideo(embedHtml, pageHtml) {
-  const fromJson = embedHtml.match(/"video_url"\s*:\s*"([^"]+)"/)?.[1]
-  if (fromJson) return decode(fromJson.replace(/\\u0026/g, '&').replace(/\\\//g, '/'))
+  const data = instagramData(embedHtml)
+  if (data?.video) return data.video
+  // Le JSON de la page peut être échappé une fois (\"video_url\":\"…\") ou non
+  const fromJson = embedHtml.match(/\\?"video_url\\?"\s*:\s*\\?"((?:[^"\\]|\\[^"])+)\\?"/)?.[1]
+  if (fromJson) return decode(fromJson.replace(/\\+u0026/g, '&').replace(/\\+\//g, '/'))
   const tag = embedHtml.match(/<video[^>]+src="([^"]+)"/i)?.[1]
   if (tag) return decode(tag)
   return meta(pageHtml, 'og:video:secure_url') || meta(pageHtml, 'og:video') || ''
@@ -170,12 +218,20 @@ export async function readPage(raw, fetchImpl = fetch, tools = {}) {
     ])
     const eh = embed.html || ''
     const ph = page.html || ''
-    const { user, caption } = eh ? instagramCaption(eh) : { user: '', caption: '' }
+    const data = eh ? instagramData(eh) : null
+    const html = eh ? instagramCaption(eh) : { user: '', caption: '' }
+    const user = data?.user || html.user
+    // La légende complète du JSON (retours à la ligne gardés), sinon celle de la page
+    const caption = trimCaption(data?.caption || html.caption)
     const desc = ph ? meta(ph, 'og:description') || meta(ph, 'description') : ''
-    const title = ph ? meta(ph, 'og:title') : ''
+    // og:title recopie souvent toute la légende (« X on Instagram: "…" ») : un titre court à la place
+    const ogTitle = ph ? meta(ph, 'og:title') : ''
+    const title = / (?:on|sur) Instagram ?: /i.test(ogTitle) || ogTitle.length > 120 ? '' : ogTitle
+    const isReel = reel || Boolean(data?.isVideo)
     const parts = []
     if (caption) parts.push(`Légende : ${caption}`)
     if (desc && (!caption || !desc.includes(caption.slice(0, 40)))) parts.push(caption ? `Aperçu : ${desc}` : desc)
+    if (data?.location) parts.push(`Lieu indiqué : ${data.location}`)
     // Reel : l'audio (voix off, explications) est souvent l'essentiel
     const video = instagramVideo(eh, ph)
     let heard = ''
@@ -184,17 +240,27 @@ export async function readPage(raw, fetchImpl = fetch, tools = {}) {
       if (v) { try { heard = String((await tools.transcribe(v.buf, v.type || 'video/mp4')) || '').trim() } catch { heard = '' } }
       if (heard) parts.push(`Transcription de l'audio du Reel : ${heard}`)
     }
-    // Peu de texte : on décrit l'image (affiche, menu, panneau…)
-    const image = instagramImage(eh, ph)
-    if (image && tools.describe && caption.length + heard.length < 120) {
+    // V0.47 : pourquoi il n'y a pas d'audio, pour que l'IA ne l'invente pas
+    let audio = heard ? 'transcribed' : ''
+    // (seulement si la publication a été lue : sinon le Worker la cherche sur le web)
+    if (!heard && isReel && (parts.length || data)) {
+      audio = data?.blocked || (!video && data?.song) ? 'blocked' : 'none'
+      parts.push(audio === 'blocked'
+        ? `(Audio du Reel non disponible : Instagram ne fournit pas la vidéo d'un Reel avec une musique${data?.song ? ` (« ${data.song} »)` : ''}. Seules la légende et l'image de couverture sont lues.)`
+        : '(Audio du Reel non disponible : seules la légende et l\'image de couverture sont lues.)')
+    }
+    if (data?.alt && !/^(Photo|Image) (by|de|shared by)/i.test(data.alt)) parts.push(`Texte alternatif : ${data.alt}`)
+    // L'image : peu de texte, ou un Reel non écouté (sa couverture porte souvent le titre, le lieu, le plat)
+    const image = data?.image || instagramImage(eh, ph)
+    if (image && tools.describe && (caption.length + heard.length < 120 || (isReel && !heard))) {
       const im = await getBytes(image, fetchImpl, MAX_IMAGE)
       if (im) { try { const d = String((await tools.describe(im.buf, im.type || 'image/jpeg')) || '').trim(); if (d) parts.push(`Ce que montre l'image : ${d}`) } catch { /* sans description */ } }
     }
     const text = parts.join('\n').slice(0, MAX_TEXT)
     if (!text && !title) return { error: 'Publication illisible (privée ou supprimée ?)', status: 422 }
     return {
-      url: u.href, kind: 'instagram', title: title || (user ? `${reel ? 'Reel' : 'Publication'} de @${user}` : reel ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram',
-      ...(user ? { description: `@${user}` } : {}), text, media: reel || video ? 'reel' : 'post', ...(heard ? { transcribed: true } : {}),
+      url: u.href, kind: 'instagram', title: title || (user ? `${isReel ? 'Reel' : 'Publication'} de @${user}` : isReel ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram',
+      ...(user ? { description: `@${user}` } : {}), text, media: isReel || video ? 'reel' : 'post', ...(heard ? { transcribed: true } : {}), ...(audio ? { audio } : {}),
     }
   }
   const page = await getHtml(u.href, fetchImpl, BROWSER_UA)
