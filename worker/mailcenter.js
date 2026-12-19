@@ -382,6 +382,43 @@ export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = 
   }))
 }
 
+// ─── Relais depuis l'iPhone (V0.46.1) ──────────────────────────────────────────
+/*
+ * La Poste refuse les serveurs (Cloudflare) mais accepte l'iPhone. Une automatisation Raccourcis
+ * (« Quand je reçois un e-mail » sur le compte La Poste) envoie chaque message ici : il est rangé comme
+ * s'il avait été relevé (tri, À traiter / À lire, Jarvis), sans aucune connexion à La Poste.
+ * Le tri (Archiver, Corbeille, Spam, Ranger) est grisé pour ces messages : il se fait dans Mail. Le Cockpit
+ * sert à en tirer des tâches, notes et rendez-vous (Jarvis, Tâche…, À lire, Reporter).
+ */
+// Seul « lu » s'applique : le tri (Archiver, Corbeille, Spam, Ranger) se fait dans Mail pour cette boîte
+const RELAY_STATE = { seen: null }
+const RELAY_SORT = new Set(['trash', 'archive', 'move', 'spam'])
+export const RELAY_NO_SORT = 'Boîte relayée par l’iPhone : range ce message dans Mail'
+const relayAcc = (box) => ({ key: 'relay:laposte', label: box || 'La Poste', user: '', relay: true })
+const hash31 = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 1) || 1 }
+const headerSafe = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)
+
+export async function pushMail(env, input, now = new Date()) {
+  const from = headerSafe(input?.from), subject = headerSafe(input?.subject)
+  const body = String(input?.body ?? '').slice(0, 200_000)
+  if (!from || (!subject && !body.trim())) throw new Error('Expéditeur et objet ou texte attendus')
+  const t = Date.parse(String(input?.date ?? ''))
+  const date = (Number.isFinite(t) ? new Date(t) : now).toUTCString()
+  const acc = relayAcc(headerSafe(input?.box) || 'La Poste')
+  const uid = hash31(`${from}\n${subject}\n${date}\n${body.slice(0, 500)}`)
+  const id = `${acc.key}:0:${uid}`
+  await ensure(env.DB)
+  if (await env.DB.prepare('SELECT 1 AS k FROM mail_msgs WHERE id = ?').bind(id).first()) return { id, duplicate: true }
+  const raw = [`From: ${from}`, `Subject: ${subject}`, `Date: ${date}`, ...(input?.to ? [`To: ${headerSafe(input.to)}`] : []), 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n')
+  await env.DB.prepare('INSERT OR REPLACE INTO mail_raw (id, at, raw) VALUES (?, ?, ?)').bind(id, now.toISOString(), raw).run()
+  const kind = await store(env.DB, acc, 0, { uid, raw, seen: false }, await mailState(env.DB, 'rules'), now)
+  const prefs = await mailState(env.DB, 'prefs')
+  if (kind === 'jarvis' && prefs.auto !== false) await sendToJarvis(env, acc, null, [{ uid, validity: 0, id }], now)
+  const st = await mailState(env.DB, acc.key)
+  await saveMailState(env.DB, acc.key, { ...st, at: now.toISOString(), okAt: now.toISOString(), read: (st.read ?? 0) + 1 })
+  return { id, kind }
+}
+
 // ─── Relève ──────────────────────────────────────────────────────────────────
 
 function isoDate(d, fallback) {
@@ -498,7 +535,9 @@ export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = f
   }
   // V0.32 : on oublie ce qui est traité depuis 90 jours ; un message encore à traiter reste, même ancien (lots plus anciens)
   await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept','snoozed','waiting')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
-  await env.DB.prepare('DELETE FROM mail_raw WHERE at < ?').bind(new Date(now.getTime() - RAW_DAYS * 864e5).toISOString()).run()
+  // V0.46.1 : un message relayé par l'iPhone n'existe qu'ici : gardé aussi longtemps que l'index (90 jours)
+  await env.DB.prepare("DELETE FROM mail_raw WHERE at < ? AND id NOT LIKE 'relay:%'").bind(new Date(now.getTime() - RAW_DAYS * 864e5).toISOString()).run()
+  await env.DB.prepare("DELETE FROM mail_raw WHERE at < ? AND id LIKE 'relay:%'").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
   const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
   const error = boxes.find((b) => b.error)?.error
   return { configured: true, read: sum('read'), kept: sum('kept'), aside: sum('aside'), ...(accounts.length > 1 ? { boxes } : {}), ...(error ? { error } : {}) }
@@ -595,6 +634,21 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       const back = action === 'toInbox' && acc ? list.filter((r) => where(r).from !== 'INBOX') : []
       if (back.length) await withImap(env, acc, await connector(connectImpl), (imap) => bringBack(env, acc, back, imap), { now }).catch(() => 0)
       done.push(...list.map((r) => r.id))
+      continue
+    }
+    // V0.46.1 : message relayé par l'iPhone (Mail iOS) : aucune boîte à contacter, l'action reste dans le Cockpit
+    if (!acc && key.startsWith('relay:') && RELAY_STATE[action] !== undefined) {
+      for (const r of list) {
+        if (RELAY_STATE[action]) await env.DB.prepare('UPDATE mail_msgs SET state = ?, updated = ? WHERE id = ?').bind(RELAY_STATE[action], now.toISOString(), r.id).run()
+        else await env.DB.prepare('UPDATE mail_msgs SET seen = 1, updated = ? WHERE id = ?').bind(now.toISOString(), r.id).run()
+      }
+      done.push(...list.map((r) => r.id))
+      continue
+    }
+    if (!acc && key.startsWith('relay:') && RELAY_SORT.has(action)) { failed.push(...list.map((r) => ({ id: r.id, error: RELAY_NO_SORT }))); continue }
+    if (!acc && key.startsWith('relay:') && action === 'analyse') {
+      const n = await sendToJarvis(env, relayAcc(list[0].box), null, list.map((r) => ({ uid: r.uid, validity: r.validity, id: r.id })), now, folder)
+      if (n) done.push(...list.map((r) => r.id))
       continue
     }
     if (!acc) { failed.push(...list.map((r) => ({ id: r.id, error: 'Boîte retirée' }))); continue }
@@ -792,6 +846,12 @@ const READ_MAX = 20_000
 async function readOne(env, id, connectImpl, fetchImpl, soft = false) {
   const [r] = await rowsFor(env.DB, [id])
   if (!r) throw new Error('Message inconnu')
+  if (r.acc.startsWith('relay:')) {
+    const kept = await env.DB.prepare('SELECT raw FROM mail_raw WHERE id = ?').bind(r.id).first()
+    if (!kept?.raw) throw new Error('Message relayé introuvable')
+    const m = parseMail(kept.raw, READ_MAX)
+    return { ...ROW(r), text: m.text, attachments: [] }
+  }
   const acc = (await mailAccounts(env, fetchImpl)).find((a) => a.key === r.acc)
   if (!acc) throw new Error('Boîte retirée')
   const connect = await connector(connectImpl)
@@ -945,6 +1005,10 @@ export async function handleMail(request, env, path, url, reply, fetchImpl = fet
     const { paused: _p, ...rest } = st
     await saveMailState(env.DB, key, input?.paused ? { ...rest, paused: true } : rest)
     return json(reply, { acc: key, paused: Boolean(input?.paused) })
+  }
+  if (path === '/mail/push') {
+    if (!post) return reply('Méthode refusée', 405)
+    try { return json(reply, await pushMail(env, await body())) } catch (e) { return reply(String(e?.message ?? e), 400) }
   }
   if (path === '/mail/check') {
     if (!post) return reply('Méthode refusée', 405)

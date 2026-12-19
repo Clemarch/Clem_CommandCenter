@@ -121,6 +121,25 @@ La Poste bloque un compte (« Votre compte est temporairement bloqué pour des r
 3. Mets le nouveau mot de passe dans Cloudflare › cockpit-mailbox › Settings › Variables and Secrets, secret `IMAP_PASS` (ou `IMAP_PASS_2`… selon la boîte). Le Cockpit repart seul à la relève suivante.
 4. Garde une seule app qui relève La Poste en continu. Si la boîte est aussi dans Mail sur l'iPhone, règle Réglages › Mail › Comptes › Nouvelles données sur « Manuellement » pour ce compte.
 
+### Relais depuis l'iPhone (V0.46.1)
+
+La Poste refuse les serveurs du Cockpit, mais accepte Mail sur l'iPhone. Une automatisation Raccourcis envoie chaque e-mail La Poste reçu par Mail au Cockpit. Il y est rangé comme s'il avait été relevé (À traiter, À lire, Jarvis), sans aucune connexion à La Poste.
+
+**Mise en place (une fois, 5 minutes) :**
+1. Réglages › Apps › Mail › Comptes › Nouvelles données : mets le compte La Poste sur **Chercher**, toutes les 15 minutes. L'automatisation ne part que quand Mail reçoit le message.
+2. Dans le Cockpit, E-mails › ⚙︎ : mets la boîte La Poste **en pause**. Le Cockpit ne tente plus rien depuis ses serveurs.
+3. App Raccourcis › Automatisation › **＋** › **E-mail**. Choisis le **Compte** La Poste, laisse l'expéditeur vide, puis coche **Exécuter immédiatement**.
+4. Nouveau raccourci vide, avec ces actions :
+   1. **Obtenir les détails des e-mails** › Expéditeur, à partir de *Entrée du raccourci*. Refais-le pour Objet, Date de réception et Contenu.
+   2. **Obtenir le contenu de l'URL** :
+      - URL : `https://cockpit-mailbox.<ton-compte>.workers.dev/mail/push` ;
+      - Méthode : POST ;
+      - En-tête `Authorization` : `Bearer ` + la clé des raccourcis, comme pour « Vers Cockpit » ;
+      - Corps de requête JSON : `from` = Expéditeur, `subject` = Objet, `date` = Date de réception, `body` = Contenu.
+5. Envoie-toi un e-mail sur l'adresse La Poste : il apparaît dans E-mails, avec la pastille La Poste.
+
+**Ce qui change pour ces messages :** Archiver, Corbeille et Spam sont grisés, et le balayage d'archivage est coupé. Le tri de la boîte La Poste se fait dans Mail. Dans le Cockpit, ces messages servent à créer des tâches, des notes et des rendez-vous : Jarvis, Tâche…, À lire et Reporter restent disponibles. Les pièces jointes ne sont pas relayées. Un même e-mail envoyé deux fois n'est gardé qu'une fois.
+
 ## 5. Si ça coince
 
 | Ce que tu vois | Quoi faire |

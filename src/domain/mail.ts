@@ -224,6 +224,10 @@ export function matchMail(m: MailMsg, q: string): boolean {
 }
 
 /** V0.32 : ce que font les balayages d'une ligne selon l'onglet (gauche, droite). */
+/** V0.46.1 : message relayé par l'iPhone (La Poste) : tri grisé, il se fait dans Mail. */
+export const isRelayed = (m: Pick<MailMsg, 'acc'>) => String(m.acc ?? '').startsWith('relay:')
+export const SORT_ACTIONS: ReadonlySet<MailAction> = new Set<MailAction>(['trash', 'archive', 'move', 'spam'])
+
 export function swipeActions(view: MailView): { left?: MailAction; right?: MailAction } {
   if (view === 'todo') return { left: 'archive', right: 'toRead' }
   if (view === 'aside') return { left: 'archive', right: 'toInbox' }

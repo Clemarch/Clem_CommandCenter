@@ -562,6 +562,8 @@ async function route(request, env, fetchImpl, connectImpl) {
   // /capture et l'écriture dans le casier to-cockpit. Elle ne lit rien et n'appelle pas l'IA directement.
   if (env.SHORTCUT_TOKEN && sameSecret(key, env.SHORTCUT_TOKEN) && !sameSecret(key, env.TOKEN)) {
     if (path === '/capture') return handleCapture(request, env, fetchImpl)
+    // V0.46.1 : relais des e-mails La Poste reçus par Mail sur l'iPhone (dépôt seulement)
+    if (path === '/mail/push' && request.method === 'POST') return handleMail(request, env, path, url, reply, fetchImpl, connectImpl)
     if (path === '/box/to-cockpit' && request.method === 'POST' && !url.searchParams.has('replace')) { /* dépôt simple : suite plus bas */ }
     else return reply('Clé des raccourcis : dépôt seulement', 403)
   } else if (!sameSecret(key, env.TOKEN)) return reply('Clé refusée', 401)
