@@ -1,0 +1,206 @@
+/**
+ * Hygiène des données en continu (V0.46).
+ *
+ * Chaque jour (au contrôle des données) et avec « Corriger avec Jarvis », Jarvis passe sur ce que Suivi signale :
+ * - ce qui ne change que la forme, il le fait seul, avec Annuler : titres des notes, doublons, consignes restées
+ *   dans un titre, dépendances mortes, titres trop longs raccourcis (le reste dans les détails), importance et urgence ;
+ * - ce qui change le fond, il le prépare et te le présente à cocher (Suivi et conversation) : ranger dans un projet,
+ *   découper une tâche, proposer la prochaine action d'un projet, une nouvelle date, créer un projet.
+ * Ce que tu décoches ou refuses n'est plus reproposé pendant 14 jours.
+ * Le réglage d'autonomie compte : « Propose d'abord » met tout à cocher, « Autonome » applique tout sauf les suppressions.
+ */
+import { getMeta, setMeta } from '../actions'
+import { uid } from '../../lib/ids'
+import type { Command, Ctx } from './parse'
+import type { Finding } from '../rules/checkups'
+import type { Autonomy, PendingPlan } from './run'
+import type { JournalEntry } from './journal'
+
+/** Champs d'une tâche que Jarvis peut changer seul : la forme, pas le fond. */
+const SAFE_TASK_KEYS = new Set(['importance', 'urgency', 'title', 'addDetails', 'durationMin'])
+const DESTRUCTIVE = new Set<Command['kind']>(['delete', 'eventDelete'])
+export const DISMISS_DAYS = 14
+export const HYGIENE_SOURCE = 'hygiene'
+
+/** Une action qui ne touche que la forme (titre, niveaux, durée, détails), sans rien déplacer, créer ni supprimer. */
+export function isSafeFix(c: Command): boolean {
+  if (c.kind === 'edit') return Object.keys(c.patch).length > 0 && Object.keys(c.patch).every((k) => SAFE_TASK_KEYS.has(k))
+  if (c.kind === 'noteEdit') return Boolean(c.title) && c.append === undefined && c.projectId === undefined
+  return false
+}
+
+/** Partage un plan de corrections : à faire seul, ou à te proposer. */
+export function splitFixes(commands: Command[], autonomy: Autonomy): { auto: Command[]; review: Command[] } {
+  if (autonomy === 'suggest') return { auto: [], review: commands }
+  const isAuto = (c: Command) => (autonomy === 'auto' ? !DESTRUCTIVE.has(c.kind) && !(c.kind === 'projectEdit' && c.remove) : isSafeFix(c))
+  return { auto: commands.filter(isAuto), review: commands.filter((c) => !isAuto(c)) }
+}
+
+/** Les objets existants qu'une action touche (pour ne pas reproposer ce que tu as refusé). */
+export function targetsOf(c: Command): string[] {
+  switch (c.kind) {
+    case 'edit': case 'snooze': case 'complete': case 'breakdown': case 'toNote': case 'toList': return [c.taskId]
+    case 'moveNote': case 'noteEdit': return [c.noteId]
+    case 'projectEdit': return [c.projectId]
+    case 'delete': return [c.target.id]
+    case 'depend': return [c.taskId]
+    case 'link': return [c.a.id]
+    case 'task': case 'note': case 'list': return c.projectId ? [c.projectId] : []
+    case 'batch': return c.commands.flatMap(targetsOf)
+    default: return []
+  }
+}
+
+type Dismissed = Record<string, string>
+
+export async function getDismissed(now: Date = new Date()): Promise<Set<string>> {
+  const all = (await getMeta<Dismissed>('hygieneDismissed')) ?? {}
+  return new Set(Object.entries(all).filter(([, until]) => new Date(until) > now).map(([id]) => id))
+}
+
+/** Retient les objets des propositions refusées ou décochées : rien de nouveau sur eux pendant 14 jours. */
+export async function rememberDismissed(commands: Command[], now: Date = new Date()): Promise<void> {
+  const ids = commands.flatMap(targetsOf)
+  if (!ids.length) return
+  const all = (await getMeta<Dismissed>('hygieneDismissed')) ?? {}
+  const until = new Date(now.getTime() + DISMISS_DAYS * 864e5).toISOString()
+  const kept = Object.fromEntries(Object.entries(all).filter(([, u]) => new Date(u) > now))
+  for (const id of ids) kept[id] = until
+  await setMeta('hygieneDismissed', kept)
+}
+
+/** Les constats sans les objets que tu as écartés récemment (un constat vidé disparaît). */
+export function withoutDismissed(findings: Finding[], dismissed: Set<string>): Finding[] {
+  if (!dismissed.size) return findings
+  return findings.map((f) => ({ ...f, items: f.items.filter((it) => !dismissed.has(it.id)) })).filter((f) => f.items.length || !['taskNoProject', 'noteNoProject', 'projectEmpty', 'snoozedOften', 'bigTaskNoSteps', 'stale', 'taskNoLevels', 'longTitle'].includes(f.id))
+}
+
+export interface HygieneOutcome {
+  /** Ce que Jarvis a fait seul (une phrase par famille). */
+  done: string[]
+  /** Nombre de changements à valider. */
+  proposed: number
+  /** Entrée de la conversation qui porte la proposition (à cocher). */
+  journalId?: string
+  undo?: () => Promise<void>
+  message: string
+}
+
+export interface HygieneDeps {
+  /** Les constats du jour (sinon recalculés). */
+  findings?: Finding[]
+  autonomy?: Autonomy
+  now?: Date
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Le passage d'hygiène : corrections locales, titres des notes, puis l'IA sur ce qui reste,
+ * coupée en « fait seul » et « à valider ».
+ */
+export async function runHygiene(deps: HygieneDeps = {}): Promise<HygieneOutcome> {
+  const now = deps.now ?? new Date()
+  const R = await import('./run')
+  const C = await import('./checkup')
+  const autonomy = deps.autonomy ?? await R.getAutonomy()
+  const dismissed = await getDismissed(now)
+  const findings = withoutDismissed(deps.findings ?? (await C.computeDataCheck(now)).findings, dismissed)
+  const done: string[] = []
+  const undos: Array<() => Promise<void>> = []
+
+  // 1. Corrections locales (doublons, consignes dans les titres, dépendances mortes) : sans IA
+  const local = await C.fixLocal(findings)
+  done.push(...local)
+
+  // 2. Titres des notes (Haiku), par lots de 25
+  const ep = await R.aiEndpoint()
+  const { titleUntitledNotes } = await import('../notes/autoTitle')
+  const t = await titleUntitledNotes({ ep, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), now })
+  if (t.titles.length) {
+    done.push(`${t.titles.length} note${t.titles.length > 1 ? 's' : ''} titrée${t.titles.length > 1 ? 's' : ''} (ex. « ${t.titles[0]} »)`)
+    undos.push(t.undo)
+  }
+
+  // 3. L'IA sur le reste : une seule demande, Haiku
+  let proposed = 0
+  let journalId: string | undefined
+  const req = C.fixRequest(findings)
+  if (req && ep) {
+    const { askAi, summarize } = await import('./ai')
+    let ctx: Ctx | null = null
+    let commands: Command[] = []
+    try {
+      ctx = await R.buildCtx(now)
+      ctx.focus = req.focus
+      const plan = await askAi(ep, req.text, ctx, now, deps.fetchImpl ?? fetch, undefined, 'fast', 'hygiene')
+      await R.bumpAiCount()
+      // Rien sur un objet écarté, et jamais de tâche qui reprend la consigne
+      commands = plan.commands.filter((c) => !targetsOf(c).some((id) => dismissed.has(id)) && !(c.kind === 'task' && /contr[ôo]le des donn[ée]es/i.test(c.title)))
+    } catch (e) { await R.noteAiError(e) }
+    const { auto, review } = splitFixes(commands, autonomy)
+    if (auto.length) {
+      const r = await R.journaled('Hygiène des données (fait seul)', { source: 'auto', now }, () => R.executePlan({ commands: auto }))
+      if (r.ok) {
+        done.push(`${auto.length} correction${auto.length > 1 ? 's' : ''} de forme (titres, niveaux)`)
+        if (r.undo) undos.push(r.undo)
+      }
+    }
+    if (review.length && ctx) {
+      const lines = review.map((c) => summarize([c], ctx!))
+      journalId = await proposeReview(review, lines, now)
+      proposed = review.length
+    }
+  }
+
+  await C.computeDataCheck(now)
+  const parts = [done.length ? `Fait seul : ${done.join(', ')}.` : '', proposed ? `${proposed} changement${proposed > 1 ? 's' : ''} à valider (Suivi ou conversation).` : '']
+  const message = parts.filter(Boolean).join(' ') || (req && !ep ? 'Il faut l’IA pour le reste (Réglages › Jarvis).' : 'Rien à corriger de plus pour l’instant.')
+  return {
+    done, proposed, message,
+    ...(journalId ? { journalId } : {}),
+    ...(undos.length ? { undo: async () => { for (const u of undos.reverse()) await u() } } : {}),
+  }
+}
+
+/** La proposition à cocher : une entrée de la conversation (une seule ouverte à la fois), retrouvée par Suivi. */
+async function proposeReview(commands: Command[], lines: string[], now: Date): Promise<string> {
+  const { addJournal, getJournal, patchJournal } = await import('./journal')
+  const { OPT_YES, OPT_NO } = await import('./run')
+  const prev = await getMeta<string>('hygieneReview')
+  if (prev) {
+    const old = (await getJournal()).find((e) => e.id === prev)
+    if (old?.clarify && !old.clarify.answered) await patchJournal(prev, { clarify: { ...old.clarify, answered: 'Remplacée par la version suivante' } })
+  }
+  const id = uid()
+  const pending: PendingPlan[] = [{ summary: `Hygiène des données : ${commands.length} changement${commands.length > 1 ? 's' : ''}`, commands }]
+  await addJournal({
+    id, at: now.toISOString(), said: 'Hygiène des données', kind: 'command', ok: true, ai: true, source: HYGIENE_SOURCE,
+    reply: `J’ai préparé ${commands.length > 1 ? `${commands.length} changements` : 'un changement'} qui touche${commands.length > 1 ? 'nt' : ''} au fond : décoche ce que tu ne veux pas, puis applique.\n${lines.slice(0, 8).map((l) => `• ${l}`).join('\n')}`,
+    clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO], review: lines }, pending,
+  })
+  await setMeta('hygieneReview', id)
+  return id
+}
+
+/** La proposition en cours, lue dans la conversation : ses lignes, ou null si elle est répondue. */
+export function reviewFrom(id: string | null | undefined, journal: JournalEntry[]): { journalId: string; lines: string[]; at: string } | null {
+  if (!id) return null
+  const e = journal.find((x) => x.id === id)
+  if (!e?.clarify || e.clarify.answered || !e.pending?.length) return null
+  return { journalId: id, lines: e.clarify.review ?? [], at: e.at }
+}
+
+export async function openReview(): Promise<{ journalId: string; lines: string[]; at: string } | null> {
+  const { getJournal } = await import('./journal')
+  return reviewFrom(await getMeta<string>('hygieneReview'), await getJournal())
+}
+
+/**
+ * Réponse à la proposition (Suivi ou conversation) : ce qui n'est pas coché est retenu comme refusé.
+ * Appelé par `answerShort` une fois la réponse connue.
+ */
+export async function onReviewAnswered(commands: Command[], pick: number[] | undefined, accepted: boolean, now: Date = new Date()): Promise<void> {
+  const refused = accepted ? (pick ? commands.filter((_, i) => !pick.includes(i)) : []) : commands
+  await rememberDismissed(refused, now)
+  await setMeta('hygieneReview', null)
+}

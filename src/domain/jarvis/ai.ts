@@ -190,6 +190,7 @@ Règles :
   • échéance (facture, paiement, résiliation, dossier, réponse attendue) = "task" avec "deadline".
   • changement d'un élément connu (vol décalé, livraison reportée, rendez-vous déplacé) = "eventEdit"/"edit"/"snooze" sur l'objet existant, jamais un doublon.
   • simple information (confirmation sans action, expédition en cours, pub, newsletter) = "actions":[] et "say" d'une phrase.
+  • JAMAIS de note qui résume ou recopie un e-mail : l'e-mail reste dans la boîte, il se relit là. Une note seulement pour une info de référence durable qu'on chercherait plus tard hors de la boîte (code d'accès, adresse d'un logement, référence de dossier pour un projet en cours) et de préférence ajoutée ("noteEdit" avec "append") à la note du projet qui existe déjà ; l'utilisateur la validera avant.
   • "warning" dès qu'un élément cloche : adresse ou ville qui ne correspond à rien de connu, date passée, montant inhabituel, commande ou réservation que rien n'annonce, conflit avec l'agenda, possible hameçonnage (lien suspect, paiement ou identifiants demandés).
 - DOUTES : "doubts" = une phrase courte par info manquante ou douteuse (date sans année, nuit non couverte, heure absente, ville ambiguë). Pas de doute inventé.
 - "say" : seulement si l'utilisateur pose une question ou s'il faut lui dire quelque chose d'utile en plus des actions (1 à 3 phrases, en le tutoyant). Une question sans action à faire = "actions":[] et la réponse dans "say".
@@ -650,7 +651,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'toNote': return `En note : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'toList': return `${name(ctx?.lists, c.listId, 'name')} ← ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'moveItem': return `${name(ctx?.lists, c.listId, 'name')} ← ${name(ctx?.listItems, c.itemId, 'text')}`
-      case 'moveNote': return `Ranger la note : ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'moveNote': return c.projectId ? `Ranger la note « ${clip(name(ctx?.notes, c.noteId, 'title'))} » dans ${name(ctx?.projects, c.projectId, 'name')}` : `Sortir la note « ${clip(name(ctx?.notes, c.noteId, 'title'))} » de son projet`
       case 'cancelLast': return 'Annuler la dernière action'
       case 'learn': return `Retenir : ${c.label}`
       case 'remember': return `Retenir : ${c.fact}`
@@ -666,7 +667,12 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       }
       case 'focusExtend': return `Prolonger le focus de ${c.minutes} min`
       case 'resolution': return `Suivi : ${c.name}`
-      case 'noteEdit': return `Modifier la note : ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'noteEdit': {
+        // V0.46 : ce qui change vraiment (lu dans Suivi avant d'accepter)
+        const n = `« ${clip(name(ctx?.notes, c.noteId, 'title'))} »`
+        const what = [c.title ? `renommée « ${c.title} »` : '', c.projectId ? `rangée dans ${name(ctx?.projects, c.projectId, 'name')}` : c.projectId === null ? 'sortie de son projet' : '', c.append ? 'complétée' : ''].filter(Boolean)
+        return what.length ? `Note ${n} ${what.join(', ')}` : `Modifier la note ${n}`
+      }
       case 'mergeNotes': return `Réunir ${c.noteIds.length ? `${c.noteIds.length} notes` : 'les notes'}${c.query ? ` sur « ${c.query} »` : ''}${c.title ? ` dans « ${c.title} »` : ''}`
       case 'projectEdit': return `${c.remove ? 'Supprimer' : 'Modifier'} le projet : ${name(ctx?.projects, c.projectId, 'name')}`
       case 'link': return 'Lier'
@@ -689,7 +695,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille' | 'mail-jarvis' | 'partage' | 'titre-note' | 'doublons'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille' | 'mail-jarvis' | 'partage' | 'titre-note' | 'doublons' | 'hygiene'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
