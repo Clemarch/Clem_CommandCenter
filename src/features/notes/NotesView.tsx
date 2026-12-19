@@ -6,7 +6,6 @@
  * - V0.35 : « Par projet » range tout par projet, chaque projet a sa couleur (pastille, bord, en-tête).
  * - V0.36 : la recherche lit aussi le texte des PDF joints aux notes.
  */
-import { ABOVE_NAV } from '../../lib/chrome'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -162,13 +161,7 @@ export function NotesView() {
           </section>
         ))}
       </div>
-      <button
-        aria-label="Nouvelle note"
-        onClick={() => push({ kind: 'note' })}
-        // À gauche : la droite est au bouton Jarvis (ils se chevauchaient)
-        className="vv-fix fixed left-3 z-30 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-accent text-[22px] text-accent-ink shadow-lg shadow-accent/30 active:scale-95"
-        style={{ bottom: ABOVE_NAV }}
-      >✎</button>
+      {/* V0.45 : le crayon « Nouvelle note » est désormais sur toutes les pages (boutons flottants) */}
     </>
   )
 }

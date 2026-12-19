@@ -85,13 +85,29 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     toast.show(r.message, r.undo ? { undo: r.undo } : undefined)
     if (r.ok && r.screen) { pop(); push(r.screen) }
   }
-  /** En quittant une note sans projet : la suggestion vient avec, en un geste. */
+  /** En quittant la note (Retour, glissement, onglet) : titre et projet proposés une fois l'écran fermé (voir plus bas). */
   const leave = async () => {
     await flush()
-    const t = await triageFor(id)
     pop()
-    if (t?.project) { const p = t.project; toast.show(`Ranger la note dans ${p.emoji ? `${p.emoji} ` : ''}${p.name} ?`, { action: { label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) } }) }
   }
+  // V0.45 : en quittant une note sans titre, Jarvis lui en donne un (Haiku, ou la première phrase hors ligne),
+  // et propose le projet en même temps : un seul bandeau, avec Annuler pour le titre
+  const open = useRef(true)
+  useEffect(() => { open.current = true; return () => {
+    open.current = false
+    window.setTimeout(() => void (async () => {
+      // Remontée aussitôt (mode strict de React en développement) : la note est encore ouverte
+      if (open.current) return
+      const { autoTitleNote } = await import('../../domain/notes/autoTitle')
+      const named = await autoTitleNote(id).catch(() => null)
+      const t = await triageFor(id)
+      const p = t?.project
+      const where = p ? `${p.emoji ? `${p.emoji} ` : ''}${p.name}` : ''
+      if (named && p) toast.show(`Note titrée « ${named.title} ». La ranger dans ${where} ?`, { choices: [{ label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) }, { label: 'Retirer le titre', run: () => void named.undo() }] })
+      else if (named) toast.show(`Note titrée « ${named.title} »`, { undo: named.undo })
+      else if (p) toast.show(`Ranger la note dans ${where} ?`, { action: { label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) } })
+    })(), 700)
+  } }, [id])
 
   // Hauteur du texte = son contenu (la page défile, pas la zone de texte) ; sélection après une action de la barre
   useLayoutEffect(() => {

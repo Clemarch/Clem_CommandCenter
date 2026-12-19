@@ -35,8 +35,22 @@ describe('résumé pour le widget', () => {
       projects: [{ id: 'p', name: 'Hua Hin', emoji: '🏖️', status: 'active', description: '', order: 0, createdAt: at(1, 9), updatedAt: at(1, 9), targetDate: at(18, 0) }],
     }, now)
     expect(s.wait).toEqual([{ t: 'Attendre le devis du plombier', d: 3, p: 0 }, { t: 'Relancer la banque', d: 1, p: 0 }])
-    expect(s.threads).toEqual([{ n: 'Écriture', d: 14, due: 1, p: 2 }, { n: 'Sport', d: 1, due: 0, p: 0 }])
+    // « Écriture », à reprendre, est déjà au focus : il n'est pas répété (V0.45)
+    expect(s.focus.map((f) => f.t)).toContain('Écriture')
+    expect(s.threads).toEqual([{ n: 'Sport', d: 1, due: 0, p: 0 }])
     expect(s.ends).toEqual([{ n: '🏖️ Hua Hin', d: 3, open: 1, p: 0 }])
+  })
+
+  it('V0.45 : un fil continu au focus n’est pas répété dans les fils (widget « Vlog Singapour » en double)', () => {
+    const now = new Date(2026, 11, 15, 9, 0)
+    const s = widgetSnapshot({
+      tasks: [task({ title: 'Vlog Singapour', kind: 'thread', lastSessionAt: at(1, 9), nudgeEveryDays: 3 }), task({ title: 'Lecture', kind: 'thread', lastSessionAt: at(14, 9), nudgeEveryDays: 7 })],
+      events: [], inbox: 0, resolutions: [], entries: [], projects: [],
+    }, now)
+    expect(s.focus.map((f) => f.t)).toContain('Vlog Singapour')
+    expect(s.threads?.map((t) => t.n)).toEqual(['Lecture'])
+    const all = [...s.focus.map((f) => f.t), ...(s.threads ?? []).map((t) => t.n)]
+    expect(all.filter((t) => t === 'Vlog Singapour')).toHaveLength(1)
   })
 
   it('V0.39.1 : pastille selon le retard et l’importance', () => {

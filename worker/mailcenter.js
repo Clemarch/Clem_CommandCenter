@@ -752,7 +752,8 @@ export async function listMail(db, { view = 'todo', acc = '', sender = '', limit
   const { results: perBox = [] } = await db.prepare(`SELECT acc, COUNT(*) AS n FROM mail_msgs WHERE state IN ('new','sent','kept') GROUP BY acc`).all()
   // Les gros expéditeurs encore dans la boîte : de quoi faire le ménage en un geste
   const { results: senders = [] } = await db.prepare(`SELECT sender, MAX(from_) AS name, COUNT(*) AS n, MAX(unsub) AS unsub, MAX(CASE WHEN unsub <> '' THEN id END) AS id, MAX(unsub1) AS one FROM mail_msgs WHERE state = 'new' AND kind = 'aside'${accSql} GROUP BY sender HAVING n >= 2 ORDER BY n DESC LIMIT 12`).bind(...bind).all()
-  const week = new Date(Date.now() - 7 * 864e5).toISOString()
+  // La semaine se compte depuis `now` (comme les reports), pas depuis l'horloge : même résultat en test et en vrai
+  const week = new Date(now.getTime() - 7 * 864e5).toISOString()
   const stats = (await db.prepare("SELECT COUNT(*) AS received, SUM(kind = 'jarvis') AS important, SUM(state = 'sent') AS analysed, SUM(state = 'trashed') AS trashed, SUM(state = 'archived') AS archived FROM mail_msgs WHERE at >= ? AND state <> 'ignored'").bind(week).first()) ?? {}
   return { messages: results.map(ROW), counts, senders: senders.map((s) => ({ sender: s.sender, name: s.name, n: s.n, unsub: s.unsub || undefined, id: s.id || undefined, oneClick: Boolean(s.one) || undefined })), open: Object.fromEntries(perBox.map((b) => [b.acc, b.n])), week: { received: stats.received ?? 0, important: stats.important ?? 0, analysed: stats.analysed ?? 0, trashed: stats.trashed ?? 0, archived: stats.archived ?? 0 } }
 }

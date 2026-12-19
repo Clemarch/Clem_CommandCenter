@@ -45,6 +45,12 @@ export function withDeps(all: Command[], pick: number[]): Command[] {
   return all.filter((_, i) => keep.has(i))
 }
 
+/** V0.45 : « Jarvis, » (ou « Jarvis. », « Dis Jarvis ») sans un mot derrière, sans lien ni pièce jointe : rien à faire. */
+export function isEmptyJarvis(item: { text?: string; url?: string; attachmentId?: string }): boolean {
+  if (!isJarvisText(item.text) || item.url || item.attachmentId) return false
+  return !/[\p{L}\p{N}]/u.test(stripWake(item.text!))
+}
+
 /** Réglage « Ranger automatiquement les captures claires » (activé par défaut). */
 export async function autoFileEnabled(): Promise<boolean> {
   return ((await currentDb().meta.get('autoFile'))?.value as boolean | undefined) !== false
@@ -74,7 +80,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   if (auto) await readPendingPhotos(onlyId)
   const { looksLikeTrip: isTrip } = await import('../trip')
   // Un carnet de voyage déjà dans l'Inbox (arrivé avant la V0.12) est rangé lui aussi
-  const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text)) && (!onlyId || i.id === onlyId)).toArray()
+  const pending = await db.inbox.filter((i) => i.status === 'new' && Boolean(i.text) && (!i.autoTried || isTrip(i.text) || isEmptyJarvis(i)) && (!onlyId || i.id === onlyId)).toArray()
   const out: JarvisResult[] = []
   // Un carnet de voyage rangé en tâche avant la V0.12 (texte géant dans le titre) : on le range en voyage
   if (!onlyId) {
@@ -89,6 +95,12 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
   for (const item of pending.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     UndoLog.recorder = null
     const jarvis = isJarvisText(item.text)
+    // V0.45 : raccourci de dictée lancé par erreur : « Jarvis, » sans rien derrière (audio vide) : supprimé d'office
+    if (isEmptyJarvis(item)) {
+      await db.inbox.update(item.id, { status: 'dismissed', autoTried: true, updatedAt: nowIso() })
+      out.push({ ok: true, message: 'Dictée vide « Jarvis, » supprimée', undo: async () => { await db.inbox.update(item.id, { status: 'new', updatedAt: nowIso() }) } })
+      continue
+    }
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »
     const shared = jarvis ? splitCapture(item.text) : item.kind === 'photo' && item.transcribeTried ? photoCapture(item.text!) : null
     // Carnet de voyage (PDF d'itinéraire), par la feuille de partage ou par Rappels : rangé jour par jour
@@ -104,7 +116,10 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
       const n = await quickNote(noteBody)
       if (item.attachmentId) await currentDb().notes.update(n.id, { attachmentIds: [item.attachmentId] })
       await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
-      out.push({ ok: true, message: `Note créée : ${noteTitle(n)}`, screen: { kind: 'note', id: n.id } })
+      // V0.45 : une note dictée arrive avec un vrai titre (Haiku, ou la première phrase hors ligne)
+      const { autoTitleNote } = await import('../notes/autoTitle')
+      const named = await autoTitleNote(n.id).catch(() => null)
+      out.push({ ok: true, message: `Note créée : ${named?.title ?? noteTitle(n)}`, screen: { kind: 'note', id: n.id } })
       continue
     }
     if (shared) {
@@ -280,7 +295,7 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
     const ep = await aiEndpoint()
     if (ep) {
       let plan: AiPlan | null = null
-      try { plan = await askAi(ep, c.consigne, ctx, new Date(), fetch, c.contenu); await bumpAiCount() } catch (e) {
+      try { plan = await askAi(ep, c.consigne, ctx, new Date(), fetch, c.contenu, undefined, c.consigne === MAIL_CONSIGNE ? 'mail-jarvis' : 'partage'); await bumpAiCount() } catch (e) {
         await noteAiError(e)
         if (!(e instanceof AiError && e.status)) return null
       }

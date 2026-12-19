@@ -44,10 +44,11 @@ function useTyping() {
 /**
  * Boutons flottants (V0.15), sur toutes les pages, à portée de pouce au-dessus de la barre d'onglets :
  * - à droite, Jarvis : une tâche, une commande ou une question, tapée ou dictée, d'où qu'on soit ;
+ * - V0.45 : juste à sa gauche, le crayon : une nouvelle note, d'où qu'on soit (avant : sur l'onglet Notes seulement) ;
  * - à gauche, Retour, dès qu'on a défilé dans une page ouverte par-dessus (tâche, note, projet…).
  */
 export function FloatingButtons() {
-  const { stack, pop } = useNav()
+  const { stack, pop, push } = useNav()
   const scrolled = useScrolled()
   // Les deux hooks sont toujours appelés (un « || » sauterait le second pendant la saisie : écran cassé)
   const typingNow = useTyping()
@@ -58,6 +59,7 @@ export function FloatingButtons() {
   // V0.39 : l'accueil n'a plus sa barre Jarvis : le bouton est partout, tout le temps (sauf pendant la saisie)
   const showJarvis = !typing
   const showBack = !typing && stack.length > 0 && scrolled
+  const showNote = top?.kind !== 'note'
   return (
     <>
       {showBack && (
@@ -66,8 +68,14 @@ export function FloatingButtons() {
         </button>
       )}
       {showJarvis && (
-        // V0.23 : deux boutons bien distincts, au choix. « Jarvis » ouvre le clavier ; le micro dicte tout de suite
-        <div className="anim-fade vv-fix fixed right-3 z-30 flex h-[52px] items-stretch overflow-hidden rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30" style={{ bottom: ABOVE_NAV }}>
+        <div className="anim-fade vv-fix fixed right-3 z-30 flex items-center gap-2" style={{ bottom: ABOVE_NAV }}>
+        {/* V0.45 : le crayon « Nouvelle note » sur toutes les pages (sauf dans une note), juste à gauche de Jarvis */}
+        {showNote && (
+          <button aria-label="Nouvelle note" onClick={() => { haptic(8); push({ kind: 'note' }) }}
+            className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full bg-accent text-[22px] text-accent-ink shadow-lg shadow-accent/30 active:scale-95">✎</button>
+        )}
+        {/* V0.23 : deux boutons bien distincts, au choix. « Jarvis » ouvre le clavier ; le micro dicte tout de suite */}
+        <div className="flex h-[52px] items-stretch overflow-hidden rounded-full bg-accent text-accent-ink shadow-lg shadow-accent/30">
           <button onClick={() => openJarvis({ page, keyboard: true })} aria-label="Écrire à Jarvis" className="flex items-center gap-1.5 pr-3 pl-4 text-[15px] font-semibold active:bg-black/10">
             <IconSpark width={20} height={20} />Jarvis
           </button>
@@ -75,6 +83,7 @@ export function FloatingButtons() {
           <button onClick={() => openJarvis({ page, listen: true })} aria-label="Parler à Jarvis" className="flex w-[54px] items-center justify-center active:bg-black/10">
             <IconMic width={22} height={22} />
           </button>
+        </div>
         </div>
       )}
     </>
