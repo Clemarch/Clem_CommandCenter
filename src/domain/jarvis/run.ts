@@ -914,7 +914,7 @@ async function openQuestion(now: Date): Promise<JournalEntry | null> {
 }
 
 /** Une action hors du fil normal, gardée dans la conversation avec de quoi l'annuler. */
-async function journaled(said: string, opts: RunOpts, fn: () => Promise<JarvisResult>): Promise<JarvisResult> {
+export async function journaled(said: string, opts: RunOpts, fn: () => Promise<JarvisResult>): Promise<JarvisResult> {
   UndoLog.recorder = []
   let r: JarvisResult
   try { r = await fn() } finally { /* l'enregistreur est relu juste après */ }
@@ -961,6 +961,8 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
     const idx = opt.indexOf(option)
     const plan = plans ? (option === OPT_YES ? plans[0] : plans[idx]) : undefined
     const pick = option === OPT_YES && opts.pick && plan && opts.pick.length < plan.commands.length ? opts.pick : undefined
+    // V0.46 : hygiène des données : ce qui est décoché ou refusé n'est plus reproposé avant 14 jours
+    if (e.source === 'hygiene' && plans?.[0]) await import('./hygiene').then((H) => H.onReviewAnswered(plans[0].commands, pick, option === OPT_YES && pick?.length !== 0, now))
     if (!plan || /^(?:non|aucune?)/i.test(option) || pick?.length === 0) return journaled(said, opts, async () => ({ ok: true, message: 'D’accord, je ne change rien' }))
     const shown = pick ? `${pick.length} sur ${plan.commands.length}` : said
     return journaled(shown === said ? said : `Seulement ${shown}`, opts, async () => {
@@ -1001,18 +1003,20 @@ export function quickTaskReply(taskId: string, title: string, k: keyof typeof QU
 
 /** Contrôle des données (V0.21) : à la demande, ou une fois par jour au démarrage. */
 export async function runDataCheck(said?: string): Promise<JarvisResult> {
-  const autonomy = await getAutonomy()
   // V0.22 : une fois par semaine (ou à la demande), l'IA cherche contradictions et infos périmées dans les notes
   const { coherenceCheck } = await import('./checkup')
   await coherenceCheck(await aiEndpoint(), { force: Boolean(said) }).then((n) => (n !== null ? bumpAiCount() : undefined)).catch(() => null)
-  const r = await dailyDataCheck({ force: Boolean(said), said: said?.trim(), autonomy, run: (t, o) => runJarvisNow(t, o) })
+  const r = await dailyDataCheck({ force: Boolean(said), said: said?.trim() })
   if (!r) return { ok: true, message: 'Contrôle déjà fait aujourd’hui' }
   return { ok: true, message: r.message, journalId: r.journalId }
 }
 
 /** « Corriger avec l'IA » depuis la conversation ou la page Suivi. */
 export function fixDataNow(): Promise<JarvisResult> {
-  return working('Jarvis corrige tes données…', async () => ({ ok: true, ai: true, message: await fixData((t, o) => runJarvisNow(t, o)) }))
+  return working('Jarvis corrige tes données…', async () => {
+    const r = await fixData()
+    return { ok: true, ai: true, message: r.message, ...(r.undo ? { undo: r.undo } : {}), ...(r.journalId ? { journalId: r.journalId } : {}) }
+  })
 }
 async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   const clean = stripWake(text)

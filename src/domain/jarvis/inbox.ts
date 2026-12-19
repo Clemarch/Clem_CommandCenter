@@ -273,6 +273,9 @@ function withSource(cmds: Command[], src: { attachmentId?: string; url?: string 
   })
 }
 
+/** V0.46 : l'action crée une note ou écrit dans une note existante. */
+export const writesNote = (c: Command): boolean => c.kind === 'note' || (c.kind === 'noteEdit' && Boolean(c.append)) || (c.kind === 'batch' && c.commands.some(writesNote))
+
 /** V0.31.2 : billet ou confirmation d'un e-mail joints à l'événement et aux tâches que Jarvis vient d'en tirer. */
 async function linkMailFiles(text: string, since: string, r: JarvisResult): Promise<void> {
   const n = await attachMailFiles(text, since).catch(() => 0)
@@ -285,7 +288,7 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
   const since = nowIso()
   const db = currentDb()
   const ctx = await buildCtx()
-  const label = c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
+  const label = c.consigne === MAIL_CONSIGNE ? 'E-mail' : c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
   let r: JarvisResult | null = null
   // V0.28 : une proposition (photo, lien seul) passe toujours par l'IA, qui lit et résume le contenu
   const local = opts.propose ? null : localCapture(c, ctx)
@@ -303,7 +306,9 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
         const commands = withSource(fillContent(plan.commands, c.contenu), opts)
         plan = { ...plan, commands, lines: commands.map((x) => summarize([x], ctx)) }
         // V0.28 : plusieurs actions tirées d'une photo ou d'un lien : à cocher ; une seule, sûre : faite directement
-        if (!(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
+        // V0.46 : une note tirée d'un e-mail attend toujours ton accord (un résumé de chaque e-mail ne sert à rien)
+        const mailNote = c.consigne === MAIL_CONSIGNE && commands.some(writesNote)
+        if (!mailNote && !(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
         else {
           await db.inbox.update(itemId, { autoTried: true, aiPlan: inboxPlan(plan), updatedAt: nowIso() })
           const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}${label} · à valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(itemId) }

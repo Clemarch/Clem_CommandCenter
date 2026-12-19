@@ -96,19 +96,13 @@ export function fixRequest(findings: Finding[]): { text: string; focus: Target[]
   return { text: `Contrôle des données : ${asks.join(' ; ')}. Ne crée pas de tâche qui reprend cette consigne.`, focus }
 }
 
-/**
- * Corrige ce qui peut l'être : doublons fusionnés localement, le reste par l'IA (les objets cités).
- * `runJarvis` est passé en paramètre pour éviter une dépendance circulaire.
- */
-export async function fixData(
-  run: (text: string, opts: { focus: Target[]; source: 'auto'; keepIfMissed: false }) => Promise<{ ok: boolean; message: string }>,
-  findings?: Finding[],
-): Promise<string> {
-  const list = findings ?? (await computeDataCheck()).findings
+/** Corrections sans IA : doublons fusionnés, consignes retirées des titres, dépendances mortes. Une phrase par famille. */
+export async function fixLocal(list: Finding[]): Promise<string[]> {
   const parts: string[] = []
   if (list.some((f) => f.id === 'duplicates' || f.id === 'instructionTitle')) {
     const t = await tidyTasks()
-    if (t.removed || t.repaired) parts.push(`${t.removed ? `${t.removed} doublon${t.removed > 1 ? 's' : ''} fusionné${t.removed > 1 ? 's' : ''}` : ''}${t.removed && t.repaired ? ', ' : ''}${t.repaired ? `${t.repaired} titre${t.repaired > 1 ? 's' : ''} réparé${t.repaired > 1 ? 's' : ''}` : ''}`)
+    if (t.removed) parts.push(`${t.removed} doublon${t.removed > 1 ? 's' : ''} fusionné${t.removed > 1 ? 's' : ''}`)
+    if (t.repaired) parts.push(`${t.repaired} titre${t.repaired > 1 ? 's' : ''} réparé${t.repaired > 1 ? 's' : ''}`)
   }
   if (list.some((f) => f.id === 'brokenDependency')) {
     const db = currentDb()
@@ -121,34 +115,49 @@ export async function fixData(
     }
     if (n) parts.push(`${n} dépendance${n > 1 ? 's' : ''} morte${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''}`)
   }
-  const req = fixRequest(list)
-  if (req) {
-    const r = await run(req.text, { focus: req.focus, source: 'auto', keepIfMissed: false })
-    parts.push(r.message)
-  }
-  await computeDataCheck()
-  return parts.join(' · ') || 'Rien que je puisse corriger seul : le détail est dans Suivi.'
+  return parts
+}
+
+/**
+ * V0.46 : « Corriger avec Jarvis » passe par l'hygiène des données : la forme corrigée seule, le fond proposé à cocher.
+ */
+export async function fixData(findings?: Finding[]): Promise<{ message: string; journalId?: string; undo?: () => Promise<void> }> {
+  const { runHygiene } = await import('./hygiene')
+  const r = await runHygiene(findings ? { findings } : {})
+  return { message: r.message, ...(r.journalId ? { journalId: r.journalId } : {}), ...(r.undo ? { undo: r.undo } : {}) }
 }
 
 /**
  * Contrôle du jour : au plus une fois par jour, ou forcé (« Jarvis, contrôle des données »).
  * Écrit une entrée dans la conversation avec les choix « Corriger avec l'IA » / « Voir le détail ».
  */
-export async function dailyDataCheck(opts: { force?: boolean; said?: string; autonomy?: 'suggest' | 'balanced' | 'auto'; run?: Parameters<typeof fixData>[0] } = {}): Promise<{ check: DataCheck; message: string; journalId?: string } | null> {
+export async function dailyDataCheck(opts: { force?: boolean; said?: string; ai?: boolean } = {}): Promise<{ check: DataCheck; message: string; journalId?: string } | null> {
   const now = new Date()
   if (!opts.force && !nextCheckDue(await getMeta<string>('dataCheckJournaledAt'), now)) return null
-  const check = await computeDataCheck(now)
+  let check = await computeDataCheck(now)
   await setMeta('dataCheckJournaledAt', nowIso())
-  if (!check.findings.length && !opts.force) return { check, message: checkSummary([]) }
-  let message = `${checkSummary(check.findings)} Santé des données : ${check.score}/100.`
-  const fixable = check.findings.some((f) => f.fix !== 'manual')
-  if (opts.autonomy === 'auto' && opts.run && fixable) {
-    message += ` Corrigé tout seul : ${await fixData(opts.run, check.findings)}`
+  // V0.46 : l'hygiène passe tous les jours, quelle que soit l'autonomie : la forme corrigée seule, le fond à cocher
+  let did = ''
+  let proposed = 0
+  if (opts.ai !== false && check.findings.some((f) => f.fix !== 'manual')) {
+    const { runHygiene } = await import('./hygiene')
+    const h = await runHygiene({ findings: check.findings, now }).catch(() => null)
+    if (h) {
+      did = h.done.length ? ` Fait seul : ${h.done.join(', ')}.` : ''
+      proposed = h.proposed
+      if (h.proposed) did += ` ${h.proposed} changement${h.proposed > 1 ? 's' : ''} à valider juste au-dessus.`
+      check = (await getMeta<DataCheck>('dataCheck')) ?? check
+    }
   }
+  if (!check.findings.length && !opts.force && !did) return { check, message: checkSummary([]) }
+  const message = `${checkSummary(check.findings)} Santé des données : ${check.score}/100.${did}`
+  const left = check.findings.length > 0
+  // Rien de préparé (IA coupée, hors ligne) alors qu'il reste de quoi faire : on peut relancer à la main
+  const retry = !proposed && check.findings.some((f) => f.fix === 'ai')
   const id = uid()
   await addJournal({
-    id, at: now.toISOString(), said: opts.said ?? 'Contrôle quotidien des données', kind: 'command', reply: message, ok: true, source: 'check',
-    ...(check.findings.length ? { clarify: { question: 'Que veux-tu faire ?', options: fixable && opts.autonomy !== 'auto' ? [CHECK_FIX, CHECK_SEE] : [CHECK_SEE] } } : {}),
+    id, at: new Date(now.getTime() + 1).toISOString(), said: opts.said ?? 'Contrôle quotidien des données', kind: 'command', reply: message, ok: true, source: 'check',
+    ...(left ? { clarify: { question: 'Que veux-tu faire ?', options: retry ? [CHECK_FIX, CHECK_SEE] : [CHECK_SEE] } } : {}),
   })
   return { check, message, journalId: id }
 }

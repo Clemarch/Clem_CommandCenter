@@ -10,13 +10,14 @@ import { goalProgress } from './goals'
 import { estimateMinutes, fmtDuration } from './plan'
 import type { CalEvent } from './dashboard'
 import { stripTaskOrder } from '../jarvis/parse'
+import { firstLine } from '../../lib/markdown'
 
 export type CheckId =
   | 'taskNoProject' | 'noteNoProject' | 'taskNoLevels' | 'stale' | 'snoozedOften' | 'duplicates'
   | 'longTitle' | 'instructionTitle' | 'deadlinePassed' | 'projectEmpty' | 'projectAsleep'
   | 'threadNeverStarted' | 'emptyNote' | 'overlap' | 'overload' | 'tooManyToday' | 'inboxOld'
   | 'goalBehind' | 'criticalNoDate' | 'projectPastTarget' | 'doneProjectOpenTasks'
-  | 'blockerLate' | 'brokenDependency' | 'deepInvaded' | 'bigTaskNoSteps' | 'contradiction' | 'outdatedNote'
+  | 'blockerLate' | 'brokenDependency' | 'deepInvaded' | 'bigTaskNoSteps' | 'contradiction' | 'outdatedNote' | 'noteNoTitle'
 
 export type CheckLevel = 'fix' | 'warn' | 'info'
 
@@ -49,6 +50,8 @@ export interface CheckInput {
 const live = (t: Task) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')
 const cap = <T,>(a: T[]) => a.slice(0, 30)
 const tItem = (t: Task) => ({ type: 'task' as const, id: t.id, label: t.title })
+/** Nom d'une note : son titre, sinon sa première ligne (pas « Sans titre » quand on peut faire mieux). */
+const nLabel = (n: Pick<Note, 'title' | 'body'>) => n.title.trim() || firstLine(n.body).slice(0, 60) || 'Note vide'
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`
 
 /** Mots qui trahissent une consigne restée dans le titre (« pour moi », « rappelle-moi », « mets… »). */
@@ -68,7 +71,7 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
     const orphan = open.filter((t) => !t.projectId || !projectIds.has(t.projectId))
     add({ id: 'taskNoProject', level: 'fix', fix: 'ai', title: `${plural(orphan.length, 'tâche')} sans projet`, detail: 'Jarvis peut les ranger dans le bon projet (ou en créer un).', items: orphan.map(tItem) })
     const orphanNotes = liveNotes.filter((n) => !n.projectId || !projectIds.has(n.projectId))
-    add({ id: 'noteNoProject', level: 'fix', fix: 'ai', title: `${plural(orphanNotes.length, 'note')} sans projet`, detail: 'Jarvis peut les rattacher au projet qui leur correspond.', items: orphanNotes.map((n) => ({ type: 'note', id: n.id, label: n.title || 'Sans titre' })) })
+    add({ id: 'noteNoProject', level: 'fix', fix: 'ai', title: `${plural(orphanNotes.length, 'note')} sans projet`, detail: 'Jarvis peut les rattacher au projet qui leur correspond.', items: orphanNotes.map((n) => ({ type: 'note', id: n.id, label: nLabel(n) })) })
   }
 
   // 2. Toute tâche a une importance et une urgence choisies (pas les valeurs par défaut)
@@ -119,7 +122,11 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
 
   // 8. Notes vides
   const emptyNotes = liveNotes.filter((n) => !n.body.replace(/<[^>]*>|\s|&nbsp;/g, '') && !n.attachmentIds.length && differenceInCalendarDays(now, new Date(n.createdAt)) >= 1)
-  add({ id: 'emptyNote', level: 'info', fix: 'local', title: `${plural(emptyNotes.length, 'note vide', 'notes vides')}`, detail: 'Créées puis jamais remplies : à supprimer.', items: emptyNotes.map((n) => ({ type: 'note', id: n.id, label: n.title || 'Sans titre' })) })
+  add({ id: 'emptyNote', level: 'info', fix: 'local', title: `${plural(emptyNotes.length, 'note vide', 'notes vides')}`, detail: 'Créées puis jamais remplies : à supprimer.', items: emptyNotes.map((n) => ({ type: 'note', id: n.id, label: nLabel(n) })) })
+
+  // 8 bis. Notes sans titre (V0.46) : Jarvis les titre seul (Haiku), au contrôle quotidien
+  const untitled = liveNotes.filter((n) => !n.title.trim() && firstLine(n.body).trim())
+  add({ id: 'noteNoTitle', level: 'info', fix: 'local', title: `${plural(untitled.length, 'note')} sans titre`, detail: 'Jarvis leur en donne un tout seul (2 à 6 mots), avec Annuler.', items: untitled.map((n) => ({ type: 'note', id: n.id, label: nLabel(n) })) })
 
   // 9. Calendrier : chevauchements et charge du jour
   const today = open.filter((t) => t.timed && t.dueAt && isSameDay(new Date(t.dueAt), now))
