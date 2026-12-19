@@ -93,7 +93,7 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
   const stale = open.filter((t) => t.kind === 'task' && t.dueAt && differenceInCalendarDays(now, new Date(t.dueAt)) > 7)
   add({ id: 'stale', level: 'warn', fix: 'ai', title: `${plural(stale.length, 'tâche')} en retard de plus d’une semaine`, detail: 'Replanifier, découper, ou abandonner : une tâche qui traîne pèse sans avancer.', items: stale.map(tItem) })
   const snoozed = open.filter((t) => t.snoozeCount >= 3)
-  add({ id: 'snoozedOften', level: 'warn', fix: 'ai', title: `${plural(snoozed.length, 'tâche')} reportées 3 fois ou plus`, detail: 'Souvent trop grosse ou pas claire : Jarvis peut la découper en étapes.', items: snoozed.map(tItem) })
+  add({ id: 'snoozedOften', level: 'warn', fix: 'manual', title: `${plural(snoozed.length, 'tâche')} reportées 3 fois ou plus`, detail: 'Souvent trop grosse ou pas claire : à reformuler ou à découper toi-même (« Jarvis, découpe … »).', items: snoozed.map(tItem) })
   const passed = open.filter((t) => t.hardDeadline && new Date(t.hardDeadline) < now)
   add({ id: 'deadlinePassed', level: 'fix', fix: 'manual', title: `${plural(passed.length, 'date limite dépassée', 'dates limites dépassées')}`, detail: 'Fait (à cocher), à renégocier, ou abandonné ?', items: passed.map(tItem) })
   const critNoDate = open.filter((t) => t.kind === 'task' && t.importance === 3 && t.urgency === 3 && !t.dueAt && !t.hardDeadline)
@@ -172,7 +172,7 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
   // Grosse tâche jamais découpée (2 h ou plus, ou reportée 2 fois), sans étapes
   const hasSteps = new Set(tasks.filter((t) => t.parentId && !t.deletedAt).map((t) => t.parentId!))
   const big = open.filter((t) => t.kind === 'task' && !t.parentId && !hasSteps.has(t.id) && (estimateMinutes(t) >= 120 || (t.snoozeCount >= 2 && t.importance >= 2)))
-  add({ id: 'bigTaskNoSteps', level: 'info', fix: 'ai', title: `${plural(big.length, 'grosse tâche', 'grosses tâches')} à découper`, detail: 'Des étapes de 15 à 60 min se lancent plus facilement. Jarvis peut les proposer.', items: big.map(tItem) })
+  add({ id: 'bigTaskNoSteps', level: 'info', fix: 'manual', title: `${plural(big.length, 'grosse tâche', 'grosses tâches')} à découper`, detail: 'Des étapes de 15 à 60 min se lancent plus facilement : demande « Jarvis, découpe … » si tu veux.', items: big.map(tItem) })
 
   // 10. Inbox qui traîne
   const oldInbox = inbox.filter((i) => !i.deletedAt && i.status === 'new' && differenceInCalendarDays(now, new Date(i.createdAt)) > 3)

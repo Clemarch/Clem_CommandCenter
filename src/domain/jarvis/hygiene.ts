@@ -5,7 +5,8 @@
  * - ce qui ne change que la forme, il le fait seul, avec Annuler : titres des notes, doublons, consignes restées
  *   dans un titre, dépendances mortes, titres trop longs raccourcis (le reste dans les détails), importance et urgence ;
  * - ce qui change le fond, il le prépare et te le présente à cocher (Suivi et conversation) : ranger dans un projet,
- *   découper une tâche, proposer la prochaine action d'un projet, une nouvelle date, créer un projet.
+ *   regrouper sous un même projet, proposer la prochaine action d'un projet, une nouvelle date, créer un projet.
+ *   Jamais de découpage en étapes (V0.46.2) : seulement quand tu le demandes.
  * Ce que tu décoches ou refuses n'est plus reproposé pendant 14 jours.
  * Le réglage d'autonomie compte : « Propose d'abord » met tout à cocher, « Autonome » applique tout sauf les suppressions.
  */
@@ -31,25 +32,16 @@ export function isSafeFix(c: Command): boolean {
   return false
 }
 
-/** Au plus 2 découpages par passage, 5 étapes chacun. */
-export const MAX_BREAKDOWNS = 2
-const MAX_STEPS = 5
-
 /**
  * V0.46.2 : garde-fous sur ce que l'IA propose. L'urgence suit la date de la tâche (3 : dans les 2 jours,
- * 2 : dans la semaine, sinon 1 au plus) ; peu de découpages à la fois, en peu d'étapes.
+ * 2 : dans la semaine, sinon 1 au plus) ; aucun découpage en étapes.
  */
 export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'dueAt' | 'hardDeadline'>>, now: Date): Command[] {
   const byId = new Map(tasks.map((t) => [t.id, t]))
-  let cuts = 0
   const out: Command[] = []
   for (const c of commands) {
-    if (c.kind === 'breakdown') {
-      if (cuts >= MAX_BREAKDOWNS) continue
-      cuts++
-      out.push({ ...c, steps: c.steps.slice(0, MAX_STEPS) })
-      continue
-    }
+    // V0.46.2 : la santé des données ne découpe plus jamais une tâche (trop d'étapes, sans intérêt) : seulement à ta demande
+    if (c.kind === 'breakdown') continue
     if (c.kind === 'edit' && c.patch.urgency !== undefined) {
       const t = byId.get(c.taskId)
       const date = c.patch.dueAt ?? c.patch.hardDeadline ?? t?.dueAt ?? t?.hardDeadline
@@ -297,15 +289,32 @@ export async function repairV046(now: Date = new Date()): Promise<JarvisResult |
     fixedSteps ? `${fixedSteps} étape${fixedSteps > 1 ? 's' : ''} remise${fixedSteps > 1 ? 's' : ''} à un niveau normal (seule la première garde l’urgence de sa tâche)` : '',
     restored ? `${restored} importance${restored > 1 ? 's' : ''} ou urgence${restored > 1 ? 's' : ''} estimée${restored > 1 ? 's' : ''} trop haut remise${restored > 1 ? 's' : ''} comme avant` : '',
   ].filter(Boolean)
-  const removeSteps = async (): Promise<JarvisResult> => {
-    const rm = new UndoLog()
-    for (const id of stepIds) { await rm.track(db.tasks, id); await db.tasks.update(id, { deletedAt: nowIso(), updatedAt: nowIso() }) }
-    return { ok: true, message: `${stepIds.length} étape${stepIds.length > 1 ? 's' : ''} retirée${stepIds.length > 1 ? 's' : ''} : les tâches d’origine restent`, undo: () => rm.undo() }
-  }
+  if (stepIds.length) await setMeta('hygieneSteps', stepIds)
+  const removeSteps = () => removeHygieneSteps()
   return {
     ok: true,
     message: `Santé des données réparée : ${parts.join(', ')}.${stepIds.length ? ` Garder les ${stepIds.length} étapes créées en découpant ?` : ''}`,
     undo: () => log.undo(),
-    ...(stepIds.length ? { choices: [{ label: 'Retirer les étapes', apply: removeSteps }, { label: 'Garder', apply: async () => ({ ok: true, message: 'Étapes gardées' }) }] } : {}),
+    ...(stepIds.length ? { choices: [{ label: 'Retirer les étapes', apply: removeSteps }, { label: 'Garder', apply: async () => { await setMeta('hygieneSteps', null); return { ok: true, message: 'Étapes gardées' } } }] } : {}),
   }
+}
+
+/** Les étapes créées par la santé des données encore ouvertes (carte « Retirer les étapes » de Suivi). */
+export async function liveHygieneSteps(): Promise<string[]> {
+  const ids = (await getMeta<string[]>('hygieneSteps')) ?? []
+  if (!ids.length) return []
+  const tasks = await currentDb().tasks.bulkGet(ids)
+  return tasks.filter((t) => t && !t.deletedAt && (t.status === 'active' || t.status === 'drift')).map((t) => t!.id)
+}
+
+/** Retire d'un coup les étapes créées par la santé des données (les tâches d'origine restent), avec Annuler. */
+export async function removeHygieneSteps(): Promise<JarvisResult> {
+  const db = currentDb()
+  const { UndoLog } = await import('../actions/undo')
+  const ids = await liveHygieneSteps()
+  const rm = new UndoLog()
+  await rm.track(db.meta, 'hygieneSteps')
+  for (const id of ids) { await rm.track(db.tasks, id); await db.tasks.update(id, { deletedAt: nowIso(), updatedAt: nowIso() }) }
+  await setMeta('hygieneSteps', null)
+  return { ok: true, message: `${ids.length} étape${ids.length > 1 ? 's' : ''} retirée${ids.length > 1 ? 's' : ''} : les tâches d’origine restent`, undo: () => rm.undo() }
 }

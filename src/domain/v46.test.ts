@@ -3,7 +3,7 @@ import { CockpitDB } from '../db/schema'
 import { seed } from '../db/seed'
 import * as A from './actions'
 import { titleUntitledNotes } from './notes/autoTitle'
-import { isSafeFix, runHygiene, splitFixes, getDismissed, openReview, tameFixes, repairV046 } from './jarvis/hygiene'
+import { isSafeFix, runHygiene, splitFixes, getDismissed, openReview, tameFixes, repairV046, liveHygieneSteps } from './jarvis/hygiene'
 import { addJournal } from './jarvis/journal'
 import { runJarvis, runPendingJarvisInbox, OPT_NO, OPT_YES } from './jarvis/run'
 import { checkData } from './rules/checkups'
@@ -30,7 +30,7 @@ describe('V0.46 : qui fait quoi', () => {
     // Autonome : tout, sauf les suppressions
     expect(splitFixes(all, 'auto')).toEqual({ auto: [lv, move, steps], review: [del] })
   })
-  it('V0.46.2 : urgence selon la date, critique à valider, deux découpages au plus', () => {
+  it('V0.46.2 : urgence selon la date, critique à valider, aucun découpage', () => {
     const in1 = new Date(NOW.getTime() + 864e5).toISOString()
     const in5 = new Date(NOW.getTime() + 5 * 864e5).toISOString()
     const tasks = [{ id: 'a', dueAt: in1 }, { id: 'b', dueAt: in5 }, { id: 'c' }]
@@ -38,8 +38,10 @@ describe('V0.46 : qui fait quoi', () => {
     const cut = (id: string): Command => ({ kind: 'breakdown', taskId: id, steps: Array.from({ length: 8 }, (_, i) => ({ title: `s${i}` })) })
     const out = tameFixes([urg('a'), urg('b'), urg('c'), cut('a'), cut('b'), cut('c')], tasks, NOW)
     expect(out.slice(0, 3).map((c) => (c as Extract<Command, { kind: 'edit' }>).patch.urgency)).toEqual([3, 2, 1])
-    expect(out.filter((c) => c.kind === 'breakdown')).toHaveLength(2)
-    expect((out[3] as Extract<Command, { kind: 'breakdown' }>).steps).toHaveLength(5)
+    expect(out.filter((c) => c.kind === 'breakdown')).toHaveLength(0)
+    // Les grosses tâches et les reports ne partent plus à l'IA pour être découpés
+    const big = checkData({ tasks: [{ id: 'g', kind: 'task', title: 'Gros', status: 'active', importance: 2, importanceSource: 'user', urgency: 1, urgencySource: 'user', snoozeCount: 4, durationMin: 240, tags: [], createdAt: old, updatedAt: old }] as never, notes: [], projects: [] }, NOW)
+    expect(big.filter((f) => f.id === 'bigTaskNoSteps' || f.id === 'snoozedOften').every((f) => f.fix === 'manual')).toBe(true)
     expect(isSafeFix({ kind: 'edit', taskId: 'a', patch: { importance: 3 } })).toBe(false)
   })
   it('Suivi compte les notes sans titre', () => {
@@ -163,8 +165,10 @@ describe('V0.46 : en base', () => {
     expect((await db.tasks.get(ids[0]))!.urgency).toBe(3)
     expect((await db.tasks.get(ids[1]))!.urgency).toBe(1)
     expect((await db.tasks.get(other))!.urgency).toBe(before.urgency)
+    expect(await liveHygieneSteps()).toHaveLength(2)
     const rm = await r!.choices![0].apply()
     expect((await db.tasks.get(ids[0]))!.deletedAt).toBeTruthy()
+    expect(await liveHygieneSteps()).toHaveLength(0)
     expect((await db.tasks.get(parent))!.deletedAt).toBeUndefined()
     await rm.undo!()
     expect((await db.tasks.get(ids[0]))!.deletedAt).toBeUndefined()

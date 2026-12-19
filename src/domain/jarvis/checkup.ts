@@ -65,19 +65,17 @@ export async function computeDataCheck(now: Date = new Date()): Promise<DataChec
 }
 
 const FIX_PROMPT: Record<string, string> = {
-  taskNoProject: 'range chaque tâche sans projet dans le projet qui lui correspond (crée le projet s’il manque vraiment)',
+  taskNoProject: 'range chaque tâche sans projet dans le projet qui lui correspond, et regroupe sous un même projet les tâches et notes d’un même sujet (crée le projet s’il manque vraiment)',
   noteNoProject: 'rattache chaque note sans projet au bon projet',
   taskNoLevels: 'donne à chaque tâche une importance et une urgence réalistes et sobres : urgence 3 seulement si sa date tombe dans les 2 jours, 2 dans la semaine, sinon 0 ou 1 ; importance 3 rare (santé, argent, démarche qui bloque), dans le doute 1',
   instructionTitle: 'réécris les titres qui contiennent une consigne pour ne garder que l’action',
   longTitle: 'raccourcis les titres trop longs (le reste dans les détails)',
   stale: 'pour les tâches en retard depuis plus d’une semaine, propose une nouvelle date réaliste',
-  snoozedOften: 'pour au plus 2 tâches reportées trop souvent et vraiment trop grosses, propose 3 à 5 étapes (breakdown) ; sinon laisse-les',
   criticalNoDate: 'cale les tâches critiques sans date sur un créneau proche',
   overlap: 'décale les tâches calées qui se chevauchent aujourd’hui',
   overload: 'repousse à plus tard ce qui peut attendre pour que la journée tienne',
   tooManyToday: 'repousse à plus tard ce qui peut attendre aujourd’hui',
   projectEmpty: 'propose la prochaine tâche de chaque projet actif qui n’en a pas',
-  bigTaskNoSteps: 'pour au plus 2 grosses tâches, propose 3 à 5 étapes estimées (breakdown), sans toucher à leur importance ni à leur urgence',
 }
 
 /** La consigne envoyée à l'IA pour corriger, et les objets concernés. */
@@ -93,7 +91,7 @@ export function fixRequest(findings: Finding[]): { text: string; focus: Target[]
   }
   const asks = [...new Set(findings.filter((f) => f.fix === 'ai' && FIX_PROMPT[f.id]).map((f) => FIX_PROMPT[f.id]))]
   if (!asks.length || !focus.length) return null
-  return { text: `Contrôle des données : ${asks.join(' ; ')}. Ne crée pas de tâche qui reprend cette consigne.`, focus }
+  return { text: `Contrôle des données : ${asks.join(' ; ')}. Ne crée pas de tâche qui reprend cette consigne. Ne découpe aucune tâche en étapes (pas de breakdown).`, focus }
 }
 
 /** Corrections sans IA : doublons fusionnés, consignes retirées des titres, dépendances mortes. Une phrase par famille. */

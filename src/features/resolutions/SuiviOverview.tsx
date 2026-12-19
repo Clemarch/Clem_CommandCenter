@@ -14,7 +14,7 @@ import { useToast } from '../../ui/Toast'
 import { createResolution } from '../../domain/actions'
 import { computeDataCheck, type DataCheck } from '../../domain/jarvis/checkup'
 import { fixDataNow, OPT_NO, OPT_YES, runJarvis } from '../../domain/jarvis/run'
-import { reviewFrom } from '../../domain/jarvis/hygiene'
+import { removeHygieneSteps, reviewFrom } from '../../domain/jarvis/hygiene'
 import type { JournalEntry } from '../../domain/jarvis/journal'
 import { weekLoad, type Finding } from '../../domain/rules/checkups'
 import { fmtDuration, weekReview } from '../../domain/rules/plan'
@@ -34,7 +34,18 @@ export function DataHealthCard() {
   }, [], null)
   const { push } = useNav()
   const toast = useToast()
-  const [busy, setBusy] = useState<'check' | 'fix' | null>(null)
+  const [busy, setBusy] = useState<'check' | 'fix' | 'steps' | null>(null)
+  // V0.46.2 : les étapes nées des découpages de la santé des données, à retirer d'un geste
+  const steps = useLiveQuery(async () => {
+    const ids = ((await db.meta.get('hygieneSteps'))?.value as string[] | undefined) ?? []
+    if (!ids.length) return 0
+    return (await db.tasks.bulkGet(ids)).filter((t) => t && !t.deletedAt && (t.status === 'active' || t.status === 'drift')).length
+  }, [], 0)
+  const dropSteps = async () => {
+    setBusy('steps')
+    try { const r = await removeHygieneSteps(); toast.show(r.message, r.undo ? { undo: r.undo } : undefined) } finally { setBusy(null) }
+  }
+  const keepSteps = async () => { await db.meta.put({ key: 'hygieneSteps', value: null }) }
   const [openId, setOpenId] = useState<string | null>(null)
 
   const recheck = async () => { setBusy('check'); try { await computeDataCheck() } finally { setBusy(null) } }
@@ -59,11 +70,20 @@ export function DataHealthCard() {
                 : `Tout est propre · contrôlé ${format(new Date(check.at), "EEEE HH'h'mm", { locale: fr })}`}
           </div>
         </div>
+        {steps > 0 && (
+          <div className="mt-3 rounded-2xl bg-bg-2 p-3">
+            <p className="text-[14px]">{steps} étape{steps > 1 ? 's' : ''} créée{steps > 1 ? 's' : ''} en découpant tes tâches lors d’une correction. Jarvis ne découpe plus de lui-même.</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button disabled={busy !== null} onClick={() => void dropSteps()} className="rounded-xl bg-accent px-3 py-2.5 text-[14.5px] font-semibold text-accent-ink disabled:opacity-40">{busy === 'steps' ? 'Retrait…' : 'Retirer les étapes'}</button>
+              <button disabled={busy !== null} onClick={() => void keepSteps()} className="rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent">Garder</button>
+            </div>
+          </div>
+        )}
         {review && review.lines.length > 0 && <HygieneReview key={review.journalId} journalId={review.journalId} lines={review.lines} />}
         {fixable && (
           <>
             <Button variant="primary" className="mt-3 w-full" disabled={busy !== null} onClick={fix}>{busy === 'fix' ? 'Jarvis corrige…' : 'Corriger avec Jarvis'}</Button>
-            <p className="mt-1.5 text-[12px] text-ink-3">Jarvis corrige seul la forme (titres, niveaux, doublons) et te demande avant de toucher au fond (projet, découpage, dates). Il passe aussi chaque jour.</p>
+            <p className="mt-1.5 text-[12px] text-ink-3">Jarvis corrige seul la forme (titres, niveaux, doublons) et te demande avant de toucher au fond (projets, dates). Il ne découpe jamais une tâche de lui-même. Il passe aussi chaque jour.</p>
           </>
         )}
         {findings.length > 0 && (
