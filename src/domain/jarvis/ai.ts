@@ -689,7 +689,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille' | 'mail-jarvis' | 'partage' | 'titre-note' | 'doublons'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */
@@ -721,35 +721,41 @@ async function post(ep: AiEndpoint, path: string, body: BodyInit, type: string, 
  * « range », « toutes les… », « cale », « semaine », « bilan », un e-mail court ou une capture restent à Haiku.
  */
 export const HEAVY_WORDS = /\b(?:r[ée]organise|organise|planifie|replanifie|re-?planifie|d[ée]cale tout|time[- ]?block|d[ée]coupe|d[ée]compose|et si|what[- ]if|arbitre|priorise|synth[èe]se|contradictions?)\b/i
-/** Contenu joint au-delà duquel Sonnet lit mieux (itinéraire, long PDF, fil d'e-mails). */
-export const HEAVY_ATTACHED = 3000
 /** Nombre de demandes enchaînées dans une phrase (« ajoute…, puis reporte…, et note… »). */
 export function multiCount(text: string): number {
   const t = text.toLowerCase()
   const verbs = "rappelle|ajoute|mets|met|note|cr[ée]e|coche|reporte|d[ée]cale|j'ai|il faut|pense|penser|appelle|ach[eè]te|prends|prendre|supprime|range"
   return 1 + (t.match(new RegExp(`(?:\\b(?:et|puis|ensuite|aussi)\\b|[.;,])\\s*(?:aussi\\s+)?(?:${verbs})`, 'g'))?.length ?? 0)
 }
+/**
+ * V0.45 : un contenu joint (e-mail, note, lien, photo) reste à Haiku, même long : c'était 75 % de la facture
+ * (« Tâches tirées d'une note », 85 % Sonnet). Seul un itinéraire, à poser jour par jour, va à Sonnet.
+ * Une consigne tapée passe à Sonnet au-delà de 400 signes (avant : 280).
+ */
+export const HEAVY_TEXT = 400
 export function tierOf(text: string, attached?: string): 'fast' | 'heavy' {
-  if (attached && (attached.length > HEAVY_ATTACHED || TRIP_LIKE.test(attached))) return 'heavy'
-  return text.length > 280 || multiCount(text) >= 3 || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
+  if (attached && TRIP_LIKE.test(attached)) return 'heavy'
+  return text.length > HEAVY_TEXT || multiCount(text) >= 3 || HEAVY_WORDS.test(text) ? 'heavy' : 'fast'
 }
 /** Itinéraire ou programme : plusieurs étapes à poser dans l'agenda, Sonnet les suit mieux. */
 const TRIP_LIKE = /\b(?:itin[ée]raire|programme du s[ée]jour|carnet de voyage|jour\s*\d+\s*:)/i
 /** V0.44 : Haiku passe la main à Sonnet seulement s'il ne trouve rien ou s'il devine vraiment (avant : sous 0,75). */
 export const ESCALATE_BELOW = 0.5
 
-export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy'): Promise<AiPlan> {
+export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy', feature?: AiFeature): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
   const tier = forceTier ?? tierOf(text, attached)
-  const body = () => JSON.stringify({ messages, json: true, maxTokens: attached ? 6000 : 3000, ...engineOf(ep, tier, attached ? 'taches-note' : 'commande') })
+  const body = () => JSON.stringify({ messages, json: true, maxTokens: attached ? 4000 : 3000, ...engineOf(ep, tier, feature ?? (attached ? 'taches-note' : 'commande')) })
   const res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
   const { content } = (await res.json()) as { content: string }
   const plan = sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
   // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
   const settled = plan.warning || (plan.say && !plan.commands.length)
-  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && (!plan.commands.length || plan.confidence < ESCALATE_BELOW)) {
-    return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy')
+  // V0.45 : pas de second avis pour un contenu joint : « rien à faire » est une réponse normale pour un e-mail ou un lien,
+  // et ce qui est incertain arrive de toute façon dans l'Inbox, à valider (c'était un appel Sonnet de plus à chaque fois)
+  if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && !attached && (!plan.commands.length || plan.confidence < ESCALATE_BELOW)) {
+    return askAi(ep, text, ctx, now, fetchImpl, attached, 'heavy', feature)
   }
   return plan
 }

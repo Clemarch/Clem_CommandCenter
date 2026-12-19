@@ -60,7 +60,7 @@ export interface DuplicateGroup {
   merged: Partial<Task>
 }
 
-function mergeInto(keep: Task, drop: Task[]): Partial<Task> {
+export function mergeInto(keep: Task, drop: Task[]): Partial<Task> {
   const m: Partial<Task> = {}
   for (const d of drop) {
     if (!keep.followUpMin && d.followUpMin && !m.followUpMin) m.followUpMin = d.followUpMin

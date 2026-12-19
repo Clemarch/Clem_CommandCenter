@@ -11,6 +11,7 @@ import type { InboxItem, Project, Resolution, ResolutionEntry, Task } from '../.
 import type { TripRecord } from '../../domain/tripImport'
 import { useNow } from '../../app/lifecycle'
 import { MeetingCard } from './MeetingCard'
+import { DupeCard } from './DupeCard'
 import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
@@ -187,6 +188,8 @@ export function DashboardView() {
     calout: <CalendarOutCard key="calout" now={now} />,
     mail: <MailOfTheDay key="mail" />,
     meeting: <MeetingCard key="meeting" now={now} />,
+    // V0.45 : deux tâches qui disent la même chose avec d'autres mots : proposer de les fusionner
+    dupes: <DupeCard key="dupes" now={now} />,
     context: <ContextCard key="context" now={now} />,
     load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
@@ -196,9 +199,9 @@ export function DashboardView() {
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
-  const order = part === 'morning' ? ['meeting', 'focus', 'context', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['meeting', 'now', 'focus', 'load', 'context', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : ['meeting', 'review', 'focus', 'context', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
+  const order = part === 'morning' ? ['meeting', 'focus', 'dupes', 'context', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['meeting', 'now', 'focus', 'dupes', 'load', 'context', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['meeting', 'review', 'focus', 'dupes', 'context', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>

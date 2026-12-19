@@ -189,6 +189,16 @@ Le choix est clair : un raccourci **Note Cockpit** au clavier (le micro du clavi
 3. **Écran verrouillé** : appui long › **Personnaliser** › écran verrouillé › touche la commande de gauche › **Raccourcis** › **Note Cockpit**.
 4. **Le casse-réflexe** (facultatif, mais redoutable) : Raccourcis › **Automatisation** › **＋** › **App** › **Notes** › **Est ouverte** › **Exécuter immédiatement** › **Note Cockpit**. Chaque fois que tu ouvres Notes par habitude, la note Cockpit s'ouvre par-dessus : écris, c'est rangé. Garde Notes pour relire tes anciennes notes ; quand tu n'en as plus besoin, sors Notes du Dock et mets le Cockpit à sa place.
 
+**Une icône « Note » sur l'écran d'accueil, à côté du Cockpit** (V0.45)
+
+iOS ne sait pas ouvrir l'app installée directement sur une page précise depuis une deuxième icône : une icône web ouvre Safari, ou une deuxième copie de l'app avec ses propres données (vides). La bonne icône, c'est le raccourci **Note Cockpit**, posé comme une app :
+
+1. Raccourcis › appui long sur **Note Cockpit** › **Partager** › **Sur l'écran d'accueil**.
+2. Nom : `Note`. Touche l'icône pour choisir une photo (une capture de l'icône du Cockpit avec un ✎, par exemple), puis **Ajouter**.
+3. Range-la à côté du Cockpit. Un toucher : le champ s'ouvre, tu écris (ou dictes avec le micro du clavier), c'est envoyé, même hors ligne.
+
+La note arrive dans le Cockpit à la prochaine ouverture, **avec un titre** trouvé par Jarvis (V0.45) et rangée dans son projet si Jarvis le reconnaît. Pour écrire longuement dans l'app elle-même, le crayon bleu ✎ est maintenant sur toutes les pages, à gauche de Jarvis.
+
 **Écrire dans le Cockpit**
 
 - La première ligne devient le titre. Tu peux écrire en mise en forme simple : `- ` pour une puce, `[ ] ` pour une case, `**gras**`.

@@ -48,7 +48,9 @@ export async function routeTo(text: string, dest: Dest, opts: { now?: Date; inbo
   if (dest === 'note') {
     const { quickNote } = await import('../notes/organize')
     const n = await quickNote(t)
-    r = { ok: true, message: `Note créée : ${n.title || t.slice(0, 40)}`, screen: { kind: 'note', id: n.id }, undo: async () => { await deleteNote(n.id) } }
+    const { autoTitleNote } = await import('../notes/autoTitle')
+    const named = await autoTitleNote(n.id).catch(() => null)
+    r = { ok: true, message: `Note créée : ${named?.title || n.title || t.slice(0, 40)}`, screen: { kind: 'note', id: n.id }, undo: async () => { await deleteNote(n.id) } }
   } else if (dest === 'task') {
     const ctx = await buildCtx(now)
     const local = parseTask(t, ctx, now)
