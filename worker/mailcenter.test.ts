@@ -579,4 +579,26 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     await handle(new Request('https://w.dev/mail/check', { method: 'POST', headers: auth }), env)
     expect(seen).toEqual(['boites-mail-apac@apac', 'boites-mail@weur'])
   })
+
+  it('V0.45.1 : relais depuis l’iPhone : rangé comme une relève, lu et archivé sans connexion à La Poste', async () => {
+    const env: Record<string, unknown> = { TOKEN: 'k', SHORTCUT_TOKEN: 'r', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' }
+    const push = (b: unknown, key = 'r') => handle(new Request('https://w.dev/mail/push', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify(b) }), env, fetch, () => { throw new Error('aucune connexion attendue') }) as Promise<Response>
+    const parcel = { from: 'Mondial Relay <noreply@mondialrelay.fr>', subject: 'Votre colis vous attend', date: '2026-12-19T09:00:00Z', body: 'Votre colis est disponible au Relais Tabac du Centre. A retirer avant le 21/12.' }
+    const r1 = await (await push(parcel)).json()
+    expect(r1.id).toMatch(/^relay:laposte:0:\d+$/)
+    // Deux fois le même e-mail (automatisation relancée) : gardé une fois
+    expect((await (await push(parcel)).json()).duplicate).toBe(true)
+    await push({ from: 'Boutique <newsletter@shop.example>', subject: '-50% ce week-end', body: 'Toutes nos offres. Se désabonner.' })
+    expect((await push({ subject: 'sans expéditeur' })).status).toBe(400)
+    const list = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    expect(list).toHaveLength(2)
+    expect(list.every((m: { box: string }) => m.box === 'La Poste')).toBe(true)
+    // La clé des raccourcis ne lit rien
+    expect((await handle(new Request('https://w.dev/mail/list', { headers: { Authorization: 'Bearer r' } }), env)).status).toBe(403)
+    const read = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: r1.id }) }), env)
+    expect((await read.json()).text).toContain('Relais Tabac')
+    const r = await actOn(env, list.map((m: { id: string }) => m.id), 'archive', undefined, () => { throw new Error('aucune connexion attendue') })
+    expect(r.done).toHaveLength(2)
+    expect(r.failed).toHaveLength(0)
+  })
 })
