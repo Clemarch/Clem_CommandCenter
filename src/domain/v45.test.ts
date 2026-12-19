@@ -51,7 +51,9 @@ describe('V0.45 : titre automatique des notes', () => {
   it('sans IA : la première phrase utile, courte', () => {
     expect(localTitle('Alors, idée pour le vlog de Singapour : filmer Marina Bay au lever du soleil et les hawker centres.')).toBe('Idée pour le vlog de Singapour')
     expect(localTitle('Euh bon. Appeler le carreleur pour le devis')).toBe('Appeler le carreleur pour le devis')
-    expect(needsTitle({ title: '', body: 'deux mots' })).toBe(false)
+    // V0.46 : deux mots suffisent (ils deviennent le titre, sans IA) ; une note vide n'en reçoit pas
+    expect(needsTitle({ title: '', body: 'deux mots' })).toBe(true)
+    expect(needsTitle({ title: '', body: '  ' })).toBe(false)
     expect(needsTitle({ title: 'Déjà', body: 'un texte assez long pour un titre' })).toBe(false)
     expect(needsTitle({ title: '', body: 'un texte assez long pour un titre' })).toBe(true)
   })

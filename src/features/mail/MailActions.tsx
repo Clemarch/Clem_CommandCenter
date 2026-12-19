@@ -32,7 +32,7 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
   const reclass: { action: MailAction; label: string } | null = msg.state === 'new' ? (msg.kind === 'aside' ? { action: 'toInbox', label: 'À traiter' } : { action: 'toRead', label: 'À lire' }) : null
   const toggle = (k: NonNullable<typeof open>) => setOpen(open === k ? null : k)
   const more = open === 'more' || open === 'later' || open === 'wait'
-  // V0.45.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail, le Cockpit sert aux tâches, notes, rendez-vous
+  // V0.46.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail, le Cockpit sert aux tâches, notes, rendez-vous
   const relay = isRelayed(msg)
 
   return (

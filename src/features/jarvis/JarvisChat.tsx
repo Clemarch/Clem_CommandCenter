@@ -387,7 +387,7 @@ export function JarvisChat() {
                 {e.kind === 'command' && !undone && (
                   <div className="flex flex-wrap items-center gap-2 px-0.5 text-[13px] font-semibold">
                     {canUndoLater(e) && <button className="flex min-h-[32px] items-center gap-1 rounded-full bg-bg-3 px-3 text-accent" onClick={() => void undo(e)}><span aria-hidden>↶</span>{e.parts && e.parts.length > 1 ? 'Tout annuler' : 'Annuler'}</button>}
-                    {e.ok && !['check', 'calendar', 'replan', 'digest', 'briefing'].includes(e.source ?? '') && <button className="min-h-[32px] px-2 text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
+                    {e.ok && !['check', 'hygiene', 'calendar', 'replan', 'digest', 'briefing'].includes(e.source ?? '') && <button className="min-h-[32px] px-2 text-accent" onClick={() => void notThat(e)}>Pas ça</button>}
                     {e.touched && e.ok && <button className="min-h-[32px] px-2 text-ink-3" onClick={() => openTouched(e)}>Ouvrir</button>}
                     {!e.ok && !e.clarify && <button className="min-h-[32px] px-2 text-accent" onClick={() => { prefill = { text: e.said, focus: e.focus as Mention[] | undefined, n: (prefill?.n ?? 0) + 1 }; emit() }}>Reformuler</button>}
                   </div>

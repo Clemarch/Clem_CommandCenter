@@ -151,7 +151,7 @@ export function MailView() {
     if (r) toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
   }
   const act = async (ids0: string[], action: MailAction, target?: string) => {
-    // V0.45.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail (gestes grisés ici)
+    // V0.46.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail (gestes grisés ici)
     const relayed = SORT_ACTIONS.has(action) ? new Set((data?.messages ?? []).filter(isRelayed).map((m) => m.id)) : new Set<string>()
     const ids = ids0.filter((id) => !relayed.has(id))
     if (ids.length < ids0.length) toast.show('La Poste (relayée par l’iPhone) : range ces messages dans Mail')

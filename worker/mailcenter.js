@@ -382,7 +382,7 @@ export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = 
   }))
 }
 
-// ─── Relais depuis l'iPhone (V0.45.1) ──────────────────────────────────────────
+// ─── Relais depuis l'iPhone (V0.46.1) ──────────────────────────────────────────
 /*
  * La Poste refuse les serveurs (Cloudflare) mais accepte l'iPhone. Une automatisation Raccourcis
  * (« Quand je reçois un e-mail » sur le compte La Poste) envoie chaque message ici : il est rangé comme
@@ -535,7 +535,7 @@ export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = f
   }
   // V0.32 : on oublie ce qui est traité depuis 90 jours ; un message encore à traiter reste, même ancien (lots plus anciens)
   await env.DB.prepare("DELETE FROM mail_msgs WHERE updated < ? AND state NOT IN ('new','sent','kept','snoozed','waiting')").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
-  // V0.45.1 : un message relayé par l'iPhone n'existe qu'ici : gardé aussi longtemps que l'index (90 jours)
+  // V0.46.1 : un message relayé par l'iPhone n'existe qu'ici : gardé aussi longtemps que l'index (90 jours)
   await env.DB.prepare("DELETE FROM mail_raw WHERE at < ? AND id NOT LIKE 'relay:%'").bind(new Date(now.getTime() - RAW_DAYS * 864e5).toISOString()).run()
   await env.DB.prepare("DELETE FROM mail_raw WHERE at < ? AND id LIKE 'relay:%'").bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
   const sum = (k) => boxes.reduce((n, b) => n + b[k], 0)
@@ -636,7 +636,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       done.push(...list.map((r) => r.id))
       continue
     }
-    // V0.45.1 : message relayé par l'iPhone (Mail iOS) : aucune boîte à contacter, l'action reste dans le Cockpit
+    // V0.46.1 : message relayé par l'iPhone (Mail iOS) : aucune boîte à contacter, l'action reste dans le Cockpit
     if (!acc && key.startsWith('relay:') && RELAY_STATE[action] !== undefined) {
       for (const r of list) {
         if (RELAY_STATE[action]) await env.DB.prepare('UPDATE mail_msgs SET state = ?, updated = ? WHERE id = ?').bind(RELAY_STATE[action], now.toISOString(), r.id).run()

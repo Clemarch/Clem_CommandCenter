@@ -121,7 +121,7 @@ La Poste bloque un compte (« Votre compte est temporairement bloqué pour des r
 3. Mets le nouveau mot de passe dans Cloudflare › cockpit-mailbox › Settings › Variables and Secrets, secret `IMAP_PASS` (ou `IMAP_PASS_2`… selon la boîte). Le Cockpit repart seul à la relève suivante.
 4. Garde une seule app qui relève La Poste en continu. Si la boîte est aussi dans Mail sur l'iPhone, règle Réglages › Mail › Comptes › Nouvelles données sur « Manuellement » pour ce compte.
 
-### Relais depuis l'iPhone (V0.45.1)
+### Relais depuis l'iPhone (V0.46.1)
 
 La Poste refuse les serveurs du Cockpit, mais accepte Mail sur l'iPhone. Une automatisation Raccourcis envoie chaque e-mail La Poste reçu par Mail au Cockpit. Il y est rangé comme s'il avait été relevé (À traiter, À lire, Jarvis), sans aucune connexion à La Poste.
 
@@ -138,7 +138,7 @@ La Poste refuse les serveurs du Cockpit, mais accepte Mail sur l'iPhone. Une aut
       - Corps de requête JSON : `from` = Expéditeur, `subject` = Objet, `date` = Date de réception, `body` = Contenu.
 5. Envoie-toi un e-mail sur l'adresse La Poste : il apparaît dans E-mails, avec la pastille La Poste.
 
-**Ce qui change pour ces messages :** Archiver, Corbeille et Spam ne touchent pas la boîte La Poste, ils ne rangent que dans le Cockpit. Fais le ménage de la vraie boîte dans Mail. Les pièces jointes ne sont pas relayées. Un même e-mail envoyé deux fois n'est gardé qu'une fois.
+**Ce qui change pour ces messages :** Archiver, Corbeille et Spam sont grisés, et le balayage d'archivage est coupé. Le tri de la boîte La Poste se fait dans Mail. Dans le Cockpit, ces messages servent à créer des tâches, des notes et des rendez-vous : Jarvis, Tâche…, À lire et Reporter restent disponibles. Les pièces jointes ne sont pas relayées. Un même e-mail envoyé deux fois n'est gardé qu'une fois.
 
 ## 5. Si ça coince
 

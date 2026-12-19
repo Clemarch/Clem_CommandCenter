@@ -31,9 +31,16 @@ export function localTitle(body: string): string {
   return cap(cut.slice(0, 60)) + (w.length > kept.length ? '…' : '')
 }
 
-/** Une note a besoin d'un titre : aucun donné, et assez de texte pour en tirer un. */
-export function needsTitle(n: Pick<Note, 'title' | 'body' | 'deletedAt'>): boolean {
-  return !n.deletedAt && !n.title.trim() && words(plainText(n.body)).length >= MIN_WORDS
+/** Une note a besoin d'un titre : aucun donné, et du texte pour en tirer un (V0.46 : même deux mots, ou le texte d'une pièce jointe). */
+export function needsTitle(n: Pick<Note, 'title' | 'body' | 'deletedAt'>, extra = ''): boolean {
+  return !n.deletedAt && !n.title.trim() && words(`${plainText(n.body)} ${extra}`).length >= 1
+}
+
+/** Texte lu dans les pièces jointes de la note (PDF, photo lue) : de quoi titrer une note faite d'un fichier. */
+async function attachedText(n: Pick<Note, 'attachmentIds'>): Promise<string> {
+  if (!n.attachmentIds?.length) return ''
+  const atts = await currentDb().attachments.bulkGet(n.attachmentIds)
+  return atts.map((a) => a?.text ?? '').join('\n').trim().slice(0, 1500)
 }
 
 const SYSTEM = `Tu donnes un titre à une note personnelle en français, pour la retrouver dans une liste sur iPhone.
@@ -58,19 +65,62 @@ export async function aiTitle(ep: AiEndpoint, body: string, fetchImpl?: typeof f
 export async function autoTitleNote(id: string, opts: { ep?: AiEndpoint | null; fetchImpl?: typeof fetch } = {}): Promise<{ title: string; ai: boolean; undo: () => Promise<void> } | null> {
   const db = currentDb()
   const n = await db.notes.get(id)
-  if (!n || !needsTitle(n)) return null
-  let ep = opts.ep
+  if (!n) return null
+  const extra = plainText(n.body).trim() ? '' : await attachedText(n)
+  if (!needsTitle(n, extra)) return null
+  const source = extra || n.body
+  // Deux ou trois mots : ils sont déjà le titre, pas besoin de l'IA
+  const short = words(plainText(source)).length < MIN_WORDS
+  let ep = short ? null : opts.ep
   if (ep === undefined) {
     const { aiEndpoint, bumpAiCount } = await import('../jarvis/run')
     ep = await aiEndpoint()
     if (ep) await bumpAiCount()
   }
-  const fromAi = ep ? await aiTitle(ep, n.body, opts.fetchImpl) : null
-  const title = fromAi ?? localTitle(n.body)
+  const fromAi = ep ? await aiTitle(ep, source, opts.fetchImpl) : null
+  const title = fromAi ?? localTitle(source)
   if (!title) return null
   // Entre-temps, un titre a pu être tapé : on n'y touche pas
   const fresh = await db.notes.get(id)
   if (!fresh || fresh.title.trim()) return null
   await db.notes.update(id, { title })
   return { title, ai: Boolean(fromAi), undo: async () => { const cur = await db.notes.get(id); if (cur?.title === title) await db.notes.update(id, { title: '' }) } }
+}
+
+/**
+ * V0.46 : les notes restées sans titre (créées avant la V0.45, arrivées d'un autre appareil, d'un partage, d'une photo,
+ * ou quittées sans passer par l'écran de la note) en reçoivent un, par lots, au contrôle quotidien et avec
+ * « Corriger avec Jarvis ». Haiku pour une vraie phrase, le texte lui-même pour 2 ou 3 mots. Sans IA, on attend
+ * (une note courte reçoit quand même son titre) : la première phrase en titre définitif serait un moins bon titre.
+ * Une note ouverte ou modifiée il y a moins de 2 minutes est laissée tranquille.
+ */
+export async function titleUntitledNotes(opts: { ep?: AiEndpoint | null; fetchImpl?: typeof fetch; limit?: number; now?: Date } = {}): Promise<{ titles: string[]; undo: () => Promise<void> }> {
+  const db = currentDb()
+  const now = opts.now ?? new Date()
+  const recent = now.getTime() - 2 * 60_000
+  const todo = (await db.notes.filter((n) => !n.deletedAt && !n.title.trim() && new Date(n.updatedAt).getTime() < recent).toArray())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  let ep = opts.ep
+  if (ep === undefined) {
+    const { aiEndpoint } = await import('../jarvis/run')
+    ep = await aiEndpoint()
+  }
+  const done: Array<{ title: string; undo: () => Promise<void> }> = []
+  let aiCalls = 0
+  for (const n of todo) {
+    if (done.length >= (opts.limit ?? 25)) break
+    const extra = plainText(n.body).trim() ? '' : await attachedText(n)
+    if (!needsTitle(n, extra)) continue
+    const short = words(plainText(extra || n.body)).length < MIN_WORDS
+    if (!short && !ep) continue
+    const r = await autoTitleNote(n.id, { ep: short ? null : ep, fetchImpl: opts.fetchImpl }).catch(() => null)
+    if (!r) continue
+    if (r.ai) aiCalls++
+    done.push(r)
+  }
+  if (aiCalls && opts.ep === undefined) {
+    const { bumpAiCount } = await import('../jarvis/run')
+    for (let i = 0; i < aiCalls; i++) await bumpAiCount()
+  }
+  return { titles: done.map((d) => d.title), undo: async () => { for (const d of done) await d.undo() } }
 }

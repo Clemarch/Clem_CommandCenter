@@ -580,7 +580,7 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(seen).toEqual(['boites-mail-apac@apac', 'boites-mail@weur'])
   })
 
-  it('V0.45.1 : relais depuis l’iPhone : rangé comme une relève, lu sans connexion à La Poste, tri grisé', async () => {
+  it('V0.46.1 : relais depuis l’iPhone : rangé comme une relève, lu sans connexion à La Poste, tri grisé', async () => {
     const env: Record<string, unknown> = { TOKEN: 'k', SHORTCUT_TOKEN: 'r', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' }
     const push = (b: unknown, key = 'r') => handle(new Request('https://w.dev/mail/push', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify(b) }), env, fetch, () => { throw new Error('aucune connexion attendue') }) as Promise<Response>
     const parcel = { from: 'Mondial Relay <noreply@mondialrelay.fr>', subject: 'Votre colis vous attend', date: '2026-12-19T09:00:00Z', body: 'Votre colis est disponible au Relais Tabac du Centre. A retirer avant le 21/12.' }
