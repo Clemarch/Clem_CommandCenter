@@ -6,7 +6,7 @@ import { nowIso } from '../../lib/ids'
 import { working } from '../../lib/busy'
 import { currentDb, getMeta, setMeta } from '../actions'
 import { UndoLog } from '../actions/undo'
-import { pageAsContent, readLink } from './link'
+import { findLink, pageAsContent, readLink } from './link'
 import { parseCommand, stripWake, isJarvisText, type Command } from './parse'
 import { askAi, looksMulti, summarize, transcribeAudio, AiError, type AiPlan } from './ai'
 import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
@@ -49,6 +49,15 @@ export function withDeps(all: Command[], pick: number[]): Command[] {
 export function isEmptyJarvis(item: { text?: string; url?: string; attachmentId?: string }): boolean {
   if (!isJarvisText(item.text) || item.url || item.attachmentId) return false
   return !/[\p{L}\p{N}]/u.test(stripWake(item.text!))
+}
+
+/** V0.47 : le contenu d'un partage n'est qu'un lien (quelques mots autour au plus), pas encore lu : ce lien. */
+export function loneLink(contenu: string): string | undefined {
+  const t = contenu.trim()
+  if (!t || t.startsWith('[')) return undefined
+  const link = findLink(t)
+  if (!link || (t.match(/https?:\/\//gi)?.length ?? 0) > 1) return undefined
+  return t.replace(link, ' ').split(/\s+/).filter(Boolean).length <= 12 ? link : undefined
 }
 
 /** Réglage « Ranger automatiquement les captures claires » (activé par défaut). */
@@ -125,7 +134,18 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     if (shared) {
       // V0.28 : une photo, ou un partage sans consigne, devient une proposition à cocher (note, liste, tâche…)
       const propose = item.kind === 'photo' || !shared.consigne.trim()
-      const r = await runCapture(item.id, shared, { propose, ...(item.kind === 'photo' && item.attachmentId ? { attachmentId: item.attachmentId } : {}) })
+      // V0.47 : un lien seul arrivé par la feuille de partage sans être lu (ancienne boîte aux lettres, page fermée) : lu ici
+      const link = item.kind !== 'photo' ? loneLink(shared.contenu) : undefined
+      let capture = shared
+      if (link) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) continue
+        const ep = await aiEndpoint()
+        const page = ep ? await readLink(ep, link) : null
+        if (page) capture = { ...shared, contenu: pageAsContent(page) }
+      }
+      // Lien déjà lu par la boîte aux lettres : « [Reel Instagram : https://…] » en tête
+      const url = link ?? shared.contenu.match(/^\[(?:Reel Instagram|Publication Instagram|Page web) : (https?:\/\/\S+)\]/)?.[1]
+      const r = await runCapture(item.id, capture, { propose, ...(url ? { url } : {}), ...(item.kind === 'photo' && item.attachmentId ? { attachmentId: item.attachmentId } : {}) })
       if (r) out.push(r)
       continue
     }

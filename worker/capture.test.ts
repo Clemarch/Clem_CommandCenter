@@ -96,6 +96,28 @@ describe('POST /capture (feuille de partage)', () => {
     voice.append('fichier', new Blob([new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70])], { type: 'audio/x-m4a' }), 'Memo.m4a')
     expect(await (await post(voice)).text()).toMatch(/1 vocal transcrit/)
   })
+  it('V0.47 : un Reel partagé seul est lu tout de suite, la notification dit ce qui a été compris', async () => {
+    const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: true, product_type: 'clips', owner: { username: 'lyon.food' }, edge_media_to_caption: { edges: [{ node: { text: 'Le meilleur bouchon de Lyon : Daniel et Denise, 156 rue de Créqui' } }] }, video_url: 'https://cdn.example/r.mp4', display_url: 'https://cdn.example/c.jpg' } } })
+    const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
+      if (url.includes('instagram.com/reel/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+      if (url.endsWith('r.mp4')) return new Response('video', { headers: { 'content-type': 'video/mp4' } })
+      if (url.endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'Réservez deux jours avant, le tablier de sapeur est incroyable.' }))
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('texte', 'https://www.instagram.com/reel/DAbc123/?igsh=MWx0')
+    const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    const msg = await res.text()
+    expect(msg).toMatch(/^Envoyé au Cockpit ✓ \(Reel lu, audio écouté\)/)
+    expect(msg).toContain('« Le meilleur bouchon de Lyon')
+    const [entry] = await box()
+    expect(entry.startsWith('Jarvis \n---\n[Reel Instagram : https://www.instagram.com/reel/DAbc123/?igsh=MWx0]')).toBe(true)
+    expect(entry).toContain('Titre : Reel de @lyon.food')
+    expect(entry).toContain('Transcription de l\'audio du Reel : Réservez deux jours avant')
+  })
   it('clé exigée, capture vide refusée', async () => {
     expect((await handle(new Request('https://w.dev/capture', { method: 'POST', body: 'x' }), env)).status).toBe(401)
     expect((await post(new FormData())).status).toBe(400)

@@ -231,6 +231,47 @@ En arrivant au supermarché, à la pharmacie, au bureau… l'iPhone te montre ce
 3. Action **Scriptable › Run Script** : Script **Cockpit Ici**, Parameter : `courses` (ou `pharmacie`, `bureau`, `garage`…). Décoche « Run In App ».
 4. Recommence pour chaque lieu. Rien à faire là-bas : pas de notification.
 
+## 6 ter. Reels Instagram (V0.47)
+
+Partage un Reel ou une publication au Cockpit, sans rien dire : il le lit et le range selon son thème.
+
+### Le raccourci « Reel → Cockpit » (2 min, sans consigne)
+
+1. App **Raccourcis** › **＋** › nomme-le `Reel → Cockpit`.
+2. Touche **ⓘ** › active **Afficher dans la feuille de partage**, types **URL** et **Texte**.
+3. Ajoute **Obtenir le contenu de l'URL** :
+   - URL : l'adresse `…/capture` (Réglages › Synchro › Partager vers le Cockpit › **Copier l'adresse**) ;
+   - **Méthode** `POST`, **En-têtes** : `Authorization` = l'en-tête copié (clé des raccourcis) ;
+   - **Corps** : **Formulaire**, un champ Texte, clé `texte`, valeur *Entrée du raccourci*.
+4. Ajoute **Afficher la notification** : *Contenu de l'URL*.
+
+Dans Instagram : **Partager** (l'avion en papier) › fais défiler la rangée du bas › **Partager vers…** (ou **Plus**) › **Reel → Cockpit**. Le Reel est lu tout de suite par ta boîte aux lettres, et la notification dit ce qui a été compris : « Envoyé au Cockpit ✓ (Reel lu, audio écouté) » et le début de la légende.
+
+Le raccourci « Vers Cockpit » du §1 marche aussi : laisse la question vide.
+
+### Ce qui est lu
+
+- La **légende complète**, avec ses retours à la ligne (les hashtags sont gardés, 8 au plus), et l'auteur.
+- L'**audio** (voix off, explications), transcrit par Whisper, **quand Instagram fournit la vidéo**. Il ne la fournit pas pour un Reel monté sur une musique du catalogue : le Cockpit le sait et le dit à l'IA, qui n'invente rien.
+- L'**image de couverture**, décrite par Claude Haiku (environ 0,2 centime) dès que l'audio manque ou que la légende est courte : texte affiché à l'écran, plat, lieu, produit.
+- Instagram ferme la page au serveur : Claude cherche la publication sur le web (environ 2 centimes).
+
+### Comment il range, sans consigne
+
+| Le Reel parle de… | Ce que Jarvis propose |
+| --- | --- |
+| un resto, un bar, un spot, un hôtel, une rando | un **lieu** (adresse, horaires, prix, conseils) dans la liste de lieux de la ville ou du pays (« Lieux Lyon », « Recommandations Thaïlande »…), ouvrable dans Plans ; rattaché au projet de voyage s'il y en a un |
+| une recette | une **note** (ingrédients, étapes) + l'élément dans **Recettes** |
+| un film, un livre, un produit, une appli | un élément dans la **liste de recos** qui correspond (Films et séries, Livres, À acheter…), avec pourquoi c'est recommandé |
+| des conseils, un tutoriel | une **note** structurée avec les points clés |
+| rien de lisible (musique seule, pas de légende) | rien : il te dit ce qu'il voit et te demande pourquoi tu le gardais |
+
+Chaque élément garde le lien du Reel et le @compte. Plusieurs actions (une liste créée et un lieu, une note et une recette) attendent ton accord dans l'**Inbox** : un geste pour tout valider, ou décoche ce qui ne va pas. Une seule action sûre est faite tout de suite, avec **Annuler**.
+
+### Ton raccourci actuel (Rappels › Scriptable) affiche « Scriptable could not present this interaction »
+
+La feuille de partage d'Instagram ne peut pas ouvrir l'app Scriptable. Dans l'action **Run saved script « Cockpit Sync »**, touche **›** et désactive **Run In App** (« Exécuter dans l'app ») et **Show When Run**. Ou supprime simplement cette action : le rappel ajouté à l'Inbox part au Cockpit à la prochaine synchro, et le Reel y est lu de la même façon. Le raccourci « Reel → Cockpit » ci-dessus est plus direct : il ne passe ni par Rappels ni par Scriptable.
+
 ## 7. Si ça coince
 
 | Ce que tu vois | Que faire |
@@ -240,4 +281,6 @@ En arrivant au supermarché, à la pharmacie, au bureau… l'iPhone te montre ce
 | « image(s) non lue(s) » | Claude n'est pas branché sur le Worker : voir [Activer Claude](JARVIS.md#activer-claude-et-la-dictée-une-fois). La note est créée quand même, sans le texte des images. |
 | « HEIC » dans la note | Il manque l'action **Convertir** en JPEG (§1, étape 4.3). |
 | Une seule image lue sur plusieurs | Remplace l'étape 4.3 par **Répéter avec chaque** élément de *Images* (convertir, redimensionner), puis donne *Résultats de la répétition* au champ `image`. |
+| « Scriptable could not present this interaction » | Lancé depuis une feuille de partage, Scriptable ne peut pas s'ouvrir : désactive **Run In App** dans l'action Scriptable du raccourci (§6 ter). |
+| Reel « lu sans l'audio (musique protégée) » | Normal pour un Reel sur une musique du catalogue : la légende et l'image de couverture sont lues. |
 | Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Synchro automatique montre le dernier échange. |
