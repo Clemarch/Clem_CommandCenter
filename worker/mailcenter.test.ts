@@ -31,6 +31,13 @@ describe('V0.31 : centre e-mails', () => {
   })
 
   it('liste par vue, compteurs, gros expéditeurs et lien de désabonnement', async () => {
+    // « Reçus · 7 j » se compte depuis aujourd'hui : on fixe la date (le test cassait 7 jours après les e-mails de test)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 12, 10))
+    try { await listAndCount() } finally { vi.useRealTimers() }
+  })
+
+  async function listAndCount() {
     const { call } = await setup()
     const todo = await (await call('/mail/list')).json()
     expect(todo.counts).toMatchObject({ todo: 0, important: 1, aside: 3 })
@@ -38,7 +45,7 @@ describe('V0.31 : centre e-mails', () => {
     expect(todo.week.received).toBe(4)
     const aside = await (await call('/mail/list?view=aside')).json()
     expect(aside.messages).toHaveLength(3)
-  })
+  }
 
   it('corbeille, archive et dossier : dans la boîte, par lot, avec MOVE ou COPY + suppression', async () => {
     const { env } = await setup()
