@@ -320,7 +320,9 @@ export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; to
       const poste = /la poste/i.test(b.box)
       const why = b.google ? 'autorisation Google retirée ou expirée' : poste ? 'compte bloqué temporairement par La Poste pour sécurité, ou mot de passe changé' : "mot de passe changé ou mot de passe d'app révoqué"
       const next = b.retryAt && new Date(b.retryAt) > now ? `Pour ne pas prolonger un blocage, le Cockpit ne réessaie pas seul avant ${whenAt(b.retryAt, now)}. ` : b.held ? 'Le Cockpit ne réessaie plus seul : il repart dès que le secret change, ou avec « Réessayer ». ' : ''
-      const fix = b.google ? 'Reconnecte le compte dans ⚙︎.' : poste ? 'Si La Poste t’affiche « compte temporairement bloqué » : connecte-toi sur laposte.net depuis le navigateur, change le mot de passe, puis mets-le dans le secret Cloudflare de la boîte : le Cockpit repart tout seul avec le nouveau.' : 'Remplace le secret dans Cloudflare.'
+      // V0.44.2 : si Mail sur l'iPhone marche encore, le mot de passe est bon : La Poste refuse les adresses des serveurs
+      // (centres de données, comme un VPN), pas ton compte. Le Cockpit ne réessaie plus du tout seul.
+      const fix = b.google ? 'Reconnecte le compte dans ⚙︎.' : poste ? 'Si Mail sur l’iPhone reçoit toujours tes e-mails La Poste, ton mot de passe est bon : La Poste refuse les connexions venant des serveurs du Cockpit (comme un VPN). Le Cockpit ne réessaie plus seul ; « Réessayer » est possible une fois par heure. Si La Poste t’affiche « compte temporairement bloqué » : change le mot de passe sur laposte.net, puis mets-le dans le secret Cloudflare de la boîte.' : 'Remplace le secret dans Cloudflare.'
       return { dot: '🔴', tone: 'bad', label: `accès refusé${since}`, detail: `${b.box} refuse la connexion (${why}). ${next}${fix}${lastOk} Détail : ${b.error ?? ''}` }
     }
     case 'paused': return { dot: '⏸️', tone: 'idle', label: 'en pause', detail: `${b.box} est en pause : le Cockpit ne s'y connecte plus du tout (ni relève, ni vérification).${lastOk}` }
