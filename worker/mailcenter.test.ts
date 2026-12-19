@@ -588,10 +588,14 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(r1.id).toMatch(/^relay:laposte:0:\d+$/)
     // Deux fois le même e-mail (automatisation relancée) : gardé une fois
     expect((await (await push(parcel)).json()).duplicate).toBe(true)
+    // Sans date (Raccourcis ne la donne pas) : doublon reconnu quand même, même relayé plus tard
+    const nodate = { from: 'Banque <info@banque.example>', subject: 'Relevé disponible', body: 'Votre relevé de décembre est disponible.' }
+    await push(nodate)
+    expect((await (await push(nodate)).json()).duplicate).toBe(true)
     await push({ from: 'Boutique <newsletter@shop.example>', subject: '-50% ce week-end', body: 'Toutes nos offres. Se désabonner.' })
     expect((await push({ subject: 'sans expéditeur' })).status).toBe(400)
     const list = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
-    expect(list).toHaveLength(2)
+    expect(list).toHaveLength(3)
     expect(list.every((m: { box: string }) => m.box === 'La Poste')).toBe(true)
     // La clé des raccourcis ne lit rien
     expect((await handle(new Request('https://w.dev/mail/list', { headers: { Authorization: 'Bearer r' } }), env)).status).toBe(403)
