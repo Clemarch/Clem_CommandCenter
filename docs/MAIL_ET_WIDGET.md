@@ -108,6 +108,11 @@ La Poste bloque un compte (« Votre compte est temporairement bloqué pour des r
 | Ouvrir la liste lisait d'avance 3 messages (3 connexions, V0.41) | La lecture d'avance ne contacte jamais La Poste : seulement les messages déjà gardés par le serveur (V0.43.1) |
 | Refus noté par une ancienne version (« NO Invalid connexion refusée ») | Reconnu comme refus dès la mise à jour : pas de nouvel essai seul avant 6 h après lui (V0.43.1) |
 
+**V0.44.2 : quand Mail sur l'iPhone marche mais pas le Cockpit.** Depuis décembre 2026, La Poste refuse souvent les connexions IMAP qui viennent d'adresses de centres de données ou de VPN, en répondant « NO Invalid login or password » même avec le bon mot de passe. Le Cockpit se connecte depuis Cloudflare, donc depuis ce genre d'adresse ; Mail sur l'iPhone se connecte depuis ton forfait mobile. Ce n'est donc pas ton compte qui est bloqué, seulement les serveurs. Le Cockpit :
+- ne réessaie plus jamais seul après un refus de La Poste (seuls un nouveau mot de passe ou « Réessayer », une fois par heure, le relancent) ;
+- relève La Poste toutes les 2 h (le bouton Relever : une fois par quart d'heure au plus) ;
+- plafonne à 3 connexions par 10 min et 16 par jour.
+
 **Région :** les connexions partent d'Europe de l'Ouest. Pendant un long séjour à l'étranger, tu peux ajouter dans Cloudflare la variable `MAIL_REGION` (par exemple `apac` pour l'Asie) : le Cockpit se connecte alors depuis cette région, plus proche de ton iPhone. Retire-la au retour.
 
 **Si le compte est bloqué :**

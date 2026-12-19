@@ -31,6 +31,12 @@ describe('V0.31 : centre e-mails', () => {
   })
 
   it('liste par vue, compteurs, gros expéditeurs et lien de désabonnement', async () => {
+    // Les compteurs « 7 j » dépendent de la date du jour : on la fixe au lendemain de la relève
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 13, 9))
+    try { await views() } finally { vi.useRealTimers() }
+  })
+  async function views() {
     const { call } = await setup()
     const todo = await (await call('/mail/list')).json()
     expect(todo.counts).toMatchObject({ todo: 0, important: 1, aside: 3 })
@@ -38,7 +44,7 @@ describe('V0.31 : centre e-mails', () => {
     expect(todo.week.received).toBe(4)
     const aside = await (await call('/mail/list?view=aside')).json()
     expect(aside.messages).toHaveLength(3)
-  })
+  }
 
   it('corbeille, archive et dossier : dans la boîte, par lot, avec MOVE ou COPY + suppression', async () => {
     const { env } = await setup()
@@ -333,7 +339,10 @@ describe('V0.35 : le moins de connexions possible', () => {
     expect(logins()).toBe(n + 1)
     await pollMail(env, imap, new Date(2026, 11, 13, 9, 30), fetch, true)
     expect(logins()).toBe(n + 1)
+    // V0.44.2 : La Poste relevée toutes les 2 h en automatique
     await pollMail(env, imap, new Date(2026, 11, 13, 10, 0), fetch, true)
+    expect(logins()).toBe(n + 1)
+    await pollMail(env, imap, new Date(2026, 11, 13, 11, 0), fetch, true)
     expect(logins()).toBeGreaterThan(n + 1)
   })
 })
@@ -423,7 +432,7 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
   const laposte = () => ({ TOKEN: 'k', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' })
   const logins = (log: string[]) => log.filter((l) => /LOGIN/.test(l)).length
 
-  it('« NO Invalid login » est un refus (plus une « panne ») : pas d’essai seul avant 6 h, puis 24 h, puis plus rien', async () => {
+  it('« NO Invalid login » est un refus (plus une « panne ») ; La Poste : plus aucun essai seul (V0.44.2)', async () => {
     expect(diagnose('IMAP : NO Invalid connexion refusée')).toBe('auth')
     const env = laposte()
     const log: string[] = []
@@ -432,21 +441,21 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(r.error).toMatch(/connexion refusée par le serveur \(NO Invalid login or password\)/)
     const st = await mailAccounts(env, fetch, false, at(9, 5))
     expect(st[0].blocked).toBeTruthy()
-    // Relèves automatiques, vérifications de l'écran E-mails, gestes : rien n'est tenté pendant 6 h
-    for (const h of [9.25, 10, 12, 14.75]) {
+    // Relèves automatiques, vérifications de l'écran E-mails, bouton Relever : plus rien, même des jours après
+    for (const h of [9.25, 10, 12, 15, 20]) {
       await pollMail(env, refuse, at(Math.floor(h), (h % 1) * 60), fetch, true)
+      await pollMail(env, refuse, at(Math.floor(h), (h % 1) * 60))
       await probeMail(env, refuse, at(Math.floor(h), (h % 1) * 60))
     }
-    expect(logins(log)).toBe(1)
-    await pollMail(env, refuse, at(15), fetch, true)
-    expect(logins(log)).toBe(2)
-    // Deuxième refus : 24 h ; troisième : plus aucun essai seul (« Réessayer » ou nouveau mot de passe)
-    await pollMail(env, refuse, new Date(2026, 11, 17, 14, 59), fetch, true)
-    expect(logins(log)).toBe(2)
-    await pollMail(env, refuse, new Date(2026, 11, 17, 15), fetch, true)
-    expect(logins(log)).toBe(3)
     await pollMail(env, refuse, new Date(2026, 11, 25, 9), fetch, true)
-    expect(logins(log)).toBe(3)
+    expect(logins(log)).toBe(1)
+    // « Réessayer » : refusé moins d'une heure après le refus, permis ensuite (un essai)
+    await probeMail(env, refuse, at(9, 30), fetch, true)
+    expect(logins(log)).toBe(1)
+    await probeMail(env, refuse, at(10, 1), fetch, true)
+    expect(logins(log)).toBe(2)
+    await probeMail(env, refuse, at(10, 30), fetch, true)
+    expect(logins(log)).toBe(2)
     const ok: string[] = []
     env.IMAP_PASS = 'nouveau'
     await pollMail(env, () => fakeImap({ 11: PARCEL }, ok), new Date(2026, 11, 25, 9, 15), fetch, true)
@@ -471,7 +480,7 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(st.boxes[0]).toMatchObject({ state: 'service', retryAt: at(10, 45).toISOString() })
   })
 
-  it('une seule connexion par relève, un message relu sans se reconnecter, plafond de 4 connexions par 10 min', async () => {
+  it('une seule connexion par relève, un message relu sans se reconnecter, plafond de 3 connexions par 10 min', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(at(9, 1))
     try { await budget() } finally { vi.useRealTimers() }
@@ -495,12 +504,13 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect((await read(id('s 1'))).status).toBe(200)
     expect(logins(log)).toBe(2)
     expect((await read(id('s 2'))).status).toBe(200)
-    expect((await read(id('-50%'))).status).toBe(200)
-    expect(logins(log)).toBe(4)
-    // Cinquième connexion en 10 minutes : refusée par le Cockpit lui-même, sans rien tenter
+    expect(logins(log)).toBe(3)
+    // Quatrième connexion en 10 minutes : refusée par le Cockpit lui-même, sans rien tenter
+    expect((await read(id('-50%'))).status).toBe(422)
+    expect(logins(log)).toBe(3)
     const r = await actOn(env, [id('s 1')], 'archive', undefined, imap, fetch, at(9, 5))
-    expect(r.failed[0].error).toMatch(/4 connexions en 10 min, le Cockpit attend \d+ min/)
-    expect(logins(log)).toBe(4)
+    expect(r.failed[0].error).toMatch(/3 connexions en 10 min, le Cockpit attend \d+ min/)
+    expect(logins(log)).toBe(3)
     // Le plafond ne note pas de panne : la boîte reste « ok »
     const st = await (await handle(new Request('https://w.dev/mail/status', { headers: auth }), env)).json()
     expect(st.boxes[0].state).toBe('ok')

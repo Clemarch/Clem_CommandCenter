@@ -158,6 +158,8 @@ async function guard(env, acc, force, now) {
     await saveMailState(env.DB, acc.key, st)
   }
   if (st.paused) acc.blocked = `${acc.label} en pause dans le Cockpit : aucune connexion tant que tu ne la réactives pas`
+  // V0.44.2 : « Réessayer » sur une boîte sensible refusée : une fois par heure au plus (chaque refus compte contre le compte)
+  else if (force && SENSITIVE(acc) && st.kind === 'auth' && st.authFp === acc.fp && now.getTime() - (Date.parse(st.checkedAt ?? '') || 0) < FORCE_GAP) acc.blocked = `${acc.label} a refusé la connexion ${inWords(now.getTime() - Date.parse(st.checkedAt))} plus tôt : nouvel essai possible dans ${inWords(FORCE_GAP - (now.getTime() - Date.parse(st.checkedAt)))}`
   // V0.43 : un refus n'arrête plus tout pour de bon : un seul nouvel essai seul après 6 h, puis après 24 h
   // (un blocage temporaire La Poste se lève seul, mais chaque essai pendant le blocage le prolonge)
   else if (!force && st.kind === 'auth' && st.authFp === acc.fp && !(st.retryAt && now.getTime() >= Date.parse(st.retryAt))) acc.blocked = st.error || 'Identifiants refusés'
@@ -216,8 +218,12 @@ const hide = (e, acc) => String(e && e.message ? e.message : e).replaceAll(acc.s
  *   - une panne espace les essais (15 min, 30 min, 1 h… jusqu'à 3 h).
  */
 const SENSITIVE = (acc) => /laposte\.net$/i.test(acc.host ?? '')
-export const BUDGET = { short: 4, shortMs: 10 * 60_000, day: 30 }
+// V0.44.2 : plus serré pour La Poste (elle filtre désormais les adresses de centres de données, comme un VPN)
+export const BUDGET = { short: 3, shortMs: 10 * 60_000, day: 16 }
 const AUTH_RETRY = [6 * 3600_000, 24 * 3600_000]
+/** V0.44.2 : La Poste refuse : plus aucun essai seul. Seuls un nouveau mot de passe ou « Réessayer » (1 fois par heure) relancent. */
+const AUTH_RETRY_SENSITIVE = []
+const FORCE_GAP = 60 * 60_000
 const SERVICE_RETRY = (n, sensitive) => Math.min(15 * 60_000 * 2 ** Math.max(0, n - 1), (sensitive ? 6 : 3) * 3600_000)
 const IDLE_MS = 90_000
 
@@ -331,7 +337,7 @@ function health(st, now, error, acc, kindOf) {
   // V0.43 : prochain essai automatique : 6 h puis 24 h après un refus, ensuite plus rien seul ; une panne : de 15 min à 3 h
   if (kind === 'auth') {
     const n = acc?.fp && st.authFp === acc.fp ? (st.authFails ?? 0) + 1 : 1
-    const wait = AUTH_RETRY[n - 1]
+    const wait = (acc && SENSITIVE(acc) ? AUTH_RETRY_SENSITIVE : AUTH_RETRY)[n - 1]
     return { ...base, ...(acc?.fp ? { authFp: acc.fp } : {}), authFails: n, ...(wait ? { retryAt: new Date(now.getTime() + wait).toISOString() } : {}) }
   }
   const n = (st.kind === kind ? (st.fails ?? 0) : 0) + 1
@@ -349,7 +355,10 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, ko) => setTimeou
  * Relève automatique : toutes les 15 min, une heure pour les boîtes sensibles.
  */
 const PROBE_EVERY = 10 * 60_000
-const POLL_EVERY = (acc) => (/laposte\.net$/i.test(acc.host) ? 60 : 15) * 60_000
+// V0.44.2 : La Poste relevée toutes les 2 h en automatique (moins de connexions depuis des adresses Cloudflare) ;
+// le bouton Relever, lui, pas plus d'une fois par quart d'heure
+const POLL_EVERY = (acc) => (SENSITIVE(acc) ? 120 : 15) * 60_000
+const MANUAL_EVERY = 15 * 60_000
 
 export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = fetch, force = false) {
   const accounts = await mailAccounts(env, fetchImpl, force, now)
@@ -482,6 +491,8 @@ export async function pollMail(env, connectImpl, now = new Date(), fetchImpl = f
     // Relève automatique : une boîte sensible n'est relevée qu'une fois par heure (le bouton Relever, lui, relève tout)
     const st = auto ? await mailState(env.DB, acc.key) : null
     // V0.43 : une boîte en panne ou refusée attend son prochain essai (rien n'est tenté avant)
+    const st2 = !auto && SENSITIVE(acc) ? await mailState(env.DB, acc.key) : null
+    if (st2?.at && !st2.error && now.getTime() - Date.parse(st2.at) < MANUAL_EVERY) { boxes.push({ box: acc.label, read: 0, kept: 0, aside: 0 }); continue }
     if ((st && waits(st, acc, now)) || (st?.at && now.getTime() - Date.parse(st.at) < POLL_EVERY(acc) - 60_000)) { boxes.push({ box: acc.label, read: 0, kept: 0, aside: 0 }); continue }
     boxes.push(await pollAccount(env, acc, rules, prefs, connect, now))
   }
