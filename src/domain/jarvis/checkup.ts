@@ -67,17 +67,17 @@ export async function computeDataCheck(now: Date = new Date()): Promise<DataChec
 const FIX_PROMPT: Record<string, string> = {
   taskNoProject: 'range chaque tâche sans projet dans le projet qui lui correspond (crée le projet s’il manque vraiment)',
   noteNoProject: 'rattache chaque note sans projet au bon projet',
-  taskNoLevels: 'donne à chaque tâche une importance et une urgence réalistes',
+  taskNoLevels: 'donne à chaque tâche une importance et une urgence réalistes et sobres : urgence 3 seulement si sa date tombe dans les 2 jours, 2 dans la semaine, sinon 0 ou 1 ; importance 3 rare (santé, argent, démarche qui bloque), dans le doute 1',
   instructionTitle: 'réécris les titres qui contiennent une consigne pour ne garder que l’action',
   longTitle: 'raccourcis les titres trop longs (le reste dans les détails)',
   stale: 'pour les tâches en retard depuis plus d’une semaine, propose une nouvelle date réaliste',
-  snoozedOften: 'découpe les tâches reportées trop souvent en étapes plus petites',
+  snoozedOften: 'pour au plus 2 tâches reportées trop souvent et vraiment trop grosses, propose 3 à 5 étapes (breakdown) ; sinon laisse-les',
   criticalNoDate: 'cale les tâches critiques sans date sur un créneau proche',
   overlap: 'décale les tâches calées qui se chevauchent aujourd’hui',
   overload: 'repousse à plus tard ce qui peut attendre pour que la journée tienne',
   tooManyToday: 'repousse à plus tard ce qui peut attendre aujourd’hui',
   projectEmpty: 'propose la prochaine tâche de chaque projet actif qui n’en a pas',
-  bigTaskNoSteps: 'découpe chaque grosse tâche en 3 à 6 étapes estimées (breakdown)',
+  bigTaskNoSteps: 'pour au plus 2 grosses tâches, propose 3 à 5 étapes estimées (breakdown), sans toucher à leur importance ni à leur urgence',
 }
 
 /** La consigne envoyée à l'IA pour corriger, et les objets concernés. */

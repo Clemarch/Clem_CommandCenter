@@ -75,7 +75,8 @@ export function checkData(input: CheckInput, now: Date): Finding[] {
   }
 
   // 2. Toute tâche a une importance et une urgence choisies (pas les valeurs par défaut)
-  const noLevels = open.filter((t) => t.kind === 'task' && (t.importanceSource !== 'user' || t.urgencySource !== 'user'))
+  // Les étapes suivent la tâche découpée : pas d'estimation à part (V0.46.2)
+  const noLevels = open.filter((t) => t.kind === 'task' && !t.parentId && (t.importanceSource !== 'user' || t.urgencySource !== 'user'))
   add({ id: 'taskNoLevels', level: 'fix', fix: 'ai', title: `${plural(noLevels.length, 'tâche')} sans importance ni urgence choisies`, detail: 'Les niveaux par défaut faussent le tri du Cockpit. Jarvis peut les estimer.', items: noLevels.map(tItem) })
 
   // 3. Titres : trop longs, ou consigne restée dedans

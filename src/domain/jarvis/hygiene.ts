@@ -9,11 +9,12 @@
  * Ce que tu décoches ou refuses n'est plus reproposé pendant 14 jours.
  * Le réglage d'autonomie compte : « Propose d'abord » met tout à cocher, « Autonome » applique tout sauf les suppressions.
  */
-import { getMeta, setMeta } from '../actions'
-import { uid } from '../../lib/ids'
+import { currentDb, getMeta, setMeta } from '../actions'
+import { nowIso, uid } from '../../lib/ids'
 import type { Command, Ctx } from './parse'
+import type { Level, Task } from '../../db/types'
 import type { Finding } from '../rules/checkups'
-import type { Autonomy, PendingPlan } from './run'
+import type { Autonomy, JarvisResult, PendingPlan } from './run'
 import type { JournalEntry } from './journal'
 
 /** Champs d'une tâche que Jarvis peut changer seul : la forme, pas le fond. */
@@ -24,9 +25,42 @@ export const HYGIENE_SOURCE = 'hygiene'
 
 /** Une action qui ne touche que la forme (titre, niveaux, durée, détails), sans rien déplacer, créer ni supprimer. */
 export function isSafeFix(c: Command): boolean {
-  if (c.kind === 'edit') return Object.keys(c.patch).length > 0 && Object.keys(c.patch).every((k) => SAFE_TASK_KEYS.has(k))
+  // Une tâche passée « critique » se valide : c'est rare et ça change tout le tri du Cockpit
+  if (c.kind === 'edit') return Object.keys(c.patch).length > 0 && Object.keys(c.patch).every((k) => SAFE_TASK_KEYS.has(k)) && c.patch.importance !== 3
   if (c.kind === 'noteEdit') return Boolean(c.title) && c.append === undefined && c.projectId === undefined
   return false
+}
+
+/** Au plus 2 découpages par passage, 5 étapes chacun. */
+export const MAX_BREAKDOWNS = 2
+const MAX_STEPS = 5
+
+/**
+ * V0.46.2 : garde-fous sur ce que l'IA propose. L'urgence suit la date de la tâche (3 : dans les 2 jours,
+ * 2 : dans la semaine, sinon 1 au plus) ; peu de découpages à la fois, en peu d'étapes.
+ */
+export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'dueAt' | 'hardDeadline'>>, now: Date): Command[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  let cuts = 0
+  const out: Command[] = []
+  for (const c of commands) {
+    if (c.kind === 'breakdown') {
+      if (cuts >= MAX_BREAKDOWNS) continue
+      cuts++
+      out.push({ ...c, steps: c.steps.slice(0, MAX_STEPS) })
+      continue
+    }
+    if (c.kind === 'edit' && c.patch.urgency !== undefined) {
+      const t = byId.get(c.taskId)
+      const date = c.patch.dueAt ?? c.patch.hardDeadline ?? t?.dueAt ?? t?.hardDeadline
+      const days = date ? (new Date(date).getTime() - now.getTime()) / 864e5 : Infinity
+      const max = days <= 2 ? 3 : days <= 7 ? 2 : 1
+      out.push(c.patch.urgency > max ? { ...c, patch: { ...c.patch, urgency: max as Level } } : c)
+      continue
+    }
+    out.push(c)
+  }
+  return out
 }
 
 /** Partage un plan de corrections : à faire seul, ou à te proposer. */
@@ -135,7 +169,8 @@ export async function runHygiene(deps: HygieneDeps = {}): Promise<HygieneOutcome
       const plan = await askAi(ep, req.text, ctx, now, deps.fetchImpl ?? fetch, undefined, 'fast', 'hygiene')
       await R.bumpAiCount()
       // Rien sur un objet écarté, et jamais de tâche qui reprend la consigne
-      commands = plan.commands.filter((c) => !targetsOf(c).some((id) => dismissed.has(id)) && !(c.kind === 'task' && /contr[ôo]le des donn[ée]es/i.test(c.title)))
+      const kept = plan.commands.filter((c) => !targetsOf(c).some((id) => dismissed.has(id)) && !(c.kind === 'task' && /contr[ôo]le des donn[ée]es/i.test(c.title)))
+      commands = tameFixes(kept, await currentDb().tasks.toArray(), now)
     } catch (e) { await R.noteAiError(e) }
     const { auto, review } = splitFixes(commands, autonomy)
     if (auto.length) {
@@ -203,4 +238,74 @@ export async function onReviewAnswered(commands: Command[], pick: number[] | und
   const refused = accepted ? (pick ? commands.filter((_, i) => !pick.includes(i)) : []) : commands
   await rememberDismissed(refused, now)
   await setMeta('hygieneReview', null)
+}
+
+/** Jour de la V0.46 : les découpages faits avant n'ont pas connu le défaut. */
+const V046_DAY = '2026-12-19T00:00:00.000Z'
+
+/**
+ * V0.46.2, une fois : répare ce que la santé des données a fait en V0.46.
+ * - Les étapes nées d'un découpage ont toutes reçu l'importance et l'urgence de la tâche (souvent « critique ») :
+ *   elles reprennent les niveaux d'une étape (urgence pour la première seulement), par règle.
+ * - Les importances et urgences estimées seules par Jarvis reviennent à ce qu'elles étaient, si tu n'y as pas touché depuis :
+ *   elles seront réestimées, plus sobrement.
+ * Renvoie l'annonce (avec « Retirer ces étapes » et Annuler), ou null s'il n'y avait rien.
+ */
+export async function repairV046(now: Date = new Date()): Promise<JarvisResult | null> {
+  const db = currentDb()
+  const { UndoLog } = await import('../actions/undo')
+  const { stepLevels } = await import('../actions')
+  const log = new UndoLog()
+  const all = await db.tasks.toArray()
+  const byId = new Map(all.map((t) => [t.id, t]))
+  // 1. Étapes « critiques » en série
+  const steps = all.filter((t) => t.parentId && !t.deletedAt && (t.status === 'active' || t.status === 'drift') && t.createdAt >= V046_DAY && t.urgencySource === 'user')
+  const siblings = new Map<string, typeof steps>()
+  for (const t of steps) siblings.set(t.parentId!, [...(siblings.get(t.parentId!) ?? []), t])
+  let fixedSteps = 0
+  for (const [pid, list] of siblings) {
+    const parent = byId.get(pid)
+    if (!parent) continue
+    const sorted = list.sort((a, b) => (a.step ?? 0) - (b.step ?? 0))
+    for (const [i, t] of sorted.entries()) {
+      if (t.importance !== parent.importance || t.urgency !== parent.urgency) continue
+      await log.track(db.tasks, t.id)
+      await db.tasks.update(t.id, { ...stepLevels(parent, i), updatedAt: now.toISOString() })
+      fixedSteps++
+    }
+  }
+  // 2. Niveaux estimés seuls par l'hygiène : retour à l'état d'avant (si personne n'y a touché depuis)
+  const { getJournal } = await import('./journal')
+  let restored = 0
+  for (const e of await getJournal()) {
+    if (e.source !== 'auto' || !/^Hygiène des données/.test(e.said) || e.undoneAt) continue
+    for (const sn of e.snapshots ?? []) {
+      if (sn.table !== 'tasks' || !sn.before || !sn.after) continue
+      const before = sn.before as Task
+      const after = sn.after as Task
+      const cur = byId.get(sn.id)
+      if (!cur || cur.deletedAt || (before.importance === after.importance && before.urgency === after.urgency)) continue
+      if (cur.importance !== after.importance || cur.urgency !== after.urgency) continue
+      await log.track(db.tasks, cur.id)
+      await db.tasks.update(cur.id, { importance: before.importance, urgency: before.urgency, importanceSource: before.importanceSource, urgencySource: before.urgencySource, updatedAt: now.toISOString() })
+      restored++
+    }
+  }
+  if (!fixedSteps && !restored) return null
+  const stepIds = siblings.size ? [...siblings.values()].flat().map((t) => t.id) : []
+  const parts = [
+    fixedSteps ? `${fixedSteps} étape${fixedSteps > 1 ? 's' : ''} remise${fixedSteps > 1 ? 's' : ''} à un niveau normal (seule la première garde l’urgence de sa tâche)` : '',
+    restored ? `${restored} importance${restored > 1 ? 's' : ''} ou urgence${restored > 1 ? 's' : ''} estimée${restored > 1 ? 's' : ''} trop haut remise${restored > 1 ? 's' : ''} comme avant` : '',
+  ].filter(Boolean)
+  const removeSteps = async (): Promise<JarvisResult> => {
+    const rm = new UndoLog()
+    for (const id of stepIds) { await rm.track(db.tasks, id); await db.tasks.update(id, { deletedAt: nowIso(), updatedAt: nowIso() }) }
+    return { ok: true, message: `${stepIds.length} étape${stepIds.length > 1 ? 's' : ''} retirée${stepIds.length > 1 ? 's' : ''} : les tâches d’origine restent`, undo: () => rm.undo() }
+  }
+  return {
+    ok: true,
+    message: `Santé des données réparée : ${parts.join(', ')}.${stepIds.length ? ` Garder les ${stepIds.length} étapes créées en découpant ?` : ''}`,
+    undo: () => log.undo(),
+    ...(stepIds.length ? { choices: [{ label: 'Retirer les étapes', apply: removeSteps }, { label: 'Garder', apply: async () => ({ ok: true, message: 'Étapes gardées' }) }] } : {}),
+  }
 }

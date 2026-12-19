@@ -99,7 +99,7 @@ describe('Jarvis IA : dans l’app', () => {
       return new Response(JSON.stringify({ content: JSON.stringify(reply) }), { status: 200 })
     }))
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
   const courses = async () => (await db.lists.where('slug').equals('courses').first())!
 
@@ -198,6 +198,9 @@ describe('Jarvis IA : dans l’app', () => {
   })
 
   it('V0.26 capture d’écran dans l’Inbox : lue, puis colis rangé en tâche de retrait calée sur les horaires', async () => {
+    // Heure fixe : un mercredi matin, le relais est ouvert avant la limite du 20/12 (sinon le test dépend de l'heure où il tourne)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 16, 10, 0))
     reply = { confidence: 0.9, actions: [{ type: 'pickup', what: 'le colis Zalando', place: 'Relais Tabac', hours: [{ days: [1, 2, 3, 4, 5, 6], open: '09:00', close: '19:00' }], until: '2026-12-20' }] }
     const id = await A.captureInbox({ kind: 'photo', blob: new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }) })
     const [r] = await runPendingJarvisInbox()
@@ -211,6 +214,9 @@ describe('Jarvis IA : dans l’app', () => {
   })
 
   it('V0.27 e-mail relevé : la situation est confiée à l’IA (jamais une tâche « Trier cet e-mail »), une simple info sort de l’Inbox', async () => {
+    // Heure fixe : un mercredi matin, le relais est ouvert avant la limite du 20/12 (sinon le test dépend de l'heure où il tourne)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 16, 10, 0))
     reply = { confidence: 0.9, actions: [{ type: 'pickup', what: 'le colis Zalando', place: 'Relais Tabac', hours: [{ days: [1, 2, 3, 4, 5, 6], open: '09:00', close: '19:00' }], until: '2026-12-20' }] }
     await A.captureInbox({ kind: 'text', text: 'Jarvis trie cet e-mail\n---\nE-mail reçu\nDe : Mondial Relay\nObjet : Votre colis vous attend\n\nVotre colis est au Relais Tabac.' })
     const [r] = await runPendingJarvisInbox()
