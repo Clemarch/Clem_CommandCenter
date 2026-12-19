@@ -405,7 +405,9 @@ export async function pushMail(env, input, now = new Date()) {
   const t = Date.parse(String(input?.date ?? ''))
   const date = (Number.isFinite(t) ? new Date(t) : now).toUTCString()
   const acc = relayAcc(headerSafe(input?.box) || 'La Poste')
-  const uid = hash31(`${from}\n${subject}\n${date}\n${body.slice(0, 500)}`)
+  // Raccourcis ne donne pas toujours la date de réception : sans elle, l'heure d'arrivée ici, et le doublon se
+  // reconnaît à l'expéditeur, l'objet et le début du texte (un e-mail relayé deux fois n'est gardé qu'une fois)
+  const uid = hash31(`${from}\n${subject}\n${Number.isFinite(t) ? date : ''}\n${body.slice(0, 500)}`)
   const id = `${acc.key}:0:${uid}`
   await ensure(env.DB)
   if (await env.DB.prepare('SELECT 1 AS k FROM mail_msgs WHERE id = ?').bind(id).first()) return { id, duplicate: true }
