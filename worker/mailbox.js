@@ -25,6 +25,7 @@
  *                                        texte, e-mail, lien + une consigne (« note ça pour la Thaïlande »).
  *                                        Les images sont lues par Claude (Haiku 5.5) ; le tout est déposé
  *                                        dans to-cockpit sous la forme « Jarvis <consigne>\n---\n<contenu> ».
+ *                                        V0.47 : un lien seul (Reel, publication, page) est lu sur place.
  *
  * Clé : en-tête « Authorization: Bearer <clé> » ou paramètre « ?key=<clé> ».
  * Réglages Cloudflare : variable secrète TOKEN, liaison D1 nommée DB ;
@@ -495,6 +496,44 @@ async function readAudio(env, a, fetchImpl) {
   return `Vocal : ${String(j?.text ?? '').trim() || '(rien entendu)'}`
 }
 
+/**
+ * Lit un lien comme /read : page web, ou publication Instagram (légende, Reel écouté, image décrite) ;
+ * Instagram fermé au serveur : Claude la cherche sur le web. `opts.media === false` : sans audio ni image,
+ * `opts.web === false` : sans recherche web.
+ */
+async function readFull(env, raw, fetchImpl, opts = {}) {
+  // V0.26 : Reel → audio transcrit (Whisper, gratuit) ; publication sans texte → image décrite (Haiku)
+  const tools = {
+    ...(env.GROQ_KEY && opts.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
+    ...(env.ANTHROPIC_KEY && opts.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
+  }
+  let r = await readPage(raw, fetchImpl, tools)
+  // V0.26 : Instagram ferme souvent sa page aux serveurs. Publication illisible ou presque vide :
+  // Claude (Haiku) la cherche et la lit avec ses outils web, au plus 2 recherches (environ 2 centimes)
+  const u = safeUrl(raw)
+  if (env.ANTHROPIC_KEY && opts.web !== false && u && instagramCode(u) && (r.error || String(r.text || '').length < 80)) {
+    const found = await webDescribe(env, u.href, fetchImpl).catch(() => '')
+    if (found) r = { url: u.href, kind: 'instagram', title: r.title || (/\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram', text: [r.text, `D'après le web : ${found}`].filter(Boolean).join('\n'), media: /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'reel' : 'post', web: true }
+  }
+  return r
+}
+
+/** V0.47 : un lien partagé seul (un Reel, une page) : le premier lien, si le reste tient en quelques mots. */
+export function loneLink(texts) {
+  const all = texts.join('\n').trim()
+  const links = all.match(/https?:\/\/[^\s<>"'«»]+/gi) ?? []
+  const unique = [...new Set(links.map((l) => l.replace(/[),.;:!?»]+$/, '')))]
+  if (unique.length !== 1) return null
+  const rest = all.split(/https?:\/\/[^\s<>"'«»]+/i).join(' ').trim()
+  return rest.split(/\s+/).filter(Boolean).length <= 12 ? unique[0] : null
+}
+
+/** La page lue, comme le Cockpit la met en forme (pageAsContent). */
+function pageContent(p) {
+  const label = p.kind === 'instagram' ? (p.media === 'reel' ? 'Reel Instagram' : 'Publication Instagram') : 'Page web'
+  return [`[${label} : ${p.url}]`, p.title ? `Titre : ${p.title}` : '', p.site ? `Site : ${p.site}` : '', p.description && !String(p.text).includes(String(p.description).slice(0, 60)) ? `Description : ${p.description}` : '', p.text].filter(Boolean).join('\n')
+}
+
 async function handleCapture(request, env, fetchImpl) {
   if (request.method !== 'POST') return reply('Méthode refusée', 405)
   let input
@@ -513,7 +552,16 @@ async function handleCapture(request, env, fetchImpl) {
   for (const a of input.audios.slice(0, 3)) parts.push(env.GROQ_KEY ? await readAudio(env, a, fetchImpl) : '[vocal reçu mais non transcrit : ajoute le secret GROQ_KEY]')
   const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
   const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
-  parts.push(...[...new Set(texts)])
+  // V0.47 : un lien seul (Reel, publication, page) est lu tout de suite : le Cockpit reçoit son contenu,
+  // et la notification du raccourci dit ce qui a été compris
+  const link = !images.length && !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
+  let page = null
+  if (link) {
+    try { page = await readFull(env, link, fetchImpl) } catch { page = null }
+    if (page && !page.error) { await countUsage(env.DB, 'lecture-lien'); parts.push(pageContent(page)) } else page = null
+  }
+  if (!page) parts.push(...[...new Set(texts)])
+  else { const said = texts.join('\n').replace(link, '').replace(/\s+/g, ' ').trim(); if (said) parts.push(`Texte partagé avec le lien : ${said}`) }
   if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
   const consigne = input.consigne.replace(/\s+/g, ' ').replace(/^\s*(?:ok |hey |dis )?jarvis\b[\s,:!.-]*/i, '').trim()
   const contenu = parts.join('\n\n').trim().replace(/\n-{3,}\n/g, '\n— — —\n').slice(0, MAX_BIG - 600)
@@ -524,9 +572,11 @@ async function handleCapture(request, env, fetchImpl) {
   const count = await db.prepare('SELECT COUNT(*) AS n FROM entries WHERE box = ?').bind('to-cockpit').first()
   if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : ouvre le Cockpit pour le relever', 429)
   await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), body).run()
-  const what = [read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', texts.length ? 'texte reçu' : ''].filter(Boolean).join(' + ')
-  const peek = contenu.replace(/\s+/g, ' ').slice(0, 90)
-  return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${contenu.length > 90 ? '…' : ''} »` : ''}`)
+  const pageWhat = page ? (page.kind === 'instagram' ? `${page.media === 'reel' ? 'Reel' : 'publication'} lu${page.transcribed ? ', audio écouté' : page.audio === 'blocked' ? ' sans l’audio (musique protégée)' : ''}` : 'page lue') : ''
+  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
+  const shown = page ? String(page.text).replace(/^Légende : /, '') : contenu
+  const peek = shown.replace(/\s+/g, ' ').slice(0, 90)
+  return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${shown.length > 90 ? '…' : ''} »` : ''}`)
 }
 
 /** `connectImpl` : pour les tests seulement (fausse boîte IMAP) ; en vrai, la connexion TCP de Cloudflare. */
@@ -578,19 +628,7 @@ async function route(request, env, fetchImpl, connectImpl) {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)
     let input
     try { input = await request.json() } catch { return reply('JSON invalide', 400) }
-    // V0.26 : Reel → audio transcrit (Whisper, gratuit) ; publication sans texte → image décrite (Haiku)
-    const tools = {
-      ...(env.GROQ_KEY && input?.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
-      ...(env.ANTHROPIC_KEY && input?.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
-    }
-    let r = await readPage(input?.url, fetchImpl, tools)
-    // V0.26 : Instagram ferme souvent sa page aux serveurs. Publication illisible ou presque vide :
-    // Claude (Haiku) la cherche et la lit avec ses outils web, au plus 2 recherches (environ 2 centimes)
-    const u = safeUrl(input?.url)
-    if (env.ANTHROPIC_KEY && input?.web !== false && u && instagramCode(u) && (r.error || String(r.text || '').length < 80)) {
-      const found = await webDescribe(env, u.href, fetchImpl).catch(() => '')
-      if (found) r = { url: u.href, kind: 'instagram', title: r.title || (/\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram', text: [r.text, `D'après le web : ${found}`].filter(Boolean).join('\n'), media: /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'reel' : 'post', web: true }
-    }
+    const r = await readFull(env, input?.url, fetchImpl, input ?? {})
     if (r.error) return reply(r.error, r.status ?? 422)
     await countUsage(env.DB, 'lecture-lien')
     return reply(JSON.stringify(r), 200, 'application/json; charset=utf-8')
