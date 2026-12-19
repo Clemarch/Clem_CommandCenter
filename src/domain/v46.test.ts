@@ -3,7 +3,8 @@ import { CockpitDB } from '../db/schema'
 import { seed } from '../db/seed'
 import * as A from './actions'
 import { titleUntitledNotes } from './notes/autoTitle'
-import { isSafeFix, runHygiene, splitFixes, getDismissed, openReview } from './jarvis/hygiene'
+import { isSafeFix, runHygiene, splitFixes, getDismissed, openReview, tameFixes, repairV046, liveHygieneSteps } from './jarvis/hygiene'
+import { addJournal } from './jarvis/journal'
 import { runJarvis, runPendingJarvisInbox, OPT_NO, OPT_YES } from './jarvis/run'
 import { checkData } from './rules/checkups'
 import type { Command } from './jarvis/parse'
@@ -28,6 +29,20 @@ describe('V0.46 : qui fait quoi', () => {
     expect(splitFixes(all, 'suggest')).toEqual({ auto: [], review: all })
     // Autonome : tout, sauf les suppressions
     expect(splitFixes(all, 'auto')).toEqual({ auto: [lv, move, steps], review: [del] })
+  })
+  it('V0.46.2 : urgence selon la date, critique à valider, aucun découpage', () => {
+    const in1 = new Date(NOW.getTime() + 864e5).toISOString()
+    const in5 = new Date(NOW.getTime() + 5 * 864e5).toISOString()
+    const tasks = [{ id: 'a', dueAt: in1 }, { id: 'b', dueAt: in5 }, { id: 'c' }]
+    const urg = (id: string): Command => ({ kind: 'edit', taskId: id, patch: { urgency: 3 } })
+    const cut = (id: string): Command => ({ kind: 'breakdown', taskId: id, steps: Array.from({ length: 8 }, (_, i) => ({ title: `s${i}` })) })
+    const out = tameFixes([urg('a'), urg('b'), urg('c'), cut('a'), cut('b'), cut('c')], tasks, NOW)
+    expect(out.slice(0, 3).map((c) => (c as Extract<Command, { kind: 'edit' }>).patch.urgency)).toEqual([3, 2, 1])
+    expect(out.filter((c) => c.kind === 'breakdown')).toHaveLength(0)
+    // Les grosses tâches et les reports ne partent plus à l'IA pour être découpés
+    const big = checkData({ tasks: [{ id: 'g', kind: 'task', title: 'Gros', status: 'active', importance: 2, importanceSource: 'user', urgency: 1, urgencySource: 'user', snoozeCount: 4, durationMin: 240, tags: [], createdAt: old, updatedAt: old }] as never, notes: [], projects: [] }, NOW)
+    expect(big.filter((f) => f.id === 'bigTaskNoSteps' || f.id === 'snoozedOften').every((f) => f.fix === 'manual')).toBe(true)
+    expect(isSafeFix({ kind: 'edit', taskId: 'a', patch: { importance: 3 } })).toBe(false)
   })
   it('Suivi compte les notes sans titre', () => {
     const note = { id: 'n', title: '', body: 'Idée de cadeau pour Inès', projectId: undefined, tags: [], attachmentIds: [], createdAt: old, updatedAt: old } as never
@@ -125,6 +140,41 @@ describe('V0.46 : en base', () => {
     const open = await openReview()
     await runJarvis(OPT_YES, { answer: open!.journalId, keepIfMissed: false })
     expect((await db.tasks.get(t))!.projectId).toBeTruthy()
+  })
+
+  it('V0.46.2 : découper ne rend plus chaque étape critique', async () => {
+    const t = await A.createTask({ title: 'Préparer l’itinéraire du Sri Lanka', importance: 2, urgency: 3 })
+    const { ids } = await A.breakdownTask(t, [{ title: 'Lister les villes' }, { title: 'Réserver la camionnette' }, { title: 'Comparer les jeeps' }])
+    const steps = await Promise.all(ids.map((id) => db.tasks.get(id)))
+    expect(steps.map((x) => [x!.importance, x!.urgency, x!.urgencySource])).toEqual([[2, 3, 'rule'], [2, 1, 'rule'], [2, 1, 'rule']])
+    // Les étapes ne sont pas signalées « sans importance ni urgence »
+    expect(checkData({ tasks: await db.tasks.toArray(), notes: [], projects: [] }, NOW).find((f) => f.id === 'taskNoLevels')?.items.map((i) => i.id) ?? []).not.toContain(ids[1])
+  })
+
+  it('V0.46.2 : réparation des étapes critiques et des niveaux estimés trop haut, étapes à retirer sur demande', async () => {
+    const parent = await A.createTask({ title: 'Préparer l’itinéraire du Sri Lanka', importance: 2, urgency: 3 })
+    const ids = await Promise.all(['Lister les villes', 'Réserver la camionnette'].map((title) => A.createTask({ title, importance: 2, urgency: 3 })))
+    for (const [i, id] of ids.entries()) await db.tasks.update(id, { parentId: parent, step: i + 1, createdAt: NOW.toISOString() })
+    const other = await A.createTask({ title: 'Réserver la jeep' })
+    const before = (await db.tasks.get(other))!
+    await db.tasks.update(other, { importance: 3, urgency: 3, importanceSource: 'user', urgencySource: 'user' })
+    const after = (await db.tasks.get(other))!
+    await addJournal({ id: 'h', at: NOW.toISOString(), said: 'Hygiène des données (fait seul)', kind: 'command', reply: '', ok: true, source: 'auto', snapshots: [{ table: 'tasks', id: other, before, after }] })
+    const r = await repairV046(NOW)
+    expect(r?.message).toMatch(/^Santé des données réparée : 2 étapes remises à un niveau normal .*, 1 importance ou urgence estimée trop haut remise comme avant\. Garder les 2 étapes/)
+    expect((await db.tasks.get(ids[0]))!.urgency).toBe(3)
+    expect((await db.tasks.get(ids[1]))!.urgency).toBe(1)
+    expect((await db.tasks.get(other))!.urgency).toBe(before.urgency)
+    expect(await liveHygieneSteps()).toHaveLength(2)
+    const rm = await r!.choices![0].apply()
+    expect((await db.tasks.get(ids[0]))!.deletedAt).toBeTruthy()
+    expect(await liveHygieneSteps()).toHaveLength(0)
+    expect((await db.tasks.get(parent))!.deletedAt).toBeUndefined()
+    await rm.undo!()
+    expect((await db.tasks.get(ids[0]))!.deletedAt).toBeUndefined()
+    await r!.undo!()
+    expect((await db.tasks.get(ids[1]))!.urgency).toBe(3)
+    expect(await repairV046(NOW).then((x) => x?.message ?? null)).not.toBeNull()
   })
 
   it('un e-mail ne devient jamais une note sans ton accord', async () => {

@@ -55,6 +55,12 @@ export function useBoot(): { ready: boolean; error?: string } {
         const r = await cleanupJarvisMistakes()
         if (r.titles.length) announce([{ ok: true, message: `Jarvis a réparé son erreur : supprimé ${r.titles.map((t) => `« ${t.length > 40 ? `${t.slice(0, 39)}…` : t} »`).join(' et ')}`, undo: r.undo }])
       }
+      // V0.46.2 : une fois, les étapes « critiques » nées de la santé des données et les niveaux estimés trop haut sont réparés
+      if (!(await getMeta('repairV046'))) {
+        await setMeta('repairV046', nowIso())
+        const r = await import('../domain/jarvis/hygiene').then((m) => m.repairV046()).catch(() => null)
+        if (r) announce([r])
+      }
       // V0.44 : une fois, « Tâche : appeler maman » devient « Appeler maman » dans les tâches déjà créées
       const fixed = await repairTaskLabels().catch(() => 0)
       if (fixed) announce([{ ok: true, message: `${fixed} titre${fixed > 1 ? 's' : ''} de tâche nettoyé${fixed > 1 ? 's' : ''} (plus de « Tâche : » en tête)` }])
