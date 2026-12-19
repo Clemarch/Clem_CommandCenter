@@ -387,9 +387,13 @@ export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = 
  * La Poste refuse les serveurs (Cloudflare) mais accepte l'iPhone. Une automatisation Raccourcis
  * (« Quand je reçois un e-mail » sur le compte La Poste) envoie chaque message ici : il est rangé comme
  * s'il avait été relevé (tri, À traiter / À lire, Jarvis), sans aucune connexion à La Poste.
- * Les gestes (Archiver, Corbeille, Spam…) restent dans le Cockpit : la boîte La Poste n'est pas modifiée.
+ * Le tri (Archiver, Corbeille, Spam, Ranger) est grisé pour ces messages : il se fait dans Mail. Le Cockpit
+ * sert à en tirer des tâches, notes et rendez-vous (Jarvis, Tâche…, À lire, Reporter).
  */
-const RELAY_STATE = { trash: 'trashed', archive: 'archived', move: 'moved', spam: 'spam', seen: null }
+// Seul « lu » s'applique : le tri (Archiver, Corbeille, Spam, Ranger) se fait dans Mail pour cette boîte
+const RELAY_STATE = { seen: null }
+const RELAY_SORT = new Set(['trash', 'archive', 'move', 'spam'])
+export const RELAY_NO_SORT = 'Boîte relayée par l’iPhone : range ce message dans Mail'
 const relayAcc = (box) => ({ key: 'relay:laposte', label: box || 'La Poste', user: '', relay: true })
 const hash31 = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 1) || 1 }
 const headerSafe = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)
@@ -641,6 +645,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       done.push(...list.map((r) => r.id))
       continue
     }
+    if (!acc && key.startsWith('relay:') && RELAY_SORT.has(action)) { failed.push(...list.map((r) => ({ id: r.id, error: RELAY_NO_SORT }))); continue }
     if (!acc && key.startsWith('relay:') && action === 'analyse') {
       const n = await sendToJarvis(env, relayAcc(list[0].box), null, list.map((r) => ({ uid: r.uid, validity: r.validity, id: r.id })), now, folder)
       if (n) done.push(...list.map((r) => r.id))

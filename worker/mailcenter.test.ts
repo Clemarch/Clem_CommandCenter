@@ -580,7 +580,7 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(seen).toEqual(['boites-mail-apac@apac', 'boites-mail@weur'])
   })
 
-  it('V0.45.1 : relais depuis l’iPhone : rangé comme une relève, lu et archivé sans connexion à La Poste', async () => {
+  it('V0.45.1 : relais depuis l’iPhone : rangé comme une relève, lu sans connexion à La Poste, tri grisé', async () => {
     const env: Record<string, unknown> = { TOKEN: 'k', SHORTCUT_TOKEN: 'r', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' }
     const push = (b: unknown, key = 'r') => handle(new Request('https://w.dev/mail/push', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify(b) }), env, fetch, () => { throw new Error('aucune connexion attendue') }) as Promise<Response>
     const parcel = { from: 'Mondial Relay <noreply@mondialrelay.fr>', subject: 'Votre colis vous attend', date: '2026-12-19T09:00:00Z', body: 'Votre colis est disponible au Relais Tabac du Centre. A retirer avant le 21/12.' }
@@ -598,7 +598,10 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     const read = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: r1.id }) }), env)
     expect((await read.json()).text).toContain('Relais Tabac')
     const r = await actOn(env, list.map((m: { id: string }) => m.id), 'archive', undefined, () => { throw new Error('aucune connexion attendue') })
-    expect(r.done).toHaveLength(2)
-    expect(r.failed).toHaveLength(0)
+    expect(r.done).toHaveLength(0)
+    expect(r.failed[0].error).toMatch(/range ce message dans Mail/)
+    // Ce qui sert à en tirer des tâches reste possible, sans connexion
+    expect((await actOn(env, [r1.id], 'toRead', undefined, () => { throw new Error('aucune connexion attendue') })).done).toHaveLength(1)
+    expect((await actOn(env, [r1.id], 'seen', undefined, () => { throw new Error('aucune connexion attendue') })).done).toHaveLength(1)
   })
 })

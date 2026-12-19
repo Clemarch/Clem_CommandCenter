@@ -14,7 +14,7 @@ import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
   actMail, actSender, needsFolderMap, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
-  swipeActions, unsubscribeMail, flushMailQueue, isNetworkError, prefetchMail, queuedActs, queuedIds, withoutQueued, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
+  swipeActions, isRelayed, SORT_ACTIONS, unsubscribeMail, flushMailQueue, isNetworkError, prefetchMail, queuedActs, queuedIds, withoutQueued, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
 import { whenIdle } from '../../app/screens'
@@ -150,7 +150,11 @@ export function MailView() {
     const [r] = await runPendingJarvisInbox()
     if (r) toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
   }
-  const act = async (ids: string[], action: MailAction, target?: string) => {
+  const act = async (ids0: string[], action: MailAction, target?: string) => {
+    // V0.45.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail (gestes grisés ici)
+    const relayed = SORT_ACTIONS.has(action) ? new Set((data?.messages ?? []).filter(isRelayed).map((m) => m.id)) : new Set<string>()
+    const ids = ids0.filter((id) => !relayed.has(id))
+    if (ids.length < ids0.length) toast.show('La Poste (relayée par l’iPhone) : range ces messages dans Mail')
     if (!ids.length) return
     setExpanded(null)
     const accOf = new Map((data?.messages ?? []).map((m) => [m.id, m.acc]))
@@ -230,8 +234,8 @@ export function MailView() {
   useBottomBar(selecting)
 
   const row = (m: MailMsg) => (
-    <SwipeRow key={m.id} disabled={selecting} left={swipe.left && SWIPE_LABEL[swipe.left]} right={swipe.right && SWIPE_LABEL[swipe.right]}
-      onLeft={() => swipe.left && void act([m.id], swipe.left)} onRight={() => swipe.right && void act([m.id], swipe.right)}>
+    <SwipeRow key={m.id} disabled={selecting || (isRelayed(m) && !!swipe.left && SORT_ACTIONS.has(swipe.left) && !swipe.right)} left={swipe.left && !(isRelayed(m) && SORT_ACTIONS.has(swipe.left)) ? SWIPE_LABEL[swipe.left] : undefined} right={swipe.right && SWIPE_LABEL[swipe.right]}
+      onLeft={() => swipe.left && !(isRelayed(m) && SORT_ACTIONS.has(swipe.left)) && void act([m.id], swipe.left)} onRight={() => swipe.right && void act([m.id], swipe.right)}>
     <div className="flex items-stretch border-b border-line bg-bg-1 last:border-0">
       {selecting && (
         <button aria-label={picked.has(m.id) ? 'Désélectionner' : 'Sélectionner'} onClick={() => toggle(m.id)} className="tap flex w-10 shrink-0 items-center justify-center">

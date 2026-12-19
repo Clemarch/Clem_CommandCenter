@@ -5,16 +5,16 @@
  * V0.39.1 : Spam rejoint la rangée (geste fréquent) ; « Lire » se fait en touchant l'aperçu.
  */
 import { useState, type ReactNode } from 'react'
-import { snoozeChoices, taskConsigne, waitChoices, type MailAction, type MailMsg } from '../../domain/mail'
+import { isRelayed, snoozeChoices, taskConsigne, waitChoices, type MailAction, type MailMsg } from '../../domain/mail'
 import { IconArchive, IconBan, IconBook, IconCheck, IconClock, IconHourglass, IconInbox, IconMore, IconSpark, IconTrash, IconUser } from '../../ui/icons'
 
 const ic = { width: 19, height: 19 }
 const pill = 'inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-[13px] font-medium active:opacity-70'
 
-function Big({ icon, label, tone = 'plain', on = false, onClick }: { icon: ReactNode; label: string; tone?: 'plain' | 'accent' | 'danger'; on?: boolean; onClick: () => void }) {
+function Big({ icon, label, tone = 'plain', on = false, disabled = false, onClick }: { icon: ReactNode; label: string; tone?: 'plain' | 'accent' | 'danger'; on?: boolean; disabled?: boolean; onClick: () => void }) {
   const look = tone === 'accent' ? 'bg-accent text-accent-ink' : tone === 'danger' ? 'bg-imp/10 text-imp' : on ? 'bg-accent/20 text-accent' : 'bg-bg-3 text-ink-2'
   return (
-    <button type="button" className={`flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11.5px] font-semibold active:opacity-70 ${look}`} onClick={onClick} aria-expanded={on || undefined}>
+    <button type="button" disabled={disabled} className={`flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11.5px] font-semibold active:opacity-70 disabled:opacity-35 ${look}`} onClick={onClick} aria-expanded={on || undefined}>
       {icon}<span className="max-w-full truncate">{label}</span>
     </button>
   )
@@ -32,6 +32,8 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
   const reclass: { action: MailAction; label: string } | null = msg.state === 'new' ? (msg.kind === 'aside' ? { action: 'toInbox', label: 'À traiter' } : { action: 'toRead', label: 'À lire' }) : null
   const toggle = (k: NonNullable<typeof open>) => setOpen(open === k ? null : k)
   const more = open === 'more' || open === 'later' || open === 'wait'
+  // V0.45.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail, le Cockpit sert aux tâches, notes, rendez-vous
+  const relay = isRelayed(msg)
 
   return (
     <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
@@ -39,12 +41,13 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
         {msg.state !== 'sent' && <Big icon={<IconSpark {...ic} />} label="Jarvis" tone="accent" onClick={() => onAct('analyse')} />}
         <Big icon={<IconCheck {...ic} />} label="Tâche…" on={open === 'task'} onClick={() => toggle('task')} />
         {inBox
-          ? <Big icon={<IconArchive {...ic} />} label="Archiver" onClick={() => onAct('archive')} />
+          ? <Big icon={<IconArchive {...ic} />} label="Archiver" disabled={relay} onClick={() => onAct('archive')} />
           : msg.state !== 'new' && <Big icon={<IconInbox {...ic} />} label="À traiter" onClick={() => onAct('restore')} />}
-        {inBox && <Big icon={<IconTrash {...ic} />} label="Corbeille" tone="danger" onClick={() => onAct('trash')} />}
-        {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" onClick={() => onAct('spam')} />}
+        {inBox && <Big icon={<IconTrash {...ic} />} label="Corbeille" tone="danger" disabled={relay} onClick={() => onAct('trash')} />}
+        {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" disabled={relay} onClick={() => onAct('spam')} />}
         <Big icon={<IconMore {...ic} />} label="Plus" on={more} onClick={() => setOpen(more ? null : 'more')} />
       </div>
+      {relay && <p className="text-[12px] text-ink-3">Relayé par Mail sur l’iPhone : le tri (Archiver, Corbeille, Spam) se fait dans Mail. Ici, tire-en une tâche, une note ou un rendez-vous.</p>}
       {open === 'task' && (
         <form className="space-y-1.5 rounded-xl bg-bg-2 p-2.5" onSubmit={(e) => { e.preventDefault(); onAct('analyse', taskConsigne(hint)); setOpen(null); setHint('') }}>
           <p className="text-[12.5px] text-ink-3">Jarvis lit l’e-mail et crée la tâche (avec la date limite s’il la trouve). Ajoute une consigne si tu veux préciser : quoi, quand, dans quel projet.</p>
