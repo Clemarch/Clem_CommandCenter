@@ -113,8 +113,8 @@ export interface List extends Base {
 }
 
 /** V0.28 : nature d'un élément de liste thématique (« Recommandations Thaïlande », « Cadeaux »…). */
-export type ListItemKind = 'item' | 'link' | 'place' | 'photo' | 'note' | 'idea' | 'product' | 'video' | 'book' | 'event' | 'recipe' | 'contact' | 'document' | 'voice'
-export const LIST_ITEM_KINDS: readonly ListItemKind[] = ['item', 'link', 'place', 'photo', 'note', 'idea', 'product', 'video', 'book', 'event', 'recipe', 'contact', 'document', 'voice']
+export type ListItemKind = 'item' | 'link' | 'place' | 'photo' | 'note' | 'idea' | 'product' | 'video' | 'book' | 'event' | 'recipe' | 'contact' | 'document' | 'voice' | 'music'
+export const LIST_ITEM_KINDS: readonly ListItemKind[] = ['item', 'link', 'place', 'photo', 'note', 'idea', 'product', 'video', 'book', 'event', 'recipe', 'contact', 'document', 'voice', 'music']
 /** Infos pratiques d'un élément (lieu, prix, horaires…), tirées du contenu par Jarvis. */
 export interface ListItemInfo { address?: string; hours?: string; price?: string; author?: string; when?: string; where?: string }
 

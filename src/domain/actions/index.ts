@@ -95,32 +95,43 @@ function titleFromInbox(item: InboxItem): string {
 }
 
 export async function triageInbox(inboxId: string, target: TriageTarget, refId?: string): Promise<{ type: TriageTarget; id: string; undo: Undo }> {
+  const r = await triageInboxMany(inboxId, [{ target, refId }])
+  return { type: target, id: r.created[0].id, undo: r.undo }
+}
+
+/** V0.48 : un même élément de l'Inbox rangé à plusieurs endroits (une note ET une liste…), annulable en un geste. */
+export async function triageInboxMany(inboxId: string, picks: { target: TriageTarget; refId?: string }[]): Promise<{ created: { type: TriageTarget; id: string; refId?: string }[]; undo: Undo }> {
   const item = await DB.inbox.get(inboxId)
   if (!item) throw new Error('Élément introuvable')
+  if (!picks.length) throw new Error('Rien à faire')
   const log = new UndoLog()
   await log.track(DB.inbox, inboxId)
   const title = titleFromInbox(item)
-  let createdId: string
-  if (target === 'task') {
-    // « mettre mes lentilles demain 8h30 » → titre, date, heure, relance… lus dans la phrase
-    const projects = (await DB.projects.filter((p) => !p.deletedAt).toArray()).map((p) => ({ id: p.id, name: p.name }))
-    const parsed = item.text && !item.url ? parseTask(item.text, { lists: [], listItems: [], resolutions: [], tasks: [], projects }) : null
-    createdId = await createTask(parsed
-      ? { title: parsed.title, dueAt: parsed.dueAt, hardDeadline: parsed.hardDeadline, importance: parsed.importance, urgency: parsed.urgency, projectId: parsed.projectId, tags: parsed.tags, followUpMin: parsed.followUpMin, alarm: parsed.alarm, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }
-      : { title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
-  } else if (target === 'list') {
-    if (!refId) throw new Error('Liste manquante')
-    createdId = await addListItem(refId, item.text ?? title, { url: item.url, attachmentId: item.attachmentId }, log)
-  } else if (target === 'note') {
-    const body = [item.text && item.text !== title ? item.text : '', item.url && !item.text?.includes(item.url) ? item.url : ''].filter(Boolean).join('\n\n')
-    createdId = (await saveNote({ title, body, attachmentIds: item.attachmentId ? [item.attachmentId] : [] }, log)).id
-  } else {
-    if (!refId) throw new Error('Résolution manquante')
-    createdId = await incrementResolution(refId, 1, item.text, log)
+  const created: { type: TriageTarget; id: string; refId?: string }[] = []
+  for (const { target, refId } of picks) {
+    let createdId: string
+    if (target === 'task') {
+      // « mettre mes lentilles demain 8h30 » → titre, date, heure, relance… lus dans la phrase
+      const projects = (await DB.projects.filter((p) => !p.deletedAt).toArray()).map((p) => ({ id: p.id, name: p.name }))
+      const parsed = item.text && !item.url ? parseTask(item.text, { lists: [], listItems: [], resolutions: [], tasks: [], projects }) : null
+      createdId = await createTask(parsed
+        ? { title: parsed.title, dueAt: parsed.dueAt, hardDeadline: parsed.hardDeadline, importance: parsed.importance, urgency: parsed.urgency, projectId: parsed.projectId, tags: parsed.tags, followUpMin: parsed.followUpMin, alarm: parsed.alarm, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }
+        : { title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
+    } else if (target === 'list') {
+      if (!refId) throw new Error('Liste manquante')
+      createdId = await addListItem(refId, item.text ?? title, { url: item.url, attachmentId: item.attachmentId }, log)
+    } else if (target === 'note') {
+      const body = [item.text && item.text !== title ? item.text : '', item.url && !item.text?.includes(item.url) ? item.url : ''].filter(Boolean).join('\n\n')
+      createdId = (await saveNote({ title, body, attachmentIds: item.attachmentId ? [item.attachmentId] : [] }, log)).id
+    } else {
+      if (!refId) throw new Error('Résolution manquante')
+      createdId = await incrementResolution(refId, 1, item.text, log)
+    }
+    created.push({ type: target, id: createdId, refId })
   }
-  await DB.inbox.update(inboxId, { status: 'triaged', triagedTo: { type: target, id: createdId }, updatedAt: nowIso() })
-  await logEvent('inbox.triaged', 'inbox', inboxId, { target, createdId })
-  return { type: target, id: createdId, undo: () => log.undo() }
+  await DB.inbox.update(inboxId, { status: 'triaged', triagedTo: { type: created[0].type, id: created[0].id }, updatedAt: nowIso() })
+  await logEvent('inbox.triaged', 'inbox', inboxId, { target: created[0].type, createdId: created[0].id, ...(created.length > 1 ? { more: created.slice(1).map((c) => ({ target: c.type, createdId: c.id })) } : {}) })
+  return { created, undo: () => log.undo() }
 }
 
 export async function dismissInbox(inboxId: string): Promise<Undo> {

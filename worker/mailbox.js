@@ -499,13 +499,14 @@ async function readAudio(env, a, fetchImpl) {
 /**
  * Lit un lien comme /read : page web, ou publication Instagram (légende, Reel écouté, image décrite) ;
  * Instagram fermé au serveur : Claude la cherche sur le web. `opts.media === false` : sans audio ni image,
+ * `opts.cover === false` : sans décrire l'image de couverture (une capture d'écran la remplace),
  * `opts.web === false` : sans recherche web.
  */
 async function readFull(env, raw, fetchImpl, opts = {}) {
   // V0.26 : Reel → audio transcrit (Whisper, gratuit) ; publication sans texte → image décrite (Haiku)
   const tools = {
     ...(env.GROQ_KEY && opts.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
-    ...(env.ANTHROPIC_KEY && opts.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
+    ...(env.ANTHROPIC_KEY && opts.media !== false && opts.cover !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
   }
   let r = await readPage(raw, fetchImpl, tools)
   // V0.26 : Instagram ferme souvent sa page aux serveurs. Publication illisible ou presque vide :
@@ -553,11 +554,13 @@ async function handleCapture(request, env, fetchImpl) {
   const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
   const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
   // V0.47 : un lien seul (Reel, publication, page) est lu tout de suite : le Cockpit reçoit son contenu,
-  // et la notification du raccourci dit ce qui a été compris
-  const link = !images.length && !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
+  // et la notification du raccourci dit ce qui a été compris.
+  // V0.48 : aussi avec une capture d'écran (« Écran → Cockpit » sur un Reel, lien copié avant) : la capture
+  // montre l'instant vu, le lien apporte la légende et l'audio ; la couverture n'est alors pas décrite.
+  const link = !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
   let page = null
   if (link) {
-    try { page = await readFull(env, link, fetchImpl) } catch { page = null }
+    try { page = await readFull(env, link, fetchImpl, images.length ? { cover: false } : {}) } catch { page = null }
     if (page && !page.error) { await countUsage(env.DB, 'lecture-lien'); parts.push(pageContent(page)) } else page = null
   }
   if (!page) parts.push(...[...new Set(texts)])

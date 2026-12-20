@@ -21,11 +21,16 @@ describe('captures partagées', () => {
     const c = localCapture({ consigne: 'note ça pour la Thaïlande', contenu: grille }, ctx, now)
     expect(c).toEqual({ kind: 'note', title: 'Trajet Prix', body: grille, projectId: 'P1', tags: [] })
   })
-  it('titre donné dans la consigne, projet seul', () => {
-    expect(localCapture({ consigne: 'garde les tarifs du train pour le projet Thaïlande', contenu: grille }, ctx, now))
+  it('titre donné dans la consigne', () => {
+    expect(localCapture({ consigne: 'note les tarifs du train pour le projet Thaïlande', contenu: grille }, ctx, now))
       .toMatchObject({ kind: 'note', title: 'Les tarifs du train', projectId: 'P1' })
-    expect(localCapture({ consigne: 'appartement Lyon', contenu: 'Bail signé' }, ctx, now))
-      .toMatchObject({ kind: 'note', projectId: 'P2', body: 'Bail signé' })
+  })
+  it('V0.48 : « garde », « range » ou un projet seul passent par l’IA (liste d’adresses et note d’astuces)', () => {
+    expect(localCapture({ consigne: 'appartement Lyon', contenu: 'Bail signé' }, ctx, now)).toBeNull()
+    expect(localCapture({ consigne: 'garde ça pour la Thaïlande', contenu: grille }, ctx, now)).toBeNull()
+    expect(localCapture({ consigne: 'range', contenu: grille }, ctx, now)).toBeNull()
+    // Sans IA, rien n'est perdu : la note de secours garde le projet
+    expect(fallbackNote({ consigne: 'Thaïlande', contenu: grille }, ctx, now)).toMatchObject({ kind: 'note', projectId: 'P1' })
   })
   it('les tâches et l’absence de consigne passent par l’IA', () => {
     expect(localCapture({ consigne: 'crée les tâches de ce mail', contenu: 'Merci de renvoyer le contrat avant vendredi' }, ctx, now)).toBeNull()
