@@ -51,6 +51,7 @@ Le raccourci contient ta clé : ne le partage pas.
 
 À vérifier dans le raccourci :
 
+1. La condition du bloc **Si** porte sur la variable **Images** elle-même, pas sur une de ses propriétés (*Album*, *Nom*…). « Si *Album* possède n'importe quelle valeur » est faux pour une photo qui vient d'être prise : la conversion est sautée et `image` part vide.
 1. Le champ `image` est de type **Fichier**, pas Texte.
 2. Sa valeur est la variable bleue **Si le résultat** (la sortie du bloc Si), ou **Image redimensionnée**. Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
 3. **Convertir** est bien réglé sur **JPEG**.
@@ -58,7 +59,7 @@ Le raccourci contient ta clé : ne le partage pas.
 
 Filet de sécurité : si tu as ajouté le champ `fichier` (vocaux, voir plus bas), une photo JPEG ou PNG y est lue même quand `image` est vide.
 
-Un raccourci qui ajoute un **rappel** dans la liste Rappels ne transmet lui aussi que le nom de la photo. Pour les photos, utilise ce raccourci-ci.
+Une action **Ajouter un rappel** (*Entrée du raccourci* vers la liste Inbox) ne transmet, elle aussi, que le nom de la photo, et crée une deuxième carte dans l'Inbox. Ne l'ajoute pas à ce raccourci : l'envoi à `/capture` suffit.
 
 ### Clé des raccourcis (recommandé, V0.30)
 
