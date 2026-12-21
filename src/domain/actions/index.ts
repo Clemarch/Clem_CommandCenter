@@ -164,6 +164,8 @@ export interface TaskInput {
   sourceNoteId?: string
   followUpMin?: number
   alarm?: boolean
+  /** V0.49 : en attente de quelqu'un (délégation, réponse promise). */
+  waitingOn?: Task['waitingOn']
 }
 
 const capFirst = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x)
@@ -201,6 +203,7 @@ export async function createTask(input: TaskInput, log?: UndoLog): Promise<strin
     sourceNoteId: input.sourceNoteId,
     followUpMin: input.followUpMin,
     alarm: input.alarm,
+    ...(input.waitingOn ? { waitingOn: input.waitingOn } : {}),
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   }

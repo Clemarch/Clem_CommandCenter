@@ -82,14 +82,17 @@ function Shell() {
       const j = u.searchParams.get('jarvis')
       const c = u.searchParams.get('capture')
       const n = u.searchParams.get('note')
+      // V0.49 : ?jarvis=1&dire=… : la phrase est déjà commencée (compte rendu après une réunion)
+      const said = u.searchParams.get('dire') ?? undefined
       if (!j && !c && !n) return
+      u.searchParams.delete('dire')
       u.searchParams.delete('jarvis')
       u.searchParams.delete('capture')
       u.searchParams.delete('note')
       history.replaceState(history.state, '', u.pathname + u.search + u.hash)
       if (n) push({ kind: 'note' })
       else if (c) setCaptureOpen(true)
-      else openJarvis(/^(?:micro?|mic|voix|parler)$/i.test(j ?? '') ? { listen: true } : { keyboard: true })
+      else openJarvis(/^(?:micro?|mic|voix|parler)$/i.test(j ?? '') ? { listen: true } : { keyboard: true, ...(said ? { prefill: said } : {}) })
     }
     go()
     // App déjà ouverte en arrière-plan : iOS la ramène au premier plan avec la nouvelle adresse

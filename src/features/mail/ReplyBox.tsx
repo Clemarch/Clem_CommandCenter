@@ -4,7 +4,7 @@
  */
 import { useState } from 'react'
 import { Button } from '../../ui/primitives'
-import { canReply, draftReply, replyMailto } from '../../domain/mailReply'
+import { canReply, draftReply, replyMailto, wantsMeeting } from '../../domain/mailReply'
 import { waitChoices, type MailMsg } from '../../domain/mail'
 
 export function ReplyBox({ msg, text, onSent }: { msg: MailMsg; text: string; onSent: (until: string) => void }) {
@@ -18,7 +18,15 @@ export function ReplyBox({ msg, text, onSent }: { msg: MailMsg; text: string; on
     setBusy(true)
     try {
       const { aiEndpoint } = await import('../../domain/jarvis/run')
-      setDraft(await draftReply(await aiEndpoint(), msg, text, hint))
+      // V0.49 : l'e-mail parle de se voir : la réponse propose de vrais créneaux libres
+      let slots: string[] = []
+      if (wantsMeeting(`${msg.subject} ${text} ${hint}`)) {
+        const [{ currentDb }, { knownEvents }, S] = await Promise.all([import('../../domain/actions'), import('../../domain/calendar'), import('../../domain/slots')])
+        const now = new Date()
+        const tasks = await currentDb().tasks.filter((t) => !t.deletedAt && t.status === 'active').toArray()
+        slots = S.proposeSlots(tasks, await knownEvents(), now, { minutes: 60, count: 4, from: now, to: new Date(now.getTime() + 10 * 86_400_000) }).map(S.slotLine)
+      }
+      setDraft(await draftReply(await aiEndpoint(), msg, text, hint, undefined, slots))
     } finally { setBusy(false) }
   }
   const href = draft ? replyMailto(msg, draft.text) : null

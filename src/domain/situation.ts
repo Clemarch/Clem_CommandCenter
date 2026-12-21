@@ -44,8 +44,8 @@ export interface Situation {
   suggestEnd?: string
 }
 
-/** V0.36 : tâche « en attente » (de quelqu'un d'autre) : par son titre ou le tag #attente. Partagé avec le widget. */
-export const isWaitingTask = (t: Pick<Task, 'title' | 'tags'>) => WAITING.test(t.title) || t.tags.some((x) => /^(attente|waiting)$/i.test(x))
+/** V0.36 : tâche « en attente » (de quelqu'un d'autre) : par son titre ou le tag #attente ; V0.49 : ou délégation suivie. Partagé avec le widget. */
+export const isWaitingTask = (t: Pick<Task, 'title' | 'tags'> & { waitingOn?: Task['waitingOn'] }) => Boolean(t.waitingOn) || WAITING.test(t.title) || t.tags.some((x) => /^(attente|waiting)$/i.test(x))
 const WAITING = /^(attendre|relancer|en attente|attente d[eu']|recevoir)\b|\b(en attente|attendre la r[ée]ponse|attendre le retour)\b/i
 const fold = (t: string) => stripAccents(t.toLowerCase())
 const dueOf = (t: Task) => t.hardDeadline ?? t.dueAt

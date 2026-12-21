@@ -15,6 +15,7 @@ import { useNow } from '../../app/lifecycle'
 import { Related } from '../../ui/Related'
 import { GoalCard, Heatmap } from './GoalHeat'
 import { goalProgress } from '../../domain/rules/goals'
+import { JournalCard, TimeShareCard } from './LifeCards'
 
 interface Row extends Resolution { total: number; week: number; month: number; entries: ResolutionEntry[]; fire?: StreakState }
 
@@ -76,6 +77,8 @@ export function ResolutionsView() {
         <DataHealthCard />
         <LoadCard />
         <WeekCard />
+        <TimeShareCard />
+        <JournalCard />
         <SectionTitle count={rows.length}>Suivis</SectionTitle>
       </div>
       <div className="space-y-2 px-4 pb-6">
@@ -113,6 +116,10 @@ export function ResolutionsView() {
                 : 'Active la série et choisis ton rythme : un nombre et une unité (ex. tous les 2 jours, toutes les 3 semaines, tous les 3 mois).'}</p>
             </div>
             <GoalCard r={current} entries={current.entries} now={now} />
+            {/* V0.50 : les séances qui manquent cette semaine, posées dans les trous de l'agenda */}
+            {current.goal?.per === 'week' && !current.autoTrack && (
+              <Button variant="tinted" className="mt-3 w-full" onClick={async () => { const { placeHabit } = await import('../../domain/jarvis/run'); const r = await placeHabit(current.id); toast.show(r.message, r.undo ? { undo: r.undo } : undefined) }}>📅 Placer les séances de la semaine</Button>
+            )}
             <Heatmap entries={current.entries} now={now} />
             {!current.autoTrack && (
               <form className="mt-3 flex gap-2" onSubmit={async (e) => { e.preventDefault(); await plus(current, comment); setComment('') }}>
