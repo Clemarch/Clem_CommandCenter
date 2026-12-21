@@ -28,7 +28,7 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 4. Ajoute les actions, dans l'ordre :
    1. **Demander une entrée** : type **Texte**, question `Quoi en faire ? (vide = Jarvis range)`. Tu peux taper ou toucher le micro du clavier pour dicter.
    2. **Obtenir les images de** *Entrée du raccourci*.
-   3. **Si** *Images* **a une valeur** :
+   3. **Compter** *Éléments* dans *Images*, puis **Si** *Nombre* **est supérieur à** `0` (un Si posé directement sur *Images* bascule tout seul sur sa propriété *Album*, vide pour une photo qu'on vient de prendre) :
       - **Convertir** *Images* en **JPEG**, qualité 70 % (les photos de l'iPhone sont en HEIC, que l'IA ne lit pas) ;
       - **Redimensionner** *Image convertie* : largeur `1600`, hauteur automatique.
    4. **Fin si**.
@@ -40,10 +40,26 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
       - **Corps de la requête** : **Formulaire**, avec trois champs :
         - Texte, clé `consigne`, valeur *Entrée demandée* ;
         - Texte, clé `texte`, valeur *Texte* ;
-        - Fichier, clé `image`, valeur *Si le résultat* (les images redimensionnées).
+        - Fichier, clé `image`, valeur *Image redimensionnée* (la sortie de Redimensionner, en JPEG ; selon la version d'iOS, aussi proposée sous le nom *Si le résultat*). Pas *Images* : elles sont encore en HEIC.
    7. **Afficher la notification** : *Contenu de l'URL* (« Envoyé au Cockpit ✓ (3 images lues) » et le début de ce qui a été lu).
 
 Le raccourci contient ta clé : ne le partage pas.
+
+### La photo arrive sous la forme « IMG_4827 » (V0.48.1)
+
+*Obtenir le texte de l'entrée* (action 5), appliqué à une photo, ne donne que son **nom**. Si le champ Fichier `image` du formulaire est vide, seul ce nom part, et Jarvis n'a rien à lire. Le Worker refuse maintenant ce cas, et la notification du raccourci affiche « Photo non reçue : seul son nom (IMG_4827) est arrivé ». Rien n'est déposé dans le Cockpit.
+
+À vérifier dans le raccourci :
+
+1. Le bloc **Si** ne teste pas une propriété des images (*Album*, *Nom*…). « Si *Album* possède n'importe quelle valeur » est faux pour une photo qui vient d'être prise : la conversion est sautée et `image` part vide. Raccourcis impose *Album* dès qu'on choisit *Images* : compte les images (action **Compter**) et teste *Nombre* > 0.
+1. Le champ `image` est de type **Fichier**, pas Texte.
+2. Sa valeur est la variable bleue **Image redimensionnée** (ou **Si le résultat**, selon la version d'iOS). Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
+3. **Convertir** est bien réglé sur **JPEG**.
+4. Le bon envoi affiche « Envoyé au Cockpit ✓ (1 image lue) ». Si la notification dit « (texte reçu) », c'est que la photo n'est pas partie.
+
+Filet de sécurité : si tu as ajouté le champ `fichier` (vocaux, voir plus bas), une photo JPEG ou PNG y est lue même quand `image` est vide.
+
+Une action **Ajouter un rappel** (*Entrée du raccourci* vers la liste Inbox) ne transmet, elle aussi, que le nom de la photo, et crée une deuxième carte dans l'Inbox. Ne l'ajoute pas à ce raccourci : l'envoi à `/capture` suffit.
 
 ### Clé des raccourcis (recommandé, V0.30)
 

@@ -9,7 +9,7 @@ import { UndoLog } from '../actions/undo'
 import { findLink, pageAsContent, readLink } from './link'
 import { parseCommand, stripWake, isJarvisText, type Command } from './parse'
 import { askAi, looksMulti, summarize, transcribeAudio, AiError, type AiPlan } from './ai'
-import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, splitCapture, type Capture } from './capture'
+import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, onlyPhotoName, splitCapture, type Capture } from './capture'
 import { noteTitle, quickNote, quickNoteBody } from '../notes/organize'
 import { attachMailFiles, stripMailRef } from '../mailFiles'
 import {
@@ -108,6 +108,12 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
     if (isEmptyJarvis(item)) {
       await db.inbox.update(item.id, { status: 'dismissed', autoTried: true, updatedAt: nowIso() })
       out.push({ ok: true, message: 'Dictée vide « Jarvis, » supprimée', undo: async () => { await db.inbox.update(item.id, { status: 'new', updatedAt: nowIso() }) } })
+      continue
+    }
+    // V0.48.1 : seul le nom d'une photo est arrivé (« IMG_4827 ») : l'IA n'a rien à lire et inventait un rangement.
+    // L'élément reste dans l'Inbox avec l'explication.
+    if (onlyPhotoName(item)) {
+      await db.inbox.update(item.id, { autoTried: true, updatedAt: nowIso() })
       continue
     }
     // Feuille de partage : « Jarvis <consigne> --- <contenu> »

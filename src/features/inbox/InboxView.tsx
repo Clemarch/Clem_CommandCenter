@@ -15,6 +15,7 @@ import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
 import { MailPeek } from '../mail/MailPeek'
 import { suggestTriage } from '../../domain/rules/inboxRules'
+import { onlyPhotoName } from '../../domain/jarvis/capture'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 
@@ -62,7 +63,7 @@ export function InboxView() {
       <div className="space-y-3 px-4">
         <MailPeek />
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
-        {items.map((it) => (
+        {items.map((it) => { const nameOnly = onlyPhotoName(it); return (
           <article key={it.id} className="card p-4">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -75,16 +76,16 @@ export function InboxView() {
             </div>
             {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
             <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
-            {it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
-            {!!it.aiPlan?.doubts?.length && (
+            {!nameOnly && it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
+            {!nameOnly && !!it.aiPlan?.doubts?.length && (
               <ul className="mt-2 space-y-0.5 text-[13px] text-ink-2">{it.aiPlan.doubts.map((d) => <li key={d}>– {d}</li>)}</ul>
             )}
-            {it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
-            {it.source !== 'app' && /^IMG_\d+/i.test(it.text ?? '') && (
-              <p className="mt-2 text-[12px] text-ink-3">Rappels ne transmet que le nom de la photo. Pour que Jarvis la lise, partage-la avec « Vers Cockpit » ou joins-la dans Jarvis (📎).</p>
+            {!nameOnly && it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
+            {nameOnly && (
+              <p className="mt-2 text-[12px] text-ink-3">Seul le nom de la photo est arrivé, pas la photo : Jarvis ne peut pas la lire. Dans le raccourci « Vers Cockpit », le champ Fichier « image » doit valoir l'image convertie en JPEG. Sinon, joins-la dans Jarvis (📎).</p>
             )}
             {/* V0.47.2 : la suggestion se recalcule ici (les anciennes, gardées à la capture, proposaient « Cadeaux Inoushka » à tort) */}
-            {!it.aiPlan && (() => {
+            {!it.aiPlan && !nameOnly && (() => {
               const sug = suggestTriage({ kind: it.kind, text: it.text, url: it.url }, refs)
               return sug && (
                 <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, sug.target, sug.refId)}>
@@ -102,7 +103,7 @@ export function InboxView() {
               <Button className="!px-1" variant="ghost" onClick={() => dismiss(it)}>Jeter</Button>
             </div>
           </article>
-        ))}
+        ) })}
       </div>
       <Sheet open={!!picker} onClose={() => setPicker(null)} title={picker?.kind === 'list' ? 'Vers quelle liste ?' : 'Quel suivi ?'}>
         <div className="grid gap-2 pb-2">
