@@ -118,9 +118,18 @@ export async function notebookOf(projectId: string): Promise<Note | undefined> {
   return currentDb().notes.filter((n) => !n.deletedAt && !!n.notebook && n.projectId === projectId).first()
 }
 
-/** Fait entrer des notes dans un carnet, dans l'ordre où elles ont été écrites. */
-async function absorb(book: Note, notes: Note[], log: UndoLog, now = nowIso()): Promise<Rubric[]> {
+/** Une opération de carnet à la fois (quitter une note et ouvrir Notes peuvent se croiser) : aucun passage écrasé. */
+let chain: Promise<unknown> = Promise.resolve()
+function serial<T>(f: () => Promise<T>): Promise<T> {
+  const run = chain.then(f)
+  chain = run.catch(() => {})
+  return run
+}
+
+/** Fait entrer des notes dans un carnet, dans l'ordre où elles ont été écrites (carnet relu à l'instant). */
+async function absorb(book0: Note, notes: Note[], log: UndoLog, now = nowIso()): Promise<Rubric[]> {
   const db = currentDb()
+  const book = (await db.notes.get(book0.id)) ?? book0
   let body = book.body
   const used: Rubric[] = []
   for (const n of [...notes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
@@ -145,7 +154,10 @@ export async function joinable(projectId: string): Promise<Note[]> {
 }
 
 /** Crée le carnet d'un projet et y réunit ses notes (un geste, annulable). */
-export async function createNotebook(projectId: string): Promise<{ id: string; count: number; undo: Undo; message: string }> {
+export function createNotebook(projectId: string): Promise<{ id: string; count: number; undo: Undo; message: string }> {
+  return serial(() => createNotebookNow(projectId))
+}
+async function createNotebookNow(projectId: string): Promise<{ id: string; count: number; undo: Undo; message: string }> {
   const db = currentDb()
   const project = await db.projects.get(projectId)
   if (!project) throw new Error('Projet introuvable')
@@ -155,7 +167,7 @@ export async function createNotebook(projectId: string): Promise<{ id: string; c
   const trips = await tripNoteIds()
   const data = await guessData()
   const loose = (await db.notes.filter((n) => !n.projectId && !n.tags.length && canJoin(n, trips)).toArray())
-    .filter((n) => guessProject(`${n.title} ${n.body.slice(0, 4000)}`, data)?.project.id === projectId)
+    .filter((n) => sureGuess(n, data) === projectId)
   const notes = [...(await joinable(projectId)), ...loose]
   let book = existing
   if (!book) {
@@ -183,6 +195,16 @@ export async function notebookSuggestions(min = 3): Promise<Array<{ project: Pro
 
 export interface Filed { noteId: string; project: Project; rubric: string; undo: Undo }
 
+/**
+ * Une note sans projet n'entre seule dans un carnet que sur un signal net (score 3 : un lieu du projet et un mot,
+ * ou trois mots propres au projet). En dessous, le projet reste seulement proposé (« Ranger dans… »).
+ */
+export const AUTO_SCORE = 3
+function sureGuess(n: Note, data: ProjectData): string | undefined {
+  const g = guessProject(`${n.title} ${n.body.slice(0, 4000)}`, data)
+  return g && g.score >= AUTO_SCORE ? g.project.id : undefined
+}
+
 /** Données pour deviner le projet d'une note (vocabulaire de chaque projet). */
 async function guessData(): Promise<ProjectData> {
   const db = currentDb()
@@ -197,13 +219,16 @@ async function guessData(): Promise<ProjectData> {
  * Range une note dans le carnet de son projet (ou du projet reconnu à son texte, s'il a un carnet).
  * Appelé en quittant la note, et pour les notes arrivées d'ailleurs (Jarvis, Inbox, partage).
  */
-export async function fileIntoNotebook(noteId: string, data?: ProjectData): Promise<Filed | null> {
+export function fileIntoNotebook(noteId: string, data?: ProjectData): Promise<Filed | null> {
+  return serial(() => fileNow(noteId, data))
+}
+async function fileNow(noteId: string, data?: ProjectData): Promise<Filed | null> {
   const db = currentDb()
   const n = await db.notes.get(noteId)
   if (!n || !canJoin(n, await tripNoteIds())) return null
   let projectId = n.projectId
   // Une note sans projet ni tag : son projet est reconnu à son vocabulaire (sans IA)
-  if (!projectId && !n.tags.length) projectId = guessProject(`${n.title} ${n.body.slice(0, 4000)}`, data ?? (await guessData()))?.project.id
+  if (!projectId && !n.tags.length) projectId = sureGuess(n, data ?? (await guessData()))
   if (!projectId) return null
   const book = await notebookOf(projectId)
   const project = await db.projects.get(projectId)
@@ -217,7 +242,10 @@ export async function fileIntoNotebook(noteId: string, data?: ProjectData): Prom
 export const QUIET_MS = 10 * 60_000
 
 /** Passe sur les notes récentes : celles d'un projet qui a un carnet y entrent. */
-export async function fileQuietNotes(now = new Date()): Promise<{ filed: Filed[]; undo: Undo }> {
+export function fileQuietNotes(now = new Date()): Promise<{ filed: Filed[]; undo: Undo }> {
+  return serial(() => fileQuietNow(now))
+}
+async function fileQuietNow(now: Date): Promise<{ filed: Filed[]; undo: Undo }> {
   const db = currentDb()
   const books = await db.notes.filter((n) => !n.deletedAt && !!n.notebook && !!n.projectId).toArray()
   if (!books.length) return { filed: [], undo: async () => {} }
@@ -230,7 +258,7 @@ export async function fileQuietNotes(now = new Date()): Promise<{ filed: Filed[]
   for (const n of quiet) {
     // Seulement les notes d'un projet qui a un carnet, ou sans projet ni tag (projet reconnu au texte)
     if (n.projectId ? !books.some((b) => b.projectId === n.projectId) : n.tags.length > 0 || n.updatedAt < since) continue
-    const f = await fileIntoNotebook(n.id, data)
+    const f = await fileNow(n.id, data)
     if (f) filed.push(f)
   }
   return { filed, undo: async () => { for (const f of [...filed].reverse()) await f.undo() } }
@@ -286,11 +314,11 @@ export async function tidyNotebook(bookId: string, ep: TidyEndpoint | null, fetc
   const dirty = (book.notebookDirty ?? []).filter((t) => sectionText(book.body, t))
   if (!dirty.length) return { ok: false, message: 'Rien de nouveau à mettre au propre', calls: 0 }
   if (!ep) return { ok: false, message: 'Mise au propre indisponible hors ligne', calls: 0 }
-  let body = book.body
-  let changed = 0, calls = 0
+  let changed = 0, calls = 0, quota = false
   const left: string[] = []
+  const tidied = new Map<string, { from: string; md: string }>()
   for (const title of dirty) {
-    const text = sectionText(body, title)!
+    const text = sectionText(book.body, title)!
     // Une rubrique d'un seul passage court n'a rien à regrouper : pas d'appel
     if ((text.match(/^### /gm)?.length ?? 0) < 2) continue
     if (text.length > 12000) { left.push(title); continue }
@@ -301,22 +329,35 @@ export async function tidyNotebook(bookId: string, ep: TidyEndpoint | null, fetc
         headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'system', content: TIDY_SYSTEM }, { role: 'user', content: `Rubrique « ${title.replace(/^\S+\s/, '')} » :\n"""\n${text}\n"""` }], maxTokens: 4000, engine: ep.engine ?? 'auto', tier: 'fast', feature: 'carnet' }),
       })
-      if (!res.ok) { if (res.status === 429) return { ok: false, message: 'Quota IA du jour atteint', calls }; left.push(title); continue }
+      // Quota atteint : on garde ce qui est déjà au propre, le reste attendra
+      if (!res.ok) { if (res.status === 429) { quota = true; left.push(...dirty.slice(dirty.indexOf(title))); break } left.push(title); continue }
       const { content } = (await res.json()) as { content?: string }
       const md = (content ?? '').trim().replace(/^```(?:markdown|md)?\s*\n/, '').replace(/\n```\s*$/, '').trim()
       if (!md || !keepsFacts(text, md)) { left.push(title); continue }
-      body = replaceSection(body, title, md)
-      changed++
+      tidied.set(title, { from: text, md })
     } catch { left.push(title) }
   }
+  // Pendant les appels, une note a pu entrer dans le carnet : on repart du carnet tel qu'il est maintenant,
+  // et une rubrique qui a bougé entre-temps garde son nouveau texte (elle reste « à mettre au propre »)
   const log = new UndoLog()
-  if (changed) await saveNote({ id: book.id, title: book.title, body }, log)
-  else await log.track(db.notes, book.id)
-  await db.notes.update(book.id, { notebookDirty: left.length ? left : undefined })
-  const why = left.length ? ` · ${left.length} rubrique${left.length > 1 ? 's' : ''} gardée${left.length > 1 ? 's' : ''} telle${left.length > 1 ? 's' : ''} (une info aurait pu se perdre)` : ''
+  await serial(async () => {
+    const fresh = (await db.notes.get(book.id)) ?? book
+    let body = fresh.body
+    for (const [title, t] of tidied) {
+      if (sectionText(body, title) !== t.from) { left.push(title); continue }
+      body = replaceSection(body, title, t.md)
+      changed++
+    }
+    const extra = (fresh.notebookDirty ?? []).filter((t) => !dirty.includes(t))
+    if (changed) await saveNote({ id: fresh.id, title: fresh.title, body }, log)
+    else await log.track(db.notes, fresh.id)
+    const still = [...new Set([...left, ...extra])]
+    await db.notes.update(fresh.id, { notebookDirty: still.length ? still : undefined })
+  })
+  const why = quota ? ' · quota IA du jour atteint, la suite plus tard' : left.length ? ` · ${left.length} rubrique${left.length > 1 ? 's' : ''} gardée${left.length > 1 ? 's' : ''} telle${left.length > 1 ? 's' : ''} (une info aurait pu se perdre)` : ''
   return changed
     ? { ok: true, calls, undo: () => log.undo(), message: `Carnet mis au propre : ${changed} rubrique${changed > 1 ? 's' : ''}${why}` }
-    : { ok: false, calls, undo: () => log.undo(), message: calls ? `Rien changé${why}` : 'Déjà propre : rien à regrouper' }
+    : { ok: false, calls, undo: () => log.undo(), message: quota ? 'Quota IA du jour atteint' : calls ? `Rien changé${why}` : 'Déjà propre : rien à regrouper' }
 }
 
 /** Supprimer un carnet rend leurs notes d'origine : rien ne se perd (annulable). */

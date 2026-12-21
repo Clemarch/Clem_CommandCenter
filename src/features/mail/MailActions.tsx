@@ -48,7 +48,7 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
         {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" onClick={() => onAct('spam')} />}
         <Big icon={<IconMore {...ic} />} label="Plus" on={more} onClick={() => setOpen(more ? null : 'more')} />
       </div>
-      {relay && <p className="text-[12px] text-ink-3">Relayé par Mail sur l’iPhone : Archiver, Corbeille et Spam le retirent du Cockpit (Spam ignore aussi ses prochains e-mails). Dans Mail, il reste où il est.</p>}
+      {relay && <p className="text-[12px] text-ink-3">Relayé par Mail sur l’iPhone : Archiver, Corbeille et Spam le retirent du Cockpit. Dans Mail, il reste où il est. Pour ignorer tous les e-mails d’un expéditeur : Ménage rapide › Spam.</p>}
       {open === 'task' && (
         <form className="space-y-1.5 rounded-xl bg-bg-2 p-2.5" onSubmit={(e) => { e.preventDefault(); onAct('analyse', taskConsigne(hint)); setOpen(null); setHint('') }}>
           <p className="text-[12.5px] text-ink-3">Jarvis lit l’e-mail et crée la tâche (avec la date limite s’il la trouve). Ajoute une consigne si tu veux préciser : quoi, quand, dans quel projet.</p>

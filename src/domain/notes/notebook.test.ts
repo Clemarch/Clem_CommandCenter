@@ -129,3 +129,45 @@ describe('V0.48 : carnets de projet dans la base', () => {
     expect((await notebookOf(pid))!.body).toBe(before)
   })
 })
+
+describe('V0.48 : audit', () => {
+  let db: CockpitDB
+  let pid: string
+  beforeEach(async () => {
+    db = new CockpitDB(`book2-${Math.random()}`)
+    A.useDb(db)
+    await seed(db)
+    pid = await A.createProject({ name: 'Thaïlande' })
+  })
+  it('les sources d’un carnet ne sont jamais purgées avec la corbeille', async () => {
+    const a = await A.saveNote({ title: 'Visa', body: 'Exemption', projectId: pid })
+    await createNotebook(pid)
+    await A.purgeTrash(new Date(Date.now() + 60 * 864e5))
+    expect(await db.notes.get(a.id)).toBeTruthy()
+  })
+  it('deux rangements en même temps : aucun passage perdu', async () => {
+    const book = await createNotebook(pid)
+    const ns = await Promise.all(['Resto 1', 'Resto 2', 'Resto 3'].map((t) => A.saveNote({ title: t, body: 'restaurant', projectId: pid })))
+    await Promise.all([...ns.map((n) => fileIntoNotebook(n.id)), fileQuietNotes(new Date(Date.now() + 864e5))])
+    const body = (await db.notes.get(book.id))!.body
+    for (const t of ['Resto 1', 'Resto 2', 'Resto 3']) expect(body.split(`### ${t}`).length - 1).toBe(1)
+  })
+  it('une note sans projet avec un seul indice n’entre pas seule dans le carnet', async () => {
+    await A.saveNote({ title: 'Billets', body: 'Billets rangés dans Google Drive', projectId: pid })
+    await createNotebook(pid)
+    const n = await A.saveNote({ title: 'Drive', body: 'mettre ça sur google drive' })
+    expect(await fileIntoNotebook(n.id)).toBeNull()
+  })
+  it('quota IA atteint en cours de route : ce qui est déjà au propre est gardé', async () => {
+    for (const t of ['Resto A', 'Resto B', 'Temple A', 'Temple B']) await A.saveNote({ title: t, body: t.startsWith('Resto') ? 'restaurant 50 bahts' : 'temple à visiter', projectId: pid })
+    const r = await createNotebook(pid)
+    let i = 0
+    const f = (async () => (i++ === 0 ? new Response(JSON.stringify({ content: '### Restos\n- **Resto A** et **Resto B**, restaurant 50 bahts' })) : new Response('quota', { status: 429 }))) as unknown as typeof fetch
+    const t = await tidyNotebook(r.id, { url: 'https://x', token: 't' }, f)
+    expect(t.ok).toBe(true)
+    expect(t.message).toMatch(/quota/)
+    const book = (await db.notes.get(r.id))!
+    expect(book.body).toContain('**Resto A** et **Resto B**')
+    expect(book.notebookDirty).toEqual(['📍 À voir et à faire'])
+  })
+})

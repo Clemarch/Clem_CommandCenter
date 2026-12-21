@@ -24,11 +24,15 @@ describe('V0.35 : le projet d’une tâche ou d’une note, sans IA', () => {
   })
   it('V0.47.2 : un lieu du projet écrit en minuscules (« chiang mai ») suffit', () => {
     const plain = project('th2', 'Thaïlande')
-    const d = { ...data, projects: [plain, admin], notes: [note('th2', 'Jour 4 : on dort à Chiang Mai, marché du dimanche.'), note('ad', 'Impôts : déclaration.')] }
+    const d = { ...data, projects: [plain, admin], notes: [note('th2', 'Jour 4 : on dort à Chiang Mai, marché du dimanche.'), note('th2', 'Train de nuit pour Chiang Mai.'), note('ad', 'Impôts : déclaration.')] }
     expect(guessProject('Libraire française à chiang mai', d)?.project.id).toBe('th2')
-    // Un mot qui revient dans 3 éléments du projet le signe, même seul
+    // Un nom propre cité une seule fois dans le projet (« Google Drive ») ne compte pas comme un lieu
+    const d3 = { ...data, projects: [plain, admin], notes: [note('th2', 'Billets rangés dans Google Drive.'), note('ad', 'Impôts.')] }
+    expect(guessProject('mettre ça sur google drive', d3)?.words).toEqual(['google', 'drive'])
+    // Un mot qui revient dans 3 éléments du projet pèse plus, mais seul il ne suffit pas
     const d2 = { ...data, projects: [plain, admin], notes: ['Massage à Pai', 'Bus pour Pai', 'Cascade près de Pai et songthaew'].map((b) => note('th2', b)), tasks: [1, 2, 3].map((i) => ({ id: `s${i}`, title: `Réserver le songthaew ${i}`, projectId: 'th2', status: 'active' }) as Task) }
-    expect(guessProject('Prix du songthaew', d2)?.project.id).toBe('th2')
+    expect(guessProject('Prix du songthaew', d2)).toBeUndefined()
+    expect(guessProject('Songthaew pour la cascade', d2)?.project.id).toBe('th2')
   })
   it('ne propose rien en cas de doute', () => {
     expect(guessProject('Acheter du pain', data)).toBeUndefined()

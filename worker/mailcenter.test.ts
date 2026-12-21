@@ -612,8 +612,9 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(r.local).toEqual([nd.id])
     const sp = await actOn(env, [shop.id], 'spam', undefined, () => { throw new Error('aucune connexion attendue') })
     expect(sp.local).toEqual([shop.id])
+    // Pas de règle « ignorer » ajoutée en douce (elle pourrait couvrir tout un domaine)
     const rules = await (await handle(new Request('https://w.dev/mail/rules', { headers: auth }), env)).json()
-    expect(rules.ignore).toContain(shop.sender)
+    expect(rules.ignore).not.toContain(shop.sender)
     // Un e-mail relayé avec un lien de désabonnement dans son texte : « Désabonner » apparaît
     const promo = await (await push({ from: 'Promo <news@promo.example>', subject: 'Soldes', body: 'Nos offres.\nPour vous désabonner : https://promo.example/u?id=42.\nMerci' })).json()
     const after = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages

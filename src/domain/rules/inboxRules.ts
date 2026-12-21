@@ -24,7 +24,8 @@ const toResolution = (slug: string, reason: string) => ({ resolutions }: { resol
  * `max` : nombre de mots au-delà duquel la règle ne joue plus (une phrase longue n'est pas un article de courses).
  */
 export const INBOX_RULES: (Rule & { max?: number })[] = [
-  { test: /\b(idee (?:de )?cadeau|cadeaux? (?:pour|a|de)|offrir)\b/, build: toList('cadeaux-inoushka', 'idée de cadeau'), max: 14 },
+  // La liste « Cadeaux Inoushka » : une idée de cadeau qui la nomme (un cadeau pour quelqu'un d'autre n'y va pas)
+  { test: /\b(idee (?:de )?cadeau|cadeaux?|offrir)\b.*\b(inoushka|inou)\b|\b(inoushka|inou)\b.*\b(idee (?:de )?cadeau|cadeaux?|offrir)\b/, build: toList('cadeaux-inoushka', 'idée de cadeau pour Inoushka'), max: 14 },
   { test: /^(acheter|racheter|courses?|il faut du|il faut des|il manque|plus de)\b/, build: toList('courses', 'commence par un verbe d’achat'), max: 10 },
   { test: /\b(lait|pain|oeufs?|beurre|fromage|pates|riz|fruits?|legumes?|yaourts?|papier toilette|lessive|savon)\b/, build: toList('courses', 'ressemble à un produit de courses'), max: 4 },
   { test: /\b(couru|course a pied|footing|running|escalade|grimpe|velo|natation|nage|yoga)\b/, build: toResolution('sport', 'activité sportive'), max: 10 },

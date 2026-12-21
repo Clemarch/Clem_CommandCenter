@@ -52,13 +52,17 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
     const parts = [
       p.description ?? '',
       ...(data.tasks ?? []).filter((t) => t.projectId === p.id && !t.deletedAt).map((t) => `${t.title} ${t.details ?? ''}`),
-      ...(data.notes ?? []).filter((n) => n.projectId === p.id && !n.deletedAt).map((n) => `${n.title} ${n.body.slice(0, MAX_NOTE)}`),
+      // V0.48 : un carnet compte passage par passage (chacun vient d'une note), pas comme une seule note
+      ...(data.notes ?? []).filter((n) => n.projectId === p.id && !n.deletedAt).flatMap((n) => (n.notebook ? n.body.split(/\n(?=### )/).slice(0, 200).map((b) => b.slice(0, MAX_NOTE)) : [`${n.title} ${n.body.slice(0, MAX_NOTE)}`])),
       ...lists.map((l) => l.name),
       ...(data.listItems ?? []).filter((i) => listIds.has(i.listId) && !i.deletedAt).map((i) => `${i.text} ${i.summary ?? ''}`),
     ]
     vocab.set(p.id, new Set(keywords(parts.join(' '))))
-    names.set(p.id, new Set(placeNames([p.name, ...(p.stages ?? []).map((x) => x.name), ...parts].join(' . '))))
-    // Mot « signature » : présent dans au moins 3 éléments du projet (notes, tâches…), même écrit en minuscules
+    // Un nom propre compte s'il est celui du projet ou d'une étape, ou s'il revient dans au moins 2 éléments du projet
+    const nameCount = new Map<string, number>()
+    for (const part of parts) for (const n of placeNames(part)) nameCount.set(n, (nameCount.get(n) ?? 0) + 1)
+    names.set(p.id, new Set([...placeNames([p.name, ...(p.stages ?? []).map((x) => x.name)].join(' . ')), ...[...nameCount].filter(([, c]) => c >= 2).map(([n]) => n)]))
+    // Mot « signature » : présent dans au moins 3 éléments du projet (notes, tâches…)
     const count = new Map<string, number>()
     for (const part of parts) for (const w of keywords(part)) count.set(w, (count.get(w) ?? 0) + 1)
     signature.set(p.id, new Set([...count].filter(([, n]) => n >= 3).map(([w]) => w)))
@@ -74,7 +78,8 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
       const s = strong.get(p.id)!.has(w), v = vocab.get(p.id)!.has(w)
       if (!s && !v) continue
       hit.push(w)
-      score += (s ? 2 : 1) / spread(w)
+      // Mot « signature » du projet (dans 3 éléments au moins) : un indice plus fort qu'un mot croisé une fois
+      score += (s ? 2 : signature.get(p.id)!.has(w) ? 1.5 : 1) / spread(w)
     }
     // Un nom de lieu du projet cité tel quel (« chiang mai », même en minuscules) vaut le nom du projet
     for (const n of names.get(p.id)!) {
@@ -89,7 +94,7 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
   // Assez sûr : le nom du projet (ou d'une étape), ou deux mots propres à ce projet ; et nettement devant le suivant
   // Un nom propre rare (« Rajadamnern ») suffit à lui seul : capitalisé dans le texte (hors premier mot), propre à ce projet
   const proper = new Set(keywords(text.split(/\s+/).slice(1).filter((w) => /^\p{Lu}/u.test(w)).join(' ')))
-  const sure = best.score >= 2 || best.words.some((w) => (proper.has(w) && w.length >= 7 && spread(w) === 1) || (signature.get(best.project.id)!.has(w) && spread(w) === 1))
+  const sure = best.score >= 2 || best.words.some((w) => proper.has(w) && w.length >= 7 && spread(w) === 1)
   const clear = !scored[1] || best.score >= scored[1].score * 2
   return sure && clear ? best : undefined
 }

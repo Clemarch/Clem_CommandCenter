@@ -396,8 +396,8 @@ const RELAY_SORT = new Set(['trash', 'archive', 'move', 'spam'])
 export const RELAY_NO_SORT = 'Boîte relayée par l’iPhone : range ce message dans Mail'
 /**
  * V0.47.2 : Archiver, Corbeille et Spam sur une boîte qu'on ne contacte pas (relayée par l'iPhone, ou en pause) :
- * le geste agit dans le Cockpit (le message quitte les listes) au lieu d'échouer en silence. Spam retient en plus
- * l'expéditeur : ses prochains e-mails sont ignorés à l'arrivée. Dans Mail, le message reste où il est.
+ * le geste agit dans le Cockpit (le message quitte les listes) au lieu d'échouer en silence. Spam l'apprend à Jarvis
+ * (exemples du tri) ; pour ignorer tous ses e-mails, « Ménage rapide › Spam » ajoute la règle. Dans Mail, le message reste où il est.
  */
 const LOCAL_SORT = { trash: 'trashed', archive: 'archived', spam: 'spam' }
 /** Lien de désabonnement lu dans le texte (un e-mail relayé n'a pas d'en-têtes List-Unsubscribe). */
@@ -669,10 +669,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
     // V0.47.2 : boîte relayée ou en pause : Archiver, Corbeille, Spam agissent dans le Cockpit
     if (LOCAL_SORT[action] && ((!acc && key.startsWith('relay:')) || (acc && (await mailState(env.DB, key)).paused))) {
       for (const r of list) await env.DB.prepare('UPDATE mail_msgs SET state = ?, updated = ? WHERE id = ?').bind(LOCAL_SORT[action], now.toISOString(), r.id).run()
-      if (action === 'spam') {
-        await learn(env.DB, list, 'spam')
-        for (const sender of new Set(list.map((r) => r.sender).filter((x) => x && x.length >= 3))) await addRule(env.DB, 'ignore', sender)
-      }
+      if (action === 'spam') await learn(env.DB, list, 'spam')
       done.push(...list.map((r) => r.id))
       local.push(...list.map((r) => r.id))
       continue

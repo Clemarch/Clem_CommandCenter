@@ -150,7 +150,6 @@ describe('suggestions d’Inbox', () => {
   }
   it.each([
     ['Acheter du lait', 'list', 'L1'],
-    ['idée cadeau pour maman', 'list', 'L2'],
     ['Offrir un livre à Inoushka', 'list', 'L2'],
     ['Escalade ce soir 2h', 'resolution', 'R1'],
     ['Vu Anora au cinéma', 'resolution', 'R3'],
@@ -170,6 +169,8 @@ describe('suggestions d’Inbox', () => {
     'Cafe Chill à Ella : rooftop, curry délicieux. Prévoir du liquide, train Kandy–Ella en 2e classe.',
     'Prendre rendez-vous chez le dentiste',
     'Vu le plombier pour la fuite',
+    'Offrir des fleurs à maman',
+    'idée cadeau pour Paul',
   ])('« %s » → aucune suggestion', (text) => {
     expect(suggestTriage({ kind: 'text', text }, ctx)).toBeUndefined()
   })

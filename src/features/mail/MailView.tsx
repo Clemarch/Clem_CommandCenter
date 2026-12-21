@@ -46,7 +46,7 @@ const viewInfo = (v: View) => [...VIEWS, ...EXTRA].find((x) => x.id === v) ?? VI
 const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', snooze: 'Reporté', wait: 'En attente · il revient s’il n’y a pas de réponse', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
 const SWIPE_LABEL: Partial<Record<MailAction, string>> = { archive: 'Archiver', toRead: 'À lire', toInbox: 'À traiter' }
 /** V0.47.2 : rangé dans le Cockpit seulement (La Poste relayée ou en pause) : on le dit, pour ne pas chercher dans Mail. */
-const localNote = (local: string[] | undefined, action?: MailAction) => (local?.length ? (action === 'spam' ? ' · dans le Cockpit (ses prochains seront ignorés)' : ' · dans le Cockpit seulement') : '')
+const localNote = (local: string[] | undefined) => (local?.length ? ' · dans le Cockpit seulement (Mail le garde)' : '')
 /** Ouvre la page de désabonnement, ou Mail avec la demande prête pour une adresse « mailto: ». */
 function openUnsub(url: string) {
   if (/^mailto:/i.test(url)) window.location.href = url
@@ -174,7 +174,7 @@ export function MailView() {
         retry.current = { ids: r.failed.map((f) => f.id), action }
         if (box) setMapAcc(box)
         toast.show(`${ACTION_DONE[action] ?? 'Action'} : choisis d’abord le dossier de la boîte`)
-      } else toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}${localNote(r.local, action)}`)
+      } else toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}${localNote(r.local)}`)
       if (action === 'analyse' && r.done.length) await afterJarvis()
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Action impossible') }
     await load(view, acc)
