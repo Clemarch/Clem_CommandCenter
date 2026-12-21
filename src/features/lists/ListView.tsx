@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { LIST_ITEM_KINDS, type ListItem, type ListItemKind } from '../../db/types'
-import { Header, Button, Empty, SectionTitle } from '../../ui/primitives'
+import { Header, Button, Empty, MoreHint, SectionTitle } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { AttachmentView, useAttachmentUrl } from '../../ui/Attachment'
 import { IconArrowUp } from '../../ui/icons'
@@ -23,6 +23,8 @@ import { getSyncConfig } from '../../bridge/mailbox'
 /** V0.28 : nature d'un élément de liste thématique. */
 const SORT_NAME: Record<ListSort, string> = { recent: 'Récents', kind: 'Par type', alpha: 'A → Z', place: 'Par lieu' }
 const infoLine = (it: ListItem) => [it.info?.where, it.info?.address, it.info?.hours, it.info?.price, it.info?.when, it.info?.author].filter(Boolean).join(' · ')
+/** V0.48.1 : plus d'aperçu sous l'élément : une petite icône dit qu'un résumé, des infos ou une note attendent derrière le toucher. */
+const hasDetails = (it: ListItem) => !!(it.summary || infoLine(it) || it.noteId || it.text.length > 70)
 const mapsOf = (it: ListItem) => (it.kind === 'place' ? `https://maps.apple.com/?q=${encodeURIComponent([it.text, it.info?.address ?? it.info?.where].filter(Boolean).join(', '))}` : undefined)
 
 export function ListView({ id }: { id: string }) {
@@ -118,9 +120,7 @@ export function ListView({ id }: { id: string }) {
         <span className={`flex h-[22px] w-[22px] items-center justify-center rounded-md border-2 ${it.done ? 'border-ok bg-ok text-white' : 'border-ink-3'}`}>{it.done && '✓'}</span>
       </button>
       <button className="min-w-0 flex-1 py-3 text-left" onClick={() => { setMenu(it); setEdit(it.text) }}>
-        <span className={`block text-[16px] break-words ${it.done ? 'text-ink-3 line-through' : ''}`}>{it.kind && it.kind !== 'item' && <span aria-hidden className="mr-1.5">{KIND_ICON[it.kind]}</span>}{(it.noteId && it.text === 'Note' && noteTitles.get(it.noteId)) || it.text}</span>
-        {it.summary && !it.done && <span className="mt-0.5 line-clamp-3 block text-[13.5px] leading-snug text-ink-2">{it.summary}</span>}
-        {infoLine(it) && !it.done && <span className="mt-0.5 block text-[12.5px] text-ink-3">{infoLine(it)}</span>}
+        <span className="flex items-start gap-1.5"><span className={`min-w-0 line-clamp-2 text-[16px] break-words ${it.done ? 'text-ink-3 line-through' : ''}`}>{it.kind && it.kind !== 'item' && <span aria-hidden className="mr-1.5">{KIND_ICON[it.kind]}</span>}{(it.noteId && it.text === 'Note' && noteTitles.get(it.noteId)) || it.text}</span>{hasDetails(it) && <MoreHint className="mt-[6px]" />}</span>
         {it.url && it.text !== it.url && <span className="block truncate text-[12.5px] text-urg">{domainOf(it.url)}</span>}
         {it.promotedTaskId && !it.done && <span className="text-[12px] text-accent">en tâche</span>}
         {reading.includes(it.id) && <span className="text-[12px] text-ink-3">Jarvis lit…</span>}

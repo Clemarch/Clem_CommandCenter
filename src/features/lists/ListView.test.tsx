@@ -22,10 +22,13 @@ describe('écran Liste (interface)', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
   const ui = () => render(<NavProvider><ToastProvider><ListView id={id} /></ToastProvider></NavProvider>)
 
-  it('affiche les items riches et le résumé', async () => {
+  it('affiche les items riches : le résumé reste derrière une petite icône', async () => {
     ui()
     expect(await screen.findByText('Un livre')).toBeTruthy()
-    expect(screen.getByText('Roman de 2026')).toBeTruthy()
+    expect(screen.queryByText('Roman de 2026')).toBeNull()
+    expect(screen.getAllByLabelText('Plus d’infos à l’intérieur')).toHaveLength(1)
+    fireEvent.click(screen.getByText('Un livre'))
+    expect(await screen.findByText('Roman de 2026')).toBeTruthy()
     expect(screen.getByText('2 à faire')).toBeTruthy()
   })
 

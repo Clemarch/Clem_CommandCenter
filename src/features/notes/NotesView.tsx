@@ -10,15 +10,14 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { Note } from '../../db/types'
-import { Header, Button, Empty } from '../../ui/primitives'
+import { Header, Button, Empty, MoreHint } from '../../ui/primitives'
 import { IconSearch } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { normalizePhrase } from '../../lib/text'
-import { plainText } from '../../lib/markdown'
 import { noteWeights, setNoteMeta } from '../../domain/actions'
 import { noteRanking } from '../../domain/network'
-import { groupNotes, isUnsorted, noteTitle } from '../../domain/notes/organize'
+import { groupNotes, isUnsorted, noteHasMore, noteTitle } from '../../domain/notes/organize'
 import { guessProject } from '../../domain/projectGuess'
 import { createNotebook, fileQuietNotes, notebookSuggestions } from '../../domain/notes/notebook'
 import type { Project } from '../../db/types'
@@ -174,9 +173,9 @@ export function NotesView() {
                 return (
                   <div key={n.id} className="px-4 py-3" style={proj ? { boxShadow: `inset 4px 0 0 ${projectColor(proj.id)}` } : undefined}>
                     <button onClick={() => push({ kind: 'note', id: n.id })} className="block w-full text-left active:opacity-70">
-                      <div className="truncate text-[16px] font-semibold">{n.pinned && !s.title.startsWith('Épinglées') ? '📌 ' : ''}{noteTitle(n)}</div>
+                      <div className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[16px] font-semibold">{n.pinned && !s.title.startsWith('Épinglées') ? '📌 ' : ''}{noteTitle(n)}</span>{noteHasMore(n) && <MoreHint />}</div>
                       {proj && !s.project && <div className="mt-0.5 text-[12px] font-semibold" style={{ color: projectColor(proj.id) }}>{proj.emoji ? `${proj.emoji} ` : ''}{proj.name}</div>}
-                      <div className="mt-0.5 truncate text-[13.5px] text-ink-2"><span className="num text-ink-3">{ago(n.updatedAt)}</span> {plainText(n.body).replace(noteTitle(n), '').trim().slice(0, 120) || 'Pas de texte'}</div>
+                      <div className="num mt-0.5 text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
                       {filter.kind === 'useful' && rank.get(n.id)?.forTask && <div className="mt-0.5 truncate text-[12px] text-accent">Pour : {rank.get(n.id)!.forTask}</div>}
                     </button>
                     {suggestion && (

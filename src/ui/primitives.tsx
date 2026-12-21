@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { IconBack } from './icons'
+import { IconBack, IconDetails } from './icons'
 import type { Level } from '../db/types'
 import { IMPORTANCE_LABELS, URGENCY_LABELS, nextLevel } from '../domain/rules/matrix'
 
@@ -117,3 +117,8 @@ export function GroupTitle({ children }: { children: ReactNode }) {
   return <h2 className="kicker mt-5 mb-1.5 px-1">{children}</h2>
 }
 
+
+/** V0.48.1 : remplace les aperçus de contenu dans les listes : une toute petite icône dit « touche pour voir le reste ». */
+export function MoreHint({ className = '' }: { className?: string }) {
+  return <IconDetails width={13} height={13} strokeWidth={2.2} role="img" aria-label="Plus d’infos à l’intérieur" className={`inline-block shrink-0 align-[-1px] text-ink-3 ${className}`} />
+}
