@@ -11,7 +11,7 @@
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
-import { stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
+import { daysOf, parseEvery, stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
 import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
@@ -124,7 +124,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"durationMin":30?}
+- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"nudgeEveryDays":1?,"durationMin":30?}  (thread = fil continu ; nudgeEveryDays = fréquence de relance du fil dite par l'utilisateur : « tous les jours » = 1, « tous les 3 jours » = 3, « chaque semaine » = 7)
 - {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact, document, voice ; "NEW" = la liste créée par une action "list" plus haut)
 - {"type":"list","name":"Recommandations Thaïlande","project":"P1"|"NEW"?}  (créer une liste thématique quand aucune liste listée ne correspond)
 - {"type":"listCheck","item":"I1"}
@@ -296,7 +296,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
         kind: 'task', title: title[0].toUpperCase() + title.slice(1), ...(str(a.details, 2000) ? { details: str(a.details, 2000) } : {}), dueAt: dateOf(a.due, now), hardDeadline: dateOf(a.deadline, now),
         importance: LEVEL(a.importance), urgency: LEVEL(a.urgency), projectId: ref(refs, 'P', a.project), tags: tagsOf(a.tags),
         ...(a.project === 'NEW' ? { newProject: true } : {}),
-        ...(a.thread === true ? { thread: true } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
+        ...(a.thread === true ? { thread: true } : {}), ...(a.thread === true && typeof a.nudgeEveryDays === 'number' && a.nudgeEveryDays >= 1 && a.nudgeEveryDays <= 365 ? { nudgeEveryDays: Math.round(a.nudgeEveryDays) } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
         ...(typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600 ? { durationMin: Math.round(a.durationMin) } : {}),
       }
     }
@@ -641,7 +641,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
     ((arr?.find((x) => x.id === id) as Record<string, string> | undefined)?.[key]) ?? '…'
   return cmds.map((c) => {
     switch (c.kind) {
-      case 'task': return `${c.thread ? 'Fil' : 'Tâche'} : ${c.title}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
+      case 'task': return `${c.thread ? 'Fil' : 'Tâche'} : ${c.title}${c.thread && c.nudgeEveryDays ? (c.nudgeEveryDays === 1 ? ' (relance chaque jour)' : ` (relance tous les ${c.nudgeEveryDays} jours)`) : ''}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
       case 'listAdd': return `${c.newList ? 'Dans la nouvelle liste' : name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
       case 'list': return `Créer la liste « ${c.name} »`
       case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`
@@ -782,7 +782,12 @@ const ORDER_IN_TITLE = /\b(?:tu peux|peux-tu|pourrais-tu|supprime[- ](?:la|le)|p
  * - une tâche dont le titre contient « tu peux supprimer », « pas nécessaire »… est écartée ;
  * - quand la phrase cite une tâche, une nouvelle tâche qui reprend les mots de la phrase est écartée.
  */
-export function sanitizePlan(plan: AiPlan, text: string, ctx: Ctx): AiPlan {
+export function sanitizePlan(plan0: AiPlan, text: string, ctx: Ctx): AiPlan {
+  // V0.47.2 : un fil continu créé avec une fréquence dite (« rappelle-moi tous les jours ») : la consigne prime sur les 7 jours par défaut
+  const every = parseEvery(text).every
+  const plan = every && plan0.commands.some((c) => c.kind === 'task' && c.thread && !c.nudgeEveryDays)
+    ? { ...plan0, commands: plan0.commands.map((c) => (c.kind === 'task' && c.thread && !c.nudgeEveryDays ? { ...c, nudgeEveryDays: daysOf(every) } : c)) }
+    : plan0
   const cited = (ctx.focus ?? []).some((f) => (f.type === 'task' || f.type === 'note') && !(f as { auto?: boolean }).auto)
   const words = new Set(s0(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 4))
   const echo = (title: string) => {

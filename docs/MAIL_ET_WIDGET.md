@@ -142,7 +142,7 @@ La Poste refuse les serveurs du Cockpit, mais accepte Mail sur l'iPhone. Une aut
 5. Ouvre l'automatisation (pas le raccourci) et vérifie que **Exécuter immédiatement** est coché, et que **Avertir lors de l'exécution** est décoché.
 6. Envoie-toi un e-mail sur l'adresse La Poste, avec un « e » dans l'objet : il apparaît dans E-mails, avec la pastille La Poste.
 
-**Ce qui change pour ces messages :** Archiver, Corbeille et Spam sont grisés, et le balayage d'archivage est coupé. Le tri de la boîte La Poste se fait dans Mail. Dans le Cockpit, ces messages servent à créer des tâches, des notes et des rendez-vous : Jarvis, Tâche…, À lire et Reporter restent disponibles. Les pièces jointes ne sont pas relayées. Un même e-mail envoyé deux fois n'est gardé qu'une fois.
+**Ce qui change pour ces messages (V0.47.2) :** Archiver, Corbeille et Spam (et le balayage) marchent, mais **dans le Cockpit seulement** : le message quitte tes listes, et Mail le garde où il est (le Cockpit ne se connecte pas à La Poste). Spam retient en plus l'expéditeur : ses prochains e-mails relayés sont ignorés à l'arrivée. « Désabonner » apparaît quand le texte de l'e-mail contient un lien de désabonnement ; il ouvre la page de l'expéditeur. « Ranger dans… » reste à faire dans Mail. Jarvis, Tâche…, À lire et Reporter marchent comme avant. Une boîte en pause (sans relais) se comporte pareil pour Archiver, Corbeille et Spam. Les pièces jointes ne sont pas relayées. Un même e-mail envoyé deux fois n'est gardé qu'une fois.
 
 ## 5. Si ça coince
 

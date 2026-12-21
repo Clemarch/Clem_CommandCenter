@@ -14,7 +14,7 @@ import { syncNow } from '../../bridge/mailbox'
 import { runPendingJarvisInbox } from '../../domain/jarvis/run'
 import {
   actMail, actSender, needsFolderMap, addRule, boxHealth, pauseBox, CAT_LABEL, probeMail, cachedMail, checkMail, groupByDay, listMail, mailStatus, matchMail, olderMail, senderName, STATE_LABEL,
-  swipeActions, isRelayed, SORT_ACTIONS, unsubscribeMail, flushMailQueue, isNetworkError, prefetchMail, queuedActs, queuedIds, withoutQueued, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
+  swipeActions, isRelayed, unsubscribeMail, flushMailQueue, isNetworkError, prefetchMail, queuedActs, queuedIds, withoutQueued, type MailAction, type MailList, type MailMsg, type MailSender, type MailStatus, type MailView as View, type RuleKind,
 } from '../../domain/mail'
 import { ABOVE_NAV, useBottomBar } from '../../lib/chrome'
 import { whenIdle } from '../../app/screens'
@@ -45,6 +45,8 @@ const EXTRA: Array<{ id: View; label: string; hint: string }> = [
 const viewInfo = (v: View) => [...VIEWS, ...EXTRA].find((x) => x.id === v) ?? VIEWS[0]
 const ACTION_DONE: Record<MailAction, string> = { trash: 'À la corbeille', archive: 'Archivé', move: 'Rangé', seen: 'Marqué lu', analyse: 'Envoyé à Jarvis', keep: 'Gardé dans À faire', restore: 'Remis à traiter', spam: 'Signalé indésirable', snooze: 'Reporté', wait: 'En attente · il revient s’il n’y a pas de réponse', toRead: 'Classé À lire · Jarvis s’en souviendra', toInbox: 'Classé À traiter · Jarvis s’en souviendra' }
 const SWIPE_LABEL: Partial<Record<MailAction, string>> = { archive: 'Archiver', toRead: 'À lire', toInbox: 'À traiter' }
+/** V0.47.2 : rangé dans le Cockpit seulement (La Poste relayée ou en pause) : on le dit, pour ne pas chercher dans Mail. */
+const localNote = (local: string[] | undefined, action?: MailAction) => (local?.length ? (action === 'spam' ? ' · dans le Cockpit (ses prochains seront ignorés)' : ' · dans le Cockpit seulement') : '')
 /** Ouvre la page de désabonnement, ou Mail avec la demande prête pour une adresse « mailto: ». */
 function openUnsub(url: string) {
   if (/^mailto:/i.test(url)) window.location.href = url
@@ -151,8 +153,8 @@ export function MailView() {
     if (r) toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })
   }
   const act = async (ids0: string[], action: MailAction, target?: string) => {
-    // V0.46.1 : La Poste relayée par l'iPhone : le tri se fait dans Mail (gestes grisés ici)
-    const relayed = SORT_ACTIONS.has(action) ? new Set((data?.messages ?? []).filter(isRelayed).map((m) => m.id)) : new Set<string>()
+    // V0.46.1 : La Poste relayée par l'iPhone : « Ranger dans… » se fait dans Mail (V0.47.2 : Archiver, Corbeille, Spam agissent dans le Cockpit)
+    const relayed = action === 'move' ? new Set((data?.messages ?? []).filter(isRelayed).map((m) => m.id)) : new Set<string>()
     const ids = ids0.filter((id) => !relayed.has(id))
     if (ids.length < ids0.length) toast.show('La Poste (relayée par l’iPhone) : range ces messages dans Mail')
     if (!ids.length) return
@@ -172,7 +174,7 @@ export function MailView() {
         retry.current = { ids: r.failed.map((f) => f.id), action }
         if (box) setMapAcc(box)
         toast.show(`${ACTION_DONE[action] ?? 'Action'} : choisis d’abord le dossier de la boîte`)
-      } else toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}`)
+      } else toast.show(r.failed.length ? `${r.done.length} fait${r.done.length > 1 ? 's' : ''}, ${r.failed.length} en échec : ${r.failed[0].error}` : `${label}${ids.length > 1 ? ` (${ids.length})` : ''}${localNote(r.local, action)}`)
       if (action === 'analyse' && r.done.length) await afterJarvis()
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Action impossible') }
     await load(view, acc)
@@ -193,7 +195,7 @@ export function MailView() {
       }
       const n = r.done.length, s = n > 1 ? 's' : ''
       const what = action === 'trash' ? 'à la corbeille' : action === 'spam' ? `signalé${s} indésirable${s}` : `archivé${s}`
-      toast.show(`${n} message${s} ${what}${ruleKind ? ` · ${RULE_LABEL[ruleKind].toLowerCase()} à l’avenir` : ''}${r.failed.length ? ` · ${r.failed.length} en échec : ${r.failed[0].error}` : ''}`)
+      toast.show(`${n} message${s} ${what}${ruleKind ? ` · ${RULE_LABEL[ruleKind].toLowerCase()} à l’avenir` : ''}${r.failed.length ? ` · ${r.failed.length} en échec : ${r.failed[0].error}` : localNote(r.local)}`)
     } catch (e) { toast.show(e instanceof Error ? e.message : 'Ménage impossible') }
     await load(view, acc)
   }
@@ -234,8 +236,8 @@ export function MailView() {
   useBottomBar(selecting)
 
   const row = (m: MailMsg) => (
-    <SwipeRow key={m.id} disabled={selecting || (isRelayed(m) && !!swipe.left && SORT_ACTIONS.has(swipe.left) && !swipe.right)} left={swipe.left && !(isRelayed(m) && SORT_ACTIONS.has(swipe.left)) ? SWIPE_LABEL[swipe.left] : undefined} right={swipe.right && SWIPE_LABEL[swipe.right]}
-      onLeft={() => swipe.left && !(isRelayed(m) && SORT_ACTIONS.has(swipe.left)) && void act([m.id], swipe.left)} onRight={() => swipe.right && void act([m.id], swipe.right)}>
+    <SwipeRow key={m.id} disabled={selecting} left={swipe.left && SWIPE_LABEL[swipe.left]} right={swipe.right && SWIPE_LABEL[swipe.right]}
+      onLeft={() => swipe.left && void act([m.id], swipe.left)} onRight={() => swipe.right && void act([m.id], swipe.right)}>
     <div className="flex items-stretch border-b border-line bg-bg-1 last:border-0">
       {selecting && (
         <button aria-label={picked.has(m.id) ? 'Désélectionner' : 'Sélectionner'} onClick={() => toggle(m.id)} className="tap flex w-10 shrink-0 items-center justify-center">

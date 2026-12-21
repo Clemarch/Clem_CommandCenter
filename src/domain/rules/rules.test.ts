@@ -154,14 +154,30 @@ describe('suggestions d’Inbox', () => {
     ['Offrir un livre à Inoushka', 'list', 'L2'],
     ['Escalade ce soir 2h', 'resolution', 'R1'],
     ['Vu Anora au cinéma', 'resolution', 'R3'],
-    ['Appeler le garagiste', 'task', undefined],
     ['Appelé Julie hier soir', 'resolution', 'R4'],
+    ['courses : lait, œufs', 'list', 'L1'],
   ])('« %s » → %s', (text, target, ref) => {
     const s = suggestTriage({ kind: 'text', text }, ctx)
-    expect(s.target).toBe(target)
-    expect(s.refId).toBe(ref)
+    expect(s?.target).toBe(target)
+    expect(s?.refId).toBe(ref)
+  })
+  // V0.47.2 : sans signal net, pas de bouton bleu (avant : « Cadeaux Inoushka » dès qu'on parlait d'elle ou de Noël)
+  it.each([
+    'Appeler le garagiste',
+    'Réserver le resto avec Inoushka samedi',
+    'Préparer le repas de Noël chez mes parents',
+    'Anniversaire de Paul le 3 janvier',
+    'Cafe Chill à Ella : rooftop, curry délicieux. Prévoir du liquide, train Kandy–Ella en 2e classe.',
+    'Prendre rendez-vous chez le dentiste',
+    'Vu le plombier pour la fuite',
+  ])('« %s » → aucune suggestion', (text) => {
+    expect(suggestTriage({ kind: 'text', text }, ctx)).toBeUndefined()
+  })
+  it('une liste nommée est proposée', () => {
+    const c = { ...ctx, lists: [...ctx.lists, { id: 'L3', slug: 'reco-thai', name: 'Recommandations Thaïlande' }] }
+    expect(suggestTriage({ kind: 'text', text: 'Restaurant Khao Soi Mae Manee, à mettre dans recommandations Thaïlande' }, c)?.refId).toBe('L3')
   })
   it('un lien seul → note', () => {
-    expect(suggestTriage({ kind: 'link', text: 'https://exemple.fr/article', url: 'https://exemple.fr/article' }, ctx).target).toBe('note')
+    expect(suggestTriage({ kind: 'link', text: 'https://exemple.fr/article', url: 'https://exemple.fr/article' }, ctx)?.target).toBe('note')
   })
 })

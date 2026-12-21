@@ -580,7 +580,7 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect(seen).toEqual(['boites-mail-apac@apac', 'boites-mail@weur'])
   })
 
-  it('V0.46.1 : relais depuis l’iPhone : rangé comme une relève, lu sans connexion à La Poste, tri grisé', async () => {
+  it('V0.46.1 : relais depuis l’iPhone : rangé comme une relève, lu sans connexion à La Poste, tri dans le Cockpit (V0.47.2)', async () => {
     const env: Record<string, unknown> = { TOKEN: 'k', SHORTCUT_TOKEN: 'r', DB: fakeD1(), IMAP_HOST: 'imap.laposte.net', IMAP_USER: 'moi@laposte.net', IMAP_PASS: 'secret' }
     const push = (b: unknown, key = 'r') => handle(new Request('https://w.dev/mail/push', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify(b) }), env, fetch, () => { throw new Error('aucune connexion attendue') }) as Promise<Response>
     const parcel = { from: 'Mondial Relay <noreply@mondialrelay.fr>', subject: 'Votre colis vous attend', date: '2026-12-19T09:00:00Z', body: 'Votre colis est disponible au Relais Tabac du Centre. A retirer avant le 21/12.' }
@@ -601,9 +601,23 @@ describe('V0.43 : La Poste ne bloque plus le compte', () => {
     expect((await handle(new Request('https://w.dev/mail/list', { headers: { Authorization: 'Bearer r' } }), env)).status).toBe(403)
     const read = await handle(new Request('https://w.dev/mail/read', { method: 'POST', headers: auth, body: JSON.stringify({ id: r1.id }) }), env)
     expect((await read.json()).text).toContain('Relais Tabac')
-    const r = await actOn(env, list.map((m: { id: string }) => m.id), 'archive', undefined, () => { throw new Error('aucune connexion attendue') })
-    expect(r.done).toHaveLength(0)
-    expect(r.failed[0].error).toMatch(/range ce message dans Mail/)
+    // V0.47.2 : Archiver, Corbeille, Spam agissent dans le Cockpit (avant : échec silencieux) ; « Ranger dans… » reste dans Mail
+    const shop = list.find((m: { sender: string }) => m.sender.includes('shop.example'))
+    expect(shop.unsub).toBe(undefined)
+    const moved = await actOn(env, [r1.id], 'move', 'Dossier', () => { throw new Error('aucune connexion attendue') })
+    expect(moved.failed[0].error).toMatch(/range ce message dans Mail/)
+    const nd = list.find((m: { sender: string }) => m.sender.includes('banque'))
+    const r = await actOn(env, [nd.id], 'archive', undefined, () => { throw new Error('aucune connexion attendue') })
+    expect(r.done).toEqual([nd.id])
+    expect(r.local).toEqual([nd.id])
+    const sp = await actOn(env, [shop.id], 'spam', undefined, () => { throw new Error('aucune connexion attendue') })
+    expect(sp.local).toEqual([shop.id])
+    const rules = await (await handle(new Request('https://w.dev/mail/rules', { headers: auth }), env)).json()
+    expect(rules.ignore).toContain(shop.sender)
+    // Un e-mail relayé avec un lien de désabonnement dans son texte : « Désabonner » apparaît
+    const promo = await (await push({ from: 'Promo <news@promo.example>', subject: 'Soldes', body: 'Nos offres.\nPour vous désabonner : https://promo.example/u?id=42.\nMerci' })).json()
+    const after = (await (await handle(new Request('https://w.dev/mail/list?view=all', { headers: auth }), env)).json()).messages
+    expect(after.find((m: { id: string }) => m.id === promo.id).unsub).toBe('https://promo.example/u?id=42')
     // Ce qui sert à en tirer des tâches reste possible, sans connexion
     expect((await actOn(env, [r1.id], 'toRead', undefined, () => { throw new Error('aucune connexion attendue') })).done).toHaveLength(1)
     expect((await actOn(env, [r1.id], 'seen', undefined, () => { throw new Error('aucune connexion attendue') })).done).toHaveLength(1)

@@ -3,6 +3,7 @@
  * et depuis le message ouvert. « Tâche… » et « Plus tard… » se déplient sur place.
  * V0.39 : une rangée de gestes courants, chacun avec son icône ; le reste attend derrière « Plus ».
  * V0.39.1 : Spam rejoint la rangée (geste fréquent) ; « Lire » se fait en touchant l'aperçu.
+ * V0.47.2 : La Poste relayée : Archiver, Corbeille et Spam ne sont plus grisés, ils agissent dans le Cockpit.
  */
 import { useState, type ReactNode } from 'react'
 import { isRelayed, snoozeChoices, taskConsigne, waitChoices, type MailAction, type MailMsg } from '../../domain/mail'
@@ -41,13 +42,13 @@ export function MailActions({ msg, onAct, onUnsubscribe, onSender }: {
         {msg.state !== 'sent' && <Big icon={<IconSpark {...ic} />} label="Jarvis" tone="accent" onClick={() => onAct('analyse')} />}
         <Big icon={<IconCheck {...ic} />} label="Tâche…" on={open === 'task'} onClick={() => toggle('task')} />
         {inBox
-          ? <Big icon={<IconArchive {...ic} />} label="Archiver" disabled={relay} onClick={() => onAct('archive')} />
+          ? <Big icon={<IconArchive {...ic} />} label="Archiver" onClick={() => onAct('archive')} />
           : msg.state !== 'new' && <Big icon={<IconInbox {...ic} />} label="À traiter" onClick={() => onAct('restore')} />}
-        {inBox && <Big icon={<IconTrash {...ic} />} label="Corbeille" tone="danger" disabled={relay} onClick={() => onAct('trash')} />}
-        {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" disabled={relay} onClick={() => onAct('spam')} />}
+        {inBox && <Big icon={<IconTrash {...ic} />} label="Corbeille" tone="danger" onClick={() => onAct('trash')} />}
+        {inBox && <Big icon={<IconBan {...ic} />} label="Spam" tone="danger" onClick={() => onAct('spam')} />}
         <Big icon={<IconMore {...ic} />} label="Plus" on={more} onClick={() => setOpen(more ? null : 'more')} />
       </div>
-      {relay && <p className="text-[12px] text-ink-3">Relayé par Mail sur l’iPhone : le tri (Archiver, Corbeille, Spam) se fait dans Mail. Ici, tire-en une tâche, une note ou un rendez-vous.</p>}
+      {relay && <p className="text-[12px] text-ink-3">Relayé par Mail sur l’iPhone : Archiver, Corbeille et Spam le retirent du Cockpit (Spam ignore aussi ses prochains e-mails). Dans Mail, il reste où il est.</p>}
       {open === 'task' && (
         <form className="space-y-1.5 rounded-xl bg-bg-2 p-2.5" onSubmit={(e) => { e.preventDefault(); onAct('analyse', taskConsigne(hint)); setOpen(null); setHint('') }}>
           <p className="text-[12.5px] text-ink-3">Jarvis lit l’e-mail et crée la tâche (avec la date limite s’il la trouve). Ajoute une consigne si tu veux préciser : quoi, quand, dans quel projet.</p>

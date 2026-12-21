@@ -402,6 +402,9 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   // V0.24 : mots-règles (« continue », « parfois », « vite fait »…) : un réglage, jamais dans le titre
   const wr = applyWordRules(text, ctx.wordRules ?? DEFAULT_WORD_RULES); text = wr.text
   if (wr.thread) thread = true
+  // V0.47.2 : un fil « rappelle-moi tous les jours » : la fréquence dite devient la relance du fil (pas 7 jours d'office)
+  const ev = thread ? parseEvery(text) : { text }
+  text = ev.text
   const d = findDate(text, now)
   if (d) text = d.rest
   const title = cap(clean(text.replace(/^(?:de |d')/i, '')).replace(/^[«"“]\s*(.+?)\s*[»"”]$/, '$1'))
@@ -409,7 +412,7 @@ function buildTask(raw: string, ctx: Ctx, now: Date, thread = false): Command | 
   // Règles apprises : « apprendre… » devient un fil tous les 2 jours, etc.
   const rule = ruleFor(title, ctx)
   if (rule?.thread) thread = true
-  const nudge = thread ? wr.nudgeEveryDays ?? rule?.nudgeEveryDays : undefined
+  const nudge = thread ? (ev.every ? daysOf(ev.every) : undefined) ?? wr.nudgeEveryDays ?? rule?.nudgeEveryDays : undefined
   return {
     kind: 'task', title, tags: [...new Set([...tags, ...wr.tags])], projectId: proj.projectId ?? rule?.projectId, importance: lv.importance ?? wr.importance, urgency: lv.urgency ?? wr.urgency, thread,
     ...(nudge ? { nudgeEveryDays: nudge } : {}),
@@ -600,7 +603,7 @@ const PRONOUN = /^\S+[- ](?:le|la|les|l[àa])\b|^\S+ (?:[çc]a|l'|le|la)\b/i
 
 /** « tous les 2 jours », « chaque semaine », « une fois par mois » : retire l'expression du texte. */
 export function parseEvery(text: string): { text: string; every?: { n: number; unit: 'day' | 'week' | 'month' } } {
-  const re = /[,\s]*(?:avec (?:un |une )?(?:rappel|relance)s?\s*|et (?:un |une )?(?:rappel|relance)\s*|(?:rappel|relance)s?\s*|qui (?:revient|se r[ée]p[eè]te|me relance)\s*)?(?:tous les|toutes les|chaque|une fois (?:par|tous les|toutes les))\s*(\d{1,3}|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente)?\s*(jours?|semaines?|mois)\b/i
+  const re = /[,\s]*(?:avec (?:un |une )?(?:rappel|relance)s?\s*|et (?:un |une )?(?:rappel|relance)\s*|(?:rappel|relance)s?\s*|qui (?:revient|se r[ée]p[eè]te|me relance)\s*|(?:et )?(?:rappelle|relance)[- ]moi(?: [çc]a| le| la)?\s*)?(?:tous les|toutes les|chaque|une fois (?:par|tous les|toutes les))\s*(\d{1,3}|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente)?\s*(jours?|semaines?|mois)\b/i
   const m = text.match(re)
   if (!m) return { text }
   const n = m[1] ? (NUMS[m[1].toLowerCase()] ?? Number(m[1])) : 1

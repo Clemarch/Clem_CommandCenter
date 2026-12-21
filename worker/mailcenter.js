@@ -394,6 +394,22 @@ export async function probeMail(env, connectImpl, now = new Date(), fetchImpl = 
 const RELAY_STATE = { seen: null }
 const RELAY_SORT = new Set(['trash', 'archive', 'move', 'spam'])
 export const RELAY_NO_SORT = 'Boîte relayée par l’iPhone : range ce message dans Mail'
+/**
+ * V0.47.2 : Archiver, Corbeille et Spam sur une boîte qu'on ne contacte pas (relayée par l'iPhone, ou en pause) :
+ * le geste agit dans le Cockpit (le message quitte les listes) au lieu d'échouer en silence. Spam retient en plus
+ * l'expéditeur : ses prochains e-mails sont ignorés à l'arrivée. Dans Mail, le message reste où il est.
+ */
+const LOCAL_SORT = { trash: 'trashed', archive: 'archived', spam: 'spam' }
+/** Lien de désabonnement lu dans le texte (un e-mail relayé n'a pas d'en-têtes List-Unsubscribe). */
+export function unsubInText(text) {
+  const t = String(text ?? '')
+  for (const m of t.matchAll(/https:\/\/[^\s<>"')\]]+/gi)) {
+    const url = m[0].replace(/[.,;:!?]+$/, '')
+    const before = t.slice(Math.max(0, (m.index ?? 0) - 80), m.index).toLowerCase()
+    if (/unsub|optout|opt-out|d[eé]sabonn|desinscri|d[eé]sinscri|unsubscribe/i.test(url) || /d[ée]sabonn|d[ée]sinscri|unsubscribe|opt.?out|ne plus recevoir/.test(before)) return url
+  }
+  return ''
+}
 const relayAcc = (box) => ({ key: 'relay:laposte', label: box || 'La Poste', user: '', relay: true })
 const hash31 = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 1) || 1 }
 const headerSafe = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)
@@ -414,6 +430,9 @@ export async function pushMail(env, input, now = new Date()) {
   const raw = [`From: ${from}`, `Subject: ${subject}`, `Date: ${date}`, ...(input?.to ? [`To: ${headerSafe(input.to)}`] : []), 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n')
   await env.DB.prepare('INSERT OR REPLACE INTO mail_raw (id, at, raw) VALUES (?, ?, ?)').bind(id, now.toISOString(), raw).run()
   const kind = await store(env.DB, acc, 0, { uid, raw, seen: false }, await mailState(env.DB, 'rules'), now)
+  // V0.47.2 : « Désabonner » pour un e-mail relayé : le lien de désabonnement trouvé dans son texte
+  const unsub = unsubInText(body)
+  if (unsub) await env.DB.prepare("UPDATE mail_msgs SET unsub = ? WHERE id = ? AND (unsub IS NULL OR unsub = '')").bind(unsub, id).run()
   const prefs = await mailState(env.DB, 'prefs')
   if (kind === 'jarvis' && prefs.auto !== false) await sendToJarvis(env, acc, null, [{ uid, validity: 0, id }], now)
   const st = await mailState(env.DB, acc.key)
@@ -609,7 +628,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
   if (!ACTIONS.has(action)) throw new Error('Action inconnue')
   const rows = await rowsFor(env.DB, ids)
   const accounts = await mailAccounts(env, fetchImpl, false, now)
-  const done = [], failed = []
+  const done = [], failed = [], local = []
   const byAcc = new Map()
   for (const r of rows) byAcc.set(r.acc, [...(byAcc.get(r.acc) ?? []), r])
   for (const [key, list] of byAcc) {
@@ -645,6 +664,17 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
         else await env.DB.prepare('UPDATE mail_msgs SET seen = 1, updated = ? WHERE id = ?').bind(now.toISOString(), r.id).run()
       }
       done.push(...list.map((r) => r.id))
+      continue
+    }
+    // V0.47.2 : boîte relayée ou en pause : Archiver, Corbeille, Spam agissent dans le Cockpit
+    if (LOCAL_SORT[action] && ((!acc && key.startsWith('relay:')) || (acc && (await mailState(env.DB, key)).paused))) {
+      for (const r of list) await env.DB.prepare('UPDATE mail_msgs SET state = ?, updated = ? WHERE id = ?').bind(LOCAL_SORT[action], now.toISOString(), r.id).run()
+      if (action === 'spam') {
+        await learn(env.DB, list, 'spam')
+        for (const sender of new Set(list.map((r) => r.sender).filter((x) => x && x.length >= 3))) await addRule(env.DB, 'ignore', sender)
+      }
+      done.push(...list.map((r) => r.id))
+      local.push(...list.map((r) => r.id))
       continue
     }
     if (!acc && key.startsWith('relay:') && RELAY_SORT.has(action)) { failed.push(...list.map((r) => ({ id: r.id, error: RELAY_NO_SORT }))); continue }
@@ -686,7 +716,7 @@ export async function actOn(env, ids, action, folder, connectImpl, fetchImpl = f
       failed.push(...list.filter((r) => !done.includes(r.id)).map((r) => ({ id: r.id, error: hide(e, acc) })))
     }
   }
-  return { done, failed }
+  return { done, failed, ...(local.length ? { local } : {}) }
 }
 
 // ─── Dossiers de la boîte (V0.37.1) ──────────────────────────────────────────
