@@ -354,6 +354,7 @@ La feuille de partage d'Instagram ne peut pas ouvrir l'app Scriptable. Dans l'ac
 | « HEIC » dans la note | Il manque l'action **Convertir** en JPEG (§1, étape 4.3). |
 | Une seule image lue sur plusieurs | Remplace l'étape 4.3 par **Répéter avec chaque** élément de *Images* (convertir, redimensionner), puis donne *Résultats de la répétition* au champ `image`. |
 | « Scriptable could not present this interaction » | Lancé depuis une feuille de partage, Scriptable ne peut pas s'ouvrir : désactive **Run In App** dans l'action Scriptable du raccourci (§6 ter). |
+| Publication Instagram notée « Voir cette publication dans l'appli » | Corrigé côté serveur (V0.48.3) : l'image que le raccourci tire d'un lien Instagram n'est que l'aperçu de la page web, avec le mur de connexion. Le lien est maintenant lu (légende, auteur, image de la publication) et cet aperçu est ignoré. Rien à changer dans le raccourci : redéploie le Worker. |
 | Reel « lu sans l'audio (musique protégée) » | Normal pour un Reel sur une musique du catalogue : la légende et l'image de couverture sont lues. |
 | Capture d'un Reel : « 1 image lue » sans « Reel lu » | Le lien n'est pas parti : copie-le juste avant (Partager › Copier le lien), vérifie l'étape « Obtenir le presse-papiers » (§6 ter), et que le Worker est à jour. |
 | Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Synchro automatique montre le dernier échange. |
