@@ -2,6 +2,23 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.50 : mémoire et équilibre (vague 4)
+
+- **Journal de vie** (Suivi) : une ligne par jour, sans rien écrire : rendez-vous, tâches faites, focus, suivis, notes, nuit et pas. « qu’est-ce que j’ai fait hier ? », « mon journal de la semaine ».
+- **Questions sur ton passé** : « quand suis-je allé chez le dentiste ? », « la dernière fois que j’ai vu Léa ». Les rendez-vous finis sont gardés 13 mois à chaque synchro (à partir de maintenant : le Calendrier n’envoie pas le passé), avec les tâches faites, les suivis commentés et les notes.
+- **Où va ton temps** (Suivi, et « où va mon temps ? ») : minutes par projet sur 7 ou 30 jours (focus sur ses tâches, tâches faites avec leur durée, rendez-vous dont le titre nomme le projet), et chaque suivi face à son objectif.
+- **Habitudes placées dans l’agenda** : un suivi avec un objectif par semaine (« Sport 3 fois par semaine ») : bouton « Placer les séances de la semaine » dans sa fiche, ou « place mes séances de sport ». Les séances qui manquent vont dans les trous, un jour chacune, près de ton heure habituelle, hors rendez-vous et deep work. Cocher une séance compte +1. Un seul Annuler.
+- **Santé** : « santé sommeil 6h40 pas 8432 », envoyé chaque matin par une automatisation (voir [Capturer partout § 6 quater](CAPTURER_PARTOUT.md#6-quater-santé--nuit-et-pas-v050)). Nuit de moins de 6 h : journée proposée allégée (3 blocs au plus), dit sur l’accueil.
+- Pas de rétrospective du mois ni de revue guidée, comme tu l’as choisi le 16 décembre.
+
+## V0.49 : coordination (vague 3)
+
+- **Compte rendu après une réunion** : une carte « Compte rendu » sur l’accueil jusqu’à 6 h après la fin d’une réunion (point, call, comité, rendez-vous client…, pas le dentiste ni le sport), et une notification 5 min après (Réglages › Notifications › Comptes rendus). « Dicter le compte rendu » ouvre Jarvis avec « Compte rendu de « Point équipe » (lundi 21 déc.) : » : dicte en vrac au micro du clavier. Jarvis propose la note « CR · Point équipe · 21 déc. » (Décisions, À faire, En attente des autres, Notes), tes tâches datées, les relances de ce que les autres doivent rendre et les prochains rendez-vous ; tu coches et tu valides. Sans IA, la dictée devient la note.
+- **Délégation et réponses attendues** : « délègue la compta à Paul pour vendredi », « j’attends le devis de Marc », « Paul doit me renvoyer le contrat avant jeudi ». La tâche est « en attente » (⏳ Paul sur la carte) et revient à la date dite, sinon dans 3 jours à 9 h. Sur sa fiche : **Reçu ✓**, ou **Relancer** (message prêt pour Messages, WhatsApp ou Mail, plus direct à la 2e relance ; la tâche revient 3 jours plus tard).
+- **Créneaux à proposer** : « propose 3 créneaux d’1 h à Paul la semaine prochaine », « mes dispos demain » : de vrais créneaux libres (9 h–19 h en semaine, 15 min de marge autour des rendez-vous, un par jour, matin puis après-midi) et un message prêt, avec « Copier » ou « Envoyer… ». Une réponse à un e-mail qui parle de se voir propose ces créneaux d’elle-même.
+- **Conversations en tâches** : une capture d’écran d’un fil WhatsApp ou SMS (« Écran → Cockpit ») est lue en entier : ce que tu as promis devient une tâche, ce que l’autre a promis une attente avec relance, un rendez-vous fixé un événement.
+- L’agenda partagé n’est pas fait, comme tu l’as demandé.
+
 ## V0.48.2 : liste ou note, consignes en un toucher, captures de Reels
 
 - **Liste ou note.** Une liste énumère des choses à choisir plus tard (adresses, films, musiques, cadeaux) ; une note garde le savoir qu'on relit (astuces, avis, pièges, budget, saisons). Un contenu qui mélange les deux donne les deux. Pour un pays ou une ville, deux objets qui grossissent au fil des partages : **Adresses <pays>** (un élément 📍 par lieu) et **<Pays> : astuces et avis** (sections par thème, complétée sans doublon). Voir [Capturer partout § Liste ou note](CAPTURER_PARTOUT.md#liste-ou-note--la-règle-v048).

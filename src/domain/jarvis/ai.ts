@@ -15,6 +15,7 @@ import { daysOf, parseEvery, stripTaskLabel, type Command, type Ctx, type RichIt
 import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
+import { defaultNudge } from '../waiting'
 
 export interface AiPlan {
   commands: Command[]
@@ -124,7 +125,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
 Types d'action (champs optionnels entre crochets) :
-- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"nudgeEveryDays":1?,"durationMin":30?}  (thread = fil continu ; nudgeEveryDays = fréquence de relance du fil dite par l'utilisateur : « tous les jours » = 1, « tous les 3 jours » = 3, « chaque semaine » = 7)
+- {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"nudgeEveryDays":1?,"durationMin":30?,"waitingOn":"Paul"?,"delegated":true?}  (thread = fil continu ; nudgeEveryDays = fréquence de relance du fil dite par l'utilisateur : « tous les jours » = 1, « tous les 3 jours » = 3, « chaque semaine » = 7 ; waitingOn = la personne qui doit faire ou répondre, et non l'utilisateur : « Paul envoie le devis », « j'attends la réponse de Léa » ; delegated = l'utilisateur lui a confié la tâche ; "due" = quand relancer s'il ne s'est rien passé)
 - {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact, document, voice, music ; "NEW" = la liste créée par une action "list" plus haut)
 - {"type":"list","name":"Recommandations Thaïlande","project":"P1"|"NEW"?}  (créer une liste thématique quand aucune liste listée ne correspond)
 - {"type":"listCheck","item":"I1"}
@@ -206,6 +207,17 @@ Règles :
   • simple information (confirmation sans action, expédition en cours, pub, newsletter) = "actions":[] et "say" d'une phrase.
   • JAMAIS de note qui résume ou recopie un e-mail : l'e-mail reste dans la boîte, il se relit là. Une note seulement pour une info de référence durable qu'on chercherait plus tard hors de la boîte (code d'accès, adresse d'un logement, référence de dossier pour un projet en cours) et de préférence ajoutée ("noteEdit" avec "append") à la note du projet qui existe déjà ; l'utilisateur la validera avant.
   • "warning" dès qu'un élément cloche : adresse ou ville qui ne correspond à rien de connu, date passée, montant inhabituel, commande ou réservation que rien n'annonce, conflit avec l'agenda, possible hameçonnage (lien suspect, paiement ou identifiants demandés).
+- CONVERSATION (capture d'écran ou texte copié d'un fil WhatsApp, SMS, Messenger, Slack…) (V0.49) : lis TOUT le fil, pas seulement le dernier message. Repère qui parle (les bulles de droite ou « Moi » = l'utilisateur), puis :
+  • ce que l'utilisateur a promis ou doit faire (« je t'envoie ça demain », « je réserve ») = "task" avec la date dite ;
+  • ce que l'autre personne a promis ou doit faire pour lui (« je te dis jeudi », « je t'envoie le devis ») = "task" avec "waitingOn" = son prénom et "due" = le lendemain de la date promise (sans date : rien, l'app relance dans 3 jours) ; titre = la chose attendue (« Devis de la cuisine »), jamais « Attendre… » ;
+  • rendez-vous ou plan fixé (« dîner samedi 20h chez Léa ») = "event" ; proposé mais pas encore fixé = une "task" « Confirmer … » + un doute ;
+  • "say" = qui, quoi, et ce que tu en as tiré en 1 à 2 phrases. Rien d'engageant dans le fil = "actions":[] et "say".
+- COMPTE RENDU (phrase qui commence par « Compte rendu », « CR » ou « Debrief » d'un rendez-vous, souvent dictée) (V0.49) :
+  • TOUJOURS une "note" : "title" = « CR · <titre du rendez-vous> · <jour mois> », "body" en Markdown avec, seulement pour ce qui a été dit : ## Décisions, ## À faire (moi), ## En attente des autres (qui, quoi, pour quand), ## Notes ; "project" du rendez-vous ou du sujet s'il est listé.
+  • une "task" par chose que l'utilisateur doit faire (verbe d'abord, date dite, "project") ;
+  • une "task" avec "waitingOn" (et "delegated":true si l'utilisateur l'a confiée) par chose qu'un autre doit faire ou rendre ;
+  • un "event" par prochain rendez-vous fixé ; un "remember" seulement pour une préférence durable dite explicitement.
+  • ne recopie pas la dictée telle quelle : reformule en phrases courtes, sans « euh » ni répétitions, sans rien inventer.
 - DOUTES : "doubts" = une phrase courte par info manquante ou douteuse (date sans année, nuit non couverte, heure absente, ville ambiguë). Pas de doute inventé.
 - "say" : seulement si l'utilisateur pose une question ou s'il faut lui dire quelque chose d'utile en plus des actions (1 à 3 phrases, en le tutoyant). Une question sans action à faire = "actions":[] et la réponse dans "say".
 - OBJETS CITÉS : si la phrase cite des objets (liste « OBJETS CITÉS »), elle demande presque toujours d'agir SUR eux (supprimer, cocher, reporter, modifier, compléter les détails). Utilise leurs identifiants. Ne crée JAMAIS une nouvelle tâche dont le titre reprend la phrase ou une consigne (« tu peux supprimer », « pas nécessaire »).
@@ -308,6 +320,9 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
         ...(a.project === 'NEW' ? { newProject: true } : {}),
         ...(a.thread === true ? { thread: true } : {}), ...(a.thread === true && typeof a.nudgeEveryDays === 'number' && a.nudgeEveryDays >= 1 && a.nudgeEveryDays <= 365 ? { nudgeEveryDays: Math.round(a.nudgeEveryDays) } : {}), ...(followUp ? { followUpMin: followUp } : {}), ...(a.alarm === true ? { alarm: true } : {}),
         ...(typeof a.durationMin === 'number' && a.durationMin >= 5 && a.durationMin <= 600 ? { durationMin: Math.round(a.durationMin) } : {}),
+        // V0.49 : ce que quelqu'un d'autre doit faire ou répondre : la tâche revient pour relancer (dans 3 jours sans date)
+        ...(str(a.waitingOn, 40) ? { waitingOn: { who: str(a.waitingOn, 40)!, kind: a.delegated === true ? 'delegated' as const : 'reply' as const } } : {}),
+        ...(str(a.waitingOn, 40) && !dateOf(a.due, now) && !dateOf(a.deadline, now) ? { dueAt: defaultNudge(now).toISOString() } : {}),
       }
     }
     case 'pickup': {
@@ -651,7 +666,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
     ((arr?.find((x) => x.id === id) as Record<string, string> | undefined)?.[key]) ?? '…'
   return cmds.map((c) => {
     switch (c.kind) {
-      case 'task': return `${c.thread ? 'Fil' : 'Tâche'} : ${c.title}${c.thread && c.nudgeEveryDays ? (c.nudgeEveryDays === 1 ? ' (relance chaque jour)' : ` (relance tous les ${c.nudgeEveryDays} jours)`) : ''}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
+      case 'task': return `${c.thread ? 'Fil' : c.waitingOn ? `En attente de ${c.waitingOn.who}` : 'Tâche'} : ${c.title}${c.thread && c.nudgeEveryDays ? (c.nudgeEveryDays === 1 ? ' (relance chaque jour)' : ` (relance tous les ${c.nudgeEveryDays} jours)`) : ''}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
       case 'listAdd': return `${c.newList ? 'Dans la nouvelle liste' : name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
       case 'list': return `Créer la liste « ${c.name} »`
       case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`
@@ -702,6 +717,8 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'replan': return 'Replanifier ce qui chevauche'
       case 'noteSynth': return `${c.mode === 'plan' ? 'Plan d’action' : 'Résumé'} de la note ${name(ctx?.notes, c.noteId, 'title')}`
       case 'extractTasks': return `Tâches de la note ${name(ctx?.notes, c.noteId, 'title')}`
+      case 'health': return 'Santé du jour'
+      case 'placeHabit': return `Placer les séances de ${ctx?.resolutions.find((r) => r.id === c.resolutionId)?.name ?? 'ce suivi'}`
       case 'deepWork': return c.patch.on === false ? 'Couper le deep work' : `Deep work${c.patch.start ? ` ${c.patch.start}–${c.patch.end}` : ''}`
       case 'focusAllow': return c.forMin ? `Autoriser ${c.add.join(', ')} ${c.forMin} min` : `Apps autorisées : ${[...c.add.map((a) => `+${a}`), ...c.remove.map((a) => `−${a}`)].join(' ')}`
     }

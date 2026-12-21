@@ -98,6 +98,18 @@ export interface Task extends Base {
   step?: number
   /** Dépendances (V0.22) : tâches à finir avant celle-ci. */
   blockedBy?: ID[]
+  /** V0.49 : en attente de quelqu'un (délégation, réponse promise). La tâche revient à `dueAt` pour relancer. */
+  waitingOn?: WaitingOn
+}
+
+/** V0.49 : qui doit faire ou répondre, depuis quand, et combien de relances déjà faites. */
+export interface WaitingOn {
+  who: string
+  since: ISO
+  /** Délégué (« délègue X à Paul ») ou simple réponse attendue (« j'attends le devis de Paul »). */
+  kind: 'delegated' | 'reply'
+  nudges?: number
+  lastNudgeAt?: ISO
 }
 
 export interface List extends Base {

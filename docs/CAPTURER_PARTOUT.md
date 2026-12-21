@@ -344,6 +344,23 @@ Chaque élément garde le lien du Reel et le @compte. Plusieurs actions (une lis
 
 La feuille de partage d'Instagram ne peut pas ouvrir l'app Scriptable. Dans l'action **Run saved script « Cockpit Sync »**, touche **›** et désactive **Run In App** (« Exécuter dans l'app ») et **Show When Run**. Ou supprime simplement cette action : le rappel ajouté à l'Inbox part au Cockpit à la prochaine synchro, et le Reel y est lu de la même façon. Le raccourci « Reel → Cockpit » ci-dessus est plus direct : il ne passe ni par Rappels ni par Scriptable.
 
+## 6 quater. Santé : nuit et pas (V0.50)
+
+Chaque matin, une automatisation lit l'app Santé et envoie au Cockpit une phrase comme `Jarvis santé sommeil 6h40 pas 8432`. Après une nuit de moins de 6 h, l'accueil le dit et la journée proposée est allégée (3 blocs au plus). Le journal de vie (Suivi) montre la nuit et les pas de chaque jour. Rien ne part ailleurs que dans ta boîte aux lettres.
+
+1. **Raccourcis** › **Automatisation** › **＋** › **Heure de la journée** : 8 h 00, tous les jours, **Exécuter immédiatement**.
+2. Actions :
+   1. **Rechercher des échantillons de santé** : type **Analyse du sommeil**, date de début **dans les 12 dernières heures**, valeur **Endormi** (ou les 4 valeurs « Endormi… » selon ta version d'iOS) ;
+   2. **Obtenir les détails des échantillons de santé** : **Durée** ;
+   3. **Calculer les statistiques** : **Somme** (le résultat est en secondes : le Cockpit le sait) ;
+   4. **Rechercher des échantillons de santé** : type **Nombre de pas**, date de début **hier** ;
+   5. **Calculer les statistiques** : **Somme** ;
+   6. **Texte** : `Jarvis santé sommeil ` *Somme (1)* ` pas d'hier ` *Somme (2)* ;
+   7. **Obtenir le contenu de l'URL** : comme le raccourci « Jarvis » (§5), corps = *Texte*.
+3. La première fois, autorise l'accès à Santé.
+
+Les noms des actions peuvent varier selon ta version d'iOS. Pour tester sans automatisation, tape à Jarvis `santé sommeil 5h20` : l'accueil affiche « Nuit courte ». Le Cockpit comprend aussi `sommeil 6:40`, `sommeil 400 min`, `j'ai dormi 7 h`, `pas 10 234`.
+
 ## 7. Si ça coince
 
 | Ce que tu vois | Que faire |

@@ -27,6 +27,7 @@ import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
 import { fillContent } from './capture'
 import { guessProject } from '../projectGuess'
+import { isDebrief, localDebriefNote } from '../debrief'
 
 export interface JarvisResult {
   ok: boolean
@@ -234,9 +235,10 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         title: cmd.title, details: cmd.details, kind: cmd.thread ? 'thread' : 'task', dueAt: cmd.dueAt, hardDeadline: cmd.hardDeadline,
         importance: cmd.importance, urgency: cmd.urgency, projectId: cmd.projectId ?? guessed?.id, tags: cmd.tags,
         followUpMin: cmd.followUpMin, alarm: cmd.alarm, nudgeEveryDays: cmd.nudgeEveryDays,
+        ...(cmd.waitingOn ? { waitingOn: { ...cmd.waitingOn, since: nowIso() } } : {}),
       }, log)
       if (cmd.durationMin) await db.tasks.update(id, { durationMin: cmd.durationMin })
-      const what = cmd.thread ? 'Fil continu créé' : 'Tâche créée'
+      const what = cmd.thread ? 'Fil continu créé' : cmd.waitingOn ? 'En attente, relance prévue' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
       const extra = [cmd.thread && cmd.nudgeEveryDays ? `relance tous les ${cmd.nudgeEveryDays} jours` : '', cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
       return { ok: true, message: `${what} : ${cmd.title}${date}${extra ? ` · ${extra}` : ''}${guessed ? ` · projet ${guessed.name}` : ''}`, undo, screen: { kind: 'task', id }, command: cmd, touched: { type: 'task', id, created: true, title: cmd.title } }
@@ -604,6 +606,14 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
       return { ...r, message: `${cmd.day === 'tomorrow' ? 'Demain' : 'Ta journée'} : ${plan.blocks.map((b) => `${hm(b.start)} ${b.title}`).join(' · ')}${plan.left.length ? ` · pas de place pour ${plan.left.length}` : ''}`, command: cmd }
     }
+    case 'health': {
+      // V0.50 : Raccourci Santé : nuit et pas, gardés 60 jours ; une nuit courte allège la journée proposée
+      const H = await import('../life/health')
+      const before = await getMeta<import('../life/health').HealthLog>(H.HEALTH_KEY)
+      await setMeta(H.HEALTH_KEY, H.mergeHealth(before ?? {}, cmd.input, new Date()))
+      return { ok: true, message: `Santé notée : ${H.healthSaid(cmd.input)}`, undo: async () => { await setMeta(H.HEALTH_KEY, before ?? {}) }, command: cmd }
+    }
+    case 'placeHabit': return placeHabit(cmd.resolutionId, cmd.minutes)
     case 'deepWork': {
       const D = await import('./deepwork')
       const before = await D.getDeepWork()
@@ -1069,6 +1079,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       : { ok: false, ai: true, message: (await aiEndpoint()) ? `Je n’ai rien trouvé d’utile à faire avec « ${short(attached.label, 60)} ». Dis-moi ce que tu veux en tirer (événements, tâches, note…).` : 'Il me faut l’IA pour exploiter ce contenu (Réglages › Jarvis)' }
     result.attached = { kind: attached.kind, label: attached.label, ...(attached.url ? { url: attached.url } : {}), ...(attached.noteId ? { noteId: attached.noteId } : {}) }
   }
+  // V0.49 : un compte rendu dicté : note structurée + tâches + relances, toujours relu avant d'agir s'il y a plus qu'une note
+  else if (clean && isDebrief(clean)) result = await runDebrief(clean, ctx, opts)
   else if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
   else if (siteFor) result = await findSiteForTask(siteFor)
   else if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
@@ -1130,7 +1142,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     }
     // V0.23.1 : une création de tâche part d'abord à Claude (Haiku), qui comprend mieux les nuances
     // (« assez important », « pour fin de journée ») ; le découpage local reste en secours, hors ligne ou IA coupée.
-    const preferAi = cmd?.kind === 'task'
+    // V0.49 : une délégation ou une réponse attendue reconnue reste locale (l'IA en ferait une tâche ordinaire)
+    const preferAi = cmd?.kind === 'task' && !cmd.waitingOn
     if (!result && clean && (!cmd || preferAi || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
@@ -1276,6 +1289,51 @@ export function validated(cmds: Command[]): Command[] {
 }
 
 /** À partir de 4 actions d'un coup, Jarvis montre la liste à cocher avant d'agir (sauf en mode Autonome). */
+/** V0.50 : pose dans l'agenda les séances qui manquent cette semaine (tâches reliées au suivi : cochées = +1). Un seul Annuler. */
+export async function placeHabit(resolutionId: string, minutes = 60, now: Date = new Date()): Promise<JarvisResult> {
+  const db = currentDb()
+  const r = await db.resolutions.get(resolutionId)
+  if (!r) return { ok: false, message: 'Suivi introuvable' }
+  if (r.goal?.per !== 'week') return { ok: false, message: `« ${r.name} » n’a pas d’objectif par semaine. Donne-lui en un (« objectif ${r.name.toLowerCase()} 3 fois par semaine »), puis je place les séances.` }
+  const [entries, tasks] = await Promise.all([db.resolutionEntries.where('resolutionId').equals(r.id).toArray(), db.tasks.filter((t) => !t.deletedAt).toArray()])
+  const { habitSlots, missingThisWeek } = await import('../life/habits')
+  const left = missingThisWeek(r, entries, tasks, now)
+  if (!left) return { ok: true, message: `${r.name} : rien à placer, l’objectif de la semaine est atteint ou déjà prévu` }
+  const { knownEvents } = await import('../calendar')
+  const D = await import('./deepwork')
+  const conf = await D.getDeepWork()
+  const deep = [0, 1, 2, 3, 4, 5, 6].map((i) => D.deepWindow(conf, new Date(now.getFullYear(), now.getMonth(), now.getDate() + i))).filter((w): w is { start: Date; end: Date } => Boolean(w))
+  const slots = habitSlots({ tasks, events: await knownEvents(), entries, resolutionId: r.id, deep }, now, left, minutes)
+  if (!slots.length) return { ok: false, message: `Pas de créneau libre d’ici dimanche pour ${r.name.toLowerCase()} (${left} séance${left > 1 ? 's' : ''} à caser)` }
+  const log = new UndoLog()
+  for (const s of slots) {
+    const id = await createTask({ title: `Séance : ${r.name}`, dueAt: s.start.toISOString(), importance: 1, urgency: 1 }, log)
+    await db.tasks.update(id, { timed: true, durationMin: minutes, resolutionId: r.id })
+  }
+  const fmt = (d: Date) => d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '') + ` ${d.getHours()}h${d.getMinutes() ? String(d.getMinutes()).padStart(2, '0') : ''}`
+  return { ok: true, message: `${r.name} : ${slots.length} séance${slots.length > 1 ? 's' : ''} placée${slots.length > 1 ? 's' : ''} (${slots.map((s) => fmt(s.start)).join(', ')})${slots.length < left ? ` · pas de place pour ${left - slots.length}` : ''}`, undo: () => log.undo() }
+}
+
+/** V0.49 : compte rendu après réunion. L'IA en tire note, tâches et relances ; sans IA, la dictée devient la note. */
+async function runDebrief(clean: string, ctx: Ctx, opts: RunOpts): Promise<JarvisResult> {
+  const now = opts.now ?? new Date()
+  const plan = await tryAi(clean, ctx, now)
+  if (plan) {
+    const early = aiOutcome(plan)
+    if (early) return early
+    // La note du CR, même si l'IA l'a oubliée
+    if (!plan.commands.some((c) => c.kind === 'note' || c.kind === 'noteEdit')) {
+      const n = localDebriefNote(clean, now)
+      plan.commands.unshift({ kind: 'note', title: n.title, body: n.body, tags: ['cr'] })
+    }
+    if (plan.commands.length === 1) return withPlanText(await executePlan(plan), plan)
+    return { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'Compte rendu : je propose'), plan) }
+  }
+  const n = localDebriefNote(clean, now)
+  const r = await execute({ kind: 'note', title: n.title, body: n.body, tags: ['cr'] })
+  return { ...r, message: `${r.message}${aiUnreachable ? ' · hors ligne : tâches et relances à tirer plus tard (« crée les tâches » dans la note)' : ''}` }
+}
+
 const BIG_PLAN = 4
 export const OPT_FIX = 'Corriger comme proposé'
 export const OPT_KEEP = 'Garder ma demande'

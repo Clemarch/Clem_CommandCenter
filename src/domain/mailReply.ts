@@ -11,7 +11,8 @@ const REPLY_SYSTEM = `Tu rédiges en français la réponse à un e-mail reçu, p
 Règles : le texte seul de la réponse, sans objet, sans markdown, sans signature de nom (finis par une formule courte).
 Tutoie si l'expéditeur tutoie, sinon vouvoie. 3 à 8 lignes, direct et cordial. Réponds à chaque question posée.
 Si une consigne est donnée, elle prime. N'invente ni date, ni montant, ni engagement : laisse "[à compléter]" à la place.
-Ne recopie aucun code à usage unique, mot de passe ou numéro de carte présent dans l'e-mail.`
+Ne recopie aucun code à usage unique, mot de passe ou numéro de carte présent dans l'e-mail.
+Si des « Créneaux libres réels » sont fournis et que l'e-mail ou la consigne parle de se voir, d'un appel ou d'un rendez-vous, propose 2 ou 3 de ces créneaux tels quels (jamais d'autres).`
 
 /** Adresse à qui répondre : celle entre chevrons, sinon le texte s'il ressemble à une adresse. */
 export function replyAddress(from: string): string | null {
@@ -43,10 +44,14 @@ export function localReply(msg: Pick<MailMsg, 'from'>, hint = ''): string {
   return `${hello}\n\n${hint.trim() ? `${hint.trim().replace(/^./, (c) => c.toUpperCase())}` : '[à compléter]'}\n\nBelle journée,`
 }
 
-export async function draftReply(ep: AiEndpoint | null, msg: Pick<MailMsg, 'from' | 'subject'>, text: string, hint = '', fetchImpl?: typeof fetch): Promise<{ text: string; ai: boolean }> {
+/** V0.49 : l'e-mail ou la consigne parle de se voir, d'un appel ou d'un rendez-vous. */
+export const wantsMeeting = (s: string) => /\b(rendez[- ]vous|rdv|cr[ée]neaux?|dispos?|disponibilit|se voir|rencontr|un appel|s'appeler|call|visio|r[ée]union|caler un|quand (?:es-tu|êtes-vous|seriez-vous|serais-tu) (?:dispo|libre))/i.test(s)
+
+export async function draftReply(ep: AiEndpoint | null, msg: Pick<MailMsg, 'from' | 'subject'>, text: string, hint = '', fetchImpl?: typeof fetch, slots: string[] = []): Promise<{ text: string; ai: boolean }> {
   if (ep) {
     try {
-      const user = `E-mail de ${senderName(msg.from)}, objet « ${msg.subject} » :\n"""\n${text.slice(0, 6000)}\n"""${hint.trim() ? `\nConsigne pour la réponse : ${hint.trim().slice(0, 400)}` : ''}`
+      const free = slots.length && wantsMeeting(`${msg.subject} ${text} ${hint}`) ? `\nCréneaux libres réels : ${slots.join(' ; ')}` : ''
+      const user = `E-mail de ${senderName(msg.from)}, objet « ${msg.subject} » :\n"""\n${text.slice(0, 6000)}\n"""${hint.trim() ? `\nConsigne pour la réponse : ${hint.trim().slice(0, 400)}` : ''}${free}`
       const out = await aiText(ep, REPLY_SYSTEM, user, { tier: 'fast', feature: 'reponse-mail', maxTokens: 700, fetchImpl })
       if (out) return { text: out.replace(/^```\w*\n?|\n?```$/g, '').trim(), ai: true }
     } catch { /* trame locale */ }

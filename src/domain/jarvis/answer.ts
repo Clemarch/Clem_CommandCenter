@@ -160,6 +160,10 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
   const { answerTrip, answerFocus } = await import('./tripAnswer')
   const special = (await answerTrip(text, now)) ?? (await answerFocus(text, now))
   if (special) return special
+  // V0.49–V0.50 : créneaux à proposer, passé, journal de vie, où va mon temps
+  const { answerMore } = await import('./answerMore')
+  const more = await answerMore(text, now)
+  if (more) return more
   const intent = detectIntent(text, now)
   if (!intent) return null
   const d = await load()
@@ -518,6 +522,8 @@ export async function isQuestionFor(text: string, now: Date = new Date()): Promi
   // « où on dort jeudi », « reste à réserver », « combien de focus cette semaine » : questions même sans « ? » (dictée)
   const { detectTripIntent } = await import('./tripAnswer')
   if (detectTripIntent(text, now) || /\b(combien|bilan|temps)\b.*\b(focus|pomodoros?)\b/.test(s(stripWake(text)))) return true
+  const { detectMore } = await import('./answerMore')
+  if (await detectMore(text, now)) return true
   if (!isQuestion(text)) return false
   if (detectIntent(text, now)) return true
   const { parseCommand } = await import('./parse')

@@ -7,6 +7,8 @@ import { applyWordRules, DEFAULT_WORD_RULES, intensities, type WordRule } from '
 import type { Level, SnoozeKindOrDate } from './types'
 import type { ListItem } from '../../db/types'
 import { findDate } from './dates'
+import { parseWaiting } from '../waiting'
+import { parseHealth, type HealthInput } from '../life/health'
 import { hashtagsIn } from '../rules/tags'
 import { normalizePhrase, stem, stripAccents, tokenize } from '../../lib/text'
 
@@ -80,7 +82,7 @@ export type Command =
   | { kind: 'listAdd'; listId: string; items: string[]; /** V0.28 : éléments riches, alignés sur items. */ rich?: RichItem[]; /** rangés dans la liste créée par la même proposition */ newList?: boolean }
   | { kind: 'list'; name: string; projectId?: string; newProject?: boolean }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean }
+  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean; /** V0.49 : en attente de quelqu'un (délégation, réponse attendue). */ waitingOn?: { who: string; kind: 'delegated' | 'reply' } }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -121,6 +123,10 @@ export type Command =
   | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }
   | { kind: 'extractTasks'; noteId: string }
   | { kind: 'mergeNotes'; noteIds: string[]; query?: string; title?: string; projectId?: string }
+  /** V0.50 : nuit et pas envoyés par le Raccourci Santé */
+  | { kind: 'health'; input: HealthInput }
+  /** V0.50 : poser dans l'agenda les séances qui manquent cette semaine à un suivi hebdomadaire */
+  | { kind: 'placeHabit'; resolutionId: string; minutes?: number }
   | { kind: 'deepWork'; patch: { on?: boolean; days?: number[]; start?: string; end?: string; toCalendar?: boolean } }
 
 /** Modifications qu'on peut demander sur une tâche existante (null = retirer). */
@@ -452,6 +458,21 @@ export function parseCommand(input: string, ctx: Ctx, now: Date = new Date()): C
     if (ctx.last) { const c = parseCorrection(corr.rest, ctx, now, corr.strong); if (c) return c }
     return corr.strong ? null : parseCommand(corr.rest, { ...ctx, last: undefined }, now)
   }
+
+  // V0.50 : « santé sommeil 6h40 pas 8432 » (Raccourci Santé, chaque matin)
+  const health = parseHealth(text, now)
+  if (health) return { kind: 'health', input: health }
+  // V0.50 : « place mes séances de sport », « cale mon sport de la semaine dans l'agenda »
+  if ((m = simple(text).match(/^(?:place[rz]?|cale[rz]?|planifie[rz]?|programme[rz]?|pose[rz]?|mets?)(?:[- ]moi)?\s+(?:mes |les |mon |ma )?(?:(\d|deux|trois|quatre|cinq) )?(?:seances?|sessions?|creneaux?|moments?)?\s*(?:de |d'|du |de la )?(.+?)(?:\s+(?:de|pour|cette) (?:la |cette )?semaine)?(?:\s+dans (?:l'|mon )?agenda)?(?:\s+de (\d+)\s*(?:min|h))?$/))) {
+    // Seulement une demande claire (« séances », « de la semaine », « dans l'agenda ») sur un suivi nommé en 1 à 3 mots
+    const clear = /\b(?:seances?|sessions?|semaine|agenda)\b/.test(simple(text)) && m[2].split(/\s+/).length <= 3
+    const r = clear ? findResolution(m[2], ctx) : undefined
+    if (r) return { kind: 'placeHabit', resolutionId: r.id }
+  }
+
+  // V0.49 : « délègue la compta à Paul pour vendredi », « j'attends le devis de Marc » : une tâche en attente, relancée à la date dite
+  const wt = parseWaiting(text, now)
+  if (wt) return { kind: 'task', title: wt.title, dueAt: wt.dueAt, tags: [], waitingOn: { who: wt.who, kind: wt.kind } }
 
   // « Ajoute au calendrier dîner chez Paul samedi 20h », « mets dans l'agenda partagé le dentiste jeudi 14h »
   const ev = parseEvent(text, now)

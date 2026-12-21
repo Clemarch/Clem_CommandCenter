@@ -22,6 +22,7 @@ import { usefulNotes, type NoteHint } from '../../domain/network'
 import { LinksIn } from '../../ui/Links'
 import { ProjectSelect } from '../../ui/ProjectSelect'
 import { TaskSteps } from './TaskSteps'
+import { afterNudge, nudgeMessage, waitingLabel } from '../../domain/waiting'
 
 type RecMode = 'none' | 'fixed' | 'afterCompletion'
 
@@ -55,6 +56,34 @@ function UsefulNotes({ taskId }: { taskId: string }) {
           </span>
         </button>
       ))}
+    </div>
+  )
+}
+
+/**
+ * V0.49 : délégation suivie. « Reçu » clôt la tâche ; « Relancer » ouvre la feuille de partage avec un message prêt
+ * (SMS, WhatsApp, Mail) puis fait revenir la tâche dans 3 jours ; « Ce n'est plus en attente » la rend ordinaire.
+ */
+function WaitingCard({ task, onDone }: { task: Task & { waitingOn: NonNullable<Task['waitingOn']> }; onDone: () => void }) {
+  const toast = useToast()
+  const msg = nudgeMessage(task)
+  const nudge = async () => {
+    const canShare = typeof navigator.share === 'function'
+    try {
+      if (canShare) await navigator.share({ text: msg })
+      else await navigator.clipboard.writeText(msg)
+    } catch (e) { if ((e as Error).name === 'AbortError') return }
+    toast.show(canShare ? 'Relance envoyée : je te la rappelle dans 3 jours' : 'Message copié : je te rappelle dans 3 jours', { undo: await updateTask(task.id, afterNudge(task)) })
+  }
+  return (
+    <div className="card p-3" aria-label="En attente">
+      <div className="text-[14px] font-semibold">⏳ {waitingLabel(task.waitingOn)}</div>
+      <p className="mt-1 text-[12.5px] leading-snug text-ink-3">« {msg} »</p>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <Button variant="primary" className="!py-2" onClick={onDone}>Reçu ✓</Button>
+        <Button className="!py-2" onClick={nudge}>Relancer</Button>
+      </div>
+      <button type="button" className="mt-2 text-[12.5px] text-ink-3 underline" onClick={async () => toast.show('Ce n’est plus une attente', { undo: await updateTask(task.id, { waitingOn: undefined }) })}>Ce n’est plus en attente</button>
     </div>
   )
 }
@@ -130,6 +159,8 @@ export function TaskEditor({ id }: { id: string }) {
             <Button variant="tinted" className="!py-2" onClick={() => openFocus({ taskId: task.id, title: task.title })}>Focus</Button>
           </div>
         )}
+
+        {live && task.waitingOn && <WaitingCard task={task as Task & { waitingOn: NonNullable<Task['waitingOn']> }} onDone={async () => { await a.complete(task); pop() }} />}
 
         <UsefulNotes taskId={id} />
 

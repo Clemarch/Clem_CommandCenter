@@ -144,5 +144,8 @@ export function deepSlots(conf: DeepWork, now: Date): Array<{ id: string; start:
 export async function planOpts(events: CalEvent[], day?: Date): Promise<PlanOpts> {
   const w = deepWindow(await getDeepWork(), day ?? new Date())
   const { rhythmOpts } = await import('../rhythm')
-  return { ...(await rhythmOpts()), ...(day ? { day } : {}), events: events.filter((e) => !isDeepEvent(e)), ...(w ? { deep: [w] } : {}) }
+  // V0.50 : après une nuit courte (Raccourci Santé), la journée proposée est allégée
+  const H = await import('../life/health')
+  const short = H.shortNight(await getMeta<import('../life/health').HealthLog>(H.HEALTH_KEY), day ?? new Date())
+  return { ...(await rhythmOpts()), ...(day ? { day } : {}), events: events.filter((e) => !isDeepEvent(e)), ...(w ? { deep: [w] } : {}), ...(short !== null ? { max: H.LIGHT_DAY_MAX } : {}) }
 }

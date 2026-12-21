@@ -10,10 +10,11 @@ import { getMeta, setMeta, currentDb } from './actions'
 import type { CalEvent } from './rules/dashboard'
 import { differenceInCalendarDays } from 'date-fns'
 import type { Project, Task } from '../db/types'
+import { debriefPrefix, isMeetingLike } from './debrief'
 
 export interface PushItem { id: string; at: string; title: string; body: string; url?: string }
-export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean }
-export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true }
+export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean; /** V0.49 : compte rendu 5 min après une réunion */ debrief: boolean }
+export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true, debrief: true }
 /** Fin de projet : prévenir 3 jours avant (9h), puis le bilan le lendemain de la fin (10h). */
 export const PROJECT_WARN_DAYS = 3
 const HORIZON_H = 36
@@ -64,6 +65,15 @@ export function planPushes(input: { events: CalEvent[]; tasks: Task[]; projects?
     }
   }
   if (prefs.projects) out.push(...projectPushes(input.projects ?? [], input.tasks, now, until))
+  // V0.49 : 5 min après la fin d'une réunion, « dicte le compte rendu » ouvre Jarvis avec la phrase commencée
+  if (prefs.debrief) {
+    for (const ev of input.events.filter(isMeetingLike).sort((a, b) => a.end.localeCompare(b.end))) {
+      const at = addMinutes(new Date(ev.end), 5)
+      if (at <= now || at > until) continue
+      out.push({ id: `cr:${ev.id}@${ev.start}`, at: at.toISOString(), title: `Compte rendu : ${ev.title}`, body: 'Dicte en vrac ce qui s’est dit : je range décisions, tâches et relances.', url: `?jarvis=1&dire=${encodeURIComponent(debriefPrefix(ev))}` })
+      if (out.filter((p) => p.id.startsWith('cr:')).length >= 6) break
+    }
+  }
   return out.sort((a, b) => a.at.localeCompare(b.at))
 }
 

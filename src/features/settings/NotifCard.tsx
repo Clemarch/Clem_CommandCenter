@@ -11,6 +11,7 @@ const ROWS: Array<{ k: keyof Omit<PushPrefs, 'on'>; label: string; hint: string 
   { k: 'digest', label: 'Digest', hint: 'le matin à 7h30, le bilan à 19h' },
   { k: 'conflicts', label: 'Imprévus', hint: 'une tâche calée tombe sur un rendez-vous' },
   { k: 'projects', label: 'Fins de projet', hint: '3 jours avant la fin, puis le bilan le lendemain' },
+  { k: 'debrief', label: 'Comptes rendus', hint: '5 min après une réunion : dicter ce qui s’est dit' },
 ]
 
 export function NotifCard() {

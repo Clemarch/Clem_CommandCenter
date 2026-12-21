@@ -118,6 +118,11 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
       if (moved.length) out.movedFromCalendar = moved
       const mine = taskEventIds(await getDrafts())
       events = events.filter((e) => !mine.has(e.id))
+      // V0.50 : les rendez-vous finis sont gardés 13 mois (journal de vie, « quand suis-je allé chez… »)
+      const { mergePast, PAST_KEY } = await import('../domain/life/past')
+      const prev = (await currentDb().meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined
+      const past = ((await currentDb().meta.get(PAST_KEY))?.value as CalEvent[] | undefined) ?? []
+      await setMeta(PAST_KEY, mergePast(past, [...(prev?.events ?? []), ...events], new Date()))
       await setMeta('calendar', { at: nowIso(), events })
     }
   }
