@@ -17,36 +17,59 @@ const toResolution = (slug: string, reason: string) => ({ resolutions }: { resol
   return r ? { target: 'resolution' as const, refId: r.id, label: `${r.name} +1`, reason } : undefined
 }
 
-/** Règles locales, dans l'ordre. Facile à enrichir : une ligne par règle. Le texte est normalisé (sans accents). */
-export const INBOX_RULES: Rule[] = [
-  { test: /^(acheter|racheter|prendre|courses?|il faut du|il faut des|plus de)\b/, build: toList('courses', 'commence par un verbe d’achat') },
-  { test: /\b(lait|pain|oeufs?|beurre|fromage|pates|riz|cafe|the|fruits?|legumes?|yaourts?|papier toilette|lessive|savon)\b/, build: toList('courses', 'ressemble à un produit de courses') },
-  { test: /\b(cadeaux?|offrir|idee pour|anniversaire|noel|inoushka)\b/, build: toList('cadeaux-inoushka', 'idée de cadeau') },
-  { test: /\b(couru|course a pied|footing|running|escalade|grimpe|bloc|salle|sport|velo|natation|nage|yoga|seance)\b/, build: toResolution('sport', 'activité sportive') },
-  { test: /\b(cinema|cine|film|theatre|musee|expo|exposition|concert|spectacle|opera)\b/, build: toResolution('culture', 'sortie culturelle') },
-  { test: /\b(appele|eu au telephone|vu|revu|dine avec|dejeune avec|bu un verre avec|pris des nouvelles)\b/, build: toResolution('liens-proches', 'contact avec un proche') },
-  { test: /\b(lu|fini le livre|termine le livre|lecture|chapitre)\b/, build: toResolution('lecture', 'lecture') },
+/**
+ * Règles locales, dans l'ordre. Facile à enrichir : une ligne par règle. Le texte est normalisé (sans accents).
+ * V0.47.2 : seulement des signaux nets. Parler d'Inoushka, de Noël ou d'un café ne fait pas une idée de cadeau
+ * ni un produit de courses : sans signal net, pas de bouton bleu (les boutons Tâche, Note, Liste… restent là).
+ * `max` : nombre de mots au-delà duquel la règle ne joue plus (une phrase longue n'est pas un article de courses).
+ */
+export const INBOX_RULES: (Rule & { max?: number })[] = [
+  // La liste « Cadeaux Inoushka » : une idée de cadeau qui la nomme (un cadeau pour quelqu'un d'autre n'y va pas)
+  { test: /\b(idee (?:de )?cadeau|cadeaux?|offrir)\b.*\b(inoushka|inou)\b|\b(inoushka|inou)\b.*\b(idee (?:de )?cadeau|cadeaux?|offrir)\b/, build: toList('cadeaux-inoushka', 'idée de cadeau pour Inoushka'), max: 14 },
+  { test: /^(acheter|racheter|courses?|il faut du|il faut des|il manque|plus de)\b/, build: toList('courses', 'commence par un verbe d’achat'), max: 10 },
+  { test: /\b(lait|pain|oeufs?|beurre|fromage|pates|riz|fruits?|legumes?|yaourts?|papier toilette|lessive|savon)\b/, build: toList('courses', 'ressemble à un produit de courses'), max: 4 },
+  { test: /\b(couru|course a pied|footing|running|escalade|grimpe|velo|natation|nage|yoga)\b/, build: toResolution('sport', 'activité sportive'), max: 10 },
+  { test: /\b(cinema|cine|theatre|musee|expo|exposition|concert|spectacle|opera)\b/, build: toResolution('culture', 'sortie culturelle'), max: 10 },
+  { test: /\b(appele|eu au telephone|dine avec|dejeune avec|bu un verre avec|pris des nouvelles)\b/, build: toResolution('liens-proches', 'contact avec un proche'), max: 10 },
+  { test: /\b(fini le livre|termine le livre|chapitre)\b/, build: toResolution('lecture', 'lecture'), max: 10 },
 ]
 
+/** La capture nomme une liste (« … dans Recommandations Thaïlande », « courses : … ») : c'est elle. */
+function namedList(text: string, lists: NamedRef[]): Suggestion | undefined {
+  const hit = lists
+    .map((l) => ({ l, n: normalizePhrase(l.name) }))
+    // Un nom de plusieurs mots se reconnaît partout ; un seul mot (« Courses ») seulement en tête ou après « liste », « dans »…
+    .filter(({ n }) => n.length >= 4 && new RegExp(n.includes(' ') ? `(^| )${n}( |$)` : `(^|liste |dans (?:la |les |le |ma |mes )?)${n}( |$)`).test(text))
+    .sort((a, b) => b.n.length - a.n.length)[0]
+  return hit ? { target: 'list', refId: hit.l.id, label: `→ ${hit.l.name}`, reason: 'la liste est nommée' } : undefined
+}
+
+/** Ce que la capture dit, sans l'en-tête « Jarvis … --- » ni la mention « lu sur l'image ». */
+const bodyOf = (t: string) => t.replace(/^Jarvis [^\n]*\n---\n/, '').replace('\n— lu sur l’image —\n', '\n')
+
+/** Le bouton bleu de l'Inbox : une suggestion seulement quand elle a du sens, sinon rien. */
 export function suggestTriage(
   input: { kind: InboxKind; text?: string; url?: string },
   ctx: { lists: NamedRef[]; resolutions: NamedRef[] },
-): Suggestion {
-  const text = normalizePhrase(input.text ?? '')
+): Suggestion | undefined {
+  const text = normalizePhrase(bodyOf(input.text ?? ''))
+  const words = text ? text.split(' ').length : 0
   if (text) {
+    const named = namedList(text, ctx.lists)
+    if (named) return named
     for (const r of INBOX_RULES) {
-      if (r.test.test(text)) {
+      if ((r.max === undefined || words <= r.max) && r.test.test(text)) {
         const s = r.build(ctx)
         if (s) return s
       }
     }
   }
-  if (input.kind === 'link' || (input.url && text.split(' ').length <= 6)) {
+  if (input.kind === 'link' || (input.url && words <= 6)) {
     return { target: 'note', label: '→ Note', reason: 'lien à garder' }
   }
   if (input.kind === 'audio' || input.kind === 'photo') {
     return { target: 'note', label: '→ Note', reason: input.kind === 'audio' ? 'mémo vocal' : 'image à garder' }
   }
   if (text.length > 140) return { target: 'note', label: '→ Note', reason: 'texte long' }
-  return { target: 'task', label: '→ Tâche', reason: 'par défaut' }
+  return undefined
 }

@@ -22,12 +22,15 @@ import { fromTemplate, NOTE_TEMPLATES } from '../../domain/notes/templates'
 import { compressImage } from '../../lib/image'
 import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 import { triageNote, type NoteTriage } from '../../domain/notes/triage'
+import { tidyable } from '../../domain/notes/notebook'
 import { haptic } from '../../lib/haptic'
+
+const notebookId = async (projectId: string) => (await import('../../domain/notes/notebook').then((m) => m.notebookOf(projectId)))?.id
 
 /** V0.35 : tout ce qu'il faut pour proposer projet et fusion (sans IA). */
 async function triageFor(id: string): Promise<NoteTriage | null> {
   const note = await db.notes.get(id)
-  if (!note || note.deletedAt) return null
+  if (!note || note.deletedAt || note.notebook) return null
   const [notes, projects, tasks, lists, listItems] = await Promise.all([
     db.notes.filter((n) => !n.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(),
     db.tasks.filter((t) => !t.deletedAt && !!t.projectId).toArray(), db.lists.filter((l) => !l.deletedAt && !!l.projectId).toArray(), db.listItems.toArray(),
@@ -100,6 +103,14 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
       if (open.current) return
       const { autoTitleNote } = await import('../../domain/notes/autoTitle')
       const named = await autoTitleNote(id).catch(() => null)
+      // V0.48 : le projet de la note (ou celui reconnu à son texte) a un carnet : elle y entre, avec Annuler
+      const { fileIntoNotebook } = await import('../../domain/notes/notebook')
+      const filed = await fileIntoNotebook(id).catch(() => null)
+      if (filed) {
+        const where = `${filed.project.emoji ? `${filed.project.emoji} ` : ''}${filed.project.name}`
+        toast.show(`${named ? `« ${named.title} » ajoutée` : 'Note ajoutée'} au carnet ${where} › ${filed.rubric.replace(/^\S+\s/, '')}`, { undo: filed.undo, action: { label: 'Ouvrir', run: () => void notebookId(filed.project.id).then((b) => b && push({ kind: 'note', id: b })) } })
+        return
+      }
       const t = await triageFor(id)
       const p = t?.project
       const where = p ? `${p.emoji ? `${p.emoji} ` : ''}${p.name}` : ''
@@ -146,6 +157,20 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
       if (fresh) setBody(fresh.body)
       toast.show(r.message, r.undo ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) setBody(n.body) } } : undefined)
     } finally { setFormatting(false) }
+  }
+
+  /** V0.48 : met au propre les rubriques du carnet qui ont reçu des passages (Haiku, un appel par rubrique). */
+  const tidyNow = async () => {
+    setFormatting(true)
+    try {
+      await flush()
+      const [{ tidyNotebook }, { aiEndpoint, bumpAiCount }] = await Promise.all([import('../../domain/notes/notebook'), import('../../domain/jarvis/run')])
+      const r = await tidyNotebook(id, await aiEndpoint())
+      for (let i = 0; i < r.calls; i++) await bumpAiCount()
+      const fresh = await db.notes.get(id)
+      if (fresh) setBody(fresh.body)
+      toast.show(r.message, r.undo && r.ok ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) setBody(n.body) } } : undefined)
+    } catch { toast.show('Mise au propre impossible') } finally { setFormatting(false) }
   }
 
   /** V0.36 : résumé en tête d'une note longue (dictée…), avec Annuler. */
@@ -206,7 +231,10 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
 
   return (
     <>
-      <Header title="" kicker="Note" onBack={leave} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => { const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo }) }}>Supprimer</Button></>} />
+      <Header title="" kicker="Note" onBack={leave} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => {
+        if (note.notebook) { const { deleteNotebook } = await import('../../domain/notes/notebook'); const r = await deleteNotebook(id); pop(); toast.show(`Carnet supprimé${r.restored ? ` · ${r.restored} note${r.restored > 1 ? 's' : ''} d’origine rendue${r.restored > 1 ? 's' : ''}` : ''}`, { undo: r.undo }); return }
+        const undo = await deleteNote(id); pop(); toast.show('Note supprimée', { undo })
+      }}>Supprimer</Button></>} />
       <div className="px-4">
         <input className="w-full bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-ink-3" placeholder="Titre (facultatif)" value={title} onChange={(e) => setTitle(e.target.value)} />
         {/* V0.33 : modèles pour une note vierge (réunion, appel, idée, voyage, lecture, liste à cocher) */}
@@ -266,11 +294,18 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             } catch { toast.show('Photo impossible à ajouter') }
           }} />
         </div>
-        {note && !editing && body.trim() && (
+        {note && !editing && body.trim() && !note.notebook && (
           <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={formatNow}>
             {formatting ? 'Mise en forme…' : '✨ Mettre en forme'}
           </button>
         )}
+        {/* V0.48 : carnet de projet : mise au propre à la demande (IA, seulement les rubriques qui ont reçu du nouveau) */}
+        {note?.notebook && !editing && tidyable(note).length > 0 && (
+          <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={tidyNow}>
+            {formatting ? 'Je regroupe…' : `✨ Mettre au propre (${tidyable(note).length} rubrique${tidyable(note).length > 1 ? 's' : ''} à regrouper)`}
+          </button>
+        )}
+        {note?.notebook && <NotebookSources bookId={id} />}
         {note && (
           <div className="card mt-3 space-y-3 p-3">
             <label className="flex items-center gap-3">
@@ -346,5 +381,27 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
         {note && note.keywords.length > 0 && <p className="mt-4 text-[12px] text-ink-3">Mots-clés : {note.keywords.join(', ')}</p>}
       </div>
     </>
+  )
+}
+
+/** V0.48 : les notes d'origine d'un carnet, à relire ou à ressortir. */
+function NotebookSources({ bookId }: { bookId: string }) {
+  const { push } = useNav()
+  const toast = useToast()
+  const sources = useLiveQuery(() => import('../../domain/notes/notebook').then((m) => m.notebookSources(bookId)), [bookId], [])
+  if (!sources.length) return null
+  return (
+    <details className="card mt-3 p-3">
+      <summary className="cursor-pointer text-[14px] font-semibold text-ink-2">Sources · {sources.length} note{sources.length > 1 ? 's' : ''} d’origine</summary>
+      <p className="mt-1 text-[12.5px] text-ink-3">Leur texte est dans le carnet. « Ressortir » en refait une note à part (elle n’y revient plus d’elle-même).</p>
+      <ul className="mt-1 divide-y divide-line">
+        {sources.map((n) => (
+          <li key={n.id} className="flex items-center gap-2 py-2">
+            <span className="min-w-0 flex-1 truncate text-[14px]">{n.title || n.body.split('\n')[0].slice(0, 60) || 'Sans titre'}<span className="block text-[12px] text-ink-3">{new Date(n.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span></span>
+            <button className="tap shrink-0 text-[13px] text-accent" onClick={async () => { const { takeOut } = await import('../../domain/notes/notebook'); const undo = await takeOut(n.id); toast.show('Note ressortie du carnet', { undo, action: { label: 'Ouvrir', run: () => push({ kind: 'note', id: n.id }) } }) }}>Ressortir</button>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }

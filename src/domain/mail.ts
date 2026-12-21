@@ -56,7 +56,8 @@ export interface MailList {
   open?: Record<string, number>
   week: { received: number; important: number; analysed: number; trashed: number; archived: number }
 }
-export interface ActResult { done: string[]; failed: Array<{ id: string; error: string }> }
+/** `local` (V0.47.2) : rangés dans le Cockpit seulement (boîte relayée par l'iPhone ou en pause). */
+export interface ActResult { done: string[]; failed: Array<{ id: string; error: string }>; local?: string[] }
 
 export const CAT_LABEL: Record<MailCat, string> = { action: 'À faire', personne: 'Personne', newsletter: 'Newsletter', notification: 'Notification' }
 export const STATE_LABEL: Record<MailState, string> = { new: 'À traiter', sent: 'Projeté par Jarvis', kept: 'À faire', archived: 'Archivé', trashed: 'Corbeille', moved: 'Rangé', ignored: 'Ignoré', spam: 'Indésirable', snoozed: 'Reporté', waiting: 'En attente de réponse' }

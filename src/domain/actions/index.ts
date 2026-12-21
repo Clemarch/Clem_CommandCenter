@@ -972,7 +972,8 @@ export const TRASH_DAYS = 30
 export async function purgeTrash(now: Date = new Date()): Promise<number> {
   const limit = new Date(now.getTime() - TRASH_DAYS * 86_400_000).toISOString()
   let n = 0
-  const old = <T extends { deletedAt?: string }>(x: T) => Boolean(x.deletedAt && x.deletedAt < limit)
+  // V0.48 : une note entrée dans un carnet n'est pas à la corbeille : c'est une source, gardée tant que le carnet vit
+  const old = <T extends { deletedAt?: string; inNotebook?: string }>(x: T) => Boolean(x.deletedAt && x.deletedAt < limit && !x.inNotebook)
   for (const table of [DB.tasks, DB.listItems, DB.notes, DB.lists] as const) {
     const ids = (await (table as typeof DB.tasks).filter(old).primaryKeys()) as string[]
     await (table as typeof DB.tasks).bulkDelete(ids)

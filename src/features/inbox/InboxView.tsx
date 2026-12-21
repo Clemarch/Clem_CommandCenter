@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { InboxItem, TriageTarget } from '../../db/types'
@@ -14,6 +14,7 @@ import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
 import { MailPeek } from '../mail/MailPeek'
+import { suggestTriage } from '../../domain/rules/inboxRules'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 
@@ -23,6 +24,7 @@ export function InboxView() {
   const items = useLiveQuery(() => db.inbox.where('status').equals('new').reverse().sortBy('createdAt'), [], [] as InboxItem[])
   const lists = useLiveQuery(() => db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray(), [], [])
   const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
+  const refs = useMemo(() => ({ lists: lists.map((l) => ({ id: l.id, slug: l.slug, name: l.name })), resolutions: resolutions.map((r) => ({ id: r.id, slug: r.slug, name: r.name })) }), [lists, resolutions])
   const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
 
   const triage = async (item: InboxItem, target: TriageTarget, refId?: string) => {
@@ -81,11 +83,15 @@ export function InboxView() {
             {it.source !== 'app' && /^IMG_\d+/i.test(it.text ?? '') && (
               <p className="mt-2 text-[12px] text-ink-3">Rappels ne transmet que le nom de la photo. Pour que Jarvis la lise, partage-la avec « Vers Cockpit » ou joins-la dans Jarvis (📎).</p>
             )}
-            {!it.aiPlan && it.suggestion && (
-              <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, it.suggestion!.target, it.suggestion!.refId)}>
-                {it.suggestion.label}<span className="text-[12px] font-normal opacity-70">· {it.suggestion.reason}</span>
-              </Button>
-            )}
+            {/* V0.47.2 : la suggestion se recalcule ici (les anciennes, gardées à la capture, proposaient « Cadeaux Inoushka » à tort) */}
+            {!it.aiPlan && (() => {
+              const sug = suggestTriage({ kind: it.kind, text: it.text, url: it.url }, refs)
+              return sug && (
+                <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, sug.target, sug.refId)}>
+                  {sug.label}<span className="text-[12px] font-normal opacity-70">· {sug.reason}</span>
+                </Button>
+              )
+            })()}
             {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte) */}
             <div className="mt-2 grid grid-cols-3 gap-1.5 text-[13px]">
               <Button className="!px-1" onClick={() => triage(it, 'task')}>Tâche</Button>
