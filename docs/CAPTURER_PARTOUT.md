@@ -40,7 +40,7 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
       - **Corps de la requête** : **Formulaire**, avec trois champs :
         - Texte, clé `consigne`, valeur *Entrée demandée* ;
         - Texte, clé `texte`, valeur *Texte* ;
-        - Fichier, clé `image`, valeur *Si le résultat* (les images redimensionnées).
+        - Fichier, clé `image`, valeur *Image redimensionnée* (la sortie de Redimensionner, en JPEG ; selon la version d'iOS, aussi proposée sous le nom *Si le résultat*). Pas *Images* : elles sont encore en HEIC.
    7. **Afficher la notification** : *Contenu de l'URL* (« Envoyé au Cockpit ✓ (3 images lues) » et le début de ce qui a été lu).
 
 Le raccourci contient ta clé : ne le partage pas.
@@ -53,7 +53,7 @@ Le raccourci contient ta clé : ne le partage pas.
 
 1. Le bloc **Si** ne teste pas une propriété des images (*Album*, *Nom*…). « Si *Album* possède n'importe quelle valeur » est faux pour une photo qui vient d'être prise : la conversion est sautée et `image` part vide. Raccourcis impose *Album* dès qu'on choisit *Images* : compte les images (action **Compter**) et teste *Nombre* > 0.
 1. Le champ `image` est de type **Fichier**, pas Texte.
-2. Sa valeur est la variable bleue **Si le résultat** (la sortie du bloc Si), ou **Image redimensionnée**. Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
+2. Sa valeur est la variable bleue **Image redimensionnée** (ou **Si le résultat**, selon la version d'iOS). Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
 3. **Convertir** est bien réglé sur **JPEG**.
 4. Le bon envoi affiche « Envoyé au Cockpit ✓ (1 image lue) ». Si la notification dit « (texte reçu) », c'est que la photo n'est pas partie.
 
