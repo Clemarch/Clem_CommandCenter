@@ -102,7 +102,7 @@ export interface PastHit { at: string; label: string; kind: 'event' | 'task' | '
  */
 export function parsePastQuestion(raw: string): string | null {
   const t = fold(raw).replace(/^jarvis[\s,:]+/, '').replace(/[?!.]+$/, '').trim()
-  const m = t.match(/^(?:c'etait )?(?:quand|a quand remonte|de quand date)\s+(?:est[- ]ce que\s+)?(?:la derniere fois (?:que|ou)\s+)?(?:suis[- ]je|je suis|j'?ai|ai[- ]je|etais[- ]je|j'etais|on est|est[- ]on|on a|a[- ]t[- ]on)\s+(?:alle[es]?|allee|passe[es]?|vu|fait|eu|ete|appele|rencontre|mange|dine|dejeune|pris|fini|termine|paye|achete)?\s*(?:a |au |aux |a la |a l'|chez |voir |avec |le |la |les |l'|un |une |du |de la |des |mon |ma |mes )?(.+)$/)
+  const m = t.match(/^(?:c'etait |c'est )?(?:quand|a quand remonte|de quand date)\s+(?:est[- ]ce que\s+)?(?:la derniere fois (?:que|ou)\s+)?(?:suis[- ]je|je suis|j'?ai|ai[- ]je|etais[- ]je|j'etais|on est|est[- ]on|on a|a[- ]t[- ]on)\s+(?:alle[es]?|allee|passe[es]?|vu|fait|eu|ete|appele|rencontre|mange|dine|dejeune|pris|fini|termine|paye|achete)?\s*(?:a |au |aux |a la |a l'|chez |voir |avec |le |la |les |l'|un |une |du |de la |des |mon |ma |mes )?(.+)$/)
     ?? t.match(/^(?:la )?derniere fois (?:que |ou )?(?:je suis |j'?ai |on a |on est )?(?:alle[es]? |vu |fait |eu |appele |passe |ete )?(?:a |au |aux |a la |a l'|chez |voir |avec |le |la |les |l'|mon |ma |mes )?(.+)$/)
   const q = m?.[1]?.trim().replace(/^(?:le |la |les |l'|un |une |du |de la |des |mon |ma |mes |son |sa |ses )/, '').trim()
   return q && q.length >= 2 && !/^(?:fait|vu|eu)$/.test(q) ? q : null

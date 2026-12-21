@@ -85,7 +85,7 @@ export function slotsMessage(slots: Slot[], who?: string): string {
 export function parseSlotAsk(raw: string, now: Date = new Date()): SlotAsk | null {
   const text = raw.replace(/[’]/g, "'").replace(/^jarvis[\s,:]+/i, '').trim().replace(/[?!.]+$/, '')
   const s = stripAccents(text.toLowerCase())
-  const asks = /^(?:propose[rz]?(?:[- ]moi| lui| leur)?|envoie[rz]?(?:[- ]lui)?|donne[rz]?(?:[- ]moi)?|trouve[rz]?(?:[- ]moi)?|cherche[rz]?(?:[- ]moi)?)\s+(?:(\d|un|une|deux|trois|quatre|cinq)\s+)?(?:creneaux?|dispos?|disponibilites?|horaires?)\b/.test(s)
+  const asks = /^(?:propose[rz]?(?:[- ](?:moi|lui|leur))?|envoie[rz]?(?:[- ]lui)?|donne[rz]?(?:[- ]moi)?|trouve[rz]?(?:[- ]moi)?|cherche[rz]?(?:[- ]moi)?)\s+(?:(\d|un|une|deux|trois|quatre|cinq)\s+)?(?:creneaux?|dispos?|disponibilites?|horaires?)\b/.test(s)
     || /^(?:mes|quelles? sont mes|c'est quoi mes) (?:dispos?|disponibilites?)\b/.test(s)
     || /^quand (?:suis[- ]je|je suis|est[- ]ce que je suis) (?:dispo|disponible|libre)\b/.test(s)
   if (!asks) return null

@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.50.1 : attentes, plus de façons de le dire
+
+- **Nouvelles formes comprises** : « délègue à Marie l’organisation du pot », « demande à Paul de faire les plans », « j’attends que Léa me rappelle », « relance Paul pour le devis lundi ». Les articles sont gardés : « Réponse du notaire », « Délégué au plombier », « En attente de la mutuelle ».
+- **Ce que tu attends** : « qu’est-ce que j’attends ? », « j’attends quoi de Paul ? », « mes délégations », « qu’ai-je délégué à Marie ? » : la liste, la plus ancienne d’abord, avec celles à relancer.
+- « c’est quand la dernière fois que… », « propose-lui 2 créneaux… » sont compris ; les notes de compte rendu sans IA ont un titre en majuscule.
+
 ## V0.50 : mémoire et équilibre (vague 4)
 
 - **Journal de vie** (Suivi) : une ligne par jour, sans rien écrire : rendez-vous, tâches faites, focus, suivis, notes, nuit et pas. « qu’est-ce que j’ai fait hier ? », « mon journal de la semaine ».
