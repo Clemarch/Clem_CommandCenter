@@ -371,6 +371,7 @@ const VISION_PROMPT = `Tu lis des photos ou des captures d'écran envoyées à u
 Retranscris en français, fidèlement et sans rien inventer, toutes les informations utiles : textes, prix, tarifs, horaires, dates, adresses, numéros, noms, conditions.
 Garde les tableaux et grilles tarifaires sous forme de tableau Markdown. Garde la langue d'origine des noms propres.
 Capture d'écran (e-mail, SMS, appli, billet, réservation, suivi de colis, confirmation) : termine par une section « ## Repères » qui liste, une ligne chacun et seulement s'ils sont visibles : dates (avec l'année si elle apparaît, le jour de la semaine sinon), heures, lieux et adresses, horaires d'ouverture, références (n° de commande, de réservation, de suivi, code de retrait), montants, expéditeur, échéance ou date limite.
+Une page qui demande seulement d'ouvrir une appli ou de se connecter (« Voir cette publication dans l'appli », « Se connecter », « S'inscrire ») ne contient rien d'utile : pour cette image, écris seulement « MUR ».
 Si une image n'a pas de texte, décris-la en une ou deux phrases. Sépare les images par une ligne « --- image suivante --- ».
 Commence par une ligne « # Titre » de 3 à 7 mots qui dit ce que c'est (ex. « # Tarifs ferry Koh Tao 2026 »), puis le contenu, sans introduction ni commentaire.`
 
@@ -529,6 +530,13 @@ export function loneLink(texts) {
   return rest.split(/\s+/).filter(Boolean).length <= 12 ? unique[0] : null
 }
 
+/** Retranscription d'un mur de connexion (Instagram, page web fermée) : rien d'utile à garder. */
+export function isLoginWall(t) {
+  const s = String(t || '').trim()
+  if (/^(?:#[^\n]*\n+)?\s*«?\s*MUR\s*»?\.?$/.test(s)) return true
+  return s.length < 700 && /voir cette publication dans l.appli|utilisez l.appli pour voir|see this post in the app|use the app to see|ouvrir instagram|open instagram|connectez-vous à instagram|log in to (?:see|continue)/i.test(s)
+}
+
 /** La page lue, comme le Cockpit la met en forme (pageAsContent). */
 function pageContent(p) {
   const label = p.kind === 'instagram' ? (p.media === 'reel' ? 'Reel Instagram' : 'Publication Instagram') : 'Page web'
@@ -568,26 +576,41 @@ async function handleCapture(request, env, fetchImpl) {
   }
   const images = input.images.slice(0, MAX_IMAGES)
   if (input.images.length > MAX_IMAGES) input.skipped.push(`${input.images.length - MAX_IMAGES} image(s) en trop (${MAX_IMAGES} au plus)`)
+  const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
+  // V0.47 : un lien seul (Reel, publication, page) est lu tout de suite : le Cockpit reçoit son contenu,
+  // et la notification du raccourci dit ce qui a été compris.
+  // V0.48.1 : une publication Instagram partagée depuis l'appli arrive aussi avec une image : l'aperçu de la page web
+  // que « Obtenir les images » tire du lien, c'est-à-dire le mur « Voir cette publication dans l'appli ».
+  // Le lien est donc lu même avec des images ; s'il est lu, ces images ne sont pas retranscrites.
+  const lone = !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
+  const loneUrl = lone ? safeUrl(lone) : null
+  const link = images.length && !(loneUrl && instagramCode(loneUrl)) ? null : lone
+  let page = null
+  if (link) {
+    try { page = await readFull(env, link, fetchImpl) } catch { page = null }
+    if (!page || page.error) page = null
+    else await countUsage(env.DB, 'lecture-lien')
+  }
   const parts = []
   let read = 0
-  if (images.length) {
+  let wall = 0
+  if (images.length && !page) {
     if (!env.ANTHROPIC_KEY) parts.push(`[${images.length} image(s) reçue(s) mais non lue(s) : ajoute le secret ANTHROPIC_KEY pour l'analyse des photos]`)
-    else { parts.push(await readImages(env, images, fetchImpl)); read = images.length }
+    else {
+      const seen = (await readImages(env, images, fetchImpl)).split(/\n*--- image suivante ---\n*/)
+      // Le mur de connexion d'Instagram n'apporte rien : il n'est pas gardé
+      const kept = link ? seen.filter((t) => !isLoginWall(t)) : seen
+      wall = seen.length - kept.length
+      read = Math.max(0, images.length - wall)
+      if (kept.length) parts.push(kept.join('\n\n--- image suivante ---\n\n'))
+    }
   }
   // Les PDF ne sont pas lus par l'IA : ils se joignent à une note depuis le Cockpit (Capture › PDF)
   const pdfRead = 0
   for (const p of input.pdfs.slice(0, 3)) parts.push(`[PDF « ${p.name} » reçu mais pas lu : ajoute-le à une note depuis le Cockpit (Capture › PDF), ou partage son texte]`)
   for (const a of input.audios.slice(0, 3)) parts.push(env.GROQ_KEY ? await readAudio(env, a, fetchImpl) : '[vocal reçu mais non transcrit : ajoute le secret GROQ_KEY]')
   const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
-  const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
-  // V0.47 : un lien seul (Reel, publication, page) est lu tout de suite : le Cockpit reçoit son contenu,
-  // et la notification du raccourci dit ce qui a été compris
-  const link = !images.length && !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
-  let page = null
-  if (link) {
-    try { page = await readFull(env, link, fetchImpl) } catch { page = null }
-    if (page && !page.error) { await countUsage(env.DB, 'lecture-lien'); parts.push(pageContent(page)) } else page = null
-  }
+  if (page) parts.push(pageContent(page))
   if (!page) parts.push(...[...new Set(texts)])
   else { const said = texts.join('\n').replace(link, '').replace(/\s+/g, ' ').trim(); if (said) parts.push(`Texte partagé avec le lien : ${said}`) }
   if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
@@ -600,8 +623,8 @@ async function handleCapture(request, env, fetchImpl) {
   const count = await db.prepare('SELECT COUNT(*) AS n FROM entries WHERE box = ?').bind('to-cockpit').first()
   if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : ouvre le Cockpit pour le relever', 429)
   await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), body).run()
-  const pageWhat = page ? (page.kind === 'instagram' ? `${page.media === 'reel' ? 'Reel' : 'publication'} lu${page.transcribed ? ', audio écouté' : page.audio === 'blocked' ? ' sans l’audio (musique protégée)' : ''}` : 'page lue') : ''
-  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
+  const pageWhat = page ? (page.kind === 'instagram' ? `${page.media === 'reel' ? 'Reel lu' : 'publication lue'}${page.transcribed ? ', audio écouté' : page.audio === 'blocked' ? ' sans l’audio (musique protégée)' : ''}` : 'page lue') : ''
+  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', wall && !read ? 'publication Instagram non lue : Instagram demande l’appli' : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
   const shown = page ? String(page.text).replace(/^Légende : /, '') : contenu
   const peek = shown.replace(/\s+/g, ' ').slice(0, 90)
   return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${shown.length > 90 ? '…' : ''} »` : ''}`)

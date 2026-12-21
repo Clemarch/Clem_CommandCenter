@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 // @ts-expect-error module JS autonome, sans types
-import { handle } from './mailbox.js'
+import { handle, isLoginWall } from './mailbox.js'
 
 function fakeD1() {
   const sql = new DatabaseSync(':memory:')
@@ -141,6 +141,60 @@ describe('POST /capture (feuille de partage)', () => {
     const res = await post(heic)
     expect(res.status).toBe(422)
     expect((await box()).length).toBe(1)
+  })
+  it('V0.48.1 : publication Instagram partagée avec l’aperçu de la page : la publication est lue, pas le mur de connexion', async () => {
+    const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: false, owner: { username: 'maldives.spots' }, edge_media_to_caption: { edges: [{ node: { text: 'Les 5 plus beaux bancs de sable des Maldives, accessibles depuis Maafushi en bateau (40 USD).' } }] }, display_url: 'https://cdn.example/p.jpg' } } })
+    const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
+      if (url.includes('instagram.com/p/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('texte', 'https://www.instagram.com/p/DZFCTRIj9GF/?evlk=Y2hn')
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'page.jpg')
+    const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    expect(await res.text()).toMatch(/^Envoyé au Cockpit ✓ \(publication lue\)/)
+    // l'aperçu de la page n'est pas retranscrit (seule l'image de la publication peut être décrite)
+    expect(JSON.stringify(calls)).not.toContain(Buffer.from(JPEG).toString('base64'))
+    const [entry] = await box()
+    expect(entry.startsWith('Jarvis \n---\n[Publication Instagram : https://www.instagram.com/p/DZFCTRIj9GF/?evlk=Y2hn]')).toBe(true)
+    expect(entry).toContain('bancs de sable des Maldives')
+  })
+  it('V0.48.1 : publication illisible, l’aperçu n’est que le mur « Voir cette publication dans l’appli » : il n’est pas gardé', async () => {
+    env.ANTHROPIC_KEY = 'sk-ant'
+    const wallText = "# Écran Instagram : voir la publication dans l'appli\nVoir cette publication dans l'appli\nUtilisez l'appli pour voir tous les commentaires et découvrir d'autres publications.\nOuvrir Instagram (bouton grisé)\nS'inscrire (lien bleu)"
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('instagram.com')) return new Response('login', { status: 403 })
+      if (url.includes('anthropic')) {
+        const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
+        calls.push({ url, body })
+        const text = body.tools ? 'RIEN' : wallText
+        return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
+      }
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('texte', 'https://www.instagram.com/p/DZFCTRIj9GF/')
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'page.jpg')
+    const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    expect(await res.text()).toContain('Instagram demande l’appli')
+    const [entry] = await box()
+    expect(entry).toBe('Jarvis \n---\nhttps://www.instagram.com/p/DZFCTRIj9GF/')
+  })
+  it('V0.48.1 : une capture d’écran avec un lien d’un autre site reste lue comme avant', async () => {
+    const form = new FormData()
+    form.append('texte', 'https://example.com/billet')
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'c.jpg')
+    expect(await (await post(form)).text()).toMatch(/1 image lue/)
+    expect((await box())[0]).toContain('1 image(s) lue(s)')
+  })
+  it('mur de connexion reconnu, contenu utile gardé', () => {
+    expect(isLoginWall('# Publication Instagram\nMUR')).toBe(true)
+    expect(isLoginWall("Voir cette publication dans l'appli")).toBe(true)
+    expect(isLoginWall('# Tarifs ferry\n| Aller | 30 € |')).toBe(false)
   })
   it('clé exigée, capture vide refusée', async () => {
     expect((await handle(new Request('https://w.dev/capture', { method: 'POST', body: 'x' }), env)).status).toBe(401)
