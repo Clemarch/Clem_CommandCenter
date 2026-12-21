@@ -46,6 +46,19 @@ describe('actions', () => {
     expect(await db.listItems.get(r.id)).toBeUndefined()
     expect((await db.inbox.get(id))?.status).toBe('new')
   })
+  it('V0.48 : un élément de l’Inbox rangé dans une note ET une liste, annulé en un geste', async () => {
+    const id = await A.captureInbox({ kind: 'text', text: 'Sri Lanka : Cafe Chill à Ella, prévoir du liquide' })
+    const list = (await db.lists.toArray())[0]
+    const r = await A.triageInboxMany(id, [{ target: 'note' }, { target: 'list', refId: list.id }])
+    expect(r.created.map((c) => c.type)).toEqual(['note', 'list'])
+    expect(await db.notes.get(r.created[0].id)).toBeDefined()
+    expect((await db.listItems.get(r.created[1].id))?.listId).toBe(list.id)
+    expect((await db.inbox.get(id))?.status).toBe('triaged')
+    await r.undo()
+    expect(await db.notes.get(r.created[0].id)).toBeUndefined()
+    expect(await db.listItems.get(r.created[1].id)).toBeUndefined()
+    expect((await db.inbox.get(id))?.status).toBe('new')
+  })
   it('valider une tâche récurrente crée la suivante ; annuler la retire', async () => {
     const id = await A.createTask({ title: 'Arroser', recurrence: { mode: 'afterCompletion', every: 3, unit: 'day' } })
     const r = await A.completeTask(id)

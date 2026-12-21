@@ -118,6 +118,33 @@ describe('POST /capture (feuille de partage)', () => {
     expect(entry).toContain('Titre : Reel de @lyon.food')
     expect(entry).toContain('Transcription de l\'audio du Reel : Réservez deux jours avant')
   })
+  it('V0.48 : capture d’écran d’un Reel + son lien copié : les deux sont lus, sans décrire la couverture', async () => {
+    const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: true, product_type: 'clips', owner: { username: 'lanka.trip' }, edge_media_to_caption: { edges: [{ node: { text: 'Nos 5 adresses préférées au Sri Lanka' } }] }, video_url: 'https://cdn.example/r.mp4', display_url: 'https://cdn.example/c.jpg' } } })
+    const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
+    const seen: string[] = []
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      seen.push(url)
+      if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
+      if (url.includes('instagram.com/reel/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+      if (url.endsWith('r.mp4')) return new Response('video', { headers: { 'content-type': 'video/mp4' } })
+      if (url.endsWith('c.jpg')) throw new Error('la couverture ne doit pas être téléchargée')
+      if (url.endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'Le train de Kandy à Ella, réservez la deuxième classe.' }))
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('consigne', 'Sri Lanka')
+    form.append('texte', 'https://www.instagram.com/reel/DLanka9/')
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'ecran.jpg')
+    const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    const msg = await res.text()
+    expect(msg).toMatch(/^Envoyé au Cockpit ✓ \(Reel lu, audio écouté \+ 1 image lue\)/)
+    const [entry] = await box()
+    expect(entry.startsWith('Jarvis Sri Lanka\n---\n')).toBe(true)
+    expect(entry).toContain('[Reel Instagram : https://www.instagram.com/reel/DLanka9/]')
+    expect(entry).toContain('Le train de Kandy à Ella')
+    expect(seen.some((u) => u.endsWith('c.jpg'))).toBe(false)
+  })
   it('V0.48.1 : seul le nom de la photo arrive (champ image vide) : refus clair, rien dans le casier', async () => {
     const form = new FormData()
     form.append('consigne', '')
