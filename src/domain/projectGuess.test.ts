@@ -22,6 +22,14 @@ describe('V0.35 : le projet d’une tâche ou d’une note, sans IA', () => {
     expect(guessProject('Train de nuit pour Chiang Mai', data)?.project.id).toBe('th')
     expect(guessProject('Payer la taxe foncière avant le 15', data)?.project.id).toBe('ad')
   })
+  it('V0.47.2 : un lieu du projet écrit en minuscules (« chiang mai ») suffit', () => {
+    const plain = project('th2', 'Thaïlande')
+    const d = { ...data, projects: [plain, admin], notes: [note('th2', 'Jour 4 : on dort à Chiang Mai, marché du dimanche.'), note('ad', 'Impôts : déclaration.')] }
+    expect(guessProject('Libraire française à chiang mai', d)?.project.id).toBe('th2')
+    // Un mot qui revient dans 3 éléments du projet le signe, même seul
+    const d2 = { ...data, projects: [plain, admin], notes: ['Massage à Pai', 'Bus pour Pai', 'Cascade près de Pai et songthaew'].map((b) => note('th2', b)), tasks: [1, 2, 3].map((i) => ({ id: `s${i}`, title: `Réserver le songthaew ${i}`, projectId: 'th2', status: 'active' }) as Task) }
+    expect(guessProject('Prix du songthaew', d2)?.project.id).toBe('th2')
+  })
   it('ne propose rien en cas de doute', () => {
     expect(guessProject('Acheter du pain', data)).toBeUndefined()
     expect(guessProject('Appeler maman', data)).toBeUndefined()

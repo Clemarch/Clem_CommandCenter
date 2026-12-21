@@ -27,6 +27,16 @@ export function keywords(text: string): string[] {
 
 const MAX_NOTE = 3000
 
+/**
+ * V0.47.2 : noms propres de plusieurs mots (« Chiang Mai », « Koh Lipe », « Wat Pho ») tirés du contenu d'un projet.
+ * `keywords` ignore les mots de moins de 5 lettres : « mai » disparaissait, et « chiang » seul ne suffisait pas.
+ */
+const PROPER = /\p{Lu}[\p{L}'’-]*(?:[ -]\p{Lu}[\p{L}'’-]*)+/gu
+const NOT_NAME = /^(?:le|la|les|l|un|une|des|du|de|d|mon|ma|mes|ton|ta|tes|son|sa|ses|on|je|il|elle|nous|jour|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) /
+export function placeNames(text: string): string[] {
+  return [...new Set([...text.matchAll(PROPER)].map((m) => normalizePhrase(m[0])).filter((n) => n.length >= 6 && n.split(' ').length <= 4 && !NOT_NAME.test(n)))]
+}
+
 export function guessProject(text: string, data: ProjectData): ProjectGuess | undefined {
   const projects = data.projects.filter((p) => !p.deletedAt && p.status !== 'done')
   if (!projects.length) return undefined
@@ -34,6 +44,7 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
   if (!asked.length) return undefined
   const strong = new Map<string, Set<string>>()
   const vocab = new Map<string, Set<string>>()
+  const names = new Map<string, Set<string>>(), signature = new Map<string, Set<string>>()
   for (const p of projects) {
     strong.set(p.id, new Set(keywords([p.name, ...(p.stages ?? []).map((s) => s.name)].join(' '))))
     const lists = (data.lists ?? []).filter((l) => l.projectId === p.id && !l.deletedAt)
@@ -46,7 +57,14 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
       ...(data.listItems ?? []).filter((i) => listIds.has(i.listId) && !i.deletedAt).map((i) => `${i.text} ${i.summary ?? ''}`),
     ]
     vocab.set(p.id, new Set(keywords(parts.join(' '))))
+    names.set(p.id, new Set(placeNames([p.name, ...(p.stages ?? []).map((x) => x.name), ...parts].join(' . '))))
+    // Mot « signature » : présent dans au moins 3 éléments du projet (notes, tâches…), même écrit en minuscules
+    const count = new Map<string, number>()
+    for (const part of parts) for (const w of keywords(part)) count.set(w, (count.get(w) ?? 0) + 1)
+    signature.set(p.id, new Set([...count].filter(([, n]) => n >= 3).map(([w]) => w)))
   }
+  const said = ` ${normalizePhrase(text)} `
+  const nameSpread = (n: string) => projects.filter((p) => names.get(p.id)!.has(n)).length
   // Rareté : un mot présent dans un seul projet vaut 1, dans deux 0,5…
   const spread = (w: string) => projects.filter((p) => vocab.get(p.id)!.has(w) || strong.get(p.id)!.has(w)).length
   const scored = projects.map((p) => {
@@ -58,6 +76,12 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
       hit.push(w)
       score += (s ? 2 : 1) / spread(w)
     }
+    // Un nom de lieu du projet cité tel quel (« chiang mai », même en minuscules) vaut le nom du projet
+    for (const n of names.get(p.id)!) {
+      if (!said.includes(` ${n} `)) continue
+      hit.push(n)
+      score += 2 / nameSpread(n)
+    }
     return { project: p, score, words: hit }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score)
   const best = scored[0]
@@ -65,7 +89,7 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
   // Assez sûr : le nom du projet (ou d'une étape), ou deux mots propres à ce projet ; et nettement devant le suivant
   // Un nom propre rare (« Rajadamnern ») suffit à lui seul : capitalisé dans le texte (hors premier mot), propre à ce projet
   const proper = new Set(keywords(text.split(/\s+/).slice(1).filter((w) => /^\p{Lu}/u.test(w)).join(' ')))
-  const sure = best.score >= 2 || best.words.some((w) => proper.has(w) && w.length >= 7 && spread(w) === 1)
+  const sure = best.score >= 2 || best.words.some((w) => (proper.has(w) && w.length >= 7 && spread(w) === 1) || (signature.get(best.project.id)!.has(w) && spread(w) === 1))
   const clear = !scored[1] || best.score >= scored[1].score * 2
   return sure && clear ? best : undefined
 }
