@@ -7,7 +7,7 @@ import { Sheet } from '../../ui/Sheet'
 import { AttachmentView } from '../../ui/Attachment'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
-import { dismissInbox, triageInbox } from '../../domain/actions'
+import { dismissInbox, triageInboxMany } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
 import type { Screen } from '../../app/nav'
@@ -18,6 +18,9 @@ import { suggestTriage } from '../../domain/rules/inboxRules'
 import { onlyPhotoName } from '../../domain/jarvis/capture'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
+const SHORT: Record<TriageTarget, string> = { task: 'Tâche', list: 'Liste', note: 'Note', resolution: 'Suivi' }
+/** V0.48 : un choix de rangement ; plusieurs par élément (une note ET une liste). */
+interface Pick { target: TriageTarget; refId?: string; name?: string }
 
 export function InboxView() {
   const { pop, push } = useNav()
@@ -27,12 +30,29 @@ export function InboxView() {
   const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
   const refs = useMemo(() => ({ lists: lists.map((l) => ({ id: l.id, slug: l.slug, name: l.name })), resolutions: resolutions.map((r) => ({ id: r.id, slug: r.slug, name: r.name })) }), [lists, resolutions])
   const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
+  // V0.48 : les choix cochés de chaque élément, rangés ensemble par « Ranger »
+  const [picks, setPicks] = useState<Record<string, Pick[]>>({})
+  const picksOf = (id: string) => picks[id] ?? []
+  const toggle = (item: InboxItem, p: Pick) => setPicks((all) => {
+    const cur = all[item.id] ?? []
+    const same = (x: Pick) => x.target === p.target && x.refId === p.refId
+    return { ...all, [item.id]: cur.some(same) ? cur.filter((x) => !same(x)) : [...cur, p] }
+  })
+  const chosen = (item: InboxItem, target: TriageTarget) => picksOf(item.id).filter((x) => x.target === target)
 
-  const triage = async (item: InboxItem, target: TriageTarget, refId?: string) => {
+  const triage = async (item: InboxItem, chosenPicks: Pick[]) => {
     setPicker(null)
-    const r = await triageInbox(item.id, target, refId)
-    const screen: Screen | undefined = target === 'task' ? { kind: 'task', id: r.id } : target === 'note' ? { kind: 'note', id: r.id } : target === 'list' && refId ? { kind: 'list', id: refId } : undefined
-    toast.show(LABEL[target], { undo: r.undo, action: screen ? { label: 'Ouvrir', run: () => push(screen) } : undefined })
+    if (!chosenPicks.length) return
+    const r = await triageInboxMany(item.id, chosenPicks.map(({ target, refId }) => ({ target, refId })))
+    setPicks((all) => { const { [item.id]: _, ...rest } = all; return rest })
+    const first = r.created[0]
+    const screen: Screen | undefined = first.type === 'task' ? { kind: 'task', id: first.id } : first.type === 'note' ? { kind: 'note', id: first.id } : first.type === 'list' && first.refId ? { kind: 'list', id: first.refId } : undefined
+    const msg = r.created.length > 1 ? `Rangé à ${r.created.length} endroits` : LABEL[first.type]
+    toast.show(msg, { undo: r.undo, action: screen ? { label: 'Ouvrir', run: () => push(screen) } : undefined })
+  }
+  const pickFromSheet = (item: InboxItem, kind: 'list' | 'resolution', x: { id: string; name: string }) => {
+    setPicker(null)
+    toggle(item, { target: kind, refId: x.id, name: x.name })
   }
   const [busyId, setBusyId] = useState<string | null>(null)
   const toAgenda = async (item: InboxItem) => {
@@ -88,28 +108,36 @@ export function InboxView() {
             {!it.aiPlan && !nameOnly && (() => {
               const sug = suggestTriage({ kind: it.kind, text: it.text, url: it.url }, refs)
               return sug && (
-                <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, sug.target, sug.refId)}>
+                <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, [{ target: sug.target, refId: sug.refId }])}>
                   {sug.label}<span className="text-[12px] font-normal opacity-70">· {sug.reason}</span>
                 </Button>
               )
             })()}
-            {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte) */}
+            {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte).
+                V0.48 : Tâche, Note, Liste et Suivi se cochent, plusieurs à la fois (une note ET une liste), puis « Ranger ». */}
             <div className="mt-2 grid grid-cols-3 gap-1.5 text-[13px]">
-              <Button className="!px-1" onClick={() => triage(it, 'task')}>Tâche</Button>
+              <Button className="!px-1" variant={chosen(it, 'task').length ? 'tinted' : 'soft'} aria-pressed={chosen(it, 'task').length > 0} onClick={() => toggle(it, { target: 'task' })}>{chosen(it, 'task').length ? '✓ ' : ''}Tâche</Button>
               <Button className="!px-1" disabled={!it.text?.trim() || busyId === it.id} onClick={() => toAgenda(it)}>{busyId === it.id ? '…' : 'Agenda'}</Button>
-              <Button className="!px-1" onClick={() => triage(it, 'note')}>Note</Button>
-              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'list' })}>Liste</Button>
-              <Button className="!px-1" onClick={() => setPicker({ item: it, kind: 'resolution' })}>Suivi</Button>
+              <Button className="!px-1" variant={chosen(it, 'note').length ? 'tinted' : 'soft'} aria-pressed={chosen(it, 'note').length > 0} onClick={() => toggle(it, { target: 'note' })}>{chosen(it, 'note').length ? '✓ ' : ''}Note</Button>
+              <Button className="!px-1" variant={chosen(it, 'list').length ? 'tinted' : 'soft'} aria-pressed={chosen(it, 'list').length > 0} onClick={() => setPicker({ item: it, kind: 'list' })}>{chosen(it, 'list').length ? `✓ Liste${chosen(it, 'list').length > 1 ? ` ×${chosen(it, 'list').length}` : ''}` : 'Liste'}</Button>
+              <Button className="!px-1" variant={chosen(it, 'resolution').length ? 'tinted' : 'soft'} aria-pressed={chosen(it, 'resolution').length > 0} onClick={() => setPicker({ item: it, kind: 'resolution' })}>{chosen(it, 'resolution').length ? '✓ ' : ''}Suivi</Button>
               <Button className="!px-1" variant="ghost" onClick={() => dismiss(it)}>Jeter</Button>
             </div>
+            {picksOf(it.id).length > 0 && (
+              <Button variant="primary" className="mt-2 w-full" onClick={() => triage(it, picksOf(it.id))}>
+                Ranger : {picksOf(it.id).map((p) => p.name ?? SHORT[p.target]).join(' + ')}
+              </Button>
+            )}
           </article>
         ) })}
       </div>
       <Sheet open={!!picker} onClose={() => setPicker(null)} title={picker?.kind === 'list' ? 'Vers quelle liste ?' : 'Quel suivi ?'}>
         <div className="grid gap-2 pb-2">
-          {(picker?.kind === 'list' ? lists : resolutions).map((x) => (
-            <Button key={x.id} className="justify-start" onClick={() => picker && triage(picker.item, picker.kind, x.id)}>{x.name}</Button>
-          ))}
+          {picker && <p className="text-[12.5px] text-ink-3">Coche aussi Note ou Tâche si besoin, puis « Ranger ».</p>}
+          {(picker?.kind === 'list' ? lists : resolutions).map((x) => {
+            const on = !!picker && picksOf(picker.item.id).some((p) => p.target === picker.kind && p.refId === x.id)
+            return <Button key={x.id} className="justify-start" variant={on ? 'tinted' : 'soft'} onClick={() => picker && pickFromSheet(picker.item, picker.kind, x)}>{on ? '✓ ' : ''}{x.name}</Button>
+          })}
         </div>
       </Sheet>
     </>

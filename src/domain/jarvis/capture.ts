@@ -46,7 +46,13 @@ export function onlyPhotoName(item: { text?: string; attachmentId?: string }): b
 const TASKS = /(?:\bt[aâ]ches?\b|\b[àa] faire\b|\btodo\b|\bactions?\b|\bce que (?:je dois|j'ai [àa]) faire\b|\bqu'est-ce que je dois\b|\bextrai[st])/i
 /** Consigne qui demande un événement (V0.13) : l'IA lit les dates et le lieu dans le contenu. */
 const EVENT_WORDS = /\b(?:agenda|calendrier|calendar|[ée]v[ée]nements?|rdv|rendez-vous|billets?|r[ée]servation|invitation|convocation)\b/i
-const NOTE_VERB = /^(?:note[rz]?|prends? note(?: de)?|garde[rz]?|retiens|range[rz]?|classe[rz]?|sauve(?:garde)?[rz]?|archive[rz]?|enregistre[rz]?|m[ée]mo|mets?|ajoute[rz]?|colle[rz]?)\b/i
+/**
+ * V0.48 : seule une consigne qui dit « note » reste une note sans IA. « garde », « range », « Sri Lanka »… passent
+ * par l'IA, qui sépare les adresses (liste) du savoir (note). Sans IA, la note de secours garde le projet.
+ */
+const NOTE_VERB = /^(?:note[rz]?|prends? note(?: de)?|m[ée]mo|en note)\b/i
+/** Verbes de rangement : enlevés de la consigne pour trouver le projet visé. */
+const KEEP_VERB = /^(?:garde[rz]?|retiens|range[rz]?|classe[rz]?|sauve(?:garde)?[rz]?|archive[rz]?|enregistre[rz]?|mets?|ajoute[rz]?|colle[rz]?)\b/i
 const FILLER = /^(?:[çc]a|cela|ceci|ce|cette|ces|les infos?|l'info|tout [çc]a|tout|le tout|la photo|les photos|la capture|le mail|l'e-?mail|le message|ces infos?)\b\s*/i
 
 /** « … pour (le projet) la Thaïlande » → le projet et la consigne sans cette fin. */
@@ -58,7 +64,7 @@ function projectTail(consigne: string, ctx: Ctx): { rest: string; projectId?: st
     const p = findProject(m[1], ctx)
     if (p) return { rest: s.slice(0, m.index).trim(), projectId: p.id }
   }
-  if (ctx.projects.length && !NOTE_VERB.test(s)) {
+  if (ctx.projects.length && !NOTE_VERB.test(s) && !KEEP_VERB.test(s)) {
     const p = findProject(s, ctx, 0.6)
     if (p) return { rest: '', projectId: p.id }
   }
@@ -83,8 +89,9 @@ export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Comm
   // E-mail relevé par la boîte aux lettres (V0.27) : c'est à l'IA de comprendre la situation
   if (!consigne || consigne === MAIL_CONSIGNE || TASKS.test(consigne) || EVENT_WORDS.test(consigne)) return null
   const { rest, projectId } = projectTail(consigne, ctx)
-  const isNote = NOTE_VERB.test(rest) || (!rest && projectId)
-  if (isNote) {
+  // « garde ça », « range pour le Sri Lanka », « Sri Lanka » seul : l'IA choisit liste, note ou les deux
+  if (KEEP_VERB.test(rest) || (!rest && projectId)) return null
+  if (NOTE_VERB.test(rest)) {
     const what = rest.replace(NOTE_VERB, '').replace(/^\s*(?:que|qu'|de|d'|en note|dans les notes)\s*/i, '').replace(FILLER, '').replace(/^[\s:,-]+|[\s:,.-]+$/g, '').trim()
     const title = what.length >= 3 ? cap(what).slice(0, 80) : titleFrom(c.contenu, now)
     return { kind: 'note', title, body: c.contenu, projectId, tags: [] }

@@ -26,7 +26,7 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 2. Touche **ⓘ** (en bas) › active **Afficher dans la feuille de partage**. Garde tous les types proposés (Images, Texte, URL, Pages web Safari, Fichiers PDF, Médias, Fichiers).
 3. Sous la première action, si **Aucune entrée** est proposé, choisis **Utiliser le presse-papiers** : le raccourci marche aussi après un simple Copier.
 4. Ajoute les actions, dans l'ordre :
-   1. **Demander une entrée** : type **Texte**, question `Quoi en faire ? (vide = Jarvis range)`. Tu peux taper ou toucher le micro du clavier pour dicter.
+   1. **La consigne** : un menu d'un toucher (recommandé, V0.48), ou une question à taper. Voir « Le menu de consignes » juste en dessous. Version simple : **Demander une entrée**, type **Texte**, question `Quoi en faire ? (vide = Jarvis range)` ; tu peux taper ou toucher le micro du clavier pour dicter.
    2. **Obtenir les images de** *Entrée du raccourci*.
    3. **Compter** *Éléments* dans *Images*, puis **Si** *Nombre* **est supérieur à** `0` (un Si posé directement sur *Images* bascule tout seul sur sa propriété *Album*, vide pour une photo qu'on vient de prendre) :
       - **Convertir** *Images* en **JPEG**, qualité 70 % (les photos de l'iPhone sont en HEIC, que l'IA ne lit pas) ;
@@ -44,6 +44,34 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
    7. **Afficher la notification** : *Contenu de l'URL* (« Envoyé au Cockpit ✓ (3 images lues) » et le début de ce qui a été lu).
 
 Le raccourci contient ta clé : ne le partage pas.
+
+### Le menu de consignes (V0.48) : un toucher au lieu de taper
+
+Sans un mot, le Cockpit devine d'après le contenu, et une capture de Spotify ou de Shazam finit déjà dans « Musique à écouter ». Mais un mot lève le doute : la même capture d'un resto peut être une bonne adresse, une astuce ou une chose à faire. Le menu le donne en un toucher, sans clavier.
+
+Remplace l'action 4.1 par :
+
+1. **Choisir dans le menu**, invite `Quoi en faire ?`, avec ces choix :
+   `🤖 Jarvis décide` · `🎵 À écouter` · `📍 Bonne adresse` · `💡 Astuces et avis` · `✅ À faire` · `📝 Note` · `✏️ Préciser…`
+2. Sous chaque choix, une action **Texte** :
+   - 🤖 Jarvis décide : laisse le texte vide ;
+   - 🎵 À écouter : `à écouter` ;
+   - 📍 Bonne adresse : `bonne adresse` ;
+   - 💡 Astuces et avis : `astuces et avis` ;
+   - ✅ À faire : `à faire` ;
+   - 📝 Note : `note ça` ;
+   - ✏️ Préciser… : pas de Texte, mais **Demander une entrée** (type Texte, `Quoi en faire ?`) pour dicter « bonne adresse pour le Sri Lanka », « cadeau pour Inoushka », « à écouter avec Inoushka ».
+3. **Fin du menu**. Dans l'action **Obtenir le contenu de l'URL**, le champ `consigne` prend *Résultat du menu*.
+
+| Choix | Ce que le Cockpit en fait |
+| --- | --- |
+| 🎵 À écouter | Un élément 🎵 « Titre — Artiste » dans la liste **Musique à écouter** (créée la première fois). |
+| 📍 Bonne adresse | Un élément 📍 par adresse, dans la liste d'adresses du pays ou de la ville (**Adresses Sri Lanka**…), rattachée au projet du voyage. |
+| 💡 Astuces et avis | La note **« <Pays> : astuces et avis »**, complétée si elle existe, sinon créée. |
+| ✅ À faire | Une tâche par chose à faire, avec ses dates. |
+| 📝 Note | Une note avec tout le contenu, sans IA. |
+
+Ajoute ce menu aussi à **Écran → Cockpit** (§3) : c'est le raccourci qui n'avait aucune question. Le menu s'affiche après la capture, il n'apparaît donc pas dessus.
 
 ### La photo arrive sous la forme « IMG_4827 » (V0.48.1)
 
@@ -89,11 +117,22 @@ Pour un vocal (WhatsApp, Dictaphone) ou un fichier audio, ajoute un quatrième c
 - **Vocal reçu** (WhatsApp) : appui long › **Transférer** › **Partager** › **Vers Cockpit**.
 - **Copié** : copie un texte dans n'importe quelle app, puis lance Vers Cockpit depuis le Centre de contrôle (§6).
 
+### Liste ou note : la règle (V0.48)
+
+- Une **liste** énumère des choses qu'on choisira ou cochera plus tard : adresses, restos, spots, films, musiques, livres, cadeaux. Un élément par chose, court, avec l'adresse, les horaires, le prix.
+- Une **note** garde le savoir qu'on relit avant d'agir : astuces, avis, pièges à éviter, budget, saisons, usages. Rédigée, avec une section par thème (Se déplacer, Argent, Santé et sécurité, Culture et usages, Saisons et météo, À éviter, Avis), et la source de chaque avis.
+- Un contenu qui mélange les deux donne **les deux**. Exemple : deux captures sur le Sri Lanka, avec 5 adresses et des conseils (train Kandy–Ella en 2e classe réservée, prévoir du liquide, éviter la côte ouest en mai). Les 5 adresses vont dans **Adresses Sri Lanka**, les conseils dans **Sri Lanka : astuces et avis**. La capture suivante sur le Sri Lanka complète ces deux-là, sans en créer d'autres.
+- Une liste déjà là pour ce pays (« Recommandations Thaïlande », « Lieux Lyon ») est réutilisée telle quelle.
+
+Dans l'**Inbox**, tu peux aussi le faire à la main : **Tâche**, **Note**, **Liste** et **Suivi** se cochent, plusieurs à la fois (une note **et** une liste), puis **Ranger**. **Annuler** défait le tout.
+
 ### Ce que Jarvis fait de la consigne
 
 | Tu dis | Résultat |
 | --- | --- |
-| « note ça pour la Thaïlande », « garde les tarifs pour le projet X », « Thaïlande » | Une note dans le projet, avec tout le contenu lu. Titre : ce que tu as dit, sinon le titre trouvé par l'IA. Sans IA. |
+| « note ça pour la Thaïlande », « note les tarifs pour le projet X » | Une note dans le projet, avec tout le contenu lu. Titre : ce que tu as dit, sinon le titre trouvé par l'IA. Sans IA. |
+| « Sri Lanka », « garde ça pour le Sri Lanka », « range » (V0.48) | L'IA trie : les adresses dans la liste **Adresses Sri Lanka** (un élément par lieu), les astuces et avis dans la note **Sri Lanka : astuces et avis** (complétée, jamais en double). Les deux dans le projet. Sans IA : une note dans le projet. |
+| « à écouter », « bonne adresse », « astuces et avis » | Voir le menu de consignes ci-dessus. |
 | « crée les tâches », « qu'est-ce que je dois faire ? » | L'IA lit le contenu et crée une tâche par action, avec dates et échéances. |
 | « rappelle-moi de payer ça vendredi » | Une tâche datée, avec le contenu en détail. Sans IA. |
 | rien | L'IA choisit (note ou tâches). Si elle n'est pas sûre, la proposition attend dans l'Inbox. |
@@ -265,6 +304,23 @@ Dans Instagram : **Partager** (l'avion en papier) › fais défiler la rangée d
 
 Le raccourci « Vers Cockpit » du §1 marche aussi : laisse la question vide.
 
+### Capture d'écran d'un Reel (V0.48)
+
+Le lien seul donne la légende et l'audio, mais pas ce qui s'affiche à l'écran à un instant précis (le nom d'un resto en surimpression, une liste, un prix). La capture le donne. Les deux ensemble, c'est le Reel compris en entier.
+
+**Le geste** : dans le Reel, au bon moment, **Partager** (l'avion en papier) › **Copier le lien**, puis touche deux fois le dos de l'iPhone (**Écran → Cockpit**, §3). Le menu de consignes s'affiche : 📍 Bonne adresse, 💡 Astuces et avis, ou 🤖.
+
+La notification dit : « Envoyé au Cockpit ✓ (Reel lu, audio écouté + 1 image lue) ». Sans lien copié, la capture part seule et elle est lue quand même (le @compte et le texte visibles à l'écran).
+
+**Ajouter le lien copié au raccourci Écran → Cockpit** (2 min) :
+
+1. Juste après **Prendre une capture d'écran**, ajoute **Obtenir le presse-papiers**.
+2. **Si** *Presse-papiers* **contient** `instagram.com` : action **Texte** = *Presse-papiers*. **Sinon** : rien. **Fin si**.
+3. Dans **Obtenir le contenu de l'URL**, le champ `texte` prend *Si le résultat*.
+4. À la fin : **Si** *Presse-papiers* **contient** `instagram.com` › **Copier dans le presse-papiers** un **Texte** vide (pour ne pas renvoyer ce lien avec la capture suivante). **Fin si**.
+
+Il faut aussi redéployer le Worker de la boîte aux lettres (`worker/mailbox.js` de la V0.48) : avant, un lien envoyé avec une image n'était pas lu.
+
 ### Ce qui est lu
 
 - La **légende complète**, avec ses retours à la ligne (les hashtags sont gardés, 8 au plus), et l'auteur.
@@ -298,6 +354,7 @@ La feuille de partage d'Instagram ne peut pas ouvrir l'app Scriptable. Dans l'ac
 | « HEIC » dans la note | Il manque l'action **Convertir** en JPEG (§1, étape 4.3). |
 | Une seule image lue sur plusieurs | Remplace l'étape 4.3 par **Répéter avec chaque** élément de *Images* (convertir, redimensionner), puis donne *Résultats de la répétition* au champ `image`. |
 | « Scriptable could not present this interaction » | Lancé depuis une feuille de partage, Scriptable ne peut pas s'ouvrir : désactive **Run In App** dans l'action Scriptable du raccourci (§6 ter). |
-| Publication Instagram notée « Voir cette publication dans l'appli » | Corrigé côté serveur (V0.48.1) : l'image que le raccourci tire d'un lien Instagram n'est que l'aperçu de la page web, avec le mur de connexion. Le lien est maintenant lu (légende, auteur, image de la publication) et cet aperçu est ignoré. Rien à changer dans le raccourci : redéploie le Worker. |
+| Publication Instagram notée « Voir cette publication dans l'appli » | Corrigé côté serveur (V0.48.3) : l'image que le raccourci tire d'un lien Instagram n'est que l'aperçu de la page web, avec le mur de connexion. Le lien est maintenant lu (légende, auteur, image de la publication) et cet aperçu est ignoré. Rien à changer dans le raccourci : redéploie le Worker. |
 | Reel « lu sans l'audio (musique protégée) » | Normal pour un Reel sur une musique du catalogue : la légende et l'image de couverture sont lues. |
+| Capture d'un Reel : « 1 image lue » sans « Reel lu » | Le lien n'est pas parti : copie-le juste avant (Partager › Copier le lien), vérifie l'étape « Obtenir le presse-papiers » (§6 ter), et que le Worker est à jour. |
 | Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Synchro automatique montre le dernier échange. |

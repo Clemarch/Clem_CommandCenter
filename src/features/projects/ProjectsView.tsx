@@ -47,7 +47,7 @@ export function ProjectsView() {
       // V0.29 : ce que contient la liste (📍 3 · 🔗 2…), le dernier ajout et la dernière photo
       const kinds = new Map<ListItemKind, number>()
       for (const i of items) if (i.kind && i.kind !== 'item') kinds.set(i.kind, (kinds.get(i.kind) ?? 0) + 1)
-      return { ...l, open: items.length, last: items[0]?.text, photo: items.find((i) => i.kind === 'photo' && i.attachmentId)?.attachmentId, kinds: [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 4) }
+      return { ...l, open: items.length, photo: items.find((i) => i.kind === 'photo' && i.attachmentId)?.attachmentId, kinds: [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 4) }
     }))
   }, [], [])
   const [adding, setAdding] = useState<'project' | 'list' | null>(null)
@@ -80,13 +80,12 @@ export function ProjectsView() {
         <p className="px-1 text-[12.5px] text-ink-3">Une liste garde tout ce que tu veux retrouver : lieux, liens, photos, documents, notes vocales ou écrites. Jarvis y range ce que tu lui partages.</p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {lists.map((l) => (
-            <button key={l.id} onClick={() => push({ kind: 'list', id: l.id })} className="card flex min-h-[112px] flex-col overflow-hidden p-3 text-left active:opacity-70">
+            <button key={l.id} onClick={() => push({ kind: 'list', id: l.id })} className="card flex flex-col overflow-hidden p-3 text-left active:opacity-70">
               <span className="flex items-start gap-2">
                 <span className="min-w-0 flex-1 text-[16px] font-semibold leading-tight tracking-tight">{l.name}</span>
                 {l.photo && <AttachmentView id={l.photo} compact />}
               </span>
               <span className="num mt-1 text-[12.5px] text-ink-3">{l.open} élément{l.open > 1 ? 's' : ''}{l.kinds.length > 0 && ` · ${l.kinds.map(([k, n]) => `${KIND_ICON[k]}${n}`).join(' ')}`}</span>
-              {l.last && <span className="mt-auto line-clamp-2 pt-1 text-[13px] text-ink-2">{l.last}</span>}
             </button>
           ))}
         </div>

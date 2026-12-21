@@ -30,6 +30,17 @@ const groq = async (input: string | URL | Request, init?: RequestInit) => {
   const n = body.messages[0].content.filter((c: { type: string }) => c.type === 'image').length
   return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: `# Tarifs ferry\n${n} image(s) lue(s)` }], usage: { input_tokens: 10, output_tokens: 5 } }), { headers: { 'content-type': 'application/json' } })
 }
+const WALL = "# Écran Instagram : voir la publication dans l'appli\nVoir cette publication dans l'appli\nUtilisez l'appli pour voir tous les commentaires et découvrir d'autres publications.\nOuvrir Instagram (bouton grisé)\nS'inscrire (lien bleu)"
+/** Claude qui ne voit que le mur de connexion d'Instagram dans l'image, et ne trouve rien sur le web. */
+const wallAi = async (input: string | URL | Request, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  if (!url.includes('anthropic')) return groq(input, init)
+  const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
+  calls.push({ url, body })
+  // Seul l'aperçu partagé (le JPEG) est le mur ; la photo de la publication montre la plage
+  const text = body.tools ? 'RIEN' : JSON.stringify(body).includes(Buffer.from(JPEG).toString('base64')) ? WALL : 'Banc de sable et eau turquoise'
+  return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
+}
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
   handle(new Request('https://w.dev/capture', { method: 'POST', body, headers: { Authorization: 'Bearer k', ...headers } }), env, groq)
 const box = async () => (await (await handle(new Request('https://w.dev/box/to-cockpit?format=json', { headers: { Authorization: 'Bearer k' } }), env)).json()).entries.map((e: { text: string }) => e.text)
@@ -118,6 +129,33 @@ describe('POST /capture (feuille de partage)', () => {
     expect(entry).toContain('Titre : Reel de @lyon.food')
     expect(entry).toContain('Transcription de l\'audio du Reel : Réservez deux jours avant')
   })
+  it('V0.48 : capture d’écran d’un Reel + son lien copié : les deux sont lus, sans décrire la couverture', async () => {
+    const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: true, product_type: 'clips', owner: { username: 'lanka.trip' }, edge_media_to_caption: { edges: [{ node: { text: 'Nos 5 adresses préférées au Sri Lanka' } }] }, video_url: 'https://cdn.example/r.mp4', display_url: 'https://cdn.example/c.jpg' } } })
+    const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
+    const seen: string[] = []
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      seen.push(url)
+      if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
+      if (url.includes('instagram.com/reel/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+      if (url.endsWith('r.mp4')) return new Response('video', { headers: { 'content-type': 'video/mp4' } })
+      if (url.endsWith('c.jpg')) throw new Error('la couverture ne doit pas être téléchargée')
+      if (url.endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'Le train de Kandy à Ella, réservez la deuxième classe.' }))
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('consigne', 'Sri Lanka')
+    form.append('texte', 'https://www.instagram.com/reel/DLanka9/')
+    form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'ecran.jpg')
+    const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    const msg = await res.text()
+    expect(msg).toMatch(/^Envoyé au Cockpit ✓ \(Reel lu, audio écouté \+ 1 image lue\)/)
+    const [entry] = await box()
+    expect(entry.startsWith('Jarvis Sri Lanka\n---\n')).toBe(true)
+    expect(entry).toContain('[Reel Instagram : https://www.instagram.com/reel/DLanka9/]')
+    expect(entry).toContain('Le train de Kandy à Ella')
+    expect(seen.some((u) => u.endsWith('c.jpg'))).toBe(false)
+  })
   it('V0.48.1 : seul le nom de la photo arrive (champ image vide) : refus clair, rien dans le casier', async () => {
     const form = new FormData()
     form.append('consigne', '')
@@ -142,39 +180,31 @@ describe('POST /capture (feuille de partage)', () => {
     expect(res.status).toBe(422)
     expect((await box()).length).toBe(1)
   })
-  it('V0.48.1 : publication Instagram partagée avec l’aperçu de la page : la publication est lue, pas le mur de connexion', async () => {
+  it('V0.48.3 : publication Instagram partagée avec l’aperçu de la page : la publication est lue, le mur de connexion n’est pas gardé', async () => {
     const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: false, owner: { username: 'maldives.spots' }, edge_media_to_caption: { edges: [{ node: { text: 'Les 5 plus beaux bancs de sable des Maldives, accessibles depuis Maafushi en bateau (40 USD).' } }] }, display_url: 'https://cdn.example/p.jpg' } } })
     const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
     const ig = async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
       if (url.includes('instagram.com/p/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
-      return groq(input, init)
+      if (url.endsWith('p.jpg')) return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]), { headers: { 'content-type': 'image/png' } })
+      return wallAi(input, init)
     }
     const form = new FormData()
     form.append('texte', 'https://www.instagram.com/p/DZFCTRIj9GF/?evlk=Y2hn')
     form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'page.jpg')
     const res = await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
     expect(await res.text()).toMatch(/^Envoyé au Cockpit ✓ \(publication lue\)/)
-    // l'aperçu de la page n'est pas retranscrit (seule l'image de la publication peut être décrite)
-    expect(JSON.stringify(calls)).not.toContain(Buffer.from(JPEG).toString('base64'))
     const [entry] = await box()
     expect(entry.startsWith('Jarvis \n---\n[Publication Instagram : https://www.instagram.com/p/DZFCTRIj9GF/?evlk=Y2hn]')).toBe(true)
     expect(entry).toContain('bancs de sable des Maldives')
+    expect(entry).not.toContain('Voir cette publication')
   })
-  it('V0.48.1 : publication illisible, l’aperçu n’est que le mur « Voir cette publication dans l’appli » : il n’est pas gardé', async () => {
-    env.ANTHROPIC_KEY = 'sk-ant'
-    const wallText = "# Écran Instagram : voir la publication dans l'appli\nVoir cette publication dans l'appli\nUtilisez l'appli pour voir tous les commentaires et découvrir d'autres publications.\nOuvrir Instagram (bouton grisé)\nS'inscrire (lien bleu)"
+  it('V0.48.3 : publication illisible, l’aperçu n’est que le mur « Voir cette publication dans l’appli » : il n’est pas gardé', async () => {
     const ig = async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('instagram.com')) return new Response('login', { status: 403 })
-      if (url.includes('anthropic')) {
-        const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
-        calls.push({ url, body })
-        const text = body.tools ? 'RIEN' : wallText
-        return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
-      }
-      return groq(input, init)
+      return wallAi(input, init)
     }
     const form = new FormData()
     form.append('texte', 'https://www.instagram.com/p/DZFCTRIj9GF/')
@@ -184,7 +214,7 @@ describe('POST /capture (feuille de partage)', () => {
     const [entry] = await box()
     expect(entry).toBe('Jarvis \n---\nhttps://www.instagram.com/p/DZFCTRIj9GF/')
   })
-  it('V0.48.1 : une capture d’écran avec un lien d’un autre site reste lue comme avant', async () => {
+  it('V0.48.3 : une capture d’écran avec un lien d’un autre site reste lue comme avant', async () => {
     const form = new FormData()
     form.append('texte', 'https://example.com/billet')
     form.append('image', new Blob([JPEG], { type: 'image/jpeg' }), 'c.jpg')

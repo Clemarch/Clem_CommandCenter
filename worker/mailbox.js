@@ -501,13 +501,14 @@ async function readAudio(env, a, fetchImpl) {
 /**
  * Lit un lien comme /read : page web, ou publication Instagram (légende, Reel écouté, image décrite) ;
  * Instagram fermé au serveur : Claude la cherche sur le web. `opts.media === false` : sans audio ni image,
+ * `opts.cover === false` : sans décrire l'image de couverture (une capture d'écran la remplace),
  * `opts.web === false` : sans recherche web.
  */
 async function readFull(env, raw, fetchImpl, opts = {}) {
   // V0.26 : Reel → audio transcrit (Whisper, gratuit) ; publication sans texte → image décrite (Haiku)
   const tools = {
     ...(env.GROQ_KEY && opts.media !== false ? { transcribe: async (buf, type) => (await readAudio(env, { buf, type, name: `reel.${type.includes('webm') ? 'webm' : 'mp4'}` }, fetchImpl)).replace(/^Vocal : /, '').replace(/^\(rien entendu\)$|^\[.*\]$/, '') } : {}),
-    ...(env.ANTHROPIC_KEY && opts.media !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
+    ...(env.ANTHROPIC_KEY && opts.media !== false && opts.cover !== false ? { describe: async (buf, type) => (await readImages(env, [{ buf, type: sniffImage(buf) || type }], fetchImpl)).replace(/^\[.*\]$/, '') } : {}),
   }
   let r = await readPage(raw, fetchImpl, tools)
   // V0.26 : Instagram ferme souvent sa page aux serveurs. Publication illisible ou presque vide :
@@ -579,27 +580,22 @@ async function handleCapture(request, env, fetchImpl) {
   const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
   // V0.47 : un lien seul (Reel, publication, page) est lu tout de suite : le Cockpit reçoit son contenu,
   // et la notification du raccourci dit ce qui a été compris.
-  // V0.48.1 : une publication Instagram partagée depuis l'appli arrive aussi avec une image : l'aperçu de la page web
-  // que « Obtenir les images » tire du lien, c'est-à-dire le mur « Voir cette publication dans l'appli ».
-  // Le lien est donc lu même avec des images ; s'il est lu, ces images ne sont pas retranscrites.
-  const lone = !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
-  const loneUrl = lone ? safeUrl(lone) : null
-  const link = images.length && !(loneUrl && instagramCode(loneUrl)) ? null : lone
-  let page = null
-  if (link) {
-    try { page = await readFull(env, link, fetchImpl) } catch { page = null }
-    if (!page || page.error) page = null
-    else await countUsage(env.DB, 'lecture-lien')
-  }
+  // V0.48 : aussi avec une capture d'écran (« Écran → Cockpit » sur un Reel, lien copié avant) : la capture
+  // montre l'instant vu, le lien apporte la légende et l'audio ; la couverture n'est alors pas décrite.
+  const link = !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
+  const linkUrl = link ? safeUrl(link) : null
+  const igLink = !!(linkUrl && instagramCode(linkUrl))
   const parts = []
   let read = 0
   let wall = 0
-  if (images.length && !page) {
+  if (images.length) {
     if (!env.ANTHROPIC_KEY) parts.push(`[${images.length} image(s) reçue(s) mais non lue(s) : ajoute le secret ANTHROPIC_KEY pour l'analyse des photos]`)
     else {
+      // V0.48.3 : une publication Instagram partagée depuis l'appli arrive avec une image : l'aperçu de la page web
+      // que « Obtenir les images » tire du lien, c'est-à-dire le mur « Voir cette publication dans l'appli ».
+      // Ce mur n'apporte rien : il n'est pas gardé, et la publication est lue par son lien.
       const seen = (await readImages(env, images, fetchImpl)).split(/\n*--- image suivante ---\n*/)
-      // Le mur de connexion d'Instagram n'apporte rien : il n'est pas gardé
-      const kept = link ? seen.filter((t) => !isLoginWall(t)) : seen
+      const kept = igLink ? seen.filter((t) => !isLoginWall(t)) : seen
       wall = seen.length - kept.length
       read = Math.max(0, images.length - wall)
       if (kept.length) parts.push(kept.join('\n\n--- image suivante ---\n\n'))
@@ -610,7 +606,13 @@ async function handleCapture(request, env, fetchImpl) {
   for (const p of input.pdfs.slice(0, 3)) parts.push(`[PDF « ${p.name} » reçu mais pas lu : ajoute-le à une note depuis le Cockpit (Capture › PDF), ou partage son texte]`)
   for (const a of input.audios.slice(0, 3)) parts.push(env.GROQ_KEY ? await readAudio(env, a, fetchImpl) : '[vocal reçu mais non transcrit : ajoute le secret GROQ_KEY]')
   const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
-  if (page) parts.push(pageContent(page))
+  let page = null
+  if (link) {
+    // La couverture est décrite seulement s'il ne reste aucune vraie capture
+    const shot = images.length && !(wall && !read)
+    try { page = await readFull(env, link, fetchImpl, shot ? { cover: false } : {}) } catch { page = null }
+    if (page && !page.error) { await countUsage(env.DB, 'lecture-lien'); parts.push(pageContent(page)) } else page = null
+  }
   if (!page) parts.push(...[...new Set(texts)])
   else { const said = texts.join('\n').replace(link, '').replace(/\s+/g, ' ').trim(); if (said) parts.push(`Texte partagé avec le lien : ${said}`) }
   if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
@@ -624,7 +626,7 @@ async function handleCapture(request, env, fetchImpl) {
   if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : ouvre le Cockpit pour le relever', 429)
   await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), body).run()
   const pageWhat = page ? (page.kind === 'instagram' ? `${page.media === 'reel' ? 'Reel lu' : 'publication lue'}${page.transcribed ? ', audio écouté' : page.audio === 'blocked' ? ' sans l’audio (musique protégée)' : ''}` : 'page lue') : ''
-  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', wall && !read ? 'publication Instagram non lue : Instagram demande l’appli' : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
+  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', wall && !read && !page ? 'publication Instagram non lue : Instagram demande l’appli' : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
   const shown = page ? String(page.text).replace(/^Légende : /, '') : contenu
   const peek = shown.replace(/\s+/g, ' ').slice(0, 90)
   return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${shown.length > 90 ? '…' : ''} »` : ''}`)
