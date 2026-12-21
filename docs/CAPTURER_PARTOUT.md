@@ -45,6 +45,21 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 
 Le raccourci contient ta clé : ne le partage pas.
 
+### La photo arrive sous la forme « IMG_4827 » (V0.48.1)
+
+*Obtenir le texte de l'entrée* (action 5), appliqué à une photo, ne donne que son **nom**. Si le champ Fichier `image` du formulaire est vide, seul ce nom part, et Jarvis n'a rien à lire. Le Worker refuse maintenant ce cas, et la notification du raccourci affiche « Photo non reçue : seul son nom (IMG_4827) est arrivé ». Rien n'est déposé dans le Cockpit.
+
+À vérifier dans le raccourci :
+
+1. Le champ `image` est de type **Fichier**, pas Texte.
+2. Sa valeur est la variable bleue **Si le résultat** (la sortie du bloc Si), ou **Image redimensionnée**. Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
+3. **Convertir** est bien réglé sur **JPEG**.
+4. Le bon envoi affiche « Envoyé au Cockpit ✓ (1 image lue) ». Si la notification dit « (texte reçu) », c'est que la photo n'est pas partie.
+
+Filet de sécurité : si tu as ajouté le champ `fichier` (vocaux, voir plus bas), une photo JPEG ou PNG y est lue même quand `image` est vide.
+
+Un raccourci qui ajoute un **rappel** dans la liste Rappels ne transmet lui aussi que le nom de la photo. Pour les photos, utilise ce raccourci-ci.
+
 ### Clé des raccourcis (recommandé, V0.30)
 
 Plutôt que la clé principale (celle de la synchro, qui peut tout lire), donne aux raccourcis une clé à part qui ne sait que **déposer** dans le Cockpit (`/capture` et l'écriture dans le casier `to-cockpit`). Elle ne lit rien, n'appelle pas l'IA en direct et ne touche ni aux e-mails ni aux rappels. Si un raccourci fuit, tu la changes sans reconfigurer la synchro.

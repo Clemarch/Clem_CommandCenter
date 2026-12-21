@@ -26,6 +26,23 @@ export function splitCapture(text?: string): Capture | null {
   return contenu ? { consigne: stripWake(m[1]), contenu } : null
 }
 
+/**
+ * V0.48.1 : « IMG_4827 », « IMG_4827.HEIC », « FullSizeRender.jpg » : le nom d'une photo, pas son contenu
+ * (« Obtenir le texte de l'entrée » ou un rappel ne donnent que ça). Même règle que worker/mailbox.js.
+ */
+export function isPhotoName(t?: string): boolean {
+  const lines = String(t ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  return lines.length > 0 && lines.every((l) => /^(?:IMG|IMG_E|DSC[A-Z]?|PXL|MVIMG)_?\d[\d_]*(?:\.\w{3,4})?$|^FullSizeRender(?:\.\w{3,4})?$|^[\w\-. ]{1,60}\.(?:jpe?g|heic|heif|png|webp|gif|dng)$/i.test(l))
+}
+
+/** Une capture qui n'apporte que le nom d'une photo (la photo elle-même n'est pas arrivée). */
+export function onlyPhotoName(item: { text?: string; attachmentId?: string }): boolean {
+  if (item.attachmentId || !item.text) return false
+  const shared = splitCapture(item.text)
+  if (shared) return isPhotoName(shared.contenu)
+  return !isJarvisText(item.text) && isPhotoName(item.text)
+}
+
 const TASKS = /(?:\bt[aâ]ches?\b|\b[àa] faire\b|\btodo\b|\bactions?\b|\bce que (?:je dois|j'ai [àa]) faire\b|\bqu'est-ce que je dois\b|\bextrai[st])/i
 /** Consigne qui demande un événement (V0.13) : l'IA lit les dates et le lieu dans le contenu. */
 const EVENT_WORDS = /\b(?:agenda|calendrier|calendar|[ée]v[ée]nements?|rdv|rendez-vous|billets?|r[ée]servation|invitation|convocation)\b/i
