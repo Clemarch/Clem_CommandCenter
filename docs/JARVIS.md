@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.48 : carnets de projet
+
+- **Un carnet par projet** au lieu de dix notes éparses. Dans Notes, un projet qui a 3 notes séparées ou plus affiche « Réunir en carnet ». En un geste, le carnet (« 📓 Carnet · Thaïlande », épinglé) réunit les notes du projet, et celles sans projet dont le texte parle du projet (« libraire à chiang mai »). Il les range par rubrique : Itinéraire, Où dormir, Où manger, À voir et à faire, Transports, Réservations, Pratique, Achats, Contacts, Lectures et liens, Divers. Chaque passage garde son titre et sa date. Annuler défait tout.
+- **Ensuite, tout seul** : une note du projet (ou reconnue au texte) entre dans le carnet quand tu la quittes, avec un bandeau « ajoutée au carnet Thaïlande › Où manger » et Annuler. Une note arrivée d'ailleurs (Jarvis, Inbox, partage) y entre quand elle n'a pas bougé depuis 10 minutes.
+- **Rien ne se perd** : les notes d'origine sont dans « Sources », en bas du carnet. « Ressortir » en refait une note à part, qui n'y revient plus d'elle-même. Supprimer le carnet rend toutes ses notes. Les notes épinglées et celles d'un carnet de voyage (PDF d'itinéraire) restent à part.
+- **Coût IA** : 0 € pour reconnaître le projet, choisir la rubrique et ajouter. L'IA sert seulement à « ✨ Mettre au propre », à la demande : un appel Haiku par rubrique qui a du nouveau et au moins deux passages. Une version qui perdrait un chiffre, un lien ou des mots est refusée, et la rubrique reste telle quelle. Le coût est suivi dans Réglages › IA, ligne « Carnets mis au propre ».
+- **Projet reconnu** (V0.47.2) : les noms de lieux d'un projet (« Chiang Mai », « Koh Lipe ») comptent même écrits en minuscules, et un mot qui revient dans 3 éléments du projet suffit.
+
 ## V0.46 : santé des données en continu, notes toutes titrées, e-mails sans note d'office
 
 - **Ce que Jarvis fait seul, chaque jour** (au contrôle des données, et avec « Corriger avec Jarvis » dans Suivi), avec Annuler :
