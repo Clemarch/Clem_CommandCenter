@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { InboxItem, TriageTarget } from '../../db/types'
@@ -14,6 +14,8 @@ import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
 import { MailPeek } from '../mail/MailPeek'
+import { suggestTriage } from '../../domain/rules/inboxRules'
+import { onlyPhotoName } from '../../domain/jarvis/capture'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 const SHORT: Record<TriageTarget, string> = { task: 'Tâche', list: 'Liste', note: 'Note', resolution: 'Suivi' }
@@ -26,6 +28,7 @@ export function InboxView() {
   const items = useLiveQuery(() => db.inbox.where('status').equals('new').reverse().sortBy('createdAt'), [], [] as InboxItem[])
   const lists = useLiveQuery(() => db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray(), [], [])
   const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
+  const refs = useMemo(() => ({ lists: lists.map((l) => ({ id: l.id, slug: l.slug, name: l.name })), resolutions: resolutions.map((r) => ({ id: r.id, slug: r.slug, name: r.name })) }), [lists, resolutions])
   const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
   // V0.48 : les choix cochés de chaque élément, rangés ensemble par « Ranger »
   const [picks, setPicks] = useState<Record<string, Pick[]>>({})
@@ -80,7 +83,7 @@ export function InboxView() {
       <div className="space-y-3 px-4">
         <MailPeek />
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
-        {items.map((it) => (
+        {items.map((it) => { const nameOnly = onlyPhotoName(it); return (
           <article key={it.id} className="card p-4">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -93,19 +96,23 @@ export function InboxView() {
             </div>
             {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
             <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
-            {it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
-            {!!it.aiPlan?.doubts?.length && (
+            {!nameOnly && it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
+            {!nameOnly && !!it.aiPlan?.doubts?.length && (
               <ul className="mt-2 space-y-0.5 text-[13px] text-ink-2">{it.aiPlan.doubts.map((d) => <li key={d}>– {d}</li>)}</ul>
             )}
-            {it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
-            {it.source !== 'app' && /^IMG_\d+/i.test(it.text ?? '') && (
-              <p className="mt-2 text-[12px] text-ink-3">Rappels ne transmet que le nom de la photo. Pour que Jarvis la lise, partage-la avec « Vers Cockpit » ou joins-la dans Jarvis (📎).</p>
+            {!nameOnly && it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
+            {nameOnly && (
+              <p className="mt-2 text-[12px] text-ink-3">Seul le nom de la photo est arrivé, pas la photo : Jarvis ne peut pas la lire. Dans le raccourci « Vers Cockpit », le champ Fichier « image » doit valoir l'image convertie en JPEG. Sinon, joins-la dans Jarvis (📎).</p>
             )}
-            {!it.aiPlan && it.suggestion && (
-              <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, [{ target: it.suggestion!.target, refId: it.suggestion!.refId }])}>
-                {it.suggestion.label}<span className="text-[12px] font-normal opacity-70">· {it.suggestion.reason}</span>
-              </Button>
-            )}
+            {/* V0.47.2 : la suggestion se recalcule ici (les anciennes, gardées à la capture, proposaient « Cadeaux Inoushka » à tort) */}
+            {!it.aiPlan && !nameOnly && (() => {
+              const sug = suggestTriage({ kind: it.kind, text: it.text, url: it.url }, refs)
+              return sug && (
+                <Button variant="primary" className="mt-3 w-full" onClick={() => triage(it, [{ target: sug.target, refId: sug.refId }])}>
+                  {sug.label}<span className="text-[12px] font-normal opacity-70">· {sug.reason}</span>
+                </Button>
+              )
+            })()}
             {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte).
                 V0.48 : Tâche, Note, Liste et Suivi se cochent, plusieurs à la fois (une note ET une liste), puis « Ranger ». */}
             <div className="mt-2 grid grid-cols-3 gap-1.5 text-[13px]">
@@ -122,7 +129,7 @@ export function InboxView() {
               </Button>
             )}
           </article>
-        ))}
+        ) })}
       </div>
       <Sheet open={!!picker} onClose={() => setPicker(null)} title={picker?.kind === 'list' ? 'Vers quelle liste ?' : 'Quel suivi ?'}>
         <div className="grid gap-2 pb-2">

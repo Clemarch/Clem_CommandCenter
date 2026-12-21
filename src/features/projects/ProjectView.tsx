@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { Note, Project, Task } from '../../db/types'
-import { Header, Button, SectionTitle, Empty } from '../../ui/primitives'
+import { Header, Button, SectionTitle, Empty, MoreHint } from '../../ui/primitives'
+import { noteHasMore } from '../../domain/notes/organize'
 import { IconChevron } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
@@ -156,7 +157,7 @@ export function ProjectView({ id }: { id: string }) {
           {notes.length === 0 && <Empty>Pas encore de note dans ce projet.</Empty>}
           {notes.map((n) => (
             <button key={n.id} onClick={() => push({ kind: 'note', id: n.id })} className="card block w-full px-4 py-3 text-left">
-              <div className="truncate text-[16px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</div>
+              <div className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[16px] font-semibold">{n.title || firstLine(n.body) || 'Sans titre'}</span>{noteHasMore(n) && <MoreHint />}</div>
               <div className="text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
             </button>
           ))}

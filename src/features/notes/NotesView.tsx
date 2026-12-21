@@ -6,20 +6,20 @@
  * - V0.35 : « Par projet » range tout par projet, chaque projet a sa couleur (pastille, bord, en-tête).
  * - V0.36 : la recherche lit aussi le texte des PDF joints aux notes.
  */
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { Note } from '../../db/types'
-import { Header, Button, Empty } from '../../ui/primitives'
+import { Header, Button, Empty, MoreHint } from '../../ui/primitives'
 import { IconSearch } from '../../ui/icons'
 import { useNav } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { normalizePhrase } from '../../lib/text'
-import { plainText } from '../../lib/markdown'
 import { noteWeights, setNoteMeta } from '../../domain/actions'
 import { noteRanking } from '../../domain/network'
-import { groupNotes, isUnsorted, noteTitle } from '../../domain/notes/organize'
+import { groupNotes, isUnsorted, noteHasMore, noteTitle } from '../../domain/notes/organize'
 import { guessProject } from '../../domain/projectGuess'
+import { createNotebook, fileQuietNotes, notebookSuggestions } from '../../domain/notes/notebook'
 import type { Project } from '../../db/types'
 
 /** V0.35 : une couleur stable par projet (même projet, même couleur partout). */
@@ -96,6 +96,23 @@ export function NotesView() {
   }, [], null)
   const guessFor = (n: Note) => (guessData ? guessProject(`${n.title} ${n.body.slice(0, 4000)}`, { projects, notes, ...guessData })?.project : undefined)
 
+  // V0.48 : carnets de projet. Les notes au calme (non touchées depuis 10 min) d'un projet qui a un carnet y entrent
+  useEffect(() => {
+    void fileQuietNotes().then((r) => {
+      if (!r.filed.length) return
+      const books = [...new Set(r.filed.map((f) => f.project.name))]
+      toast.show(`${r.filed.length} note${r.filed.length > 1 ? 's' : ''} ajoutée${r.filed.length > 1 ? 's' : ''} au carnet ${books.join(', ')}`, { undo: r.undo })
+    }).catch(() => {})
+  }, [])
+  const [later, setLater] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('notes:bookLater') ?? '[]') as string[] } catch { return [] } })
+  const bookIdeas = useLiveQuery(() => notebookSuggestions(), [notes], [])
+  const idea = bookIdeas.find((x) => !later.includes(x.project.id))
+  const makeBook = async (projectId: string) => {
+    const r = await createNotebook(projectId)
+    toast.show(r.message, { undo: r.undo, action: { label: 'Ouvrir', run: () => push({ kind: 'note', id: r.id }) } })
+  }
+  const notNow = (projectId: string) => { const next = [...later, projectId]; setLater(next); localStorage.setItem('notes:bookLater', JSON.stringify(next)) }
+
   const file = async (n: Note, projectId: string, name: string) => {
     await setNoteMeta(n.id, { projectId })
     toast.show(`Rangée dans ${name}`, { undo: () => setNoteMeta(n.id, { projectId: null }) })
@@ -129,6 +146,16 @@ export function NotesView() {
           {topTags.map((t) => chip(filter.kind === 'tag' && filter.tag === t, `#${t}`, () => setFilter({ kind: 'tag', tag: t }), `#${t}`))}
         </div>
 
+        {idea && !q && (filter.kind === 'all' || (filter.kind === 'project' && filter.id === idea.project.id)) && (
+          <div className="card mt-3 p-3" aria-label="Carnet de projet proposé">
+            <p className="text-[14.5px]"><b>📓 {idea.project.emoji ? `${idea.project.emoji} ` : ''}{idea.project.name}</b> : {idea.count} notes séparées</p>
+            <p className="mt-0.5 text-[12.5px] text-ink-3">Réunies en un carnet rangé par rubrique (où manger, à voir, pratique…). Les prochaines notes du projet y entreront toutes seules, avec Annuler. Sans IA.</p>
+            <div className="mt-2 flex gap-2">
+              <Button variant="primary" className="flex-1 !py-2 text-[14px]" onClick={() => void makeBook(idea.project.id)}>Réunir en carnet</Button>
+              <Button variant="ghost" className="!py-2 text-[14px]" onClick={() => notNow(idea.project.id)}>Plus tard</Button>
+            </div>
+          </div>
+        )}
         {shown.length === 0 && <Empty>{q ? 'Aucune note ne correspond.' : filter.kind === 'unsorted' ? 'Tout est classé.' : 'Pas encore de note. Touche ✎ pour écrire.'}</Empty>}
         {sections.map((s) => (
           <section key={s.title} className="cv-auto mt-4">
@@ -146,9 +173,9 @@ export function NotesView() {
                 return (
                   <div key={n.id} className="px-4 py-3" style={proj ? { boxShadow: `inset 4px 0 0 ${projectColor(proj.id)}` } : undefined}>
                     <button onClick={() => push({ kind: 'note', id: n.id })} className="block w-full text-left active:opacity-70">
-                      <div className="truncate text-[16px] font-semibold">{n.pinned && !s.title.startsWith('Épinglées') ? '📌 ' : ''}{noteTitle(n)}</div>
+                      <div className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[16px] font-semibold">{n.pinned && !s.title.startsWith('Épinglées') ? '📌 ' : ''}{noteTitle(n)}</span>{noteHasMore(n) && <MoreHint />}</div>
                       {proj && !s.project && <div className="mt-0.5 text-[12px] font-semibold" style={{ color: projectColor(proj.id) }}>{proj.emoji ? `${proj.emoji} ` : ''}{proj.name}</div>}
-                      <div className="mt-0.5 truncate text-[13.5px] text-ink-2"><span className="num text-ink-3">{ago(n.updatedAt)}</span> {plainText(n.body).replace(noteTitle(n), '').trim().slice(0, 120) || 'Pas de texte'}</div>
+                      <div className="num mt-0.5 text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
                       {filter.kind === 'useful' && rank.get(n.id)?.forTask && <div className="mt-0.5 truncate text-[12px] text-accent">Pour : {rank.get(n.id)!.forTask}</div>}
                     </button>
                     {suggestion && (

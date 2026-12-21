@@ -36,3 +36,31 @@ test('projet dont la fin est passée : le bilan, puis clore en un geste', async 
   await expect(page.getByRole('status')).toContainText('Week-end à Hua Hin clos')
   await expect(review).toBeHidden()
 })
+
+test('V0.48 : trois notes d’un projet → « Réunir en carnet », puis une nouvelle note y entre en quittant', async ({ page }) => {
+  await openApp(page)
+  await page.evaluate(async () => {
+    const path = '/src/domain/actions/index.ts'
+    const A = (await import(/* @vite-ignore */ path)) as { createProject: (p: { name: string; emoji?: string }) => Promise<string>; saveNote: (n: { title: string; body: string; projectId?: string }) => Promise<unknown> }
+    const pid = await A.createProject({ name: 'Thaïlande', emoji: '🇹🇭' })
+    await A.saveNote({ title: 'Visa', body: 'Exemption 60 jours', projectId: pid })
+    await A.saveNote({ title: 'Khao soi Mae Manee', body: 'Resto à Chiang Mai', projectId: pid })
+    await A.saveNote({ title: 'Wat Phra Singh', body: 'Temple à visiter, Chiang Mai', projectId: pid })
+  })
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  const card = page.getByLabel('Carnet de projet proposé')
+  await expect(card).toContainText('3 notes séparées')
+  await card.getByRole('button', { name: 'Réunir en carnet' }).click()
+  await expect(page.getByRole('status')).toContainText('3 notes réunies dans le carnet Thaïlande')
+  await expect(card).toBeHidden()
+  await page.getByText('📓 Carnet · Thaïlande').click()
+  await expect(page.getByText('Sources · 3 notes d’origine')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '🍜 Où manger' })).toBeVisible()
+  await page.getByRole('button', { name: 'Retour' }).click()
+  // Une nouvelle note sans projet qui parle de Chiang Mai entre dans le carnet en la quittant
+  await page.goto('?go=note')
+  await page.getByRole('textbox', { name: 'Titre (facultatif)' }).fill('Libraire française à chiang mai')
+  await page.getByPlaceholder(/Écris librement/).fill('Livres d’occasion, près de Nimman')
+  await page.getByRole('button', { name: 'Retour' }).click()
+  await expect(page.getByRole('status')).toContainText('au carnet 🇹🇭 Thaïlande › À voir et à faire')
+})

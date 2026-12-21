@@ -149,6 +149,14 @@ export interface Note extends Base {
   pinned?: boolean
   /** Actions repérées que tu as écartées (clés normalisées). */
   dismissedActions?: string[]
+  /** V0.48 : carnet du projet (une note qui réunit toutes les autres, par rubriques). */
+  notebook?: boolean
+  /** V0.48 (carnet) : rubriques qui ont reçu des passages depuis la dernière mise au propre. */
+  notebookDirty?: string[]
+  /** V0.48 : note entrée dans le carnet `inNotebook` (elle part à l'archive, son texte vit dans le carnet). */
+  inNotebook?: ID
+  /** V0.48 : ressortie du carnet par toi : elle n'y retourne plus d'elle-même. */
+  keepOut?: boolean
 }
 
 export type LinkTargetType = 'note' | 'task' | 'list' | 'listItem' | 'resolution' | 'project'

@@ -2,7 +2,7 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.48 : liste ou note, consignes en un toucher, captures de Reels
+## V0.48.2 : liste ou note, consignes en un toucher, captures de Reels
 
 - **Liste ou note.** Une liste énumère des choses à choisir plus tard (adresses, films, musiques, cadeaux) ; une note garde le savoir qu'on relit (astuces, avis, pièges, budget, saisons). Un contenu qui mélange les deux donne les deux. Pour un pays ou une ville, deux objets qui grossissent au fil des partages : **Adresses <pays>** (un élément 📍 par lieu) et **<Pays> : astuces et avis** (sections par thème, complétée sans doublon). Voir [Capturer partout § Liste ou note](CAPTURER_PARTOUT.md#liste-ou-note--la-règle-v048).
 - **« Sri Lanka », « garde », « range » passent par l'IA** pour faire ce tri. Seul « note ça » reste une note immédiate sans IA. Sans IA, rien n'est perdu : une note dans le projet.
@@ -10,6 +10,14 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 - **Menu de consignes** dans les raccourcis Vers Cockpit et Écran → Cockpit : 🤖 Jarvis décide, 🎵 À écouter, 📍 Bonne adresse, 💡 Astuces et avis, ✅ À faire, 📝 Note, ✏️ Préciser…
 - **Inbox** : Tâche, Note, Liste et Suivi se cochent, plusieurs à la fois, puis **Ranger** (un seul Annuler pour tout).
 - **Reel + capture d'écran** : « Copier le lien », puis toucher le dos : la boîte aux lettres lit le Reel (légende, audio) et la capture ensemble.
+
+## V0.48 : carnets de projet
+
+- **Un carnet par projet** au lieu de dix notes éparses. Dans Notes, un projet qui a 3 notes séparées ou plus affiche « Réunir en carnet ». En un geste, le carnet (« 📓 Carnet · Thaïlande », épinglé) réunit les notes du projet, et celles sans projet dont le texte parle du projet (« libraire à chiang mai »). Il les range par rubrique : Itinéraire, Où dormir, Où manger, À voir et à faire, Transports, Réservations, Pratique, Achats, Contacts, Lectures et liens, Divers. Chaque passage garde son titre et sa date. Annuler défait tout.
+- **Ensuite, tout seul** : une note du projet (ou reconnue au texte) entre dans le carnet quand tu la quittes, avec un bandeau « ajoutée au carnet Thaïlande › Où manger » et Annuler. Une note arrivée d'ailleurs (Jarvis, Inbox, partage) y entre quand elle n'a pas bougé depuis 10 minutes.
+- **Rien ne se perd** : les notes d'origine sont dans « Sources », en bas du carnet. « Ressortir » en refait une note à part, qui n'y revient plus d'elle-même. Supprimer le carnet rend toutes ses notes. Les notes épinglées et celles d'un carnet de voyage (PDF d'itinéraire) restent à part.
+- **Coût IA** : 0 € pour reconnaître le projet, choisir la rubrique et ajouter. L'IA sert seulement à « ✨ Mettre au propre », à la demande : un appel Haiku par rubrique qui a du nouveau et au moins deux passages. Une version qui perdrait un chiffre, un lien ou des mots est refusée, et la rubrique reste telle quelle. Le coût est suivi dans Réglages › IA, ligne « Carnets mis au propre ».
+- **Projet reconnu** (V0.47.2) : les noms de lieux d'un projet (« Chiang Mai », « Koh Lipe ») comptent même écrits en minuscules, et un mot qui revient dans 3 éléments du projet suffit.
 
 ## V0.46 : santé des données en continu, notes toutes titrées, e-mails sans note d'office
 

@@ -395,7 +395,7 @@ function sniffImage(buf) {
 /** Lit le formulaire, le JSON ou le texte brut envoyé par le raccourci. */
 async function readCapture(request) {
   const type = request.headers.get('Content-Type') || ''
-  const out = { consigne: '', texts: [], images: [], audios: [], pdfs: [], skipped: [] }
+  const out = { consigne: '', texts: [], images: [], audios: [], pdfs: [], skipped: [], rawImages: [] }
   const addFile = async (f) => {
     const buf = await f.arrayBuffer()
     if (!buf.byteLength) return
@@ -426,6 +426,7 @@ async function readCapture(request) {
         // (un .m4a commence comme un HEIC : le type ou l'extension audio passent d'abord)
         const audio = /^audio\/|^video\/mp4|m4a|opus|ogg/i.test(v.type || '') || /\.(m4a|mp3|wav|ogg|opus|aac|caf)$/i.test(v.name || '')
         if (audio || (!isImageType(v.type) && !sniffImage(await v.slice(0, 16).arrayBuffer()))) await addFile(v)
+        else out.rawImages.push(v)
       } else await addFile(v)
     }
   } else if (/json/i.test(type)) {
@@ -535,10 +536,37 @@ function pageContent(p) {
   return [`[${label} : ${p.url}]`, p.title ? `Titre : ${p.title}` : '', p.site ? `Site : ${p.site}` : '', p.description && !String(p.text).includes(String(p.description).slice(0, 60)) ? `Description : ${p.description}` : '', p.text].filter(Boolean).join('\n')
 }
 
+/**
+ * V0.48.1 : « IMG_4827 », « IMG_4827.HEIC », « FullSizeRender.jpg » : le nom d'une photo, pas son contenu.
+ * « Obtenir le texte de l'entrée » sur une photo ne donne que son nom.
+ */
+export function isPhotoName(t) {
+  const lines = String(t || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  return lines.length > 0 && lines.every((l) => /^(?:IMG|IMG_E|DSC[A-Z]?|PXL|MVIMG)_?\d[\d_]*(?:\.\w{3,4})?$|^FullSizeRender(?:\.\w{3,4})?$|^[\w\-. ]{1,60}\.(?:jpe?g|heic|heif|png|webp|gif|dng)$/i.test(l))
+}
+
 async function handleCapture(request, env, fetchImpl) {
   if (request.method !== 'POST') return reply('Méthode refusée', 405)
   let input
   try { input = await readCapture(request) } catch (e) { return reply(`Capture illisible : ${e && e.message ? e.message : e}`, 400) }
+  // V0.48.1 : champ « image » vide mais photo dans « fichier » (entrée brute) : une photo JPEG/PNG y est prise
+  let heicOnly = false
+  if (!input.images.length && input.rawImages.length) {
+    for (const f of input.rawImages) {
+      const buf = await f.arrayBuffer()
+      const t = isImageType(f.type) ? f.type : sniffImage(buf)
+      if (!t || /heic|heif/i.test(t)) heicOnly = true
+      else if (buf.byteLength <= MAX_IMAGE) input.images.push({ type: t, buf })
+    }
+    if (input.images.length) heicOnly = false
+  }
+  // Le nom d'une photo n'apprend rien à l'IA : retiré du texte ; s'il ne reste rien de la photo, la capture est refusée
+  const names = input.texts.filter(isPhotoName)
+  input.texts = input.texts.filter((t) => !isPhotoName(t))
+  if (!input.images.length && !input.audios.length && !input.pdfs.length && !input.texts.some((t) => t.trim()) && (names.length || heicOnly)) {
+    const what = names.length ? `seul son nom (${names.join(', ').replace(/\s+/g, ' ').slice(0, 60)}) est arrivé` : 'elle est arrivée en HEIC, illisible'
+    return reply(`Photo non reçue : ${what}. Rien n'a été envoyé au Cockpit. Dans le raccourci, le champ Fichier « image » du formulaire doit valoir l'image convertie en JPEG (« Si le résultat »). Voir docs/CAPTURER_PARTOUT.md §1.`, 422)
+  }
   const images = input.images.slice(0, MAX_IMAGES)
   if (input.images.length > MAX_IMAGES) input.skipped.push(`${input.images.length - MAX_IMAGES} image(s) en trop (${MAX_IMAGES} au plus)`)
   const parts = []

@@ -49,3 +49,15 @@ describe('captures partagées', () => {
     expect(titleFrom('', now)).toBe('Capture du 07/12')
   })
 })
+
+describe('V0.48.1 : seul le nom d’une photo est arrivé', () => {
+  it('reconnaît « IMG_4827 », partagé ou par Rappels, mais pas un vrai texte', async () => {
+    const { isPhotoName, onlyPhotoName } = await import('./capture')
+    for (const t of ['IMG_4827', 'IMG_4827.HEIC', 'IMG_E1234.JPG', 'FullSizeRender.jpg', 'PXL_20261221_120301', 'IMG_1\nIMG_2']) expect(isPhotoName(t)).toBe(true)
+    for (const t of ['acheter des piles', 'IMG_4827 pour Inoushka', 'mahjong 12 €', '']) expect(isPhotoName(t)).toBe(false)
+    expect(onlyPhotoName({ text: 'IMG_4827' })).toBe(true)
+    expect(onlyPhotoName({ text: 'Jarvis \n---\nIMG_4827' })).toBe(true)
+    expect(onlyPhotoName({ text: 'Jarvis note ça\n---\n# Jeu de mahjong\nPrix 40 €' })).toBe(false)
+    expect(onlyPhotoName({ text: 'IMG_4827', attachmentId: 'a1' })).toBe(false)
+  })
+})
