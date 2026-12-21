@@ -28,7 +28,7 @@ Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers 
 4. Ajoute les actions, dans l'ordre :
    1. **Demander une entrée** : type **Texte**, question `Quoi en faire ? (vide = Jarvis range)`. Tu peux taper ou toucher le micro du clavier pour dicter.
    2. **Obtenir les images de** *Entrée du raccourci*.
-   3. **Si** *Images* **a une valeur** :
+   3. **Compter** *Éléments* dans *Images*, puis **Si** *Nombre* **est supérieur à** `0` (un Si posé directement sur *Images* bascule tout seul sur sa propriété *Album*, vide pour une photo qu'on vient de prendre) :
       - **Convertir** *Images* en **JPEG**, qualité 70 % (les photos de l'iPhone sont en HEIC, que l'IA ne lit pas) ;
       - **Redimensionner** *Image convertie* : largeur `1600`, hauteur automatique.
    4. **Fin si**.
@@ -51,7 +51,7 @@ Le raccourci contient ta clé : ne le partage pas.
 
 À vérifier dans le raccourci :
 
-1. La condition du bloc **Si** porte sur la variable **Images** elle-même, pas sur une de ses propriétés (*Album*, *Nom*…). « Si *Album* possède n'importe quelle valeur » est faux pour une photo qui vient d'être prise : la conversion est sautée et `image` part vide.
+1. Le bloc **Si** ne teste pas une propriété des images (*Album*, *Nom*…). « Si *Album* possède n'importe quelle valeur » est faux pour une photo qui vient d'être prise : la conversion est sautée et `image` part vide. Raccourcis impose *Album* dès qu'on choisit *Images* : compte les images (action **Compter**) et teste *Nombre* > 0.
 1. Le champ `image` est de type **Fichier**, pas Texte.
 2. Sa valeur est la variable bleue **Si le résultat** (la sortie du bloc Si), ou **Image redimensionnée**. Elle ne doit pas valoir *Entrée du raccourci*, *Texte* ou *Images*, qui sont encore en HEIC.
 3. **Convertir** est bien réglé sur **JPEG**.
