@@ -33,3 +33,5 @@ export const IconBook = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path 
 export const IconHourglass = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9" /></svg>
 export const IconBan = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="12" r="8.5" /><path d="M6 6l12 12" /></svg>
 export const IconUser = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c1-4 4-5.5 7-5.5s6 1.5 7 5.5" /></svg>
+// V0.48.1 : petite marque « il y a plus derrière » à la place des aperçus de contenu
+export const IconDetails = (p: SVGProps<SVGSVGElement>) => <svg {...base(p)}><path d="M5 7h14M5 12h14M5 17h9" /></svg>

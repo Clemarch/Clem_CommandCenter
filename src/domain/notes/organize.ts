@@ -7,12 +7,17 @@
 import type { Note, Project } from '../../db/types'
 import { currentDb, saveNote } from '../actions'
 import { nowIso, uid } from '../../lib/ids'
-import { firstLine } from '../../lib/markdown'
+import { firstLine, plainText } from '../../lib/markdown'
 import { normalizePhrase } from '../../lib/text'
 
 /** Titre affiché : le titre donné, sinon la première ligne (sans marques Markdown). */
 export function noteTitle(n: Pick<Note, 'title' | 'body'>): string {
   return n.title.trim() || firstLine(n.body).replace(/^(?:[#>\-*\s☐☑✓]|\[[ x]\])+/i, '').trim() || 'Nouvelle note'
+}
+
+/** V0.48.1 : la note contient-elle autre chose que son titre ? (affiché par une petite icône, plus par un aperçu) */
+export function noteHasMore(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>): boolean {
+  return !!n.attachmentIds?.length || plainText(n.body).replace(noteTitle(n), '').trim().length > 0
 }
 
 /** Une note sans projet ni tag : à classer. */
