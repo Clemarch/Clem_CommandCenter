@@ -24,6 +24,7 @@ import { normalizePhrase, tokenize } from '../../lib/text'
 import { extractActions, noteWeight, type FoundAction } from '../rules/notes'
 import { findDate } from '../jarvis/dates'
 import { parseTask } from '../jarvis/parse'
+import { sharedNote, splitCapture, titleFrom } from '../jarvis/capture'
 import { UndoLog, type Undo } from './undo'
 
 let DB: CockpitDB = db
@@ -106,22 +107,28 @@ export async function triageInboxMany(inboxId: string, picks: { target: TriageTa
   if (!picks.length) throw new Error('Rien à faire')
   const log = new UndoLog()
   await log.track(DB.inbox, inboxId)
-  const title = titleFromInbox(item)
+  // V0.55 : un partage « Jarvis <consigne> --- <contenu> » rangé à la main : le contenu, sans l'en-tête technique ;
+  // un lien lu donne son récap et sa source (avant : titre « Jarvis --- [Reel Instagram : … » et légende recopiée)
+  const shared = splitCapture(item.text)
+  const read = shared ? sharedNote(shared.contenu) : null
+  const sharedTitle = shared ? read?.title ?? titleFrom(shared.contenu) : null
+  const title = sharedTitle ?? titleFromInbox(item)
   const created: { type: TriageTarget; id: string; refId?: string }[] = []
   for (const { target, refId } of picks) {
     let createdId: string
     if (target === 'task') {
       // « mettre mes lentilles demain 8h30 » → titre, date, heure, relance… lus dans la phrase
       const projects = (await DB.projects.filter((p) => !p.deletedAt).toArray()).map((p) => ({ id: p.id, name: p.name }))
-      const parsed = item.text && !item.url ? parseTask(item.text, { lists: [], listItems: [], resolutions: [], tasks: [], projects }) : null
+      const parsed = item.text && !item.url && !shared ? parseTask(item.text, { lists: [], listItems: [], resolutions: [], tasks: [], projects }) : null
       createdId = await createTask(parsed
         ? { title: parsed.title, dueAt: parsed.dueAt, hardDeadline: parsed.hardDeadline, importance: parsed.importance, urgency: parsed.urgency, projectId: parsed.projectId, tags: parsed.tags, followUpMin: parsed.followUpMin, alarm: parsed.alarm, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }
-        : { title, details: item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
+        : { title, details: read?.url ?? item.url, attachmentIds: item.attachmentId ? [item.attachmentId] : undefined }, log)
     } else if (target === 'list') {
       if (!refId) throw new Error('Liste manquante')
-      createdId = await addListItem(refId, item.text ?? title, { url: item.url, attachmentId: item.attachmentId }, log)
+      createdId = await addListItem(refId, shared ? title : item.text ?? title, { url: read?.url ?? item.url, attachmentId: item.attachmentId }, log)
     } else if (target === 'note') {
-      const body = [item.text && item.text !== title ? item.text : '', item.url && !item.text?.includes(item.url) ? item.url : ''].filter(Boolean).join('\n\n')
+      const body = shared ? [shared.consigne ? `Consigne : ${shared.consigne}` : '', read?.body ?? shared.contenu].filter(Boolean).join('\n\n')
+        : [item.text && item.text !== title ? item.text : '', item.url && !item.text?.includes(item.url) ? item.url : ''].filter(Boolean).join('\n\n')
       createdId = (await saveNote({ title, body, attachmentIds: item.attachmentId ? [item.attachmentId] : [] }, log)).id
     } else {
       if (!refId) throw new Error('Résolution manquante')

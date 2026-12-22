@@ -327,6 +327,7 @@ Il faut aussi redéployer le Worker de la boîte aux lettres (`worker/mailbox.js
 - L'**audio** (voix off, explications), transcrit par Whisper, **quand Instagram fournit la vidéo**. Il ne la fournit pas pour un Reel monté sur une musique du catalogue : le Cockpit le sait et le dit à l'IA, qui n'invente rien.
 - L'**image de couverture**, décrite par Claude Haiku (environ 0,2 centime) dès que l'audio manque ou que la légende est courte : texte affiché à l'écran, plat, lieu, produit.
 - Instagram ferme la page au serveur : Claude cherche la publication sur le web (environ 2 centimes).
+- **Le récap (V0.55)** : Claude Haiku en tire un titre parlant et 3 à 8 puces utiles (sujet, lieu, prix, étapes, à retenir). C'est lui qui fait la note, avec la source (@compte et lien) : plus de légende recopiée ni de hashtags. Environ 0,1 centime.
 
 ### Comment il range, sans consigne
 
@@ -338,7 +339,19 @@ Il faut aussi redéployer le Worker de la boîte aux lettres (`worker/mailbox.js
 | des conseils, un tutoriel | une **note** structurée avec les points clés |
 | rien de lisible (musique seule, pas de légende) | rien : il te dit ce qu'il voit et te demande pourquoi tu le gardais |
 
+| un thème sans projet (dessin, plongée, couture, un sport) | en plus, **un projet à créer** à ton nom de thème (« Dessin »), où vont la note et la liste (V0.55). Une consigne d'un mot (« dessin ») veut dire la même chose. |
+
 Chaque élément garde le lien du Reel et le @compte. Plusieurs actions (une liste créée et un lieu, une note et une recette) attendent ton accord dans l'**Inbox** : un geste pour tout valider, ou décoche ce qui ne va pas. Une seule action sûre est faite tout de suite, avec **Annuler**.
+
+### Qui range quoi : l'IA ou toi ? (V0.55)
+
+Tu n'as rien à toucher pour que ce soit rangé. À l'ouverture du Cockpit (et toutes les 5 minutes quand il est ouvert), Jarvis lit tout ce qui est arrivé :
+
+- **Avec une consigne claire** (« note ça pour la Thaïlande », « crée les tâches ») : c'est fait tout de suite, avec **Annuler**.
+- **Sans consigne, ou avec un mot** (« dessin ») : Jarvis prépare une proposition dans l'**Inbox** (« Jarvis propose » : projet, note, liste, tâche cochés d'avance). Un toucher sur **Tout faire**, ou décoche ce qui ne va pas.
+- **Les boutons Tâche, Note, Liste, Suivi** en dessous servent seulement si tu veux ranger toi-même, sans l'IA. Ils gardent le récap et la source, pas l'en-tête technique.
+
+Une note déjà mal lue (l'écran « Voir cette publication dans l'appli », ou une note qui commence par « Jarvis --- [Reel Instagram… ») a un bouton **🔄 Relire la publication** : le lien est relu et la note devient le récap, dans le même projet. Annuler remet l'ancienne.
 
 ### Ton raccourci actuel (Rappels › Scriptable) affiche « Scriptable could not present this interaction »
 

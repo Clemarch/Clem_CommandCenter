@@ -83,6 +83,27 @@ export function titleFrom(contenu: string, now: Date = new Date()): string {
   return `Capture du ${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}`
 }
 
+/**
+ * V0.55 : un lien lu par la boîte aux lettres (Reel, publication, page web) devient une note qui garde le récap
+ * des infos importantes et la source, pas la légende recopiée. null : le contenu n'est pas un lien lu.
+ */
+export function sharedNote(contenu: string, now: Date = new Date()): { title: string; body: string; url: string } | null {
+  const head = contenu.match(/^\[(?:Reel Instagram|Publication Instagram|Page web) : (https?:\/\/\S+)\]/)
+  if (!head) return null
+  const url = head[1]
+  const field = (k: string) => contenu.match(new RegExp(`^${k} : (.+)$`, 'm'))?.[1]?.trim()
+  const recap = contenu.match(/^Récap :\n([\s\S]*?)\nFin du récap\./m)?.[1]?.trim()
+  const author = (field('Description') ?? field('Titre') ?? '').match(/@[\w.]+/)?.[0]
+  const source = `Source : ${author ? `${author} · ` : ''}${url}`
+  if (recap) {
+    const m = recap.match(/^#+\s*(.+)\n*/)
+    const body = (m ? recap.slice(m[0].length) : recap).trim()
+    return { title: cap((m?.[1] ?? field('Titre') ?? titleFrom(body, now)).slice(0, 80)), body: `${body}\n\n${source}`.trim(), url }
+  }
+  const rest = contenu.split('\n').filter((l, i) => !(i === 0 && l.startsWith('[')) && !/^(?:Titre|Site|Description) : /.test(l)).join('\n').trim()
+  return { title: field('Titre') ?? titleFrom(rest, now), body: `${rest}\n\n${source}`.trim(), url }
+}
+
 /** Ce que la consigne demande, quand c'est clair sans IA. null : à confier à l'IA (ou note de secours). */
 export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Command | null {
   const consigne = c.consigne.trim()
@@ -93,8 +114,9 @@ export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Comm
   if (KEEP_VERB.test(rest) || (!rest && projectId)) return null
   if (NOTE_VERB.test(rest)) {
     const what = rest.replace(NOTE_VERB, '').replace(/^\s*(?:que|qu'|de|d'|en note|dans les notes)\s*/i, '').replace(FILLER, '').replace(/^[\s:,-]+|[\s:,.-]+$/g, '').trim()
-    const title = what.length >= 3 ? cap(what).slice(0, 80) : titleFrom(c.contenu, now)
-    return { kind: 'note', title, body: c.contenu, projectId, tags: [] }
+    const read = sharedNote(c.contenu, now)
+    const title = what.length >= 3 ? cap(what).slice(0, 80) : read?.title ?? titleFrom(c.contenu, now)
+    return { kind: 'note', title, body: read?.body ?? c.contenu, projectId, tags: [] }
   }
   const cmd = parseCommand(consigne, ctx, now)
   if (cmd?.kind === 'task') return { ...cmd, details: c.contenu.slice(0, 4000) }
@@ -105,8 +127,10 @@ export function localCapture(c: Capture, ctx: Ctx, now: Date = new Date()): Comm
 /** Rien n'est perdu : le contenu devient une note (dans le projet nommé, s'il y en a un). */
 export function fallbackNote(c: Capture, ctx: Ctx, now: Date = new Date()): Command {
   const { projectId } = c.consigne ? projectTail(c.consigne, ctx) : { projectId: undefined }
-  const body = c.consigne ? `Consigne : ${c.consigne}\n\n${c.contenu}` : c.contenu
-  return { kind: 'note', title: titleFrom(c.contenu, now), body, projectId, tags: [] }
+  const read = sharedNote(c.contenu, now)
+  const contenu = read?.body ?? c.contenu
+  const body = c.consigne ? `Consigne : ${c.consigne}\n\n${contenu}` : contenu
+  return { kind: 'note', title: read?.title ?? titleFrom(c.contenu, now), body, projectId, tags: [] }
 }
 
 /** Remplace le marqueur « @contenu » de l'IA par le contenu complet. */

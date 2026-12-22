@@ -204,3 +204,16 @@ describe('V0.47 : Reels lus depuis les données de la page embed', () => {
     expect(r.text).toContain('Ce que montre l\'image : Texte à l’écran')
   })
 })
+
+describe('V0.55 : balises de partage d’Instagram', () => {
+  it('« 12 likes, 0 comments - compte le … » est retiré, la légende qui suit reste', async () => {
+    const og = (d: string) => `<meta property="og:description" content="${d}"><meta property="og:title" content="PADI Dive sur Instagram">`
+    const read = async (d: string) => (await readPage('https://www.instagram.com/p/AbCdE1/', async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input)
+      return new Response(url.includes('/embed/') ? '<div>Rien</div>' : og(d), { headers: { 'content-type': 'text/html' } })
+    })) as { text?: string; error?: string }
+    expect((await read('12 likes, 0 comments - finsdiverasdhoo le  June 2, 2026')).text).toBe('')
+    expect((await read('1,234 likes, 56 comments - chef.bkk on March 3, 2026: &quot;Le meilleur pad thai de Bangkok&quot;')).text).toBe('Le meilleur pad thai de Bangkok')
+  })
+})
+
