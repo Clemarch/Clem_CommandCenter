@@ -10,7 +10,7 @@ import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
 import { currentDb } from '../actions'
 import type { TripRecord } from '../tripImport'
-import { dayProgram, tripOn } from '../program'
+import { tripOn, tripProgram } from '../program'
 import { findDate } from './dates'
 import { stripWake } from './parse'
 import { stripAccents } from '../../lib/text'
@@ -86,7 +86,10 @@ export async function answerTrip(text: string, now: Date = new Date()): Promise<
       const d = dayOf(intent.day)
       if (!d) return { intent: 'ai', text: outOfBook(intent.day), items: noteItem(trip), actions: [] }
       const todo = tasks.filter((t) => t.status === 'active' && t.dueAt?.startsWith(d.date))
-      const g = gist(d.body)
+      // V0.52 : une journée retouchée se lit avec ses nouvelles heures
+      const items = tripProgram(trip, d.date)
+      const touched = trip.edits?.some((e) => e.date === d.date || e.to === d.date)
+      const g = touched ? items.slice(0, 6).map((p) => `• ${clock(p.start)} · ${p.title}`).join('\n') : gist(d.body)
       return {
         intent: 'ai',
         text: `${cap(label(d.date))}${d.holiday ? ' (férié)' : ''}${d.place ? ` · ${d.place}` : ''} : ${d.title}.${g ? `\n${g}` : ''}${d.sleep ? `\nOn dort : ${d.sleep}.` : ''}${todo.length ? `\nÀ faire ce jour-là : ${todo.map((t) => t.title.replace(/ — .*$/, '')).join(' ; ')}.` : ''}`,
@@ -164,16 +167,17 @@ export async function answerFocus(text: string, now: Date = new Date()): Promise
 /** Résumé du voyage pour l'IA (questions plus libres : « on a le temps de voir Pai ? »). */
 const clock = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`
 /** V0.51 : le programme à l'heure d'une journée, sur une ligne. */
-const hours = (d: Day) => dayProgram(d).map((p) => `${clock(p.start)}-${clock(p.end)} ${p.title}${p.kind === 'fixed' ? ' (fixe)' : p.kind === 'free' ? ' (libre)' : ''}`).join(' ; ')
+const hours = (t: TripRecord, d: Day) => tripProgram(t, d.date).map((p) => `${clock(p.start)}-${clock(p.end)} ${p.title}${p.kind === 'fixed' ? ' (fixe)' : p.kind === 'free' ? ' (libre)' : ''}`).join(' ; ')
 
 export async function tripContext(now: Date = new Date(), text = ''): Promise<string> {
-  const trip = pick(await trips(), now)
+  const { trips: blocked } = await (await import('../docLock')).aiBlocked()
+  const trip = pick((await trips()).filter((t) => !blocked.has(t.key)), now)
   if (!trip?.days?.length) return ''
   const today = ymd(now)
   const days = trip.days.filter((d) => d.date >= ymd(addDays(now, -1))).slice(0, 14)
   // Aujourd'hui, demain et le jour nommé dans la phrase : heure par heure
   const wanted = [...new Set([today, ymd(addDays(now, 1)), ...(text ? [findDate(text, now)?.date].flatMap((d) => (d ? [ymd(d)] : [])) : [])])]
-  const detail = trip.days.filter((d) => wanted.includes(d.date)).map((d) => ({ d, h: hours(d) })).filter((x) => x.h).map((x) => `Programme du ${x.d.date} : ${x.h}`).join('\n')
+  const detail = trip.days.filter((d) => wanted.includes(d.date)).map((d) => ({ d, h: hours(trip, d) })).filter((x) => x.h).map((x) => `Programme du ${x.d.date} : ${x.h}`).join('\n')
   return `Voyage « ${trip.title} »${trip.version ? ` v${trip.version}` : ''} du ${trip.start} au ${trip.end}${trip.start && trip.start <= today ? ' (en cours)' : ''}.\n${detail ? `${detail}\n` : ''}Jours :\n`
     + days.map((d) => `${d.date} ${d.place ?? ''} : ${d.title}${d.sleep ? ` · nuit : ${d.sleep}` : ''}${d.holiday ? ' · férié' : ''}`).join('\n')
 }

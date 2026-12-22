@@ -111,7 +111,11 @@ export function canJoin(n: Note, tripNoteIds: Set<string>): boolean {
 /** Un carnet de voyage (PDF d'itinéraire) réécrit ses notes à chaque version : elles restent à part. */
 async function tripNoteIds(): Promise<Set<string>> {
   const trips = (await getMeta<Record<string, { notes?: Record<string, string> }>>('trips')) ?? {}
-  return new Set(Object.values(trips).flatMap((t) => Object.values(t.notes ?? {})))
+  const ids: Set<string> = new Set(Object.values(trips).flatMap((t) => Object.values(t.notes ?? {})))
+  // V0.52 : une note qui ne porte qu'un PDF est un document, avec sa fiche : un carnet ne l'avale pas
+  const cards = new Set(Object.keys((await getMeta<Record<string, unknown>>('docs')) ?? {}))
+  if (cards.size) for (const n of await currentDb().notes.filter((x) => !x.deletedAt && !x.body.trim() && x.attachmentIds.length > 0).toArray()) if (n.attachmentIds.every((a) => cards.has(a))) ids.add(n.id)
+  return ids
 }
 
 export async function notebookOf(projectId: string): Promise<Note | undefined> {

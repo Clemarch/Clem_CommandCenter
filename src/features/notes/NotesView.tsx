@@ -6,7 +6,7 @@
  * - V0.35 : « Par projet » range tout par projet, chaque projet a sa couleur (pastille, bord, en-tête).
  * - V0.36 : la recherche lit aussi le texte des PDF joints aux notes.
  */
-import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { Note } from '../../db/types'
@@ -19,28 +19,45 @@ import { noteWeights, setNoteMeta } from '../../domain/actions'
 import { noteRanking } from '../../domain/network'
 import { groupNotes, isUnsorted, noteHasMore, noteTitle } from '../../domain/notes/organize'
 import { guessProject } from '../../domain/projectGuess'
+import { getCards, isJustDoc, readMissing } from '../../domain/docs'
+import { DocumentsView } from '../docs/DocumentsView'
+import { projectColor } from '../projectColor'
 import { createNotebook, fileQuietNotes, notebookSuggestions } from '../../domain/notes/notebook'
 import type { Project } from '../../db/types'
 
-/** V0.35 : une couleur stable par projet (même projet, même couleur partout). */
-const PALETTE = ['#ff9500', '#34c759', '#007aff', '#af52de', '#ff2d55', '#5ac8fa', '#ffcc00', '#a2845e', '#30b0c7', '#5856d6']
-export function projectColor(id: string): string {
-  let h = 0
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0
-  return PALETTE[h % PALETTE.length]
-}
 import { useToast } from '../../ui/Toast'
+
+export { projectColor }
 
 type Filter = { kind: 'all' } | { kind: 'unsorted' } | { kind: 'useful' } | { kind: 'project'; id: string } | { kind: 'tag'; tag: string }
 
+/** V0.52 : l'onglet Notes a deux faces, Notes et Documents (tous les PDF, avec leur fiche). */
 export function NotesView() {
+  const [docs, setDocs] = useState(() => localStorage.getItem('notes:tab') === 'docs')
+  const [asked, setAsked] = useState('')
+  const show = (v: boolean) => { setDocs(v); localStorage.setItem('notes:tab', v ? 'docs' : 'notes') }
+  // Les PDF arrivés avant la V0.52 reçoivent leur fiche ici, une fois
+  useEffect(() => { void readMissing().catch(() => {}) }, [])
+  const tabs = (
+    <div className="segmented mb-2" role="tablist" aria-label="Notes ou documents">
+      <button role="tab" type="button" aria-selected={!docs} aria-pressed={!docs} onClick={() => { setAsked(''); show(false) }}>Notes</button>
+      <button role="tab" type="button" aria-selected={docs} aria-pressed={docs} onClick={() => show(true)}>Documents</button>
+    </div>
+  )
+  return docs ? <DocumentsView tabs={tabs} initial={asked} /> : <NotesList tabs={tabs} onDocs={(q) => { setAsked(q); show(true) }} />
+}
+
+function NotesList({ tabs, onDocs }: { tabs: ReactNode; onDocs: (q: string) => void }) {
   const { push } = useNav()
   const toast = useToast()
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>({ kind: 'all' })
   const [byProject, setByProject] = useState(() => localStorage.getItem('notes:by') === 'project')
   const toggleBy = (v: boolean) => { setByProject(v); localStorage.setItem('notes:by', v ? 'project' : 'date') }
-  const notes = useLiveQuery(() => db.notes.filter((n) => !n.deletedAt).toArray(), [], [] as Note[])
+  // V0.52 : une note vide qui ne fait que porter un PDF est un document : elle vit dans l'autre onglet
+  const cards = useLiveQuery(async () => new Set(Object.keys(await getCards())), [], new Set<string>())
+  const everyNote = useLiveQuery(() => db.notes.filter((n) => !n.deletedAt).toArray(), [], [] as Note[])
+  const notes = useMemo(() => everyNote.filter((n) => !isJustDoc(n, cards)), [everyNote, cards])
   const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray(), [], [])
   const weights = useLiveQuery(() => noteWeights(), [notes], new Map<string, number>())
   // Réseau pondéré : ce qui sert les tâches vivantes d'abord, puis fraîcheur, usage et liens
@@ -58,17 +75,18 @@ export function NotesView() {
   const searching = q.trim().length > 1
   const pdfText = useLiveQuery(async () => {
     if (!searching) return new Map<string, string>()
-    const ids = notes.flatMap((n) => n.attachmentIds)
+    const ids = everyNote.flatMap((n) => n.attachmentIds)
     if (!ids.length) return new Map<string, string>()
     const docs = await db.attachments.where('id').anyOf(ids).toArray()
     return new Map(docs.filter((d) => d.text).map((d) => [d.id, d.text!]))
-  }, [searching, notes], new Map<string, string>())
+  }, [searching, everyNote], new Map<string, string>())
 
   // V0.41 : listes longues fluides. Le texte de recherche de chaque note est préparé une fois (pas à chaque lettre),
   // et la saisie reste prioritaire : le filtrage suit juste après (useDeferredValue)
   const dq = useDeferredValue(q)
   const filtering = dq.trim().length > 0
-  const hays = useMemo(() => (filtering ? new Map(notes.map((n) => [n.id, normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')} ${n.attachmentIds.map((id) => pdfText.get(id) ?? '').join(' ')}`)])) : null), [filtering, notes, pdfText])
+  const hays = useMemo(() => (filtering ? new Map(everyNote.map((n) => [n.id, normalizePhrase(`${n.title} ${n.body} ${n.tags.join(' ')} ${n.attachmentIds.map((id) => pdfText.get(id) ?? '').join(' ')}`)])) : null), [filtering, everyNote, pdfText])
+  const foundDocs = useMemo(() => { const w = normalizePhrase(dq).split(' ').filter(Boolean); return hays && w.length ? everyNote.filter((n) => isJustDoc(n, cards) && w.every((x) => hays.get(n.id)?.includes(x))).length : 0 }, [dq, hays, everyNote, cards])
   const shown = useMemo(() => {
     const nq = normalizePhrase(dq)
     let list = nq && hays ? notes.filter((n) => { const h = hays.get(n.id) ?? ''; return nq.split(' ').every((w) => h.includes(w)) }) : notes
@@ -125,6 +143,7 @@ export function NotesView() {
     <>
       <Header title="Notes" kicker={`${notes.length} note${notes.length > 1 ? 's' : ''}${unsorted.length ? ` · ${unsorted.length} à classer` : ''}`} />
       <div className="px-4 pb-28">
+        {tabs}
         <label className="relative block">
           <IconSearch className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" width={18} height={18} />
           <input type="search" className="field !pl-9" placeholder="Rechercher dans les notes" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -156,6 +175,7 @@ export function NotesView() {
             </div>
           </div>
         )}
+        {foundDocs > 0 && <Button variant="tinted" className="mt-3 w-full" onClick={() => onDocs(q)}>{foundDocs} document{foundDocs > 1 ? 's' : ''} correspond{foundDocs > 1 ? 'ent' : ''} : voir</Button>}
         {shown.length === 0 && <Empty>{q ? 'Aucune note ne correspond.' : filter.kind === 'unsorted' ? 'Tout est classé.' : 'Pas encore de note. Touche ✎ pour écrire.'}</Empty>}
         {sections.map((s) => (
           <section key={s.title} className="cv-auto mt-4">

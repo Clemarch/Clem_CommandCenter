@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.52 : la page Documents, et corriger un PDF en répondant
+
+- **Notes | Documents** : l'onglet Notes a deux faces. Documents réunit tous les PDF (voyage, billet, réservation, facture, devis, contrat, santé, papier officiel, notice, planning), rangés par projet, avec une recherche dans leur texte. En tête, « Utile maintenant » : le voyage en cours, et ce qui tombe dans les 7 jours. Une note vide qui ne portait qu'un PDF n'encombre plus la liste des notes.
+- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Agenda** propose ses dates à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
+- **Itinéraires de tout pays** : la mise en page de ton carnet, mais aussi « Jour 1 - Samedi 6 mars : … », « 08:30 … », « Hôtel : … », en français ou en anglais. Un planning de chantier n'est pas pris pour un voyage.
+- **Répondre pour corriger**, sans IA pour les phrases simples :
+  - programme : « le bus est à 9h », « décale le massage à 20h », « enlève la visite du temple », « ajoute un dîner à 21h au programme de mercredi ». Le PDF ne change pas ; l'agenda du Cockpit suit, et l'événement du Calendrier aussi s'il y est ;
+  - document : « l'échéance est le 12 », « c'est un contrat », « le montant est 90 € », « c'est payé », « range ce document dans Maison », « renomme ce document en … », « mets les dates de ce document dans l'agenda ».
+- **Nouvelle version** d'un itinéraire : la fiche dit ce qui change, garde tes retouches quand le moment existe encore (sinon Jarvis le dit) et les 5 derniers PDF.
+- **Verrouiller** un document : son texte, les notes et le programme qui en viennent ne partent jamais vers l'IA. Son titre peut être cité, et les tâches déjà créées restent des tâches ordinaires.
+
 ## V0.51 : tes documents et ta journée en voyage
 
 - **Un itinéraire est reconnu partout** : trombone de Jarvis, Capture › PDF, ou bouton « Ranger cet itinéraire » dans une note qui contient déjà le PDF. Les carnets courts (« Du 22 au 26 décembre 2026 », « À réserver ou vérifier ») sont lus aussi. S'il tombe pendant un voyage déjà rangé, il va dans le même projet.

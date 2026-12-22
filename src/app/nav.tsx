@@ -15,6 +15,8 @@ export type Screen =
   | { kind: 'network'; focus?: string }
   | { kind: 'review' }
   | { kind: 'mail' }
+  /** V0.52 : la fiche d'un document (id de la pièce jointe). */
+  | { kind: 'doc'; id: string }
 
 /** V0.41 : sens du dernier changement d'écran, pour l'animer comme iOS (ouvrir, revenir, changer d'onglet). */
 export type Motion = 'push' | 'pop' | 'tab'

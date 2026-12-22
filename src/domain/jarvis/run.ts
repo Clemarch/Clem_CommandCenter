@@ -102,7 +102,7 @@ export async function rememberLast(text: string, r: JarvisResult, now: Date = ne
   if (r.undo) lastUndo = { id: r.touched.id, undo: r.undo }
 }
 
-export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
+export async function buildCtx(now: Date = new Date(), said?: string): Promise<Ctx> {
   const db = currentDb()
   const [lists, listItems, resolutions, projects, tasks, notes, last, rules, focusProfiles, calendars, lessons] = await Promise.all([
     db.lists.filter((l) => !l.deletedAt).toArray(),
@@ -127,7 +127,14 @@ export async function buildCtx(now: Date = new Date()): Promise<Ctx> {
   const horizon = now.getTime() + 14 * 864e5
   const soon = events.filter((e) => new Date(e.end).getTime() >= now.getTime() - 3600_000 && new Date(e.start).getTime() <= horizon)
     .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30)
+  // V0.52 : le programme du voyage (jours proches, et le jour nommé) et les documents : Jarvis peut les corriger
+  const { programForAi } = await import('../programEdit')
+  const { sameMoment } = await import('../program')
+  const program = await programForAi(now, 3, said ? (await import('./dates')).findDate(said, now)?.date : undefined).catch(() => [])
+  for (const p of program) if (!events.some((e) => sameMoment(e, p))) soon.push({ ...p, calendar: 'programme du voyage' })
+  const docs = await import('../docs').then((d) => d.docsForAi(now)).catch(() => [])
   return {
+    ...(docs.length ? { docs } : {}),
     ...(soon.length ? { events: soon.map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, ...(e.allDay ? { allDay: true } : {}), ...(e.calendar ? { calendar: e.calendar } : {}) })) } : {}),
     lists: lists.map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
     listItems: listItems.map((i) => ({ id: i.id, listId: i.listId, text: i.text })),
@@ -582,16 +589,38 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'eventEdit': {
       const C = await import('../calendar')
+      const { followCalendar, editProgram } = await import('../programEdit')
+      if ((await import('../program')).isProgram(cmd.eventId)) {
+        const r = await editProgram(cmd.eventId, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}) })
+        return r.ok ? { ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId } } : { ok: false, message: r.message }
+      }
+      const was = (await C.knownEvents()).find((e) => e.id === cmd.eventId)
       const r = await C.editAnyEvent(cmd.eventId, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}), ...(cmd.allDay !== undefined ? { allDay: cmd.allDay } : {}), ...(cmd.location ? { location: cmd.location } : {}) })
       if (!r.ok) return { ok: false, message: r.message }
-      return { ok: true, message: `Agenda modifié : ${r.title} · ${C.whenLabel({ start: r.start })}`, undo: r.undo, command: cmd }
+      // Le même moment dans le programme du voyage suit, sinon l'ancienne heure resterait affichée à côté
+      const follow = was && !cmd.allDay ? await followCalendar(was, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}) }) : null
+      return { ok: true, message: `Agenda modifié : ${r.title} · ${C.whenLabel({ start: r.start })}`, undo: async () => { await follow?.(); await r.undo() }, command: cmd }
     }
     case 'eventDelete': {
       const C = await import('../calendar')
+      const { followCalendar, editProgram } = await import('../programEdit')
+      if ((await import('../program')).isProgram(cmd.eventId)) {
+        const r = await editProgram(cmd.eventId, { remove: true })
+        return r.ok ? { ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId } } : { ok: false, message: r.message }
+      }
+      const was = (await C.knownEvents()).find((e) => e.id === cmd.eventId)
       const r = await C.removeAnyEvent(cmd.eventId)
       if (!r.ok) return { ok: false, message: r.message }
-      return { ok: true, message: `Retiré du Calendrier : ${r.title}`, undo: r.undo, command: cmd }
+      const follow = was ? await followCalendar(was, { remove: true }) : null
+      return { ok: true, message: `Retiré du Calendrier : ${r.title}`, ...(r.undo || follow ? { undo: async () => { await follow?.(); await r.undo?.() } } : {}), command: cmd }
     }
+    case 'programAdd': {
+      const { addMoment } = await import('../programEdit')
+      const r = await addMoment(cmd.title, new Date(cmd.start), cmd.end ? new Date(cmd.end) : undefined)
+      return r.ok ? { ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId } } : { ok: false, message: r.message }
+    }
+    case 'docEdit': return (await import('./docCommands')).editDoc(cmd)
+    case 'docDates': return (await import('./docCommands')).docProposal(cmd.docId, new Date())
     case 'planDay': {
       const { planDay } = await import('../rules/plan')
       const { agendaEvents } = await import('../calendar')
@@ -638,8 +667,10 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const { synthesize, withSection } = await import('./notesAi')
       const ep = await aiEndpoint()
       // V0.25 : le texte des PDF joints compte (une note créée depuis un PDF a un corps vide)
-      const { noteContent, WHOLE_DOC } = await import('./noteText')
-      const r = await synthesize(ep, n.title, await noteContent(n, WHOLE_DOC), cmd.mode)
+      const { noteContent, WHOLE_DOC, LOCKED } = await import('./noteText')
+      const content = await noteContent(n, WHOLE_DOC)
+      if (content === LOCKED) return { ok: false, message: `« ${n.title || 'Ce document'} » est verrouillé : l’IA n’a pas le droit de le lire (tu peux le déverrouiller sur sa fiche)` }
+      const r = await synthesize(ep, n.title, content, cmd.mode)
       if (ep) await bumpAiCount()
       if (!r.md) return { ok: false, message: cmd.mode === 'plan' ? 'Pas d’action repérée dans cette note (l’IA aiderait : hors ligne ?)' : 'Rien à résumer', command: cmd }
       const heading = cmd.mode === 'plan' ? 'Plan d’action (Jarvis)' : 'Résumé (Jarvis)'
@@ -769,6 +800,8 @@ export async function noteAiError(e: unknown) {
 
 /** Exécute toutes les actions d'un plan IA, avec un seul Annuler pour l'ensemble. */
 export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
+  // V0.52 : les dates d'un document se relisent toujours avant d'être ajoutées
+  if (plan.commands.length === 1 && plan.commands[0].kind === 'docDates') return { ...(await execute(plan.commands[0])), ai: true }
   const results: JarvisResult[] = []
   const rec = UndoLog.recorder
   let created: string | undefined
@@ -789,7 +822,7 @@ export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<Jarvi
     results.push(r)
   }
   const ok = results.filter((r) => r.ok)
-  if (!ok.length) return { ok: false, message: 'Rien à faire', ai: true }
+  if (!ok.length) return { ok: false, message: results.length === 1 && ['eventEdit', 'eventDelete', 'docEdit'].includes(plan.commands[0].kind) ? results[0].message : 'Rien à faire', ai: true }
   const undo = async () => { for (const r of [...ok].reverse()) await r.undo?.() }
   const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
   const touched = [...ok].reverse().find((r) => r.touched)?.touched
@@ -1047,7 +1080,7 @@ export function fixDataNow(): Promise<JarvisResult> {
 }
 async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
-  const ctx = await buildCtx(opts.now)
+  const ctx = await buildCtx(opts.now, clean)
   const autonomy = await getAutonomy()
   const journal = await getJournal()
   if (journal.length) ctx.history = journalForAi(journal)
@@ -1060,6 +1093,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   const objects = focus.filter((f) => f.type !== 'project')
   let result: JarvisResult | null = null
   let fromTrip: JarvisResult | null = null
+  let local: Command | null = null
   // V0.25 : un lien dans la phrase est lu (page web, Instagram) ; un PDF joint arrive déjà lu sur l'iPhone
   let attached = opts.attached
   const link = !attached && clean ? findLink(clean) : undefined
@@ -1085,7 +1119,10 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   const { noteIntent } = await import('./notesAi')
   const noteFor = clean ? objects.find((o) => o.type === 'note') : undefined
   const ni = noteFor ? noteIntent(clean) : null
-  if (attached) {
+  // V0.52 : sans IA, un PDF daté est quand même exploité : ses dates sont lues sur l'iPhone
+  const offline = attached?.kind === 'pdf' && attached.noteId && !(await aiEndpoint()) ? await (await import('./docCommands')).proposalForNote(attached.noteId, opts.now ?? new Date()) : null
+  if (offline) result = { ...offline, attached: { kind: 'pdf', label: attached!.label, noteId: attached!.noteId } }
+  else if (attached) {
     // Un contenu à exploiter (itinéraire, billet, page, publication) : c'est l'IA qui le lit et propose
     const plan = await tryAi(clean, ctx, opts.now, `${attached.label}\n${attached.text}`)
     // « @contenu » : la note reçoit le texte lu en entier (capture, page), pas un résumé
@@ -1099,6 +1136,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   }
   // V0.51 : « génère les événements de mon itinéraire » : lu sur l'iPhone, rien n'est inventé
   else if (clean && (fromTrip = await (await import('./tripCalendar')).tripEventsFromPhrase(clean, opts.now))) result = fromTrip
+  // V0.52 : « le bus est à 9h », « c'est payé », « l'échéance est le 12 » : le programme ou le document, sans IA
+  else if (clean && !objects.some((o) => !o.auto && o.type === 'task') && (local = await (await import('./docCommands')).localPhrase(clean, ctx, journal, objects, opts.now ?? new Date()))) result = local.kind === 'docDates' ? await (await import('./docCommands')).docProposal(local.docId, opts.now ?? new Date()) : await execute(local)
   // V0.49 : un compte rendu dicté : note structurée + tâches + relances, toujours relu avant d'agir s'il y a plus qu'une note
   else if (clean && isDebrief(clean)) result = await runDebrief(clean, ctx, opts)
   else if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
@@ -1515,6 +1554,8 @@ export function takeAnnounced(): JarvisResult[] {
  * au plus 3 appels par jour. Renvoie null sans IA ; le briefing local s'affiche alors.
  */
 export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 'evening', day: string): Promise<string | null> {
+  // V0.52 : le programme d'un carnet verrouillé n'est pas envoyé
+  if ((await (await import('../docLock')).aiBlocked()).trips.size) facts = facts.split('\n').filter((l) => !l.startsWith('Programme du voyage :')).join('\n')
   const db = currentDb()
   const key = `${day}:${part}`
   const cached = (await db.meta.get('aiBriefing'))?.value as { key: string; text: string; facts?: string; at?: string } | undefined
@@ -1710,7 +1751,8 @@ export async function searchByMeaning(q: string, opts: { ai?: boolean; fetchImpl
   const ranked = [...seen.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 25)
   const local = ranked.slice(0, 10).map(([, r]) => ({ type: r.node.type, id: r.node.id, label: r.node.label, why: 'mots et liens proches' }))
   if (!ep) return { hits: local, ai: false }
-  const cands = ranked.map(([key, r]) => ({ key, type: r.node.type, id: r.node.id, label: r.node.label, snippet: r.node.text }))
+  const { notes: lockedNotes } = await (await import('../docLock')).aiBlocked()
+  const cands = ranked.map(([key, r]) => ({ key, type: r.node.type, id: r.node.id, label: r.node.label, snippet: lockedNotes.has(r.node.id) ? '' : r.node.text }))
   const best = await N.rankCandidates(ep, query, cands, opts.fetchImpl)
   await bumpAiCount()
   if (!best) return { hits: local, ai: false }

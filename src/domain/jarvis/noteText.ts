@@ -7,9 +7,11 @@
  */
 import type { Note } from '../../db/types'
 import { currentDb } from '../actions'
+import { aiBlocked } from '../docLock'
 import { passages, WHOLE_DOC } from './passages'
 
 export { WHOLE_DOC }
+export const LOCKED = '[Document verrouillé : l’utilisateur ne veut pas que l’IA le lise]'
 
 export type PdfReader = (blob: Blob) => Promise<string>
 let reader: PdfReader | null = null
@@ -33,9 +35,13 @@ export async function attachmentText(id: string): Promise<{ name: string; text: 
 
 /** Le contenu d'une note, PDF compris. Trop long pour `max` : les passages qui répondent à `about.query` (V0.51), sinon le début. */
 export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>, max = 8000, about?: { query: string; now?: Date }): Promise<string> {
+  const { files, notes } = await aiBlocked()
+  // V0.52 : note tirée d'un carnet verrouillé
+  if ('id' in n && notes.has((n as Note).id)) return LOCKED
   const parts: string[] = []
   if (n.body.trim()) parts.push(n.body.trim())
   for (const id of n.attachmentIds ?? []) {
+    if (files.has(id)) { parts.push(LOCKED); continue }
     const t = await attachmentText(id)
     if (!t) continue
     parts.push(t.text ? `[PDF joint « ${t.name} »]\n${t.text}` : `[PDF joint « ${t.name} » : sans texte lisible (scan ?)]`)

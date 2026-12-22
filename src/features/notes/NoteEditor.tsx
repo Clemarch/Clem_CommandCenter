@@ -231,6 +231,21 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     if ((title.trim() || body.trim()) && (!note || note.title !== title || note.body !== body)) await saveNote({ id, title, body, projectId })
   }
 
+  // V0.52 : une note sans texte montre ses fichiers en premier, pas sous une page vide
+  const filesFirst = !body.trim() && !editing
+  const files = (
+    <>
+      {note?.attachmentIds.map((a) => (
+        <div key={a} className="mt-2">
+          {pdfIds.has(a)
+            ? <PdfCard id={a} onInfo={async () => { await flush(); push({ kind: 'doc', id: a }) }} onOpen={() => setPdfOpen(a)} onRemove={async () => { const { detachFromNote } = await import('../../domain/docPdf'); const r = await detachFromNote(id, a); toast.show('PDF retiré de la note', { undo: r.undo }) }} />
+            : <AttachmentView id={a} />}
+        </div>
+      ))}
+      {note && note.attachmentIds.length > 0 && <TripFound noteId={id} files={note.attachmentIds.length} />}
+    </>
+  )
+
   return (
     <>
       <Header title="" kicker="Note" onBack={leave} right={note && <><button aria-label={note.pinned ? 'Désépingler' : 'Épingler'} className={`tap px-2 text-[17px] ${note.pinned ? '' : 'opacity-40'}`} onClick={async () => { await setPinned(id, !note.pinned); toast.show(note.pinned ? 'Note désépinglée' : 'Note épinglée en tête') }}>📌</button>{body.trim() && <Button variant="ghost" onClick={async () => { if (editing) { await flush(); setEditing(false) } else editAt() }}>{editing ? 'Aperçu' : 'Modifier'}</Button>}<Button variant="ghost" className="!text-[#ff3b30]" onClick={async () => {
@@ -250,6 +265,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             ))}
           </div>
         )}
+        {filesFirst && files}
         {editing ? (
           <textarea
             ref={ta}
@@ -274,7 +290,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             }}
           />
         ) : (
-          <div className="mt-2 min-h-[30dvh] text-[16.5px] leading-relaxed" onClick={(e) => { if (e.target === e.currentTarget) editAt() }}>
+          <div className={`mt-2 text-[16.5px] leading-relaxed ${filesFirst && note?.attachmentIds.length ? 'min-h-16' : 'min-h-[30dvh]'}`} onClick={(e) => { if (e.target === e.currentTarget) editAt() }}>
             {body.trim() ? <RichText text={body} onCheck={(l) => setBody((b) => toggleCheckAt(b, l))} onEdit={editAt} /> : <p className="text-ink-3" onClick={() => editAt()}>Touche pour écrire…</p>}
           </div>
         )}
@@ -360,14 +376,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             </div>
           </>
         )}
-        {note?.attachmentIds.map((a) => (
-          <div key={a} className="mt-2">
-            {pdfIds.has(a)
-              ? <PdfCard id={a} onOpen={() => setPdfOpen(a)} onRemove={async () => { const { detachFromNote } = await import('../../domain/docPdf'); const r = await detachFromNote(id, a); toast.show('PDF retiré de la note', { undo: r.undo }) }} />
-              : <AttachmentView id={a} />}
-          </div>
-        ))}
-        {note && note.attachmentIds.length > 0 && <TripFound noteId={id} files={note.attachmentIds.length} />}
+        {!filesFirst && files}
         {note && (
           <>
             <Button variant="soft" className="mt-3 w-full" onClick={() => pdfInput.current?.click()}>Joindre un PDF</Button>

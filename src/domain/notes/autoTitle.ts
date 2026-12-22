@@ -3,6 +3,7 @@
  * Haiku lit le début de la note et propose 2 à 6 mots ; sans IA (hors ligne, IA coupée), la première phrase, raccourcie.
  * Le titre donné à la main n'est jamais remplacé. Annuler le retire.
  */
+import { aiBlocked } from '../docLock'
 import type { Note } from '../../db/types'
 import { currentDb } from '../actions'
 import { plainText } from '../../lib/markdown'
@@ -39,7 +40,8 @@ export function needsTitle(n: Pick<Note, 'title' | 'body' | 'deletedAt'>, extra 
 /** Texte lu dans les pièces jointes de la note (PDF, photo lue) : de quoi titrer une note faite d'un fichier. */
 async function attachedText(n: Pick<Note, 'attachmentIds'>): Promise<string> {
   if (!n.attachmentIds?.length) return ''
-  const atts = await currentDb().attachments.bulkGet(n.attachmentIds)
+  const { files } = await aiBlocked()
+  const atts = await currentDb().attachments.bulkGet(n.attachmentIds.filter((id) => !files.has(id)))
   return atts.map((a) => a?.text ?? '').join('\n').trim().slice(0, 1500)
 }
 

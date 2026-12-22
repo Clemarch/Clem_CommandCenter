@@ -8,6 +8,7 @@ import type { ListItem, ListItemKind } from '../../db/types'
 import { aiEndpoint, bumpAiCount } from '../jarvis/run'
 import { describeForList, readImage, transcribeAudio } from '../jarvis/ai'
 import { pageAsContent, readLink } from '../jarvis/link'
+import { aiBlocked } from '../docLock'
 import { attachmentText } from '../jarvis/noteText'
 
 /** Type déduit d'un fichier joint. */
@@ -37,7 +38,7 @@ async function contentOf(it: ListItem): Promise<{ text: string; transcript?: str
     const att = await db.attachments.get(it.attachmentId)
     if (att?.mime.startsWith('image/')) { const t = await readImage(ep, att.blob); await bumpAiCount(); return t ? { text: `[Photo]\n${t}` } : null }
     if (att?.mime.startsWith('audio/')) { const t = await transcribeAudio(ep, att.blob); return t ? { text: `[Note vocale]\n${t}`, transcript: t } : null }
-    if (att && /pdf/i.test(att.mime)) { const r = await attachmentText(att.id); return r?.text ? { text: `[Document ${r.name}]\n${r.text}` } : null }
+    if (att && /pdf/i.test(att.mime)) { if ((await aiBlocked()).files.has(att.id)) return null; const r = await attachmentText(att.id); return r?.text ? { text: `[Document ${r.name}]\n${r.text}` } : null }
   }
   if (it.url) {
     const page = await readLink(ep, it.url)

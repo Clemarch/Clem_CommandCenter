@@ -35,7 +35,7 @@ import { Sheet } from '../../ui/Sheet'
 import { PdfViewer } from '../../ui/PdfViewer'
 import { CalendarOutCard } from '../calendar/CalendarOutCard'
 import { EventSheet } from '../calendar/EventSheet'
-import { tripOn, withProgram } from '../../domain/program'
+import { tripOn, withProgram, tripProgram } from '../../domain/program'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
 import { useAgendaData } from '../calendar/useAgendaData'
 import { TaskSections } from '../cockpit/CockpitView'
@@ -352,6 +352,12 @@ function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) 
           <>
             <div className="text-[17px] font-semibold leading-snug">{today.title}</div>
             {today.holiday && <div className="mt-1 text-[13px] text-ink-3">Jour férié</div>}
+            {trip.edits?.some((e) => e.date === today.date || e.to === today.date) && (
+              <div className="card mt-3 p-3 text-[14.5px]">
+                <div className="kicker mb-1">Avec tes retouches</div>
+                {tripProgram(trip, today.date).map((p) => <div key={p.id}><span className="num text-ink-2">{Math.floor(p.start / 60)}h{p.start % 60 ? String(p.start % 60).padStart(2, '0') : ''}</span> · {p.title}</div>)}
+              </div>
+            )}
             <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed">{today.body}</div>
             <div className="mt-4 grid grid-cols-2 gap-2">
               {trip.pdfId ? <button className="tap rounded-xl bg-bg-3" onClick={() => { setDayOpen(false); setPdf({ find: header }) }}>📄 Dans le PDF</button> : <span />}
