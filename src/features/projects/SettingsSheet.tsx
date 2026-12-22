@@ -34,6 +34,7 @@ export function SettingsSheet({ project, look, open, onClose, onLook, onCover, o
         {date('Fin', 'targetDate')}
         <textarea key={`d${project.id}`} className="field min-h-20" aria-label="Objectif et contexte" placeholder="Objectif, contexte…" defaultValue={project.description} onBlur={(e) => e.target.value !== project.description && save({ description: e.target.value })} />
         <div>
+          {line('Toujours en premier', project.pinned ? 'Oui' : 'Non', () => void save({ pinned: !project.pinned }))}
           {line('Présentation', look, onLook)}
           {line('Couverture', project.coverAttachmentId ? 'Ta photo' : 'Dessinée', onCover)}
           {line('Étapes', project.stages?.length ? String(project.stages.length) : 'Aucune', onStages)}

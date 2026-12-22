@@ -2,6 +2,7 @@
  * Range un carnet de voyage (voir trip.ts) dans le Cockpit, et le met à jour version après version.
  * Mémoire : meta « trips » { clé du voyage → projet, version, notes et tâches déjà créées }.
  */
+import { abroad, projectCountries, projectOfCountry } from './countries'
 import { createProject, createTask, currentDb, getMeta, saveNote, setMeta, setNoteMeta } from './actions'
 import { applyMatrixRules } from './rules/matrix'
 import { UndoLog, type Undo } from './actions/undo'
@@ -162,6 +163,10 @@ export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripI
   ]
   const taskIds: Record<string, string> = { ...(rec?.tasks ?? {}) }
   const taskTitles: Record<string, string> = { ...(rec?.taskTitles ?? {}) }
+  // V0.54 : une étape dans un autre pays (« Pakbeng », au Laos) va dans le projet de ce pays, s'il existe
+  const all = await db.projects.toArray()
+  const home = projectCountries(all.find((p) => p.id === projectId) ?? { name: t.title })
+  const placed = (title: string) => { const c = abroad(title, home); return (c && projectOfCountry(c, all)?.id) || projectId }
   let createdTasks = 0
   let updatedTasks = 0
   for (const x of todos) {
@@ -185,7 +190,7 @@ export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripI
       taskTitles[x.key] = existing.status === 'active' && untouched ? x.title : taskTitles[x.key] ?? existing.title
       continue
     }
-    taskIds[x.key] = await createTask({ title: x.title, details: x.details, dueAt: x.dueAt, hardDeadline: x.deadline, windowEnd: x.windowEnd, importance: x.importance, projectId, tags: ['voyage'] }, log)
+    taskIds[x.key] = await createTask({ title: x.title, details: x.details, dueAt: x.dueAt, hardDeadline: x.deadline, windowEnd: x.windowEnd, importance: x.importance, projectId: placed(x.title), tags: ['voyage'] }, log)
     // Niveau posé par le carnet, pas par toi : les règles peuvent encore le monter
     await db.tasks.update(taskIds[x.key], { importanceSource: 'rule' })
     taskTitles[x.key] = x.title

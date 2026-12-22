@@ -141,12 +141,12 @@ function Idea({ d, act }: PartProps) {
         {kept.slice(0, 3).map((k) => <Row key={k.id} icon={k.type === 'note' ? <IconNote width={20} height={20} /> : /^https?:/.test(k.title) ? <IconLink width={20} height={20} /> : <IconList width={20} height={20} />} title={k.title} sub={k.sub} onClick={() => act.push(k.type === 'note' ? { kind: 'note', id: k.id } : { kind: 'list', id: k.listId! })} />)}
       </Card>
       {!over && (
-        <section aria-label="Pour que ça devienne un projet">
-          <h2 className="mb-2.5 px-1 text-[19px] leading-tight font-bold tracking-tight">Pour que ça devienne un projet</h2>
+        <section aria-label="Par quoi commencer">
+          <h2 className="mb-2.5 px-1 text-[19px] leading-tight font-bold tracking-tight">Par quoi commencer</h2>
           <Card className="pt-1 pb-4">
-            {!start && !end && <Row title="Quand ?" sub="Aucune date pour l’instant" onClick={act.settings} />}
-            {!doable(d).length && <Row title="Par quoi commencer ?" sub="Une première petite tâche" onClick={act.writeHere} />}
-            <div className="flex gap-2 pt-3"><Btn onClick={() => act.jarvis(`Aide-moi à préparer « ${d.project.name} » : `)}>Voir avec Jarvis</Btn>{d.project.status !== 'active' && <Btn kind="soft" onClick={act.start}>Lancer le projet</Btn>}</div>
+            {!start && !end && <Row title="Choisir une date" sub="Le projet remontera quand elle approche" onClick={act.settings} />}
+            {!doable(d).length && <Row title="Ajouter une première tâche" sub="Il passera dans « En cours »" onClick={act.writeHere} />}
+            <div className="flex gap-2 pt-3"><Btn onClick={() => act.jarvis(`Aide-moi à préparer « ${d.project.name} » : `)}>Voir avec Jarvis</Btn>{d.project.status !== 'active' && <Btn kind="soft" onClick={act.start}>Passer en cours</Btn>}</div>
           </Card>
         </section>
       )}

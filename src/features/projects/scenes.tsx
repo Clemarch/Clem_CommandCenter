@@ -18,6 +18,13 @@ const hills = (temples: boolean) => (
   </>
 )
 
+const waves = (sky: string, a: string, b: string, c: string) => (
+  <>
+    <path fill={sky} d="M0 0h390v250H0z" /><circle cx="270" cy="74" r="30" fill="#fff" opacity=".75" /><path fill={a} d="M0 126Q110 76 220 118T390 98V250H0z" />
+    <path fill={b} d="M0 164Q120 120 230 156T390 140V250H0z" /><path fill={c} d="M0 200Q130 168 240 192T390 182V250H0z" />
+  </>
+)
+
 const SCENES = {
   temple: { light: '#0d4a47', dark: '#6cc9bd', art: hills(true) },
   travel: { light: '#0d4a47', dark: '#6cc9bd', art: hills(false) },
@@ -81,14 +88,28 @@ const SCENES = {
       </>
     ),
   },
+  art: {
+    light: '#7a2f5c', dark: '#eda3cd', art: (
+      <>
+        <path fill="#f3b9c9" d="M0 0h390v250H0z" /><path fill="#fff4ea" d="M262 34c56 0 98 30 98 70 0 26-22 34-42 32-16-2-26 6-20 20 6 16-8 26-34 26-56 0-100-32-100-74s44-74 98-74z" />
+        <g><circle cx="214" cy="92" r="12" fill="#e2604f" /><circle cx="246" cy="66" r="12" fill="#f2ae3c" /><circle cx="288" cy="66" r="12" fill="#3f8c84" /><circle cx="322" cy="92" r="12" fill="#2456e6" /></g>
+        <path fill="none" stroke="#7a2f5c" strokeWidth="9" strokeLinecap="round" d="M120 172l70-92" /><path fill="#7a2f5c" d="M0 190Q110 168 220 186T390 180V250H0z" />
+      </>
+    ),
+  },
+  // Décors neutres : un projet au nom inconnu n'a pas l'air de parler d'autre chose (« Loisir » avait une maison)
+  duneA: { light: '#5a4a1f', dark: '#e3c878', art: waves('#f4e3b4', '#e6c876', '#b8923a', '#5a4a1f') },
+  duneB: { light: '#2f4a6b', dark: '#9fc3ea', art: waves('#d5e4f3', '#a4c3e2', '#5e88b4', '#2f4a6b') },
+  duneC: { light: '#4c5a2c', dark: '#c3d592', art: waves('#e7edcf', '#c2d190', '#869a4c', '#4c5a2c') },
 } satisfies Record<string, Scene>
 type SceneId = keyof typeof SCENES
 
 const WORDS: Array<[SceneId, RegExp]> = [
   ['temple', /\b(thailande?|bangkok|chiang|laos|vietnam|cambodge|birmanie|asie|japon|tokyo|kyoto|bali|indonesie|inde|nepal|chine|coree)\b/],
   ['sea', /\b(maldives?|sri lanka|iles?|plages?|mer|plongee|croisiere|bateau|bretagne|corse|grece|philippines|polynesie|antilles|surf|voile)\b/],
+  ['art', /\b(loisirs?|dessins?|peinture|aquarelle|croquis|art|arts|creati(?:f|on)s?|hobby|bricolage|couture|musique|guitare|piano)\b/],
   ['photo', /\b(photos?|vlogs?|videos?|films?|montage|instagram|youtube|albums?)\b/],
-  ['app', /\b(app|apps|application|cockpit|sites?|web|code|logiciel|dashboard|boulot|travail|job|business|boite|entreprise|client|admin|impots?|dossier)\b/],
+  ['app', /\b(ia|app|apps|application|cockpit|sites?|web|code|logiciel|dashboard|boulot|travail|job|business|boite|entreprise|client|admin|impots?|dossier)\b/],
   ['home', /\b(maison|appart|appartement|demenagement|travaux|renovation|jardin|cuisine|deco|meubles?|achat immobilier)\b/],
   ['sport', /\b(sport|course|marathon|trail|escalade|velo|muscu|rando|randonnee|montagne|ski|forme|sante)\b/],
   ['party', /\b(anniversaire|mariage|noel|fete|cadeaux?|soiree|evjf|evg|bapteme|surprise)\b/],
@@ -96,7 +117,7 @@ const WORDS: Array<[SceneId, RegExp]> = [
   ['travel', /\b(voyage|road ?trip|vacances|sejour|week ?end|tour|visite)\b/],
 ]
 /** Sans mot reconnu : toujours le même décor pour un projet, d'après son identifiant. */
-const FALLBACK: SceneId[] = ['app', 'travel', 'study', 'home', 'sport']
+const FALLBACK: SceneId[] = ['duneA', 'duneB', 'duneC']
 
 export function sceneId(p: Pick<Project, 'id' | 'name'>, trip = false): SceneId {
   const name = stripAccents(p.name.toLowerCase())
