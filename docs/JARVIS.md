@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.54 : des projets dans le bon ordre, et chaque pays à sa place
+
+- **Onglet Projets, trois sections qui disent leur règle** : *Maintenant* (une date dans les 7 jours, un départ dans les 14, ou un voyage en cours), *En cours* (des choses à faire, rien d'urgent), *En réserve* (rien à faire : idées et infos gardées). Seul le premier de *Maintenant* s'affiche en grand, avec la raison. Ranger une note ou un réel dans un projet ne le fait plus remonter. « ··· » › Toujours en premier pour en épingler un.
+- **Un autre pays est mis à part** : dans Thaïlande, « une guesthouse à Pakbeng » (au Laos) apparaît sous « À part : Laos », avec sa date limite. Un geste le range dans le projet du pays (créé s'il manque) ; « Garder ici » l'accepte dans le projet. Un texte qui ne parle que d'un autre pays n'est plus proposé pour ce projet.
+- **« Par quoi commencer »** remplace « Pour que ça devienne un projet » ; la présentation *Idée* s'appelle *Collection*.
+
 ## V0.53 : la page projet vivante
 
 - **La page suit le contenu du projet.** Cinq présentations : *Au jour le jour* (voyage en cours, rendez-vous du projet aujourd'hui), *Préparatifs* (avant un départ ou une date de fin), *Chantier* (étapes et tâches), *Fil continu* (séances, sans fin), *Idée*. Le Cockpit choisit tout seul, par des règles sur l'iPhone, sans IA. Rien ne bouge pendant que tu lis.

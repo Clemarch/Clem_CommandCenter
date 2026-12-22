@@ -195,6 +195,10 @@ export interface Project extends Base {
   /** V0.53 : blocs épinglés en haut ou masqués de la page. */
   pinnedBlocks?: ProjectBlock[]
   hiddenBlocks?: ProjectBlock[]
+  /** V0.54 : toujours en premier dans l'onglet Projets. */
+  pinned?: boolean
+  /** V0.54 : autres pays à garder dans ce projet (voir countries.ts). */
+  also?: string[]
 }
 
 /** V0.53 : ce que montre le haut de la page : la journée, les préparatifs, le chantier, le fil continu ou l'idée. */

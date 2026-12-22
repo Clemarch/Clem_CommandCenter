@@ -4,8 +4,11 @@ import type { Note, Project, Task } from '../db/types'
 import { db } from '../db/schema'
 import * as A from './actions'
 import { filledRubrics } from './notes/notebook'
+import { countriesIn, projectCountries } from './countries'
 import { addToProject, guessDest } from './projectAdd'
-import { autoLook, blocksOf, dayRows, dueLine, emptyAdds, headline, heat, lookOf, missing, nowLine, rhythm, stepsOf, type PageData } from './projectPage'
+import { guessProject } from './projectGuess'
+import { keepHere, moveAbroad } from './projectMove'
+import { autoLook, blocksOf, dayRows, abroadSoon, attention, dueLine, emptyAdds, headline, lookOf, missing, nowLine, rhythm, splitAbroad, stepsOf, type PageData } from './projectPage'
 
 const NOW = new Date(2026, 11, 22, 13, 3)
 const iso = (d: number, h = 9, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -77,9 +80,8 @@ describe('V0.53 : blocs et phrases', () => {
     expect(dueLine(late, NOW)).toBe('prévu le 19 déc.')
     expect(dueLine(d.tasks[1], NOW)).toBe('au plus tard vendredi')
   })
-  it('rythme par semaine, et le voyage du jour en tête de l’accueil', () => {
+  it('rythme par semaine', () => {
     expect(rhythm(page({ sessions: [{ id: '1', taskId: 'f', at: iso(21) }, { id: '2', taskId: 'f', at: iso(22) }, { id: '3', taskId: 'f', at: iso(15) }] }), NOW)).toEqual([0, 0, 0, 0, 1, 2])
-    expect(heat(page({ trip }), 'day', NOW)).toBeGreaterThan(heat(page({ tasks: [task('a')] }), 'build', NOW))
   })
   it('rubriques remplies d’un carnet', () => {
     expect(filledRubrics('> intro\n\n## 🍜 Où manger\n\n### A\ntexte\n\n### B\n\n## 📍 À voir et à faire\n')).toEqual([{ key: 'eat', title: '🍜 Où manger', label: 'Où manger', count: 2 }])
@@ -106,5 +108,75 @@ describe('V0.53 : ajouter au projet', () => {
     const lid = await A.createList('Bagages', id)
     const li = await addToProject(id, 'Bagages : maillot', { to: 'list', listId: lid })
     expect((await db.listItems.get(li.id))?.text).toBe('maillot')
+  })
+})
+
+describe('V0.54 : l’ordre des projets', () => {
+  it('ranger une note ou un réel aujourd’hui ne met pas « Loisir » devant un voyage en cours', () => {
+    const loisir = page({ project: project({ id: 'l', name: 'Loisir', updatedAt: iso(22) }), tasks: [task('Prendre un billet pour le standup', { updatedAt: iso(22) })], notes: [note('réel', { updatedAt: iso(22, 12) })] })
+    const thai = page({ project: project({ name: 'Thaïlande' }), trip })
+    expect(attention(loisir, NOW)).toMatchObject({ tier: 'going' })
+    expect(attention(thai, NOW)).toMatchObject({ tier: 'now', why: 'Voyage en cours, jour 3 sur 5' })
+    expect(attention(thai, NOW).score).toBeGreaterThan(attention(loisir, NOW).score)
+  })
+  it('sans itinéraire rangé, les dates limites suffisent à passer devant', () => {
+    const d = page({ project: project({ name: 'Thaïlande' }), tasks: [task('Réserver le bus', { hardDeadline: iso(24) }), task('Changer des bahts', { hardDeadline: iso(25) })] })
+    expect(attention(d, NOW)).toMatchObject({ tier: 'now', why: 'À faire avant jeudi', about: 'Réserver le bus' })
+    expect(autoLook(d, NOW).look).toBe('ready')
+  })
+  it('une date oubliée depuis longtemps ne presse plus, rien à faire = en réserve, épinglé = en tête', () => {
+    expect(attention(page({ tasks: [task('Vieux', { dueAt: iso(10) })] }), NOW).tier).toBe('going')
+    expect(attention(page({ notes: [note('a')] }), NOW).tier).toBe('kept')
+    expect(attention(page({ project: project({ status: 'idea' }), tasks: [task('a')] }), NOW).tier).toBe('kept')
+    expect(attention(page({ project: project({ pinned: true }) }), NOW)).toMatchObject({ tier: 'now', why: 'Épinglé par toi' })
+  })
+})
+
+describe('V0.54 : un autre pays que celui du projet', () => {
+  const thai = project({ name: 'Voyage Thaïlande' })
+  const bed = task('Réserver une guesthouse à Pakbeng pour le 26', { hardDeadline: iso(24) })
+  it('reconnaît le pays, et se tait dans le doute', () => {
+    expect(countriesIn('Réserver une guesthouse à Pakbeng')).toEqual(['Laos'])
+    expect(countriesIn('Préparer le visa lao')).toEqual(['Laos'])
+    expect(countriesIn('Le Doi Inthanon, puis un massage')).toEqual(['Thaïlande'])
+    expect(countriesIn('Acheter des piles pour la lampe')).toEqual([])
+    expect(projectCountries(project({ name: 'Loisir' }))).toEqual([])
+    expect(projectCountries(project({ name: 'Asie, la suite' }))).toEqual([])
+  })
+  it('Pakbeng est mis à part, sa date limite reste visible, le trajet dit Laos', () => {
+    const t = { ...trip, start: '2026-12-22', end: '2026-12-26', days: [
+      { date: '2026-12-23', label: '', title: 'Doi Inthanon', place: 'Chiang Mai', sleep: 'Irène Hotel, Chiang Mai' },
+      { date: '2026-12-25', label: '', title: 'Triangle d’or', place: 'Huay Xai', sleep: 'Huay Xai (Laos), près du débarcadère' },
+      { date: '2026-12-26', label: '', title: 'Slow boat', place: 'Pakbeng', sleep: 'Pakbeng (Laos)' }] }
+    const bus = task('Réserver le bus Chiang Rai → Huay Xai')
+    const d = splitAbroad(page({ project: thai, trip: t, tasks: [bed, bus, task('Racheter une carte SD')], notes: [note('Pad thaï'), note('x', { title: 'Adresses', body: 'Luang Prabang : la cascade Kuang Si' })] }))
+    expect(d.tasks.map((x) => x.title)).toEqual([bus.title, 'Racheter une carte SD'])
+    expect(d.elsewhere).toMatchObject([{ country: 'Laos', tasks: [{ title: bed.title }], notes: [{ title: 'Adresses' }] }])
+    expect(abroadSoon(d, NOW)).toBe(true)
+    expect(stepsOf(d, NOW).map((s) => s.name)).toEqual(['Chiang Mai', 'Laos'])
+  })
+  it('un projet sans pays, ou qui a gardé ce pays, ne met rien à part', () => {
+    expect(splitAbroad(page({ tasks: [bed] })).elsewhere).toBeUndefined()
+    expect(splitAbroad(page({ project: { ...thai, also: ['Laos'] }, tasks: [bed] })).elsewhere).toBeUndefined()
+  })
+  it('un texte sur le Laos n’est plus proposé pour le projet Thaïlande', () => {
+    const tasks = [1, 2, 3].map((i) => task(`Slow boat Pakbeng ${i}`))
+    expect(guessProject('Le slow boat de Pakbeng à Luang Prabang', { projects: [thai], tasks })).toBeUndefined()
+    expect(guessProject('Massage à Chiang Mai, Thaïlande', { projects: [thai], tasks })?.project.id).toBe('p')
+  })
+  it('ranger dans Laos crée le projet une seule fois ; annuler remet tout ; garder ici s’en souvient', async () => {
+    A.useDb(db); await db.delete(); await db.open()
+    await db.projects.add(thai); await db.tasks.add(bed)
+    const x = () => db.tasks.toArray().then((tasks) => splitAbroad(page({ project: thai, tasks })).elsewhere![0])
+    const r = await moveAbroad(await x())
+    expect((await db.tasks.get(bed.id))?.projectId).toBe(r.projectId)
+    expect((await db.projects.get(r.projectId))?.name).toBe('Laos')
+    await r.undo()
+    expect((await db.tasks.get(bed.id))?.projectId).toBe('p')
+    expect(await db.projects.count()).toBe(1)
+    await db.projects.add(project({ id: 'la', name: 'Laos' }))
+    expect((await moveAbroad(await x())).projectId).toBe('la')
+    await keepHere('p', 'Laos')
+    expect((await db.projects.get('p'))?.also).toEqual(['Laos'])
   })
 })

@@ -8,7 +8,7 @@ import type { ProjectLook, Task } from '../../db/types'
 import { useNav } from '../../app/nav'
 import { useNow } from '../../app/lifecycle'
 import { createList, deleteProject, setNoteMeta, updateProject, updateTask } from '../../domain/actions'
-import { blocksOf, emptyAdds, lookName, lookOf, type AddKind, type PageData } from '../../domain/projectPage'
+import { abroadSoon, blocksOf, emptyAdds, lookName, lookOf, type AddKind, type PageData } from '../../domain/projectPage'
 import { situationOf } from '../../domain/situation'
 import { afterNudge, nudgeMessage } from '../../domain/waiting'
 import { Header } from '../../ui/primitives'
@@ -30,7 +30,8 @@ import { ProjectReview } from './ProjectReview'
 import { SettingsSheet } from './SettingsSheet'
 import { StagesSection } from './Stages'
 import { tint } from './scenes'
-import { useProjectData } from './useProjectData'
+import { useCountryProjects, useProjectData } from './useProjectData'
+import { ElsewhereBlocks } from './ElsewhereBlock'
 import type { PageActions } from './parts'
 
 const ADD_LABEL: Record<AddKind, string> = { task: 'Tâche', stage: 'Étapes', note: 'Note', list: 'Liste', doc: 'Document', date: 'Dates' }
@@ -64,6 +65,8 @@ function Page({ d }: { d: PageData }) {
   if (held.current?.key !== key) held.current = { key, look: lookOf(d, now) }
   const look = held.current.look
   const blocks = blocksOf(d, look, now)
+  const has = useCountryProjects()
+  const urgent = abroadSoon(d, now)
   const situation = situationOf(p, { tasks: d.tasks, notes: d.notes, events: d.events }, now)
 
   const writeHere = () => { field.current?.scrollIntoView({ block: 'center' }); field.current?.focus() }
@@ -92,6 +95,7 @@ function Page({ d }: { d: PageData }) {
     jarvis: (prefill) => openJarvis({ page: { type: 'project', id: p.id }, keyboard: true, ...(prefill ? { prefill } : {}) }),
     start: async () => { const before = p.status; await updateProject(p.id, { status: 'active' }); toast.show(`${p.name} est lancé`, { undo: () => updateProject(p.id, { status: before }) }) },
   }
+  const elsewhere = <ElsewhereBlocks d={d} now={now} act={act} has={has} />
 
   const add = async (k: AddKind) => {
     if (k === 'stage') setStages(true)
@@ -121,7 +125,9 @@ function Page({ d }: { d: PageData }) {
         <Hero look={look} d={d} now={now} act={act} />
         {situation.ended && <ProjectReview project={p} done={situation.progress.done} total={situation.progress.total} notes={d.notes.length} suggestEnd={situation.suggestEnd} now={now} />}
         {p.description.trim() && <p className="px-1 text-[15px] leading-relaxed whitespace-pre-wrap">{p.description}</p>}
+        {urgent && elsewhere}
         {blocks.map((b) => <BlockView key={b} b={b} look={look} d={d} now={now} act={act} />)}
+        {!urgent && elsewhere}
         {stages && <div className="!-mt-1"><StagesSection project={p} now={now} /><button type="button" className="tap px-1 text-[14px] font-semibold" style={{ color: 'var(--pj)' }} onClick={() => setStages(false)}>Terminé</button></div>}
         <div className="space-y-3">
           <AddBar projectId={p.id} name={p.name} lists={d.lists} field={field} onMic={() => openJarvis({ page: { type: 'project', id: p.id }, listen: true })} />
@@ -129,7 +135,7 @@ function Page({ d }: { d: PageData }) {
             {emptyAdds(d).map((k) => <button key={k} type="button" onClick={() => void add(k)} className="min-h-[44px] rounded-full border border-dashed border-ink-3 px-3.5 text-[14px] active:opacity-60">+ {ADD_LABEL[k]}</button>)}
           </div>
         </div>
-        <Related type="project" id={p.id} own={new Set([...d.tasks, ...d.notes, ...d.lists].map((x) => x.id))} />
+        <Related type="project" id={p.id} own={new Set([...d.tasks, ...d.notes, ...d.lists, ...(d.elsewhere ?? []).flatMap((x) => [...x.tasks, ...x.notes, ...x.lists])].map((x) => x.id))} />
       </div>
 
       <input ref={file} type="file" accept="application/pdf" className="hidden" aria-label="Choisir un PDF" onChange={(e) => void addPdf(e.target.files?.[0])} />
