@@ -107,7 +107,7 @@ export async function triageInboxMany(inboxId: string, picks: { target: TriageTa
   if (!picks.length) throw new Error('Rien à faire')
   const log = new UndoLog()
   await log.track(DB.inbox, inboxId)
-  // V0.54 : un partage « Jarvis <consigne> --- <contenu> » rangé à la main : le contenu, sans l'en-tête technique ;
+  // V0.55 : un partage « Jarvis <consigne> --- <contenu> » rangé à la main : le contenu, sans l'en-tête technique ;
   // un lien lu donne son récap et sa source (avant : titre « Jarvis --- [Reel Instagram : … » et légende recopiée)
   const shared = splitCapture(item.text)
   const read = shared ? sharedNote(shared.contenu) : null

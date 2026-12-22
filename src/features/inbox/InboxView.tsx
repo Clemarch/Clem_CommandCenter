@@ -115,7 +115,7 @@ export function InboxView() {
             })()}
             {/* V0.44 : tu choisis où ça va ; « Agenda » en fait un événement du Calendrier (date lue dans le texte).
                 V0.48 : Tâche, Note, Liste et Suivi se cochent, plusieurs à la fois (une note ET une liste), puis « Ranger ». */}
-            {/* V0.54 : Jarvis range seul ce qui est clair ; ce qui reste ici attend ton choix. Ces boutons rangent tels quels, sans IA. */}
+            {/* V0.55 : Jarvis range seul ce qui est clair ; ce qui reste ici attend ton choix. Ces boutons rangent tels quels, sans IA. */}
             <p className="mt-3 text-[12px] text-ink-3">{it.aiPlan ? 'Ou range toi-même, sans l’IA :' : 'Range toi-même, sans l’IA :'}</p>
             <div className="mt-1 grid grid-cols-3 gap-1.5 text-[13px]">
               <Button className="!px-1" variant={chosen(it, 'task').length ? 'tinted' : 'soft'} aria-pressed={chosen(it, 'task').length > 0} onClick={() => toggle(it, { target: 'task' })}>{chosen(it, 'task').length ? '✓ ' : ''}Tâche</Button>

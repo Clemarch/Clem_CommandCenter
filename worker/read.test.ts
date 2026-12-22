@@ -205,7 +205,7 @@ describe('V0.47 : Reels lus depuis les données de la page embed', () => {
   })
 })
 
-describe('V0.54 : balises de partage d’Instagram', () => {
+describe('V0.55 : balises de partage d’Instagram', () => {
   it('« 12 likes, 0 comments - compte le … » est retiré, la légende qui suit reste', async () => {
     const og = (d: string) => `<meta property="og:description" content="${d}"><meta property="og:title" content="PADI Dive sur Instagram">`
     const read = async (d: string) => (await readPage('https://www.instagram.com/p/AbCdE1/', async (input: string | URL | Request) => {

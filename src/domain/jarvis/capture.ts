@@ -84,7 +84,7 @@ export function titleFrom(contenu: string, now: Date = new Date()): string {
 }
 
 /**
- * V0.54 : un lien lu par la boîte aux lettres (Reel, publication, page web) devient une note qui garde le récap
+ * V0.55 : un lien lu par la boîte aux lettres (Reel, publication, page web) devient une note qui garde le récap
  * des infos importantes et la source, pas la légende recopiée. null : le contenu n'est pas un lien lu.
  */
 export function sharedNote(contenu: string, now: Date = new Date()): { title: string; body: string; url: string } | null {

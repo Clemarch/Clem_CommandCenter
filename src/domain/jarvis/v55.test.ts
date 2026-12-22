@@ -22,7 +22,7 @@ Transcription de l'audio du Reel : alors aujourd'hui on va voir comment faire un
 
 const ctx: Ctx = { lists: [], listItems: [], resolutions: [], projects: [{ id: 'P1', name: 'Loisir' }], tasks: [], notes: [] }
 
-describe('V0.54 : un Reel partagé devient un récap, pas la légende recopiée', () => {
+describe('V0.55 : un Reel partagé devient un récap, pas la légende recopiée', () => {
   it('sharedNote : titre du récap, puces utiles et source ; jamais la légende ni les hashtags', () => {
     const n = sharedNote(REEL)!
     expect(n.title).toBe('Portrait au crayon : la méthode')
@@ -49,10 +49,10 @@ describe('V0.54 : un Reel partagé devient un récap, pas la légende recopiée'
   })
 })
 
-describe('V0.54 : ranger à la main et relire une note', () => {
+describe('V0.55 : ranger à la main et relire une note', () => {
   let db: CockpitDB
   beforeEach(async () => {
-    db = new CockpitDB(`v54-${Math.random()}`)
+    db = new CockpitDB(`v55-${Math.random()}`)
     A.useDb(db)
     await seed(db)
     resetGraphCache()

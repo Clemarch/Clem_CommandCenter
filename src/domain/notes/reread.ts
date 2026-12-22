@@ -1,5 +1,5 @@
 /**
- * V0.54 : relire le lien d'une note mal lue. Une publication Instagram dont la note n'a gardé que l'écran
+ * V0.55 : relire le lien d'une note mal lue. Une publication Instagram dont la note n'a gardé que l'écran
  * « Voir cette publication dans l'appli », ou un partage rangé à la main avec son en-tête technique
  * (« Jarvis --- [Reel Instagram : … ») : le lien est relu par la boîte aux lettres et la note devient
  * le récap des infos importantes, avec sa source. Projet, photos et tags restent ; Annuler remet l'ancienne.

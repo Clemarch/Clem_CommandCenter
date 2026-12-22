@@ -16,7 +16,7 @@ export interface PageRead {
   /** V0.26 : Reel (vidéo) ou publication ; audio transcrit. */
   media?: 'reel' | 'post'
   transcribed?: boolean
-  /** V0.54 : récap des infos importantes (« # Titre » puis des puces), fait par la boîte aux lettres. */
+  /** V0.55 : récap des infos importantes (« # Titre » puis des puces), fait par la boîte aux lettres. */
   recap?: string
 }
 

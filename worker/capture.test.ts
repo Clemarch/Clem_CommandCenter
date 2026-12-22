@@ -226,7 +226,7 @@ describe('POST /capture (feuille de partage)', () => {
     expect(isLoginWall("Voir cette publication dans l'appli")).toBe(true)
     expect(isLoginWall('# Tarifs ferry\n| Aller | 30 € |')).toBe(false)
   })
-  it('V0.54 : un Reel lu arrive avec son récap (titre parlant, puces utiles) en plus de ce qui a été lu', async () => {
+  it('V0.55 : un Reel lu arrive avec son récap (titre parlant, puces utiles) en plus de ce qui a été lu', async () => {
     const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: true, product_type: 'clips', owner: { username: 'atelier.crayon' }, edge_media_to_caption: { edges: [{ node: { text: '✏️ Apprends à dessiner un portrait en 3 étapes : ovale, axe des yeux, ombres au 4B. #dessin #art' } }] }, display_url: 'https://cdn.example/c.jpg' } } })
     const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
     const recaps: string[] = []

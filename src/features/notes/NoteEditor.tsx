@@ -176,7 +176,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     } catch { toast.show('Mise au propre impossible') } finally { setFormatting(false) }
   }
 
-  /** V0.54 : relire le lien d'une note mal lue (écran de connexion Instagram, partage brut) : la note devient le récap. */
+  /** V0.55 : relire le lien d'une note mal lue (écran de connexion Instagram, partage brut) : la note devient le récap. */
   const rereadNow = async () => {
     setFormatting(true)
     try {

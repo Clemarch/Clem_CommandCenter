@@ -518,7 +518,7 @@ async function readFull(env, raw, fetchImpl, opts = {}) {
     const found = await webDescribe(env, u.href, fetchImpl).catch(() => '')
     if (found) r = { url: u.href, kind: 'instagram', title: r.title || (/\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram', text: [r.text, `D'après le web : ${found}`].filter(Boolean).join('\n'), media: /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'reel' : 'post', web: true }
   }
-  // V0.54 : un récap des infos importantes (pas la légende recopiée) : c'est lui qui fait la note
+  // V0.55 : un récap des infos importantes (pas la légende recopiée) : c'est lui qui fait la note
   if (env.ANTHROPIC_KEY && opts.recap !== false && !r.error && r.kind === 'instagram') {
     const recap = await recapPost(env, r, fetchImpl).catch(() => '')
     if (recap) r = { ...r, recap }
@@ -533,7 +533,7 @@ On te donne ce qui a été lu : titre, légende, transcription de l'audio, descr
 - puis 3 à 8 puces « - » avec seulement l'utile : de quoi ça parle, lieu et adresse, prix, horaires, étapes ou conseils clés, à qui ça s'adresse, ce qu'il faut retenir ou faire.
 Pas de recopie de la légende, pas de hashtags, pas d'emojis, pas de nombre de likes. Si le contenu ne dit rien d'utile, réponds exactement « RIEN ».`
 
-/** V0.54 : récap court d'une publication lue (Haiku, environ 0,1 centime). '' si rien d'utile. */
+/** V0.55 : récap court d'une publication lue (Haiku, environ 0,1 centime). '' si rien d'utile. */
 async function recapPost(env, page, fetchImpl) {
   const text = String(page.text || '').trim()
   if (text.length < 60) return ''
