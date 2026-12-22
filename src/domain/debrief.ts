@@ -65,5 +65,5 @@ export function debriefSubject(text: string): string {
 export function localDebriefNote(text: string, now: Date = new Date()): { title: string; body: string } {
   const subject = debriefSubject(text)
   const body = text.replace(/^(?:jarvis[\s,:]+)?(?:compte[- ]rendu|cr|d[ée]brief(?:ing)?)(?![\p{L}\d])[^:\n]*[:\n]\s*/iu, '').trim() || text.trim()
-  return { title: `CR · ${subject} · ${format(now, 'd MMM', { locale: fr })}`, body: `## Notes\n${body}` }
+  return { title: `CR · ${subject[0].toUpperCase() + subject.slice(1)} · ${format(now, 'd MMM', { locale: fr })}`, body: `## Notes\n${body}` }
 }
