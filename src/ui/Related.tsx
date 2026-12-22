@@ -8,10 +8,10 @@ import { ItemChip } from '../features/jarvis/JarvisChat'
  * « Lié à » : ce que le réseau pondéré rapproche de cet objet (tâches, notes, suivis, projets, listes),
  * liens directs (raison affichée) et indirects. Rien à régler : ça se met à jour tout seul.
  */
-export function Related({ type, id, onNavigate, exclude = [] }: { type: NodeType; id: string; onNavigate?: () => void; exclude?: NodeType[] }) {
+export function Related({ type, id, onNavigate, exclude = [], own }: { type: NodeType; id: string; onNavigate?: () => void; exclude?: NodeType[]; /** Ce que l'écran montre déjà : on ne garde alors que les autres liens directs. */ own?: Set<string> }) {
   const { push } = useNav()
-  const items = useLiveQuery(() => relatedTo(type, id, 8), [type, id], [] as RelatedItem[])
-  const shown = items.filter((x) => !exclude.includes(x.type)).slice(0, 6)
+  const items = useLiveQuery(() => relatedTo(type, id, own ? 8 + own.size : 8), [type, id, own?.size], [] as RelatedItem[])
+  const shown = items.filter((x) => !exclude.includes(x.type) && (!own || (!!x.via && !own.has(x.id)))).slice(0, 6)
   if (!shown.length) return null
   return (
     <>

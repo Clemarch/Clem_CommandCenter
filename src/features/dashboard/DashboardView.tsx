@@ -17,6 +17,7 @@ import { DupeCard } from './DupeCard'
 import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
+import { setPane } from '../../app/pane'
 import { useToast } from '../../ui/Toast'
 import { IconCheck, IconChevron, IconFilter, IconGear, IconInbox, IconMail, IconSearch } from '../../ui/icons'
 import { useAttachmentUrl } from '../../ui/Attachment'
@@ -200,7 +201,7 @@ export function DashboardView() {
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
     focus: <TodayBlock key="focus" tasks={part === 'day' && data.nowCard ? view.today.filter((t) => t.id !== (view.pick?.task ?? view.focus[0])?.id) : view.today} title={part === 'day' ? (data.nowCard ? 'ENSUITE' : 'AUJOURD’HUI') : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
-    projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => setTab('lists')} />,
+    projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => { setPane('projects'); setTab('lists') }} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après

@@ -2,6 +2,15 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.53 : la page projet vivante
+
+- **La page suit le contenu du projet.** Cinq présentations : *Au jour le jour* (voyage en cours, rendez-vous du projet aujourd'hui), *Préparatifs* (avant un départ ou une date de fin), *Chantier* (étapes et tâches), *Fil continu* (séances, sans fin), *Idée*. Le Cockpit choisit tout seul, par des règles sur l'iPhone, sans IA. Rien ne bouge pendant que tu lis.
+- **Tu peux changer, après aperçu.** « ··· » › Présentation : chaque présentation est montrée avec ton vrai projet dedans ; « Choisir celle-ci » l'applique, « Revenir à l'automatique » l'enlève. En dessous, épingle un bloc en haut ou masque-le.
+- **Le carnet à portée de main.** Les rubriques remplies (où manger, à voir…) s'ouvrent depuis la page, sans la quitter.
+- **Documents du projet** : ses PDF avec leur date utile (« à payer dans 3 j »), les plus pressés d'abord ; un toucher ouvre la fiche.
+- **Ajouter sur place.** Une seule barre en bas : la destination (tâche, note, liste) est devinée, visible et modifiable avant l'envoi. Tout s'annule.
+- **Onglet Projets.** Il remplace l'onglet Listes : le projet du moment en grand, puis ce qui avance, puis ce qui mûrit. Les listes sont à un geste, en haut, et l'onglet garde le dernier côté ouvert.
+
 ## V0.52 : la page Documents, et corriger un PDF en répondant
 
 - **Notes | Documents** : l'onglet Notes a deux faces. Documents réunit tous les PDF (voyage, billet, réservation, facture, devis, contrat, santé, papier officiel, notice, planning), rangés par projet, avec une recherche dans leur texte. En tête, « Utile maintenant » : le voyage en cours, et ce qui tombe dans les 7 jours. Une note vide qui ne portait qu'un PDF n'encombre plus la liste des notes.
@@ -253,9 +262,9 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 
 ## Listes thématiques (V0.28, V0.29)
 
-Les listes ont leur onglet **Listes** (en cartes : ce qu'elles contiennent, le dernier ajout, la dernière photo). Dans une liste : ajoute un mot, un lien (lu et résumé), une 🖼️ photo, un 📄 document, une 🎙️ note vocale (transcrite et résumée) ou une 📝 note écrite ; filtre par type et trie (récents, par type, A → Z, par lieu) ; change le type d'un élément ou fais-le relire.
+Les listes sont dans l'onglet **Projets**, côté **Listes** (en cartes : ce qu'elles contiennent, le dernier ajout, la dernière photo). Dans une liste : ajoute un mot, un lien (lu et résumé), une 🖼️ photo, un 📄 document, une 🎙️ note vocale (transcrite et résumée) ou une 📝 note écrite ; filtre par type et trie (récents, par type, A → Z, par lieu) ; change le type d'un élément ou fais-le relire.
 
-Une liste (onglet Listes › « ＋ Liste », ou créée par Jarvis) peut tout contenir : « Recommandations Thaïlande », « Liste cadeaux »… Chaque élément a un type, un résumé et des infos utiles :
+Une liste (onglet Projets › Listes › « + », ou créée par Jarvis) peut tout contenir : « Recommandations Thaïlande », « Liste cadeaux »… Chaque élément a un type, un résumé et des infos utiles :
 
 | Type | Exemple | Infos gardées |
 |---|---|---|
