@@ -3,6 +3,7 @@
  * Règles écrites à la main, testées ; ce qui n'est pas compris retourne `null` (et part dans l'Inbox).
  * L'étage IA (V0.4) produira les mêmes commandes : l'exécution ne change pas.
  */
+import type { DocType } from '../docRead'
 import { applyWordRules, DEFAULT_WORD_RULES, intensities, type WordRule } from './wordRules'
 import type { Level, SnoozeKindOrDate } from './types'
 import type { ListItem } from '../../db/types'
@@ -44,6 +45,8 @@ export interface Ctx {
   history?: string
   /** Événements des 14 prochains jours (V0.22) : Jarvis peut les modifier ou les retirer. */
   events?: Array<{ id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string }>
+  /** V0.52 : documents (PDF), une ligne chacun, que Jarvis peut corriger. */
+  docs?: Array<{ id: string; title: string; line: string }>
   /** V0.25 : contexte total choisi sur l'iPhone (objets liés, notes lues, fiches projets, voyage). */
   total?: import('./context').TotalContext
   /** V0.26 : la dernière proposition (en attente ou appliquée), que la phrase peut commenter. */
@@ -118,6 +121,12 @@ export type Command =
   | { kind: 'depend'; taskId: string; on: string; remove?: boolean }
   | { kind: 'eventEdit'; eventId: string; title?: string; start?: string; end?: string; allDay?: boolean; location?: string }
   | { kind: 'eventDelete'; eventId: string }
+  /** V0.52 : un moment en plus dans le programme du voyage (Cockpit seulement) */
+  | { kind: 'programAdd'; title: string; start: string; end?: string }
+  /** V0.52 : corriger la fiche d'un document (PDF) ; from = date à remplacer (AAAA-MM-JJ) */
+  | { kind: 'docEdit'; docId: string; title?: string; type?: DocType; amount?: string; done?: boolean; locked?: boolean; date?: { from?: string; day: string; time?: string } }
+  /** V0.52 : proposer les dates d'un document pour l'agenda et les tâches */
+  | { kind: 'docDates'; docId: string }
   | { kind: 'planDay'; day: 'today' | 'tomorrow' }
   | { kind: 'replan' }
   | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }

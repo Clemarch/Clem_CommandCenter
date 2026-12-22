@@ -70,12 +70,12 @@ export function focusOfDay(tasks: Task[], now: Date, n = 3): Task[] {
   return out
 }
 
-export interface AgendaItem { id: string; title: string; start: Date; end: Date; kind: 'task' | 'deadline' | 'event'; where?: string }
+export interface AgendaItem { id: string; title: string; start: Date; end: Date; kind: 'task' | 'deadline' | 'event'; where?: string; /** V0.51 : moment du programme de voyage. */ program?: 'fixed' | 'soft' }
 export interface FreeSlot { start: Date; end: Date; minutes: number }
 export interface Agenda { items: AgendaItem[]; free: FreeSlot[]; dayStart: Date; dayEnd: Date; allDay: CalEvent[] }
 
 /** Événement du calendrier de l'iPhone (envoyé par le script Cockpit Sync), en lecture seule. */
-export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string }
+export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string; /** V0.51 : vient du programme de voyage, pas du Calendrier. */ program?: 'fixed' | 'soft' }
 
 
 /**
@@ -109,7 +109,7 @@ export function agendaOfDay(tasks: Task[], now: Date, opts: { startHour?: number
     const end = new Date(e.end)
     if (end <= day0 || start > dayEnd0) continue
     if (e.allDay) { allDay.push(e); continue }
-    items.push({ id: e.id, title: e.title, start, end, kind: 'event', where: e.location || undefined })
+    items.push({ id: e.id, title: e.title, start, end, kind: 'event', where: e.location || undefined, ...(e.program ? { program: e.program } : {}) })
   }
   items.sort((a, b) => a.start.getTime() - b.start.getTime())
   const free: FreeSlot[] = []
@@ -287,7 +287,23 @@ const lower = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s)
 const n = (k: number, one: string, many: string) => `${k} ${k > 1 ? many : one}`
 
 /** Briefing en une ou deux phrases, écrit localement (l'IA peut le reformuler). */
-export function localBriefing({ part, focus, radar: r, agenda, review }: BriefingInput): string {
+const at = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
+/** V0.51 : en voyage, où tu en es dans le programme : « En ce moment : … jusqu'à 14h30, puis … à 15h. » */
+export function programLine(agenda: Agenda, now: Date): string {
+  const items = agenda.items.filter((i) => i.program)
+  const name = (i: AgendaItem) => i.title.split(',')[0]
+  const cur = items.filter((i) => i.start <= now && i.end > now).at(-1)
+  const next = items.find((i) => i.start > now)
+  if (cur) return `En ce moment : ${name(cur)} jusqu’à ${at(cur.end)}${next ? `, puis ${name(next)} à ${at(next.start)}` : ''}.`
+  return next ? `Prochaine étape : ${name(next)} à ${at(next.start)}.` : ''
+}
+
+export function localBriefing(input: BriefingInput): string {
+  const line = programLine(input.agenda, input.now)
+  return line ? `${line} ${briefingText({ ...input, agenda: { ...input.agenda, items: input.agenda.items.filter((i) => !i.program) } })}` : briefingText(input)
+}
+
+function briefingText({ part, focus, radar: r, agenda, review }: BriefingInput): string {
   const alert = r.find((x) => x.tone === 'alert')
   if (part === 'evening') {
     const parts = [review.done.length ? `${n(review.done.length, 'tâche faite', 'tâches faites')}` : 'Pas de tâche cochée']

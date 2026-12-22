@@ -24,7 +24,7 @@ import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
 import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
 import {
-  activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, radar, streakCards,
+  activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, programLine, radar, streakCards,
   type Agenda, type CalEvent, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
 } from '../../domain/rules/dashboard'
 import { cachedAiBriefing } from '../../domain/jarvis/run'
@@ -35,6 +35,7 @@ import { Sheet } from '../../ui/Sheet'
 import { PdfViewer } from '../../ui/PdfViewer'
 import { CalendarOutCard } from '../calendar/CalendarOutCard'
 import { EventSheet } from '../calendar/EventSheet'
+import { tripOn, withProgram, tripProgram } from '../../domain/program'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
 import { useAgendaData } from '../calendar/useAgendaData'
 import { TaskSections } from '../cockpit/CockpitView'
@@ -106,13 +107,13 @@ export function DashboardView() {
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
       db.resolutionEntries.toArray(),
       db.inbox.where('status').equals('new').toArray(),
-      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut', 'nowCard']),
+      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut', 'nowCard', 'trips']),
     ])
     // Les événements capturés pas encore dans le Calendrier comptent déjà dans l'agenda du jour
     const drafts = (backup[3]?.value as CalDraft[] | undefined) ?? []
     // Les créneaux des tâches (V0.15) reviennent du Calendrier : la tâche est déjà dans l'agenda
     const mine = taskEventIds(drafts)
-    const events = [...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
+    const events = withProgram([...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)], Object.values((backup[5]?.value ?? {}) as Record<string, TripRecord>))
     return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events, nowCard: backup[4]?.value === true }
   }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[], nowCard: false })
 
@@ -296,7 +297,11 @@ export function DashboardView() {
 function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarItem[], review: ReturnType<typeof dayReview>, tomorrow: number, now: Date): string {
   const lines = [`Moment : ${part === 'morning' ? 'matin' : part === 'day' ? 'journée' : 'soir'}, ${format(now, "EEEE d MMMM, HH'h'mm", { locale: fr })}`]
   if (focus.length) lines.push('Focus : ' + focus.map((t) => t.title).join(' ; '))
-  if (agenda.items.length) lines.push('Agenda : ' + agenda.items.map((i) => `${hm(i.start)} ${i.title}`).join(' ; '))
+  const events = agenda.items.filter((i) => !i.program)
+  // V0.51 : en voyage, le moment en cours et le suivant (le programme entier est dans l'agenda)
+  const trip = programLine(agenda, now)
+  if (trip) lines.push(`Programme du voyage : ${trip}`)
+  if (events.length) lines.push('Agenda : ' + events.map((i) => `${hm(i.start)} ${i.title}`).join(' ; '))
   if (agenda.free[0]) lines.push(`Prochain créneau libre : ${hm(agenda.free[0].start)}–${hm(agenda.free[0].end)}`)
   if (r.length) lines.push('Radar : ' + r.slice(0, 4).map((x) => `${x.label} (${x.detail})`).join(' ; '))
   if (part === 'evening') {
@@ -312,7 +317,7 @@ function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) 
   const trip = useLiveQuery(async () => {
     const trips = ((await db.meta.get('trips'))?.value ?? {}) as Record<string, TripRecord>
     const d = format(now, 'yyyy-MM-dd')
-    return Object.values(trips).find((t) => t.start && t.end && t.start <= d && d <= t.end) ?? null
+    return tripOn(Object.values(trips), d)
   }, [now.toDateString()], null)
   const [dayOpen, setDayOpen] = useState(false)
   const [pdf, setPdf] = useState<{ find?: string } | null>(null)
@@ -347,6 +352,12 @@ function TripCard({ now, onNote, onProject }: { now: Date; onNote: (id: string) 
           <>
             <div className="text-[17px] font-semibold leading-snug">{today.title}</div>
             {today.holiday && <div className="mt-1 text-[13px] text-ink-3">Jour férié</div>}
+            {trip.edits?.some((e) => e.date === today.date || e.to === today.date) && (
+              <div className="card mt-3 p-3 text-[14.5px]">
+                <div className="kicker mb-1">Avec tes retouches</div>
+                {tripProgram(trip, today.date).map((p) => <div key={p.id}><span className="num text-ink-2">{Math.floor(p.start / 60)}h{p.start % 60 ? String(p.start % 60).padStart(2, '0') : ''}</span> · {p.title}</div>)}
+              </div>
+            )}
             <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed">{today.body}</div>
             <div className="mt-4 grid grid-cols-2 gap-2">
               {trip.pdfId ? <button className="tap rounded-xl bg-bg-3" onClick={() => { setDayOpen(false); setPdf({ find: header }) }}>📄 Dans le PDF</button> : <span />}
@@ -405,7 +416,12 @@ function AgendaBlock({ agenda, now, onOpen, onCalendar }: { agenda: Agenda; now:
   const pos = (d: Date) => `${Math.max(0, Math.min(100, ((d.getTime() - agenda.dayStart.getTime()) / span) * 100))}%`
   const width = (a: Date, b: Date) => `${Math.max(2.5, ((Math.min(b.getTime(), agenda.dayEnd.getTime()) - Math.max(a.getTime(), agenda.dayStart.getTime())) / span) * 100)}%`
   const inDay = now >= agenda.dayStart && now <= agenda.dayEnd
+  const [all, setAll] = useState(false)
   if (!agenda.items.length && !agenda.free.length && !agenda.allDay.length) return null
+  // V0.51 : en voyage, la journée est longue : le passé se replie, puis les 6 prochaines lignes
+  const travel = agenda.items.some((i) => i.program)
+  const listed = travel && !all ? agenda.items.filter((i) => i.end >= now).slice(0, 6) : agenda.items
+  const hidden = agenda.items.length - listed.length
   return (
     <Block title="AGENDA" onTitle={onCalendar} right={<button className="text-[13px] font-semibold text-accent" onClick={onCalendar}>Calendrier ›</button>}>
       <div className="card p-3">
@@ -414,7 +430,7 @@ function AgendaBlock({ agenda, now, onOpen, onCalendar }: { agenda: Agenda; now:
             <div key={f.start.toISOString()} className="absolute inset-y-1 rounded-md border border-dashed" style={{ left: pos(f.start), width: width(f.start, f.end), borderColor: 'var(--c-lv1)' }} />
           ))}
           {agenda.items.map((it) => (
-            <button key={it.id + it.start.toISOString()} onClick={() => it.kind !== 'event' && onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : it.kind === 'event' ? 'var(--c-ok)' : 'var(--c-accent)', opacity: 0.85 }} />
+            <button key={it.id + it.start.toISOString()} onClick={() => it.kind !== 'event' && onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : it.kind === 'event' ? 'var(--c-ok)' : 'var(--c-accent)', opacity: it.program === 'soft' ? 0.45 : 0.85 }} />
           ))}
           {inDay && <div className="absolute inset-y-0 w-[2px] rounded bg-[#ff3b30]" style={{ left: pos(now) }} />}
         </div>
@@ -422,10 +438,11 @@ function AgendaBlock({ agenda, now, onOpen, onCalendar }: { agenda: Agenda; now:
         {agenda.allDay.length > 0 && <p className="mt-2 text-[13px] text-ink-2">📅 {agenda.allDay.map((e) => e.title).join(' · ')}</p>}
         <ul className="mt-2 space-y-1.5 text-[14px]">
           {[
-            ...agenda.items.map((it) => ({ key: 'l' + it.id, t: it.kind === 'deadline' ? it.end : it.start, past: it.end < now, node: <button className="flex w-full gap-2 text-left" onClick={() => it.kind !== 'event' && onOpen(it.id)}><span className="num w-12 shrink-0 text-ink-3">{hm(it.kind === 'deadline' ? it.end : it.start)}</span><span className="min-w-0 flex-1 truncate">{it.kind === 'deadline' ? 'Deadline · ' : it.kind === 'event' ? '📅 ' : ''}{it.title}{it.kind === 'event' ? <span className="text-ink-3"> · jusqu’à {hm(it.end)}{it.where ? ` · ${it.where}` : ''}</span> : null}</span></button> })),
+            ...listed.map((it) => ({ key: 'l' + it.id, t: it.kind === 'deadline' ? it.end : it.start, past: it.end < now, node: <button className="flex w-full gap-2 text-left" onClick={() => it.kind !== 'event' && onOpen(it.id)}><span className="num w-12 shrink-0 text-ink-3">{hm(it.kind === 'deadline' ? it.end : it.start)}</span><span className="min-w-0 flex-1 truncate">{it.kind === 'deadline' ? 'Deadline · ' : it.program === 'soft' ? '🧭 ' : it.kind === 'event' ? (it.program ? '🎫 ' : '📅 ') : ''}{it.title}{it.kind === 'event' ? <span className="text-ink-3"> · jusqu’à {hm(it.end)}{it.where ? ` · ${it.where}` : ''}</span> : null}</span></button> })),
             ...agenda.free.slice(0, 2).map((f) => ({ key: 'f' + f.start.toISOString(), t: f.start, past: false, node: <span className="flex gap-2 text-ink-3"><span className="num w-12 shrink-0">{hm(f.start)}</span><span>Libre jusqu’à {hm(f.end)}</span></span> })),
           ].sort((x, y) => x.t.getTime() - y.t.getTime()).map((row) => <li key={row.key} className={row.past ? 'opacity-45' : ''}>{row.node}</li>)}
         </ul>
+        {travel && (hidden > 0 || all) && <button className="tap mt-1 text-[13px] font-semibold text-accent" onClick={() => setAll(!all)}>{all ? 'Réduire' : `Toute la journée (${hidden} de plus)`}</button>}
       </div>
     </Block>
   )

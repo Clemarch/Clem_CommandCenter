@@ -106,7 +106,7 @@ export function searchAll(data: SearchData, query: string): SearchGroups | null 
     for (const d of data.docs) {
       const o = owner.get(d.id)
       if (!o || !(d.name || d.text) || !match(d.name, d.text)) continue
-      docs.push({ key: `doc:${d.id}`, label: d.name || 'Document', sub: o.where, snippet: snip(d.name ?? '', d.text), screen: o.screen })
+      docs.push({ key: `doc:${d.id}`, label: d.name || 'Document', sub: o.where, snippet: snip(d.name ?? '', d.text), screen: /pdf/i.test(d.mime) ? { kind: 'doc', id: d.id } : o.screen })
       if (docs.length >= MAX) break
     }
   }

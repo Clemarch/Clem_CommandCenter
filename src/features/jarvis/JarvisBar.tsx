@@ -173,6 +173,7 @@ export function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, va
 export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat }: { autoFocus?: boolean; onDone?: () => void; taskId?: string; page?: { type: 'task' | 'note' | 'project'; id: string }; seed?: Mention[]; prefill?: string; chat?: boolean } = {}) {
   const toast = useToast()
   const submitTo = useJarvisSubmit()
+  const show = useJarvisToast()
   const [text, setText] = useState(prefill ?? '')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState<Listening | null>(null)
@@ -223,6 +224,18 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
       let attached: AttachedContent | undefined
       if (keep.doc?.kind === 'image') attached = { kind: 'image', label: `Capture « ${keep.doc.name} »`, text: keep.doc.text }
       else if (keep.doc) {
+        // V0.51 : un itinéraire devient un voyage (programme du jour, notes, tâches), pas une note vide avec un PDF
+        const { parseTrip } = await import('../../domain/trip')
+        if (parseTrip(keep.doc.text)) {
+          const { receiveTrip } = await import('../../domain/jarvis/tripCalendar')
+          const r = await receiveTrip(keep.doc.file, keep.doc.name, keep.doc.text, raw || `Voici mon itinéraire : ${keep.doc.name}`)
+          if (!isJarvisOpen()) { if (r.clarify) openJarvis(); else show(r) }
+          setPicked([])
+          // Une question posée avec le PDF a sa réponse ensuite, à partir du voyage rangé
+          if (raw && await isQuestionFor(raw)) await submitTo(raw, picked, { pageTaskId: taskId })
+          onDone?.()
+          return
+        }
         // Le PDF est gardé dans une note (comme Capture › PDF), puis son texte part avec la demande
         const { importDocPdf } = await import('../../domain/docPdf')
         const r = await importDocPdf(keep.doc.file, keep.doc.name, keep.doc.text)

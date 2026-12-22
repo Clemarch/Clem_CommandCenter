@@ -1,0 +1,56 @@
+import type { Page } from '@playwright/test'
+import { expect, openApp, test } from './fixtures'
+
+/** V0.52 : la page Documents, à côté des notes, et la fiche d'un PDF. Tout se passe hors IA. */
+const day = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d }
+const fr = (d: Date) => d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+
+async function addDoc(page: Page, name: string, text: string, project?: string) {
+  await page.evaluate(async ([n, t, p]) => {
+    const [D, A] = (await Promise.all([import(/* @vite-ignore */ '/src/domain/docPdf.ts' as string), import(/* @vite-ignore */ '/src/domain/actions/index.ts' as string)])) as [
+      { importDocPdf: (f: Blob, n: string, t: string) => Promise<{ noteId: string }> }, { createProject: (p: { name: string }) => Promise<string>; setNoteMeta: (id: string, p: { projectId: string }) => Promise<void> }]
+    const r = await D.importDocPdf(new Blob(['%PDF-1.4'], { type: 'application/pdf' }), n, t)
+    if (p) await A.setNoteMeta(r.noteId, { projectId: await A.createProject({ name: p }) })
+  }, [name, text, project] as [string, string, string | undefined])
+}
+
+test('V0.52 : un planning et une facture vivent dans Documents, pas en notes vides ; la fiche propose agenda et tâches', async ({ page }) => {
+  await openApp(page)
+  await addDoc(page, 'Planning cuisine.pdf', `Planning du chantier\n${fr(day(3))} Démolition\n${fr(day(4))} Plomberie, 9h`, 'Cuisine')
+  await addDoc(page, 'Facture EDF.pdf', `EDF\nFacture n° 10293847565\nNet à payer avant le ${fr(day(20))} : 84,20 €`)
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  await expect(page.getByText('Planning cuisine')).toBeHidden()
+  await page.getByRole('tab', { name: 'Documents' }).click()
+  await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Utile maintenant' })).toContainText('Planning cuisine')
+  await expect(page.getByRole('region', { name: 'Sans projet' })).toContainText('à payer')
+  // Recherche dans le texte du PDF
+  await page.getByPlaceholder('Rechercher dans les documents').fill('plomberie')
+  await expect(page.getByText('Facture EDF')).toBeHidden()
+  await page.getByRole('region', { name: 'Cuisine' }).getByRole('button').click()
+  // La fiche : dates, puis proposition à cocher dans la conversation
+  await expect(page.getByRole('list', { name: 'Dates du document' })).toContainText('Plomberie')
+  await page.getByRole('button', { name: 'Agenda', exact: true }).click()
+  await page.getByRole('button', { name: 'Tout appliquer' }).click()
+  await expect(page.getByText(/Plomberie/).last()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Tout appliquer' })).toBeHidden()
+})
+
+test('V0.52 : facture marquée payée, type changé, document verrouillé, puis supprimé avec Annuler', async ({ page }) => {
+  await openApp(page)
+  await addDoc(page, 'Facture EDF.pdf', `EDF\nFacture n° 10293847565\nNet à payer avant le ${fr(day(20))} : 84,20 €`)
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  await page.getByRole('tab', { name: 'Documents' }).click()
+  await page.getByRole('button', { name: /Facture EDF/ }).click()
+  await page.getByRole('button', { name: 'Marquer payée' }).click()
+  await expect(page.getByText('payée', { exact: true })).toBeVisible()
+  await page.getByLabel('Type').selectOption('contract')
+  await expect(page.getByText('Contrat').first()).toBeVisible()
+  await page.getByRole('checkbox').click()
+  await expect(page.getByRole('checkbox')).toBeChecked()
+  await expect(page.getByRole('button', { name: /Résumer/ })).toBeHidden()
+  await page.getByRole('button', { name: 'Supprimer' }).click()
+  await expect(page.getByText('Tes PDF se rangent ici', { exact: false })).toBeVisible()
+  await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click()
+  await expect(page.getByRole('button', { name: /Facture EDF/ })).toBeVisible()
+})

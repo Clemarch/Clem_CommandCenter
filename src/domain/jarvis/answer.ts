@@ -14,7 +14,9 @@ import type { Task } from '../../db/types'
 import { currentDb, createTask, updateProject, updateTask } from '../actions'
 import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
-import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
+import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
+import { agendaEvents } from '../calendar'
+import { aiBlocked, eventsForAi } from '../docLock'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
 import { computeStreak, describeStreak } from '../rules/streak'
 import { bestDays, goalProgress } from '../rules/goals'
@@ -119,7 +121,8 @@ async function load() {
     db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
     db.notes.filter((n) => !n.deletedAt).toArray(), db.lists.filter((l) => !l.deletedAt).toArray(),
   ])
-  const events = ((await db.meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined)?.events ?? []
+  // V0.51 : le programme du voyage compte dans l'agenda et les créneaux libres
+  const events = await agendaEvents()
   return { tasks, projects, resolutions, entries, sessions, notes, events, lists }
 }
 
@@ -380,6 +383,9 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
     })
   }
   const lines: string[] = [`Maintenant : ${localIso(now)}`]
+  // V0.52 : le programme d'un carnet verrouillé reste sur l'iPhone
+  d.events = await eventsForAi(d.events)
+  const { notes: lockedNotes } = await aiBlocked()
   const a = agendaOfDay(d.tasks, now, { events: d.events })
   if (a.items.length) lines.push('Agenda du jour : ' + a.items.map((i) => `${hm(i.start)} ${i.title}${i.kind === 'deadline' ? ' (deadline)' : i.kind === 'event' ? ' (rendez-vous du calendrier)' : ''}`).join(' ; '))
   const soon = d.events.filter((e) => new Date(e.start) > endOfDay(now) && new Date(e.start) < addDays(now, 7)).slice(0, 15)
@@ -403,7 +409,7 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
     if (node.type === 'note') {
       if (ctx.total?.related.some((o) => o.id === node.id)) continue
       const n = d.notes.find((x) => x.id === node.id)
-      if (n) detail.push(`${ref} note « ${n.title || 'sans titre'} » (${format(new Date(n.updatedAt), 'd MMM', { locale: fr })}) : ${n.body.replace(/\s+/g, ' ').slice(0, 450)}`)
+      if (n && !lockedNotes.has(n.id)) detail.push(`${ref} note « ${n.title || 'sans titre'} » (${format(new Date(n.updatedAt), 'd MMM', { locale: fr })}) : ${n.body.replace(/\s+/g, ' ').slice(0, 450)}`)
     } else if (node.type === 'task') {
       const t = d.tasks.find((x) => x.id === node.id)
       if (t) detail.push(`${ref} tâche « ${t.title} » : ${t.status === 'done' ? `faite le ${format(new Date(t.completedAt ?? t.updatedAt), 'd MMM', { locale: fr })}` : t.status}${t.dueAt ? `, prévue ${localIso(new Date(t.dueAt))}` : ''}${t.hardDeadline ? `, deadline ${localIso(new Date(t.hardDeadline))}` : ''}, importance ${t.importance}/3, urgence ${t.urgency}/3${t.snoozeCount ? `, reportée ${t.snoozeCount}×` : ''}${t.details ? ` — ${t.details.slice(0, 200)}` : ''}`)

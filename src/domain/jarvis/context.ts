@@ -18,7 +18,9 @@ import { loadGraph } from '../network'
 import { retrieve, type NodeType } from '../rules/graph'
 import { tokenize } from '../../lib/text'
 import type { JournalEntry } from './journal'
+import { aiBlocked } from '../docLock'
 import { noteContent } from './noteText'
+import { wantsWhole, WHOLE_DOC } from './passages'
 import { nearest, recallPast } from './recall'
 
 export type RelType = 'task' | 'note' | 'project' | 'resolution' | 'list'
@@ -139,16 +141,18 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
     for (const n of withPdf) {
       const pdf = n.attachmentIds.map((id) => textOf.get(id) ?? '').join(' ')
       if (!pdf) continue
-      const toks = new Set(tokenize(`${n.title} ${pdf.slice(0, 20000)}`))
+      const toks = new Set(tokenize(`${n.title} ${pdf.slice(0, 300_000)}`))
       const hits = [...qt].filter((w) => toks.has(w)).length
       if (hits && hits / qt.size >= 0.34) add('note', n.id, 2 + hits)
     }
   }
   // Une note nommée dans la phrase (« mon itinéraire Thaïlande ») passe devant
   const ft = ` ${fold(text).replace(/[^a-z0-9]+/g, ' ')} `
+  // « Thailand » désigne aussi « Thaïlande »
+  const said = ft.split(' ').filter((q) => q.length >= 6)
   for (const n of notes) {
     const words = fold(n.title).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w.length >= 4)
-    if (words.length && words.filter((w) => ft.includes(` ${w}`)).length / words.length >= 0.5) add('note', n.id, 20)
+    if (words.length && words.filter((w) => ft.includes(` ${w}`) || said.some((q) => w.startsWith(q))).length / words.length >= 0.5) add('note', n.id, 20)
   }
   // V0.26 : recherche hybride. Les vecteurs locaux rattrapent ce que les mots exacts ratent
   // (faute de frappe, autre forme du mot) ; ils ne passent qu'après le réseau et le fil
@@ -166,7 +170,10 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
   const read = opts.read || READ_RE.test(text)
   // Un document en cours de discussion passe en entier, même long : c'est lui que l'utilisateur commente
   const hasDoc = picked.some((p) => p.doc)
-  const budget = Math.max(opts.budget ?? FULL_TOTAL, hasDoc ? DOC_FULL + 3000 : 0)
+  // V0.51 : « résume », « tous les événements » : le document en entier, pas ses premières pages
+  const whole = read && wantsWhole(text)
+  const blocked = await aiBlocked()
+  const budget = Math.max(opts.budget ?? FULL_TOTAL, hasDoc ? DOC_FULL + 3000 : 0, whole ? WHOLE_DOC + 3000 : 0)
   let used = 0
   let full = 0
   const related: RelatedObject[] = []
@@ -181,11 +188,11 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
       let content = ''
       if (!allowed) content = ''
       else if (deep) {
-        content = await noteContent(n, Math.min(p.doc ? DOC_FULL : FULL_NOTE, budget - used))
+        content = await noteContent(n, Math.min(whole && !full ? WHOLE_DOC : p.doc ? DOC_FULL : FULL_NOTE, budget - used), { query: text, now })
         used += content.length
         full++
       } else {
-        const body = n.body.trim() || (await db.attachments.bulkGet(n.attachmentIds ?? [])).map((a) => a?.text ?? '').join(' ')
+        const body = blocked.notes.has(n.id) ? '' : n.body.trim() || (await db.attachments.bulkGet((n.attachmentIds ?? []).filter((id) => !blocked.files.has(id)))).map((a) => a?.text ?? '').join(' ')
         content = body.replace(/\s+/g, ' ').slice(0, EXCERPT) + (body.length > EXCERPT ? '…' : '')
       }
       const proj = n.projectId ? byId.project.get(n.projectId)?.name : undefined
@@ -205,7 +212,7 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
     .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 8)
   let trip: string | undefined
-  try { trip = (await (await import('./tripAnswer')).tripContext(now)).slice(0, 1200) || undefined } catch { trip = undefined }
+  try { trip = (await (await import('./tripAnswer')).tripContext(now, text)).slice(0, 3600) || undefined } catch { trip = undefined }
   const past = await recallPast(text).catch(() => [])
   return { related, projects: live.map(projectBrief), ...(trip ? { trip } : {}), ...(past.length ? { past } : {}) }
 }

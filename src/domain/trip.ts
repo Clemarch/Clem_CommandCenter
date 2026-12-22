@@ -11,6 +11,7 @@
  * Le découpage est local (aucune IA, aucune limite de taille) : il suit le gabarit du carnet
  * (titre, « du … au … », « Version N du … », jours en capitales « LUNDI 7 DÉCEMBRE — … »).
  */
+import { normalizeTrip } from './tripLayout'
 import { stripAccents } from '../lib/text'
 
 export interface TripDay {
@@ -73,7 +74,20 @@ export const slug = (s: string) => plain(s).replace(/[^a-z0-9]+/g, '-').replace(
 
 const DAY_RE = /^(LUNDI|MARDI|MERCREDI|JEUDI|VENDREDI|SAMEDI|DIMANCHE)\s+(\d{1,2})(?:ER)?\s+(JANVIER|F[ÉE]VRIER|MARS|AVRIL|MAI|JUIN|JUILLET|AO[ÛU]T|SEPTEMBRE|OCTOBRE|NOVEMBRE|D[ÉE]CEMBRE)(?:\s+(\d{4}))?\s*(?:\(([^)]*)\))?\s*(?:—|–|-)\s*(.*)$/
 const SECTION_RE = /^(\d{1,2})\.\s+([A-ZÀ-ÝŒ0-9'’ ,—–-]{3,})$/
-const RANGE_RE = /\bdu\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})\s+au\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})/iu
+const RANGE_RE = /\bdu\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?(?:\s+(\p{L}+))?(?:\s+(\d{4}))?\s+au\s+(?:\p{L}+\s+)?(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})/iu
+/** V0.51 : « du 22 au 26 décembre 2026 », « du 28 décembre au 3 janvier 2027 » : le mois et l'année du début se déduisent de la fin. */
+function readRange(text: string): { start: string; end: string } | null {
+  const r = text.match(RANGE_RE)
+  if (!r) return null
+  const em = monthOf(r[5])
+  const sm = r[2] ? monthOf(r[2]) : em
+  if (sm < 0 || em < 0) return null
+  const start = ymd(r[3] ? +r[3] : sm > em ? +r[6] - 1 : +r[6], sm, +r[1])
+  const end = ymd(+r[6], em, +r[4])
+  return start <= end ? { start, end } : null
+}
+/** Le haut de page d'un carnet : « L'essentiel », ou ce qui reste à réserver. */
+const TOP_RE = /^(?:L['’]ESSENTIEL(?! PRATIQUE)|À RÉSERVER\b)/i
 const VERSION_RE = /^Version\s+(\d+)\s+du\s+(\d{1,2})(?:er)?\s+(\p{L}+)\s+(\d{4})(?:,\s*(\d{1,2})\s*h(\d{2})?)?\s*(?:—|–|-)?\s*(.*)$/iu
 
 /**
@@ -102,10 +116,19 @@ export function looksLikeTrip(raw?: string): boolean {
   if (!raw || raw.length < 400) return false
   const text = unflatten(raw)
   const head = text.slice(0, 1500)
-  if (!RANGE_RE.test(head)) return false
+  if (!readRange(head)) return false
   const days = text.split('\n').filter((l) => DAY_RE.test(l.trim())).length
   return days >= 2 || (/^\s*Version\s+\d+\s+du/im.test(head) && /\n\s*\d\.\s+[A-ZÀ-Ý]/.test(text))
 }
+
+/** « SRI LANKA » → « Sri Lanka », « ASIE — LA SUITE » → « Asie — la suite » : les noms de lieux gardent leurs capitales. */
+function properCase(t: string): string {
+  const [head, ...rest] = t.toLowerCase().split(/(?=\s[—–-]\s)/)
+  return cap(head.replace(/\p{L}+/gu, (w) => (/^(?:et|de|du|des|la|le|les|en|au|aux|à|dans|sur|pour|avec|l|d|voyage|séjour|circuit|vacances|itinéraire|carnet|programme|tour|monde|test)$/.test(w) ? w : cap(w)))) + rest.join('').replace(/\b(?:asie|europe|afrique|amérique|océanie)\b/g, cap)
+}
+
+/** Un titre en capitales, sans être un jour : « SOURCES », « CE QUI A ÉTÉ DÉCIDÉ ». */
+const isHeading = (l: string) => l.length >= 6 && l === l.toUpperCase() && /\p{Lu}{4}/u.test(l) && !DAY_RE.test(l) && !/^•/.test(l)
 
 /** Retire les pieds de page (« Titre — Version 32 du … » et numéros de page). */
 function cleanLines(text: string): string[] {
@@ -125,7 +148,9 @@ export function reflow(body: string): string {
   for (const l of body.split('\n')) {
     const prev = out[out.length - 1]
     const starts = /^(?:•|[-–]\s|On dort\s*:|\d{1,2}h\d{0,2}\s*·|(?:Où|Quand|Comment|Prix|Horaires?|Ce que c'est|Ce qu'on y voit|À savoir|Attention|Réserver|Tenue|Argent|Heure|Se déplacer)\b[^:]{0,30}:)/
-    if (prev && l && !starts.test(l) && !/[.!?:»)]$/.test(prev) || (prev && l && /^\p{Ll}/u.test(l) && !starts.test(l))) out[out.length - 1] = `${prev} ${l}`
+    // V0.51 : une rubrique en capitales (« TRANSPORT ») reste sur sa ligne
+    if (prev && l && isHeading(prev) !== isHeading(l)) out.push(l)
+    else if (prev && l && !starts.test(l) && !/[.!?:»)]$/.test(prev) || (prev && l && /^\p{Ll}/u.test(l) && !starts.test(l))) out[out.length - 1] = `${prev} ${l}`
     else out.push(l)
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n')
@@ -172,7 +197,9 @@ const nextDate = (date: string) => {
 /** « Koh Lipe, près de Sunrise Beach (nuit 1 sur 3) » → « Koh Lipe » ; un train de nuit n'est pas un lieu. */
 export function placeOf(sleep?: string): string | undefined {
   if (!sleep) return undefined
-  let p = sleep.replace(/\s*\(.*$/, '').split(',')[0].trim()
+  const parts = sleep.replace(/\s*\(.*$/, '').split(',').map((x) => x.trim())
+  // « Azul Hotel, Lisbonne » : la ville, pas l'hôtel
+  let p = parts[1] && /\b(?:h[ôo]tel|hostel|guest ?house|resort|lodge|villa|inn|bungalows?|homestay)\b/i.test(parts[0]) ? parts[1] : parts[0]
   if (/^(?:train|bus|bateau|ferry|avion|vol|car)\b/i.test(p)) return undefined
   p = p.replace(/^(?:village|ville|île|ile) de\s+/i, '').replace(/^(?:bungalow|h[ôo]tel|chambre|tente|cabane|maison)\b[^,]*?\b(?:sur|dans|au bord de)\s+(?:le |la |l['’])?/i, '')
   return p ? cap(p) : undefined
@@ -232,7 +259,7 @@ function dayTodos(date: string, body: string): TripTodo[] {
 }
 
 /** Haut de page : « Maintenant : … », « Mardi 8 au plus tard : … », « Aujourd'hui (dim. 6) : … ». */
-function essentialTodos(items: string[], startIso?: string, versionDate?: string): TripTodo[] {
+function essentialTodos(items: string[], startIso?: string, versionDate?: string, toBook = false): TripTodo[] {
   const out: TripTodo[] = []
   for (const it of items) {
     if (/:\s*à décider\.?$/i.test(it)) {
@@ -255,28 +282,39 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
       const d = dateFromWords(label, startIso)
       const key = keyOf(d, todoTitle(text))
       out.push({ key, title: todoTitle(text, 150), details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
+    } else if (toBook) {
+      // V0.51 : « À réserver ou vérifier, et pour quand » : chaque ligne est à faire, à la date de son étiquette
+      const n = label.match(/\b(\d{1,2})\b/)
+      const d = dateFromWords(label, startIso) ?? (/aujourd/i.test(label) ? versionDate : n && startIso ? dateFromWords(`lundi ${n[1]}`, startIso) : undefined)
+      for (const part of text.split(/\s*;\s*(?:et\s+)?/)) {
+        let title = todoTitle(part.replace(/\s*\([^)]*\)?/g, ''), 110)
+        // Des espèces ou une photo d'identité ne se réservent pas
+        if (/^(?:des|un|une)\s/i.test(part.trim()) && /\b(?:dollars|euros|esp[èe]ces|photos?|passeports?|copies?)\b/i.test(title)) title = title.replace(/^Réserver/, 'Prévoir')
+        if (title.length >= 8) out.push({ key: keyOf(d, title), title, details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
+      }
     }
   }
   return out
 }
 
+/** Lit un itinéraire : la mise en page du carnet d'abord, sinon une écriture libre (V0.52, voir tripLayout.ts). */
 export function parseTrip(raw: string): Trip | null {
-  if (!looksLikeTrip(raw)) return null
+  if (looksLikeTrip(raw)) return readTrip(raw)
+  const free = raw ? normalizeTrip(raw) : null
+  return free ? readTrip(free) : null
+}
+
+function readTrip(raw: string): Trip | null {
   const text = unflatten(raw)
   const flat = text !== raw.replace(/\u2029/g, '\n')
   const lines = cleanLines(text)
   const head = lines.slice(0, 40).join('\n')
   const nonEmpty = lines.filter(Boolean)
   const rawTitle = nonEmpty[0] ?? 'Voyage'
-  const title = rawTitle === rawTitle.toUpperCase() ? cap(rawTitle.toLowerCase()).replace(/\b(asie|europe|afrique|amérique|océanie)\b/gi, (w) => cap(w)) : rawTitle
-  const range = head.match(RANGE_RE)
-  let start: string | undefined
-  let end: string | undefined
-  if (range) {
-    const sm = monthOf(range[2]); const em = monthOf(range[5])
-    if (sm >= 0) start = ymd(+range[3], sm, +range[1])
-    if (em >= 0) end = ymd(+range[6], em, +range[4])
-  }
+  const title = rawTitle === rawTitle.toUpperCase() ? properCase(rawTitle) : rawTitle
+  const range = readRange(head)
+  const start = range?.start
+  const end = range?.end
   const subtitle = nonEmpty[1] && !RANGE_RE.test(nonEmpty[1]) && !VERSION_RE.test(nonEmpty[1]) ? nonEmpty[1] : undefined
 
   // Version et ce qui a changé (jusqu'à la ligne vide ou « L'ESSENTIEL »)
@@ -293,18 +331,20 @@ export function parseTrip(raw: string): Trip | null {
     if (mo >= 0) versionDate = ymd(+v[4], mo, +v[2])
     versionLabel = `Version ${v[1]} du ${v[2]} ${v[3]} ${v[4]}${v[5] ? `, ${v[5]} h${v[6] ?? ''}` : ''}`
     const more: string[] = [v[7]]
-    for (i = vi + 1; i < lines.length && lines[i] && !/^L['’]ESSENTIEL|^SOMMAIRE/i.test(lines[i]); i++) more.push(lines[i])
+    for (i = vi + 1; i < lines.length && lines[i] && !TOP_RE.test(lines[i]) && !/^SOMMAIRE/i.test(lines[i]); i++) more.push(lines[i])
     changes = oneLine(more.join(' ')).replace(/^[\s,;:—–-]+/, '') || undefined
   }
 
   // L'essentiel en haut de page
   const essentials: string[] = []
-  const ei = lines.findIndex((l) => /^L['’]ESSENTIEL/i.test(l))
+  const ei = lines.findIndex((l) => TOP_RE.test(l))
+  const toBook = ei >= 0 && !/^L['’]ESSENTIEL/i.test(lines[ei])
   if (ei >= 0) {
     let cur = ''
     for (let j = ei + 1; j < lines.length; j++) {
-      const l = lines[j]
-      if (/^SOMMAIRE$/i.test(l) || SECTION_RE.test(l) || DAY_RE.test(l)) break
+      let l = lines[j]
+      if (/^SOMMAIRE$/i.test(l) || SECTION_RE.test(l) || DAY_RE.test(l) || (toBook && isHeading(l))) break
+      if (toBook && /^•/.test(l)) { if (cur) essentials.push(oneLine(cur)); cur = ''; l = l.replace(/^•\s*/, '') }
       if (!l) { if (cur) { essentials.push(oneLine(cur)); cur = '' } continue }
       if (/^[A-ZÀ-Ý0-9]/.test(l) && cur && /[.)]$/.test(cur.trim())) { essentials.push(oneLine(cur)); cur = l } else cur += ` ${l}`
     }
@@ -367,12 +407,14 @@ export function parseTrip(raw: string): Trip | null {
         t = `${cut}…`
       }
       // Le titre du jour continue sur la ligne suivante tant qu'elle est courte
-      while (j + 1 < lines.length && lines[j + 1] && lines[j + 1].length < 48 && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
+      while (j + 1 < lines.length && lines[j + 1] && (lines[j + 1].length < 60 || /^\p{Ll}/u.test(lines[j + 1])) && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !isHeading(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
       const date = ymd(year, mo, +dm[2])
       const dt = new Date(year, mo, +dm[2])
       day = { d: { date, label: `${SHORT_DAYS[dt.getDay()]} ${+dm[2]} ${SHORT_MONTHS[mo]}`, title: oneLine(t), holiday: /f[ée]ri[ée]/i.test(dm[5] ?? '') || undefined, ...(section ? { section: (section as { title: string }).title } : {}), body: '', todos: [] }, lines: [] }
       continue
     }
+    // V0.51 : après la nuit du jour, un titre en capitales ouvre autre chose (« SOURCES », « LE VISA, POUR MÉMOIRE »)
+    if (day && isHeading(l) && day.lines.some((x) => /^On dort\s*:/i.test(x))) { flushDay(); continue }
     if (day) day.lines.push(l)
     else if (section) {
       // Fin d'un titre de partie coupé (« … JOUR » / « PAR JOUR »)
@@ -394,7 +436,7 @@ export function parseTrip(raw: string): Trip | null {
 
   return {
     key: slug(title), title, subtitle, start, end, version, versionLabel, changes, essentials,
-    todos: essentialTodos(essentials, start, versionDate), days: dayList, sections,
+    todos: essentialTodos(essentials, start, versionDate, toBook), days: dayList, sections,
   }
 }
 

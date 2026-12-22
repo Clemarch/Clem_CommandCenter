@@ -172,7 +172,9 @@ export function lastProposal(list: JournalEntry[], now: Date = new Date()): { id
   for (const e of [...list].reverse().slice(0, 6)) {
     if (now.getTime() - new Date(e.at).getTime() > 2 * 3600_000) return null
     const open = Boolean(e.clarify && !e.clarify.answered && e.pending?.length)
-    const lines = open ? (e.clarify!.review ?? e.reply.split('\n').filter((l) => l.startsWith('• ')).map((l) => l.slice(2))) : !e.undoneAt && e.parts && e.parts.length > 1 ? e.parts : []
+    const lines: string[] = open ? [...(e.clarify!.review ?? e.reply.split('\n').filter((l) => l.startsWith('• ')).map((l) => l.slice(2)))] : !e.undoneAt && e.parts && e.parts.length > 1 ? e.parts : []
+    // V0.51 : une seule action proposée compte aussi (« Je propose : … »)
+    if (open && !lines.length) lines.push(...e.pending!.map((p) => p.summary).filter(Boolean))
     if (lines.length) return { id: e.id, open, lines: lines.slice(0, 30) }
   }
   return null

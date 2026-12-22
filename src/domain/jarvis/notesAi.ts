@@ -58,7 +58,7 @@ export function localSynth(body: string, mode: SynthMode, now: Date = new Date()
 export async function synthesize(ep: AiEndpoint | null, title: string, body: string, mode: SynthMode, fetchImpl?: typeof fetch): Promise<{ md: string; ai: boolean }> {
   if (ep) {
     try {
-      const md = strip(await aiText(ep, SYNTH_SYSTEM[mode], `Note « ${title || 'sans titre'} » :\n"""\n${body.slice(0, 9000)}\n"""`, { fetchImpl }))
+      const md = strip(await aiText(ep, SYNTH_SYSTEM[mode], `Note « ${title || 'sans titre'} » :\n"""\n${body.slice(0, 60_000)}\n"""`, { fetchImpl }))
       if (md) return { md, ai: true }
     } catch { /* hors ligne ou quota : version locale */ }
   }

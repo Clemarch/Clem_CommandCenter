@@ -58,9 +58,9 @@ export async function answerMore(raw: string, now: Date = new Date()): Promise<A
       const S = await import('../slots')
       const ask = S.parseSlotAsk(stripWake(raw), now)!
       const { currentDb } = await import('../actions')
-      const { knownEvents } = await import('../calendar')
+      const { agendaEvents } = await import('../calendar')
       const tasks = await currentDb().tasks.filter((t) => !t.deletedAt && t.status === 'active').toArray()
-      const slots = S.proposeSlots(tasks, await knownEvents(), now, ask)
+      const slots = S.proposeSlots(tasks, await agendaEvents(), now, ask)
       const dur = ask.minutes >= 60 ? `${+(ask.minutes / 60).toFixed(1)} h`.replace('.', ',') : `${ask.minutes} min`
       if (!slots.length) return { intent: 'none', text: `Pas de créneau de ${dur} libre sur cette période (9 h–19 h en semaine, 15 min de marge autour des rendez-vous).`, items: [], actions: [] }
       const msg = S.slotsMessage(slots, ask.who)

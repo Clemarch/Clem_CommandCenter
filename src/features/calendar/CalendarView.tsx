@@ -12,6 +12,7 @@ import { estimateMinutes, fmtDuration } from '../../domain/rules/plan'
 import { isCritical } from '../../domain/rules/matrix'
 import { blocksOfDay, dropAt, firstFree, monthGrid, moveToDay, tasksOnDay, toSchedule, weekDays, type CalBlock } from '../../domain/rules/calendarView'
 import type { CalEvent } from '../../domain/rules/dashboard'
+import { isProgram, projectOfProgram } from '../../domain/program'
 import { useDrag, type DragItem, type DropTarget } from './useDrag'
 import { askJarvis } from '../jarvis/JarvisChat'
 
@@ -39,6 +40,11 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
   const [cursor, setCursor] = useState(() => startOfDay(now))
   const [slot, setSlot] = useState<Date | null>(null)
   const [eventId, setEventId] = useState<string | null>(null)
+  // V0.51 : un moment du voyage ouvre son projet ; ce n'est pas un rendez-vous du Calendrier à préparer
+  const openEvent = (id: string) => {
+    if (!isProgram(id)) { setEventId(id); return }
+    void projectOfProgram(id).then((p) => { if (p) push({ kind: 'project', id: p }) })
+  }
 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks])
   const place = async (t: Task, patch: Partial<Task>, said: string) => {
@@ -96,9 +102,9 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
         </div>
       )}
 
-      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} />}
-      {mode === '3days' && <DayGrid days={threeDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} onDay={(d) => { setCursor(d); setMode('day') }} />}
-      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={setEventId} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'day' && <DayGrid days={[cursor]} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={openEvent} />}
+      {mode === '3days' && <DayGrid days={threeDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={openEvent} onDay={(d) => { setCursor(d); setMode('day') }} />}
+      {mode === 'week' && <DayGrid days={weekDays(cursor)} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onOpen={(id) => push({ kind: 'task', id })} onSlot={setSlot} onResize={resize} onEvent={openEvent} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <MonthGrid month={cursor} tasks={tasks} events={events} now={now} bind={bind} dragId={drag?.item.id} hover={drag?.target} onDay={(d) => { setCursor(d); setMode('day') }} />}
       {mode === 'month' && <p className="mt-2 px-1 text-[12.5px] text-ink-3">Appui long sur une tâche pour la changer de jour ; touche un jour pour le voir en détail.</p>}
 

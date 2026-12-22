@@ -25,7 +25,7 @@ export function AttachmentView({ id, compact }: { id: string; compact?: boolean 
 }
 
 /** PDF joint (V0.23) : une carte avec son nom et sa taille ; « Ouvrir » le lit dans l'app. */
-export function PdfCard({ id, onOpen, onRemove }: { id: string; onOpen: () => void; onRemove?: () => void }) {
+export function PdfCard({ id, onOpen, onInfo, onRemove }: { id: string; onOpen: () => void; /** V0.52 : sa fiche (type, dates, montant). */ onInfo?: () => void; onRemove?: () => void }) {
   const att = useLiveQuery(() => db.attachments.get(id), [id])
   if (!att) return null
   const kb = att.bytes / 1024
@@ -38,6 +38,7 @@ export function PdfCard({ id, onOpen, onRemove }: { id: string; onOpen: () => vo
           <span className="num block text-[12.5px] text-ink-3">{kb > 1024 ? `${(kb / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(kb))} Ko`} · toucher pour lire</span>
         </span>
       </button>
+      {onInfo && <button className="tap px-2 text-[13.5px] font-semibold text-accent" onClick={onInfo} aria-label={`Fiche de ${att.name ?? 'ce PDF'}`}>Fiche</button>}
       {onRemove && <button className="tap px-2 text-[13.5px] text-ink-3" onClick={onRemove} aria-label={`Retirer ${att.name ?? 'le PDF'}`}>Retirer</button>}
     </div>
   )

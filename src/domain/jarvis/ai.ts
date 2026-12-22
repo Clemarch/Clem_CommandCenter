@@ -10,11 +10,13 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { passages, wantsWhole, WHOLE_DOC } from './passages'
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
 import { daysOf, parseEvery, stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
 import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
+import { DOC_TYPES, docType } from '../docRead'
 import { defaultNudge, deWho } from '../waiting'
 
 export interface AiPlan {
@@ -42,7 +44,7 @@ export const MAX_ACTIONS = 30
 const MAX_TASKS = 60
 const MAX_ITEMS = 80
 
-export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[]; N: string[]; E: string[] }
+export type Refs = { L: string[]; I: string[]; R: string[]; P: string[]; T: string[]; N: string[]; E: string[]; /** V0.52 : documents */ D?: string[] }
 
 export function localIso(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -54,7 +56,7 @@ export function localIso(d: Date): string {
 export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   const refs: Refs = { L: [], I: [], R: [], P: [], T: [], N: [], E: [] }
   const lines: string[] = []
-  const add = (k: keyof Refs, id: string) => { refs[k].push(id); return `${k}${refs[k].length}` }
+  const add = (k: keyof Refs, id: string) => { const l = (refs[k] ??= []); l.push(id); return `${k}${l.length}` }
   if (ctx.lists.length) lines.push('Listes : ' + ctx.lists.map((l) => `${add('L', l.id)}=${l.name}`).join(' ; '))
   const items = ctx.listItems.slice(0, MAX_ITEMS)
   if (items.length) {
@@ -75,8 +77,9 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   if (ctx.wordRules?.length) lines.push('Mots-règles : ' + wordRulesForAi(ctx.wordRules))
   const notes = (ctx.notes ?? []).filter((n) => n.title).slice(0, 40)
   if (notes.length) lines.push('Notes (titres) : ' + notes.map((n) => `${add('N', n.id)}=${n.title.slice(0, 60)}`).join(' ; '))
-  const evs = (ctx.events ?? []).slice(0, 30)
+  const evs = (ctx.events ?? []).slice(0, 90)
   if (evs.length) lines.push('Événements à venir (Calendrier) : ' + evs.map((e) => `${add('E', e.id)}=${e.title} (${e.allDay ? localIso(new Date(e.start)).slice(0, 10) : `${localIso(new Date(e.start))}–${localIso(new Date(e.end)).slice(11)}`}${e.calendar ? `, ${e.calendar}` : ''})`).join(' ; '))
+  if (ctx.docs?.length) lines.push('Documents (PDF) : ' + ctx.docs.map((d) => `${add('D', d.id)}=${d.line}`).join(' ; '))
   if (ctx.calendars?.length) lines.push('Calendriers : ' + ctx.calendars.map((c) => `${c.title}${c.shared ? ' (partagé avec Inoushka)' : ''}${c.isDefault ? ' (par défaut)' : ''}`).join(' ; '))
   if (ctx.focusProfiles?.length) lines.push('Profils de focus : ' + ctx.focusProfiles.map((p) => `${p.name} (${p.minutes} min)`).join(' ; '))
   const total = ctx.total
@@ -88,7 +91,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
     const TYPE: Record<string, string> = { task: 'tâche', note: 'note', project: 'projet', resolution: 'suivi', list: 'liste' }
     const out = total.related.map((o) => {
       const k = K[o.type]
-      const i = refs[k].indexOf(o.id)
+      const i = (refs[k] ?? []).indexOf(o.id)
       const ref = i >= 0 ? `${k}${i + 1}` : add(k, o.id)
       return `${o.thread ? '★ ' : ''}${ref} ${TYPE[o.type]} « ${o.label.slice(0, 80)} » (${o.detail})${o.content ? ` :\n${o.content}` : ''}`
     })
@@ -115,7 +118,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   const last = ctx.last
   if (last) {
     const k = last.type === 'task' ? 'T' : last.type === 'listItem' ? 'I' : null
-    const i = k ? refs[k].indexOf(last.id) : -1
+    const i = k ? (refs[k] ?? []).indexOf(last.id) : -1
     const what = last.type === 'task' ? 'tâche' : last.type === 'listItem' ? 'élément de liste' : last.type
     lines.push(`Dernière action de Jarvis : ${last.created ? 'créé' : 'modifié'} ${what}${k && i >= 0 ? ` ${k}${i + 1} « ${last.title ?? ''} »` : ''} (phrase : « ${last.text.slice(0, 120)} »)`)
   }
@@ -157,6 +160,8 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"depend","task":"T2","on":"T1","remove":true?}  (T2 ne peut commencer qu'après T1 : « X attend Y », « X après Y », « X dépend de Y »)
 - {"type":"eventEdit","event":"E1","title":"…"?,"start":"AAAA-MM-JJTHH:MM"?,"end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?}  (modifier ou déplacer un événement listé)
 - {"type":"eventDelete","event":"E1"}  (retirer un événement listé du Calendrier)
+- {"type":"docEdit","document":"D1","title":"nouveau nom"?,"docType":"trip"|"ticket"|"booking"|"invoice"|"quote"|"contract"|"health"|"admin"|"manual"|"planning"|"other"?,"date":"AAAA-MM-JJ"|"AAAA-MM-JJTHH:MM"?,"replaces":"AAAA-MM-JJ"?,"amount":"84,20 €"?,"done":true?}  (corriger la fiche d'un document listé : son type, sa date utile (replaces = l'ancienne), son montant, « c'est payé »)
+- {"type":"docDates","document":"D1"}  (« mets les dates de ce document dans mon agenda » : le Cockpit relit le PDF et propose tout)
 - {"type":"planDay","day":"today"|"tomorrow"}  (caler les tâches du jour dans les créneaux libres : « organise ma journée », « time-block »)
 - {"type":"deepWork","on":true|false?,"days":[1,2,3,4,5]?,"start":"09:00"?,"end":"11:30"?,"toCalendar":true?}  (plages de concentration protégées ; days 1 = lundi … 7 = dimanche)
 - {"type":"noteSynth","note":"N1","mode":"summary"|"plan"}  (résumer une note, ou en tirer un plan d'action : Jarvis lit la note lui-même)
@@ -173,6 +178,7 @@ Règles :
   Ex. voyage en Thaïlande (Chiang Mai du 12 au 15/01) + « réserve un train pour Shanghai le 13 » → {"warning":"Le 13, tu es à Chiang Mai (voyage Thaïlande) : Shanghai est en Chine, hors de l'itinéraire. Tu pensais au train Chiang Mai → Bangkok ?","actions":[{"type":"task","title":"Réserver le train Chiang Mai → Bangkok","deadline":"<12/01>T12:00","project":"P1","importance":2,"urgency":2}],"alt":{"actions":[{"type":"task","title":"Réserver un train pour Shanghai","due":"<13/01>T09:00"}],"confidence":0.3},"confidence":0.55}
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
 - AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
+- PROGRAMME DU VOYAGE (événements marqués « programme du voyage ») : ils viennent du carnet PDF. Pour les corriger (« le bus est à 9h », « on saute le temple »), "eventEdit" ou "eventDelete" sur l'événement listé : jamais une tâche ni un nouvel événement en double.
 - HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start"/"end" à l'heure, pas "allDay") ; une journée entière seulement pour un séjour sans heure.
 - LISTE OU NOTE (V0.48) : une LISTE énumère des choses distinctes qu'on choisira ou cochera plus tard (adresses, restos, spots, films, musiques, livres, cadeaux, produits) : un élément par chose, court, avec ses infos pratiques. Une NOTE garde le savoir qu'on relit avant d'agir (astuces, avis, règles, pièges à éviter, budget, culture, comment s'y prendre) : rédigée, classée par thèmes, jamais une liste d'adresses. Un contenu qui mélange les deux donne LES DEUX : les adresses en éléments de liste, le reste dans la note.
 - GUIDE D'UN PAYS OU D'UNE VILLE (captures, Reels, articles, conseils d'amis pour un voyage) : deux objets durables par pays (ou ville), qui grossissent au fil des partages :
@@ -273,7 +279,8 @@ export const ATTACHED_MAX = 24000
 
 export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
-  const shared = attached ? `\n\nContenu partagé :\n"""\n${attached.slice(0, ATTACHED_MAX)}${attached.length > ATTACHED_MAX ? '\n[…coupé]' : ''}\n"""` : ''
+  // V0.51 : un long document n'est plus coupé au début : en entier si la demande porte sur tout, sinon ses passages utiles
+  const shared = attached ? `\n\nContenu partagé :\n"""\n${passages(attached, text, wantsWhole(text) ? WHOLE_DOC : ATTACHED_MAX, now)}\n"""` : ''
   // « @T2 tu peux supprimer » : les objets cités sont rappelés en tête de phrase, comme dans les exemples
   const cite = (ctx.focus ?? []).map((f) => {
     const k = f.type === 'task' ? 'T' : f.type === 'project' ? 'P' : f.type === 'note' ? 'N' : null
@@ -302,9 +309,9 @@ export function dateOf(v: unknown, now: Date): string | undefined {
 
 function ref(refs: Refs, kind: keyof Refs, v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
-  const m = v.trim().toUpperCase().replace(/^@/, '').match(/^([LIRPTNE])(\d+)$/)
+  const m = v.trim().toUpperCase().replace(/^@/, '').match(/^([LIRPTNED])(\d+)$/)
   if (!m || m[1] !== kind) return undefined
-  return refs[kind][+m[2] - 1]
+  return refs[kind]?.[+m[2] - 1]
 }
 
 export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, busy: Busy[] = []): Command | null {
@@ -553,6 +560,16 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
       const eventId = ref(refs, 'E', a.event)
       return eventId ? { kind: 'eventDelete', eventId } : null
     }
+    case 'docDates': { const docId = ref(refs, 'D', a.document); return docId ? { kind: 'docDates', docId } : null }
+    case 'docEdit': {
+      const docId = ref(refs, 'D', a.document)
+      if (!docId) return null
+      const type = DOC_TYPES.find((x) => x.type === a.docType)?.type
+      const at = String(a.date ?? '').match(/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?/)
+      const from = String(a.replaces ?? '').match(/^\d{4}-\d{2}-\d{2}$/)?.[0]
+      const c: Command = { kind: 'docEdit', docId, ...(str(a.title, 120) ? { title: str(a.title, 120) } : {}), ...(type ? { type } : {}), ...(at && dateOf(a.date, now) ? { date: { day: at[1], ...(at[2] ? { time: at[2] } : {}), ...(from ? { from } : {}) } } : {}), ...(str(a.amount, 30) ? { amount: str(a.amount, 30) } : {}), ...(typeof a.done === 'boolean' ? { done: a.done } : {}) }
+      return Object.keys(c).length > 2 ? c : null
+    }
     case 'planDay': return { kind: 'planDay', day: a.day === 'tomorrow' ? 'tomorrow' : 'today' }
     case 'replan': return { kind: 'replan' }
     case 'noteSynth': { const noteId = ref(refs, 'N', a.note); return noteId ? { kind: 'noteSynth', noteId, mode: a.mode === 'plan' ? 'plan' : 'summary' } : null }
@@ -564,7 +581,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
     }
     case 'remember': { const fact = str(a.fact, 220); return fact ? { kind: 'remember', fact } : null }
     case 'ask': {
-      const question = str(a.question, 200)
+      const question = str(a.question, 600)
       const options = Array.isArray(a.options) ? a.options.map((o) => str(o, 80)).filter((o): o is string => Boolean(o)).slice(0, 4) : []
       return question ? { kind: 'ask', question, options } : null
     }
@@ -713,6 +730,9 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'depend': return `${name(ctx?.tasks, c.taskId, 'title')} ${c.remove ? 'n’attend plus' : 'attend'} ${name(ctx?.tasks, c.on, 'title')}`
       case 'eventEdit': return `Modifier l’événement : ${name(ctx?.events, c.eventId, 'title')}${c.start ? fmt(c.start) : ''}`
       case 'eventDelete': return `Retirer l’événement : ${name(ctx?.events, c.eventId, 'title')}`
+      case 'programAdd': return `Programme du voyage : ${c.title}${fmt(c.start)}`
+      case 'docEdit': return `Document « ${clip(name(ctx?.docs, c.docId, 'title'))} » : ${[c.title ? `renommé « ${c.title} »` : '', c.type ? docType(c.type).label.toLowerCase() : '', c.date ? `date du ${c.date.day.split('-').reverse().join('/')}` : '', c.amount ?? '', c.done ? 'traité' : c.done === false ? 'à traiter' : '', c.locked ? 'verrouillé' : c.locked === false ? 'déverrouillé' : ''].filter(Boolean).join(', ')}`
+      case 'docDates': return `Proposer les dates de « ${clip(name(ctx?.docs, c.docId, 'title'))} »`
       case 'planDay': return `Organiser ${c.day === 'tomorrow' ? 'demain' : 'ma journée'}`
       case 'replan': return 'Replanifier ce qui chevauche'
       case 'noteSynth': return `${c.mode === 'plan' ? 'Plan d’action' : 'Résumé'} de la note ${name(ctx?.notes, c.noteId, 'title')}`

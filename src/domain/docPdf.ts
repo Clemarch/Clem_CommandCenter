@@ -7,7 +7,7 @@ import { currentDb, saveNote } from './actions'
 import { nowIso, uid } from '../lib/ids'
 import { UndoLog, type Undo } from './actions/undo'
 
-export interface DocImport { ok: boolean; message: string; noteId?: string; title?: string; undo?: Undo }
+export interface DocImport { ok: boolean; message: string; noteId?: string; docId?: string; title?: string; undo?: Undo }
 export const PDF_MAX = 30 * 1024 * 1024
 
 const nameOf = (name: string) => name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Document PDF'
@@ -27,7 +27,9 @@ export async function importDocPdf(file: Blob, name: string, text?: string): Pro
   const title = nameOf(name)
   const id = await store(file, name, log, text)
   const note = await saveNote({ title, body: '', attachmentIds: [id] }, log)
-  return { ok: true, noteId: note.id, title, message: `Note « ${title} » créée, PDF joint`, undo: () => log.undo() }
+  // V0.52 : sa fiche (type, dates, montant) est lue tout de suite ; sans texte fourni, à l'ouverture des documents
+  if (text !== undefined) await import('./docs').then((d) => d.readMissing(new Date(), [id])).catch(() => {})
+  return { ok: true, noteId: note.id, docId: id, title, message: `« ${title} » est dans tes documents`, undo: () => log.undo() }
 }
 
 /** Joint un PDF à une note existante. */

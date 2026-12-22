@@ -11,6 +11,7 @@ import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
 import { runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { useJarvisToast } from '../jarvis/JarvisBar'
+import { openJarvis } from '../jarvis/JarvisChat'
 import { DEST_LABEL, routeTo, type Dest } from '../../domain/jarvis/dest'
 
 export function CaptureSheet() {
@@ -101,22 +102,13 @@ export function CaptureSheet() {
     if (!f) return
     setBusy(true)
     try {
-      const { pdfToText } = await import('../../lib/pdf')
-      const text = await pdfToText(f).catch(() => '')
-      const { parseTrip } = await import('../../domain/trip')
-      if (text && parseTrip(text)) {
-        const { importTripPdf } = await import('../../domain/tripPdf')
-        const r = await importTripPdf(f, async () => text)
-        if (r.ok) setText('')
-        close()
-        showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
-        return
-      }
-      const { importDocPdf } = await import('../../domain/docPdf')
-      const r = await importDocPdf(f, f.name, text)
+      // V0.52 : le même chemin que « Ajouter un PDF » de la page Documents
+      const { addPdf } = await import('../../domain/jarvis/docCommands')
+      const r = await addPdf(f, f.name)
+      if (r.ok) setText('')
       close()
-      setText('')
-      showJarvis({ ok: true, message: r.message, undo: r.undo, screen: r.noteId ? { kind: 'note', id: r.noteId } : undefined })
+      if (r.clarify) openJarvis()
+      else showJarvis(r)
     } catch (e) {
       toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
     } finally {
