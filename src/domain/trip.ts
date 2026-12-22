@@ -11,6 +11,7 @@
  * Le découpage est local (aucune IA, aucune limite de taille) : il suit le gabarit du carnet
  * (titre, « du … au … », « Version N du … », jours en capitales « LUNDI 7 DÉCEMBRE — … »).
  */
+import { normalizeTrip } from './tripLayout'
 import { stripAccents } from '../lib/text'
 
 export interface TripDay {
@@ -120,6 +121,12 @@ export function looksLikeTrip(raw?: string): boolean {
   return days >= 2 || (/^\s*Version\s+\d+\s+du/im.test(head) && /\n\s*\d\.\s+[A-ZÀ-Ý]/.test(text))
 }
 
+/** « SRI LANKA » → « Sri Lanka », « ASIE — LA SUITE » → « Asie — la suite » : les noms de lieux gardent leurs capitales. */
+function properCase(t: string): string {
+  const [head, ...rest] = t.toLowerCase().split(/(?=\s[—–-]\s)/)
+  return cap(head.replace(/\p{L}+/gu, (w) => (/^(?:et|de|du|des|la|le|les|en|au|aux|à|dans|sur|pour|avec|l|d|voyage|séjour|circuit|vacances|itinéraire|carnet|programme|tour|monde|test)$/.test(w) ? w : cap(w)))) + rest.join('').replace(/\b(?:asie|europe|afrique|amérique|océanie)\b/g, cap)
+}
+
 /** Un titre en capitales, sans être un jour : « SOURCES », « CE QUI A ÉTÉ DÉCIDÉ ». */
 const isHeading = (l: string) => l.length >= 6 && l === l.toUpperCase() && /\p{Lu}{4}/u.test(l) && !DAY_RE.test(l) && !/^•/.test(l)
 
@@ -192,7 +199,7 @@ export function placeOf(sleep?: string): string | undefined {
   if (!sleep) return undefined
   const parts = sleep.replace(/\s*\(.*$/, '').split(',').map((x) => x.trim())
   // « Azul Hotel, Lisbonne » : la ville, pas l'hôtel
-  let p = parts[1] && /\b(?:h[ôo]tel|hostel|guest ?house|resort|lodge)\b/i.test(parts[0]) ? parts[1] : parts[0]
+  let p = parts[1] && /\b(?:h[ôo]tel|hostel|guest ?house|resort|lodge|villa|inn|bungalows?|homestay)\b/i.test(parts[0]) ? parts[1] : parts[0]
   if (/^(?:train|bus|bateau|ferry|avion|vol|car)\b/i.test(p)) return undefined
   p = p.replace(/^(?:village|ville|île|ile) de\s+/i, '').replace(/^(?:bungalow|h[ôo]tel|chambre|tente|cabane|maison)\b[^,]*?\b(?:sur|dans|au bord de)\s+(?:le |la |l['’])?/i, '')
   return p ? cap(p) : undefined
@@ -290,15 +297,21 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
   return out
 }
 
+/** Lit un itinéraire : la mise en page du carnet d'abord, sinon une écriture libre (V0.52, voir tripLayout.ts). */
 export function parseTrip(raw: string): Trip | null {
-  if (!looksLikeTrip(raw)) return null
+  if (looksLikeTrip(raw)) return readTrip(raw)
+  const free = raw ? normalizeTrip(raw) : null
+  return free ? readTrip(free) : null
+}
+
+function readTrip(raw: string): Trip | null {
   const text = unflatten(raw)
   const flat = text !== raw.replace(/\u2029/g, '\n')
   const lines = cleanLines(text)
   const head = lines.slice(0, 40).join('\n')
   const nonEmpty = lines.filter(Boolean)
   const rawTitle = nonEmpty[0] ?? 'Voyage'
-  const title = rawTitle === rawTitle.toUpperCase() ? cap(rawTitle.toLowerCase()).replace(/\b(asie|europe|afrique|amérique|océanie)\b/gi, (w) => cap(w)) : rawTitle
+  const title = rawTitle === rawTitle.toUpperCase() ? properCase(rawTitle) : rawTitle
   const range = readRange(head)
   const start = range?.start
   const end = range?.end
@@ -394,7 +407,7 @@ export function parseTrip(raw: string): Trip | null {
         t = `${cut}…`
       }
       // Le titre du jour continue sur la ligne suivante tant qu'elle est courte
-      while (j + 1 < lines.length && lines[j + 1] && (lines[j + 1].length < 60 || /^\p{Ll}/u.test(lines[j + 1])) && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
+      while (j + 1 < lines.length && lines[j + 1] && (lines[j + 1].length < 60 || /^\p{Ll}/u.test(lines[j + 1])) && !/[.:]$/.test(lines[j + 1]) && !DAY_RE.test(lines[j + 1]) && !isHeading(lines[j + 1]) && !/^•/.test(lines[j + 1])) { t += ` ${lines[j + 1]}`; j++ }
       const date = ymd(year, mo, +dm[2])
       const dt = new Date(year, mo, +dm[2])
       day = { d: { date, label: `${SHORT_DAYS[dt.getDay()]} ${+dm[2]} ${SHORT_MONTHS[mo]}`, title: oneLine(t), holiday: /f[ée]ri[ée]/i.test(dm[5] ?? '') || undefined, ...(section ? { section: (section as { title: string }).title } : {}), body: '', todos: [] }, lines: [] }

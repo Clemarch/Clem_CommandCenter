@@ -18,8 +18,9 @@ import { agendaOfDay, type CalEvent } from './rules/dashboard'
 import { eventInProject, isWaitingTask } from './situation'
 import { PROGRAM_PREFIX } from './program'
 import type { TripRecord } from './tripImport'
+import type { DocEntry } from './docs'
 
-export interface PageDoc { id: string; title: string; line?: string }
+export interface PageDoc { id: string; title: string; line?: string; badge?: DocEntry['badge'] }
 
 export interface PageData {
   project: Project

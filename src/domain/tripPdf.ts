@@ -6,7 +6,7 @@
 import { currentDb, getMeta, setMeta } from './actions'
 import { nowIso, uid } from '../lib/ids'
 import { parseTrip } from './trip'
-import { importTrip, type TripRecord } from './tripImport'
+import { importTrip, withPdf, type TripRecord } from './tripImport'
 import type { Undo } from './actions/undo'
 
 export interface PdfImport { ok: boolean; message: string; undo?: Undo; projectId?: string; tripKey?: string }
@@ -22,10 +22,10 @@ export async function importTripPdf(file: Blob, toText?: (b: Blob) => Promise<st
   if (!r.ok) return { ok: false, message: r.message }
   const db = currentDb()
   const id = uid()
-  await db.attachments.add({ id, blob: file, mime: file.type || 'application/pdf', bytes: file.size, createdAt: nowIso() })
+  await db.attachments.add({ id, blob: file, mime: file.type || 'application/pdf', bytes: file.size, ...(text ? { text } : {}), createdAt: nowIso() })
   const trips = (await getMeta<Record<string, TripRecord>>('trips')) ?? {}
   // L'ancienne version du PDF n'est plus référencée : le ménage de la corbeille la retirera
-  await setMeta('trips', { ...trips, [trip.key]: { ...trips[trip.key], pdfId: id } })
+  await setMeta('trips', { ...trips, [trip.key]: withPdf(trips[trip.key], id) })
   return {
     ok: true,
     message: `${r.message} · PDF lisible dans le Cockpit`,

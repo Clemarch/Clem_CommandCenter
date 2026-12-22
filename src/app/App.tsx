@@ -33,6 +33,8 @@ const NetworkView = lazyScreen(() => import('../features/network/NetworkView').t
 const ReviewView = lazyScreen(() => import('../features/review/ReviewView').then((m) => ({ default: m.ReviewView })))
 const MailView = lazyScreen(() => import('../features/mail/MailView').then((m) => ({ default: m.MailView })))
 
+const DocView = lazyScreen(() => import('../features/docs/DocView').then((m) => ({ default: m.DocView })))
+
 function Screens() {
   const { tab, stack, motion } = useNav()
   const top = stack[stack.length - 1]
@@ -52,6 +54,7 @@ function Screens() {
       case 'network': content = <NetworkView focus={top.focus} />; break
       case 'review': content = <ReviewView />; break
       case 'mail': content = <MailView />; break
+      case 'doc': content = <DocView id={top.id} />; break
     }
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />

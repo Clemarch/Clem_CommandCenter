@@ -4,7 +4,8 @@ import type { Attachment, List, ListItem, Note, Project, Task, ThreadSession } f
 import type { CalEvent } from '../../domain/rules/dashboard'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
 import { withProgram } from '../../domain/program'
-import type { PageData, PageDoc } from '../../domain/projectPage'
+import { docLine, listDocs, usefulNow } from '../../domain/docs'
+import type { PageData } from '../../domain/projectPage'
 import type { TripRecord } from '../../domain/tripImport'
 
 interface Shared { tasks: Task[]; events: CalEvent[]; trips: TripRecord[] }
@@ -23,7 +24,6 @@ async function shared(): Promise<Shared> {
 }
 
 const byUpdate = (a: Note, b: Note) => b.updatedAt.localeCompare(a.updatedAt)
-const line = (a: Attachment) => (a.bytes >= 1024 * 1024 ? `${(a.bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(a.bytes / 1024))} Ko`)
 
 function assemble(project: Project, s: Shared, x: { tasks: Task[]; notes: Note[]; lists: List[]; items: ListItem[]; sessions: ThreadSession[] }): Omit<PageData, 'docs' | 'images'> {
   // Deux carnets dans le même projet (le voyage, puis son étape en détail) : le dernier rangé
@@ -47,14 +47,15 @@ export function useProjectData(id: string): PageData | null | undefined {
       db.threadSessions.where('taskId').anyOf(tasks.map((t) => t.id)).toArray(),
     ])
     notes.sort(byUpdate)
-    const base = assemble(project, s, { tasks, notes, lists, items: items.sort((a, b) => b.order - a.order), sessions })
-    const owner = new Map<string, string | undefined>()
-    if (base.trip?.pdfId) owner.set(base.trip.pdfId, `${base.trip.title}${base.trip.version ? ` v${base.trip.version}` : ''}`)
-    for (const n of notes) for (const a of n.attachmentIds) if (!owner.has(a)) owner.set(a, n.notebook ? undefined : n.title)
-    for (const i of items) if (i.attachmentId && !owner.has(i.attachmentId)) owner.set(i.attachmentId, i.text)
-    const files = (await db.attachments.bulkGet([...owner.keys()])).filter((a): a is Attachment => !!a)
-    const docs: PageDoc[] = files.filter((a) => a.mime === 'application/pdf').map((a) => ({ id: a.id, title: owner.get(a.id) || a.name?.replace(/\.pdf$/i, '') || 'Document PDF', line: line(a) }))
-    return { ...base, docs, images: files.filter((a) => a.mime.startsWith('image/')).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((a) => a.id) }
+    const now = new Date()
+    const mine = (await listDocs(now)).filter((x) => x.projectId === id)
+    // Une note qui ne fait que porter un PDF : le document suffit
+    const carriers = new Set(mine.flatMap((x) => (x.own && x.noteId ? [x.noteId] : [])))
+    const base = assemble(project, s, { tasks, notes: notes.filter((n) => !carriers.has(n.id)), lists, items: items.sort((a, b) => b.order - a.order), sessions })
+    const docs = [...mine.filter((x) => usefulNow(x, now)), ...mine.filter((x) => !usefulNow(x, now))].map((x) => ({ id: x.id, title: x.title, line: docLine(x), badge: x.badge }))
+    const files = await db.attachments.bulkGet([...new Set([...notes.flatMap((n) => n.attachmentIds), ...items.flatMap((i) => (i.attachmentId ? [i.attachmentId] : []))])])
+    const images = files.filter((a): a is Attachment => !!a && a.mime.startsWith('image/')).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((a) => a.id)
+    return { ...base, docs, images }
   }, [id])
 }
 

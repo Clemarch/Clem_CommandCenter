@@ -7,8 +7,20 @@ Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans
 - **La page suit le contenu du projet.** Cinq présentations : *Au jour le jour* (voyage en cours, rendez-vous du projet aujourd'hui), *Préparatifs* (avant un départ ou une date de fin), *Chantier* (étapes et tâches), *Fil continu* (séances, sans fin), *Idée*. Le Cockpit choisit tout seul, par des règles sur l'iPhone, sans IA. Rien ne bouge pendant que tu lis.
 - **Tu peux changer, après aperçu.** « ··· » › Présentation : chaque présentation est montrée avec ton vrai projet dedans ; « Choisir celle-ci » l'applique, « Revenir à l'automatique » l'enlève. En dessous, épingle un bloc en haut ou masque-le.
 - **Le carnet à portée de main.** Les rubriques remplies (où manger, à voir…) s'ouvrent depuis la page, sans la quitter.
+- **Documents du projet** : ses PDF avec leur date utile (« à payer dans 3 j »), les plus pressés d'abord ; un toucher ouvre la fiche.
 - **Ajouter sur place.** Une seule barre en bas : la destination (tâche, note, liste) est devinée, visible et modifiable avant l'envoi. Tout s'annule.
 - **Onglet Projets.** Il remplace l'onglet Listes : le projet du moment en grand, puis ce qui avance, puis ce qui mûrit. Les listes sont à un geste, en haut, et l'onglet garde le dernier côté ouvert.
+
+## V0.52 : la page Documents, et corriger un PDF en répondant
+
+- **Notes | Documents** : l'onglet Notes a deux faces. Documents réunit tous les PDF (voyage, billet, réservation, facture, devis, contrat, santé, papier officiel, notice, planning), rangés par projet, avec une recherche dans leur texte. En tête, « Utile maintenant » : le voyage en cours, et ce qui tombe dans les 7 jours. Une note vide qui ne portait qu'un PDF n'encombre plus la liste des notes.
+- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Agenda** propose ses dates à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
+- **Itinéraires de tout pays** : la mise en page de ton carnet, mais aussi « Jour 1 - Samedi 6 mars : … », « 08:30 … », « Hôtel : … », en français ou en anglais. Un planning de chantier n'est pas pris pour un voyage.
+- **Répondre pour corriger**, sans IA pour les phrases simples :
+  - programme : « le bus est à 9h », « décale le massage à 20h », « enlève la visite du temple », « ajoute un dîner à 21h au programme de mercredi ». Le PDF ne change pas ; l'agenda du Cockpit suit, et l'événement du Calendrier aussi s'il y est ;
+  - document : « l'échéance est le 12 », « c'est un contrat », « le montant est 90 € », « c'est payé », « range ce document dans Maison », « renomme ce document en … », « mets les dates de ce document dans l'agenda ».
+- **Nouvelle version** d'un itinéraire : la fiche dit ce qui change, garde tes retouches quand le moment existe encore (sinon Jarvis le dit) et les 5 derniers PDF.
+- **Verrouiller** un document : son texte, les notes et le programme qui en viennent ne partent jamais vers l'IA. Son titre peut être cité, et les tâches déjà créées restent des tâches ordinaires.
 
 ## V0.51 : tes documents et ta journée en voyage
 

@@ -10,7 +10,7 @@ import { currentDb, setMeta } from '../actions'
 import { knownEvents } from '../calendar'
 import { programEvents, sameMoment, tripOn } from '../program'
 import { parseTrip } from '../trip'
-import { getTrips, importTrip, type TripRecord } from '../tripImport'
+import { getTrips, importTrip, withPdf, type TripRecord } from '../tripImport'
 import { importTripPdf } from '../tripPdf'
 import { attachmentText } from './noteText'
 import type { Command } from './parse'
@@ -43,6 +43,9 @@ async function proposal(lead: string, trip: TripRecord, now: Date): Promise<Jarv
     pending: [{ summary: lines.join(' ; '), commands }],
   }
 }
+
+/** Bouton « Agenda et tâches » d'un itinéraire (V0.52). */
+export const tripProposal = (trip: TripRecord, now: Date = new Date()): Promise<JarvisResult> => proposal(`Je pars de ${nameOf(trip)}.`, trip, now)
 
 const PLACED = 'Le programme de chaque jour est dans ton agenda du Cockpit, et les créneaux libres en tiennent compte.'
 
@@ -79,7 +82,7 @@ async function adopt(s: StoredTrip, now: Date): Promise<JarvisResult> {
   const r = await importTrip(s.trip, now)
   if (!r.ok) return { ok: false, message: r.message }
   const trips = await getTrips()
-  const trip = { ...trips[s.trip.key], pdfId: s.attachmentId }
+  const trip = withPdf(trips[s.trip.key], s.attachmentId)
   await setMeta('trips', { ...trips, [s.trip.key]: trip })
   return { ...(await proposal(`${r.message}.\n${PLACED}`, trip, now)), undo: r.undo }
 }

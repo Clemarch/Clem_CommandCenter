@@ -14,6 +14,7 @@ import { useToast } from '../../ui/Toast'
 import { TaskCard } from '../cockpit/TaskCard'
 import { setTaskLevel } from '../../domain/actions'
 import { Block, BlockLink, Btn, Card, Row, TaskRow, type PartProps } from './parts'
+import { DocBadge } from '../docs/DocParts'
 import { PdfThumb } from './PdfThumb'
 import { StagesSection } from './Stages'
 import { tint } from './scenes'
@@ -94,9 +95,9 @@ function WaitingBlock({ d, now, act }: PartProps) {
     <Block title="En attente">
       <Card className="py-1">
         {waitingTasks(d).map((t) => (
-          <div key={t.id} className="border-b border-line pb-3 last:border-0">
+          <div key={t.id} className="border-b border-line pb-3 last:border-0 [&>button]:border-0">
             <Row title={t.title} sub={t.waitingOn ? waitingLabel(t.waitingOn, now) : undefined} onClick={() => act.open(t)} />
-            <div className="flex gap-2">{t.waitingOn && <Btn kind="soft" onClick={() => act.nudge(t)}>Relancer</Btn>}<Btn kind="soft" onClick={() => act.settled(t)}>C’est réglé</Btn></div>
+            <div className="mt-1 flex gap-2">{t.waitingOn && <Btn kind="soft" onClick={() => act.nudge(t)}>Relancer</Btn>}<Btn kind="soft" onClick={() => act.settled(t)}>C’est réglé</Btn></div>
           </div>
         ))}
       </Card>
@@ -178,12 +179,13 @@ function DocsBlock({ d, act }: PartProps) {
   const [all, setAll] = useState(false)
   return (
     <Block title="Documents" right={d.docs.length > 3 && <BlockLink onClick={() => setAll((v) => !v)}>{all ? 'Réduire' : `Tout voir (${d.docs.length})`}</BlockLink>}>
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-3 items-start gap-2.5">
         {(all ? d.docs : d.docs.slice(0, 3)).map((x) => (
-          <button key={x.id} type="button" onClick={() => act.readPdf(x.id, x.title)} className="min-w-0 text-left active:opacity-70">
+          <button key={x.id} type="button" onClick={() => act.push({ kind: 'doc', id: x.id })} className="min-w-0 text-left active:opacity-70">
             <PdfThumb id={x.id} />
             <span className="mt-1.5 line-clamp-2 text-[13px] leading-tight font-semibold [overflow-wrap:anywhere]">{x.title}</span>
-            {x.line && <span className="pj-sub num block text-[13px]">{x.line}</span>}
+            {x.line && <span className="pj-sub num block text-[13px] leading-tight">{x.line}</span>}
+            {x.badge && <span className="mt-1 flex"><DocBadge badge={x.badge} /></span>}
           </button>
         ))}
       </div>

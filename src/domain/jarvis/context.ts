@@ -18,6 +18,7 @@ import { loadGraph } from '../network'
 import { retrieve, type NodeType } from '../rules/graph'
 import { tokenize } from '../../lib/text'
 import type { JournalEntry } from './journal'
+import { aiBlocked } from '../docLock'
 import { noteContent } from './noteText'
 import { wantsWhole, WHOLE_DOC } from './passages'
 import { nearest, recallPast } from './recall'
@@ -171,6 +172,7 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
   const hasDoc = picked.some((p) => p.doc)
   // V0.51 : « résume », « tous les événements » : le document en entier, pas ses premières pages
   const whole = read && wantsWhole(text)
+  const blocked = await aiBlocked()
   const budget = Math.max(opts.budget ?? FULL_TOTAL, hasDoc ? DOC_FULL + 3000 : 0, whole ? WHOLE_DOC + 3000 : 0)
   let used = 0
   let full = 0
@@ -190,7 +192,7 @@ export async function gatherContext(text: string, opts: { journal?: JournalEntry
         used += content.length
         full++
       } else {
-        const body = n.body.trim() || (await db.attachments.bulkGet(n.attachmentIds ?? [])).map((a) => a?.text ?? '').join(' ')
+        const body = blocked.notes.has(n.id) ? '' : n.body.trim() || (await db.attachments.bulkGet((n.attachmentIds ?? []).filter((id) => !blocked.files.has(id)))).map((a) => a?.text ?? '').join(' ')
         content = body.replace(/\s+/g, ' ').slice(0, EXCERPT) + (body.length > EXCERPT ? '…' : '')
       }
       const proj = n.projectId ? byId.project.get(n.projectId)?.name : undefined

@@ -42,10 +42,10 @@ describe('recherche universelle', () => {
     expect(g.lists[0]).toMatchObject({ key: 'l1', sub: 'liste' })
     expect(searchAll(data(), 'old item')!.lists).toHaveLength(0)
   })
-  it('cherche dans le texte des PDF rangés et renvoie vers leur note', () => {
+  it('cherche dans le texte des PDF rangés et renvoie vers leur fiche', () => {
     const g = searchAll(data(), 'degats des eaux')!
     expect(g.docs).toHaveLength(1)
-    expect(g.docs[0]).toMatchObject({ label: 'contrat.pdf', screen: { kind: 'note', id: 'n1' } })
+    expect(g.docs[0]).toMatchObject({ label: 'contrat.pdf', screen: { kind: 'doc', id: 'a1' } })
     expect(g.docs[0].snippet).toContain('dégâts des eaux')
   })
   it('cherche dans l’Inbox à ranger', () => {

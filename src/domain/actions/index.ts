@@ -1007,7 +1007,7 @@ export async function purgeTrash(now: Date = new Date()): Promise<number> {
   for (const x of await DB.notes.toArray()) x.attachmentIds.forEach((a) => used.add(a))
   for (const p of await DB.projects.toArray()) if (p.coverAttachmentId) used.add(p.coverAttachmentId)
   // PDF des carnets de voyage (meta « trips »)
-  for (const t of Object.values(((await DB.meta.get('trips'))?.value ?? {}) as Record<string, { pdfId?: string }>)) if (t.pdfId) used.add(t.pdfId)
+  for (const t of Object.values(((await DB.meta.get('trips'))?.value ?? {}) as Record<string, { pdfId?: string; old?: Array<{ pdfId: string }> }>)) { if (t.pdfId) used.add(t.pdfId); t.old?.forEach((o) => used.add(o.pdfId)) }
   const orphans = ((await DB.attachments.toCollection().primaryKeys()) as string[]).filter((id) => !used.has(id))
   await DB.attachments.bulkDelete(orphans)
   return n + orphans.length

@@ -13,9 +13,14 @@ import type { CalEvent } from './rules/dashboard'
 
 export type ProgramKind = 'fixed' | 'soft' | 'free'
 export interface ProgramItem { /** Minutes depuis minuit. */ start: number; end: number; title: string; kind: ProgramKind }
-export interface ProgramDay { date: string; title: string; body?: string }
+export interface ProgramDay { date: string; title: string; body?: string; label?: string; sleep?: string }
+/**
+ * Retouche d'un moment (V0.52), dite à Jarvis : le PDF ne change pas, l'agenda si. `n` : rang du moment dans la journée
+ * écrite ; -1 : moment ajouté. Les heures sont en minutes.
+ */
+export interface ProgramEdit { date: string; n: number; title: string; start?: number; end?: number; name?: string; remove?: boolean; to?: string }
 /** Ce que ce module lit d'un voyage rangé (TripRecord). */
-export interface ProgramTrip { key: string; projectId?: string; start?: string; end?: string; importedAt?: string; days?: ProgramDay[] }
+export interface ProgramTrip { key: string; projectId?: string; start?: string; end?: string; importedAt?: string; days?: ProgramDay[]; edits?: ProgramEdit[] }
 
 const T = '(\\d{1,2})\\s?h\\s?([0-5]\\d)?(?!\\w)'
 const min = (h: string, m?: string) => +h * 60 + (m ? +m : 0)
@@ -23,9 +28,9 @@ const plain = (s: string) => stripAccents(s.toLowerCase()).replace(/[’]/g, "'"
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
-const TRANSPORT = /^(?:le |la |l'|un |une )?(?:bus|car|train|tgv|vol|avion|ferry|bateau|slow boat|speed ?boat|minivan|minibus|navette)\b/
-const RIDE = /^(?:grab|taxi|songthaew|tuk|transition|a pied|marche|transfert|metro|scooter)\b/
-const MEAL = /\b(?:petit-dejeuner|dejeuner|diner|brunch|reveillon)\b/
+const TRANSPORT = /^(?:le |la |l'|un |une )?(?:bus|car|train|tgv|vol|avion|hydravion|ferry|bateau|slow boat|speed ?boat|minivan|minibus|van prive|navette|flight|boat|seaplane)\b/
+const RIDE = /^(?:grab|uber|taxi|songthaew|tuk|dhoni|transition|a pied|marche|transfert|metro|scooter)\b/
+const MEAL = /\b(?:petit-dejeuner|dejeuner|diner|brunch|reveillon|breakfast|lunch|dinner)\b/
 /** « réservé à l'avance », « billet réservé » ; pas « à réserver », « rien de réservé », « non réservé ». */
 const BOOKED = /(?<!\b(?:rien de|non|pas(?: encore)?) )\breservee?s?\b/
 const FREE = /^(?:(?:apres-midi|matinee?|matin|soiree?|soir|journee|temps)\s+libre)\b/
@@ -49,8 +54,10 @@ function durationOf(text: string): number | undefined {
 /** Le titre d'un moment, sans numéro, parenthèse d'horaires ni explication. */
 function titleOf(raw: string): string {
   let t = oneLine(raw).replace(/^\d{1,2}\.\s+/, '')
+  // « Matin : le pont aux neuf arches » : l'heure est déjà donnée, le titre est la suite
+  t = t.replace(/^(?:(?:le )?matin(?:ée)?|(?:l['’])?après-midi|(?:le )?soir(?:ée)?)\s+:\s+(?=\p{L}{2})/iu, '')
   t = t.replace(/\s*\([^)]*\)?/g, '').split(/\s*;\s|\s:\s|\.\s/)[0]
-  t = t.replace(/,?\s*(?:environ|vers)\s+\d.*$/i, '').replace(/[\s.,:;]+$/, '')
+  t = t.replace(/,?\s*(?:environ|vers)\s+\d.*$/i, '').replace(/,\s*(?:arrivée|retour)$/i, '').replace(/,\s*(?:déjà\s+)?réservée?s?(?:\s+(?:la veille|à l['’]avance))?$/i, '').replace(/[\s.,:;]+$/, '')
   return cap(t.length > 80 ? `${t.slice(0, 77).replace(/\s+\S*$/, '')}…` : t)
 }
 
@@ -63,6 +70,9 @@ const kindOf = (title: string, text: string): ProgramKind => {
   return TRANSPORT.test(p) || /^depart (?:de|du|d'|en|pour|vers)\b/.test(p) || BOOKED.test(plain(text)) ? 'fixed' : 'soft'
 }
 
+/** « Massage (18h30-20h) » : un titre court suivi d'un créneau, rien d'autre (« boutique (ouverte 9h-18h) » n'en est pas un). */
+const SLOT_AT_END = new RegExp(`^[^(]{3,60}\\(${T}\\s*[-–]\\s*${T}\\)\\.?$`)
+
 /** Une puce (« • 12h30 · Déjeuner… », « • 1. Tour de Belém (vers 13h30, 45 minutes à 1h) », « • Après-midi libre : … »). */
 function readBullet(block: string): Raw | null {
   const text = block.replace(/^•\s*/, '')
@@ -73,17 +83,19 @@ function readBullet(block: string): Raw | null {
   if (lead) {
     // L'arrivée écrite dans le texte (« Départ, arrivée à Pinhão vers 17h ») vaut mieux qu'une durée estimée
     const start = min(lead[1], lead[2])
-    const arr = lead[5].match(new RegExp(`\\barriv[ée]e?\\b[^.;:]{0,40}?\\bvers\\s+${T}`, 'i'))
+    const arr = lead[5].match(new RegExp(`\\b(?:arriv[ée]e?|retour)\\b[^.;:]{0,40}?\\bvers\\s+${T}`, 'i'))
     const end = lead[3] ? min(lead[3], lead[4]) : arr ? min(arr[1], arr[2]) : undefined
     const title = titleOf(first.replace(/^.*?·\s*/, ''))
-    return { start, ...(end && end > start ? { end } : {}), dur: durationOf(lead[5].split(/\.\s/)[0]), title, kind: kindOf(title, lead[5].split(/\.\s/)[0]), numbered: false }
+    // « Massage de 2h » dure 2 h ; « Train de 9h » part à 9 h
+    const lasts = TRANSPORT.test(plain(title)) ? null : plain(title).match(/^[a-z]+ de (\d)\s?h(\d{2})?\b/)
+    return { start, ...(end && end > start ? { end } : {}), dur: durationOf(lead[5].split(/\.\s/)[0]) ?? (lasts ? min(lasts[1], lasts[2]) : undefined), title, kind: kindOf(title, lead[5].split(/\.\s/)[0]), numbered: false }
   }
   const numbered = /^\d{1,2}\.\s/.test(flat)
   const title = titleOf(first)
   if (!title) return null
   const kind = kindOf(title, flat.split(/\.\s(?!\d)/).slice(0, numbered ? 2 : 1).join('. '))
   const paren = [...flat.slice(0, 260).matchAll(/\(([^)]*)\)/g)].map((m) => m[1]).find((x) => new RegExp(T).test(x))
-  if (paren && (numbered || /^(?:le |la |l['’])/i.test(flat) || MEAL.test(plain(title)) || PERIOD.some(([re]) => re.test(plain(flat))))) {
+  if (paren && (numbered || /^(?:le |la |l['’])/i.test(flat) || MEAL.test(plain(title)) || PERIOD.some(([re]) => re.test(plain(flat))) || SLOT_AT_END.test(first))) {
     const range = paren.match(new RegExp(`${T}\\s*[-–]\\s*${T}`))
     if (range) return { start: min(range[1], range[2]), end: min(range[3], range[4]), title, kind, numbered }
     const until = paren.match(new RegExp(`\\bjusqu(?:'|’)?(?:[àa]|e|e vers)\\s+(?:vers\\s+)?${T}`, 'i'))
@@ -187,32 +199,99 @@ export function tripOn<X extends ProgramTrip>(trips: X[], date: string): X | nul
     .sort((a, b) => Number(!!b.days?.some((d) => d.date === date)) - Number(!!a.days?.some((d) => d.date === date)) || (b.importedAt ?? '').localeCompare(a.importedAt ?? ''))[0] ?? null
 }
 
+export interface DayMoment extends ProgramItem { id: string; edited?: boolean }
+
+/** Le programme d'une date, retouches comprises. */
+export function tripProgram(trip: ProgramTrip, date: string): DayMoment[] {
+  const edits = trip.edits ?? []
+  const raw = (d: string) => { const day = trip.days?.find((x) => x.date === d); return day ? dayProgram(day) : [] }
+  const id = (d: string, n: number | string) => `${PROGRAM_PREFIX}${trip.key}:${d}:${n}`
+  const apply = (p: ProgramItem, e?: ProgramEdit): ProgramItem => (e ? { ...p, ...(e.start !== undefined ? { start: e.start } : {}), ...(e.end !== undefined ? { end: e.end } : {}), ...(e.name ? { title: e.name } : {}) } : p)
+  const out: DayMoment[] = raw(date).flatMap((p, n) => {
+    const e = edits.find((x) => x.date === date && x.n === n)
+    return e?.remove || (e?.to && e.to !== date) ? [] : [{ ...apply(p, e), id: id(date, n), ...(e ? { edited: true } : {}) }]
+  })
+  // Déplacés depuis un autre jour
+  for (const e of edits.filter((x) => x.n >= 0 && x.to === date && x.date !== date && !x.remove)) {
+    const p = raw(e.date)[e.n]
+    if (p) out.push({ ...apply(p, e), id: id(e.date, e.n), edited: true })
+  }
+  edits.filter((x) => x.n < 0 && x.date === date && !x.remove).forEach((e) => out.push({ start: e.start ?? 9 * 60, end: e.end ?? (e.start ?? 9 * 60) + 60, title: e.name ?? e.title, kind: 'soft', id: id(date, `a${-e.n}`), edited: true }))
+  return out.sort((a, b) => a.start - b.start)
+}
+
+/** Une nouvelle version arrive : les retouches suivent leur moment (même jour, même titre) ; les autres sont rendues. */
+export function carryEdits(edits: ProgramEdit[], days: ProgramDay[]): { kept: ProgramEdit[]; lost: ProgramEdit[] } {
+  const kept: ProgramEdit[] = []
+  const lost: ProgramEdit[] = []
+  for (const e of edits) {
+    if (e.n < 0) { kept.push(e); continue }
+    const day = days.find((d) => d.date === e.date)
+    const n = day ? dayProgram(day).findIndex((p) => plain(p.title) === plain(e.title)) : -1
+    if (n >= 0) kept.push({ ...e, n })
+    else lost.push(e)
+  }
+  return { kept, lost }
+}
+
+const clockOf = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`
+/** Ce qui change d'une version à l'autre, à partir d'aujourd'hui : nuits, heures, moments ajoutés ou retirés. */
+export function diffDays(before: ProgramDay[], after: ProgramDay[], today: string): string[] {
+  const out: string[] = []
+  const short = (d: ProgramDay) => d.label ?? d.date
+  for (const a of after.filter((d) => d.date >= today)) {
+    const b = before.find((d) => d.date === a.date)
+    if (!b) { out.push(`+ ${short(a)} : ${a.title}`); continue }
+    if (a.body === b.body && a.title === b.title && a.sleep === b.sleep) continue
+    const at = out.length
+    if (a.title !== b.title) out.push(`~ ${short(a)} : ${a.title}`)
+    if (a.sleep && b.sleep && a.sleep.replace(/\s*\(.*/, '') !== b.sleep.replace(/\s*\(.*/, '')) out.push(`~ ${short(a)}, nuit : ${a.sleep}`)
+    const old = dayProgram(b); const now = dayProgram(a)
+    for (const p of now) {
+      const o = old.find((x) => plain(x.title) === plain(p.title))
+      if (!o) out.push(`+ ${short(a)}, ${clockOf(p.start)} : ${p.title}`)
+      else if (o.start !== p.start) out.push(`~ ${short(a)}, ${p.title} : ${clockOf(p.start)} au lieu de ${clockOf(o.start)}`)
+    }
+    for (const o of old) if (!now.some((p) => plain(p.title) === plain(o.title))) out.push(`− ${short(a)} : ${o.title}`)
+    if (out.length === at) out.push(`~ ${short(a)} : détails modifiés`)
+  }
+  for (const b of before.filter((d) => d.date >= today)) if (!after.some((d) => d.date === b.date)) out.push(`− ${short(b)} : ${b.title}`)
+  return out.slice(0, 20)
+}
+
 export const PROGRAM_PREFIX = 'trip:'
 export const isProgram = (id: string) => id.startsWith(PROGRAM_PREFIX)
+/** « trip:thailande:2026-12-24:3 » ; un moment ajouté a le rang « a1 » (n = -1). */
+export function parseProgramId(id: string): { key: string; date: string; n: number } | null {
+  const m = id.match(/^trip:(.+):(\d{4}-\d{2}-\d{2}):(a?)(\d+)$/)
+  return m ? { key: m[1], date: m[2], n: m[3] ? -+m[4] : +m[4] } : null
+}
 /** Le projet du voyage auquel appartient un moment du programme. */
 export async function projectOfProgram(id: string): Promise<string | undefined> {
   const { getMeta } = await import('./actions')
-  const key = id.slice(PROGRAM_PREFIX.length).replace(/:\d{4}-\d{2}-\d{2}:\d+$/, '')
-  return (await getMeta<Record<string, ProgramTrip>>('trips'))?.[key]?.projectId
+  const p = parseProgramId(id)
+  return p ? (await getMeta<Record<string, ProgramTrip>>('trips'))?.[p.key]?.projectId : undefined
 }
 
 const atMin = (date: string, m: number) => { const [y, mo, d] = date.split('-').map(Number); return new Date(y, mo - 1, d, Math.floor(m / 60), m % 60).toISOString() }
 
 /** Les moments fixes et souples de tous les jours détaillés, au format de l'agenda (les moments libres ne bloquent rien). */
 export function programEvents(trips: ProgramTrip[]): CalEvent[] {
-  const dates = [...new Set(trips.flatMap((t) => (t.days ?? []).map((d) => d.date)))].sort()
+  const dates = [...new Set(trips.flatMap((t) => [...(t.days ?? []).map((d) => d.date), ...(t.edits ?? []).map((e) => e.to ?? e.date)]))].sort()
   return dates.flatMap((date) => {
     const trip = tripOn(trips, date)
-    const day = trip?.days?.find((d) => d.date === date)
-    if (!trip || !day) return []
-    return dayProgram(day).flatMap((p, i) => (p.kind === 'free' ? [] : [{ id: `${PROGRAM_PREFIX}${trip.key}:${date}:${i}`, title: p.title, start: atMin(date, p.start), end: atMin(date, p.end), program: p.kind }]))
+    if (!trip) return []
+    return tripProgram(trip, date).flatMap((p) => (p.kind === 'free' ? [] : [{ id: p.id, title: p.title, start: atMin(date, p.start), end: atMin(date, p.end), program: p.kind }]))
   })
 }
 
 const words = (s: string) => new Set(plain(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 4))
 /** Le même moment est déjà dans le Calendrier : un mot en commun et une heure de début proche. */
 export function sameMoment(a: Pick<CalEvent, 'title' | 'start' | 'allDay'>, b: Pick<CalEvent, 'title' | 'start' | 'allDay'>): boolean {
-  if (a.allDay || b.allDay || Math.abs(Date.parse(a.start) - Date.parse(b.start)) > 60 * 60_000) return false
+  if (a.allDay || b.allDay) return false
+  // Même titre le même jour : le même moment, même déplacé de plusieurs heures
+  if (plain(a.title).trim() === plain(b.title).trim() && new Date(a.start).toDateString() === new Date(b.start).toDateString()) return true
+  if (Math.abs(Date.parse(a.start) - Date.parse(b.start)) > 60 * 60_000) return false
   const w = words(a.title)
   return [...words(b.title)].some((x) => w.has(x))
 }
