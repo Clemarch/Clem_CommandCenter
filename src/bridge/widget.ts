@@ -8,6 +8,7 @@
 import { format } from 'date-fns'
 import type { Task } from '../db/types'
 import { differenceInCalendarDays } from 'date-fns'
+import { withProgram, type ProgramTrip } from '../domain/program'
 import { agendaOfDay, focusOfDay, radar, streakCards, type CalEvent } from '../domain/rules/dashboard'
 import { threadIsDue } from '../domain/rules/matrix'
 import { isWaitingTask } from '../domain/situation'
@@ -95,14 +96,14 @@ export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox
 /** Dépose le résumé s'il a changé (ou au changement de jour). */
 export async function pushWidget(cfg: SyncConfig, now: Date = new Date()): Promise<boolean> {
   const db = currentDb()
-  const [tasks, projects, resolutions, entries, inbox, cal, lists, items, wx] = await Promise.all([
+  const [tasks, projects, resolutions, entries, inbox, cal, lists, items, wx, trips] = await Promise.all([
     db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(), db.resolutions.filter((r) => !r.deletedAt).toArray(),
     db.resolutionEntries.toArray(), db.inbox.where('status').equals('new').count(), db.meta.get('calendar'),
-    db.lists.filter((l) => !l.deletedAt).toArray(), db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(), db.meta.get('weatherAlerts'),
+    db.lists.filter((l) => !l.deletedAt).toArray(), db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(), db.meta.get('weatherAlerts'), db.meta.get('trips'),
   ])
   const weather = ((wx?.value as { alerts?: Array<{ start: string; what: string; title: string; icon: string }> } | undefined)?.alerts ?? [])
     .filter((a) => new Date(a.start).getTime() > now.getTime() && new Date(a.start).getTime() - now.getTime() < 2 * 86_400_000).map((a) => `${a.icon} ${a.what} · ${a.title}`)
-  const snap = widgetSnapshot({ tasks, projects, resolutions, entries, inbox, events: ((cal?.value as { events?: CalEvent[] } | undefined)?.events ?? []), lists, items, weather }, now)
+  const snap = widgetSnapshot({ tasks, projects, resolutions, entries, inbox, events: withProgram((cal?.value as { events?: CalEvent[] } | undefined)?.events ?? [], Object.values((trips?.value ?? {}) as Record<string, ProgramTrip>)), lists, items, weather }, now)
   const fp = shortHash(JSON.stringify({ ...snap, at: '' }) + format(now, 'HH'))
   if (fp === (await getMeta<string>('widgetPushHash'))) return false
   const res = await fetch(`${cfg.url}/box/widget?replace=1`, { method: 'POST', cache: 'no-store', body: JSON.stringify(snap), headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'text/plain; charset=utf-8' } })

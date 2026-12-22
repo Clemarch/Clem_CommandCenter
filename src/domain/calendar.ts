@@ -11,6 +11,7 @@
  *   parle d'Inoushka ou de « nous », sinon le calendrier par défaut (réglable).
  * - Pour un vol ou un train, des tâches utiles sont ajoutées (enregistrement la veille, départ).
  */
+import { withProgram, type ProgramTrip } from './program'
 import { nowIso, uid } from '../lib/ids'
 import { stripAccents } from '../lib/text'
 import { createTask, currentDb, deleteTask, getMeta, setMeta, updateTask } from './actions'
@@ -554,6 +555,15 @@ export async function knownEvents(): Promise<CalEvent[]> {
   const [cal, drafts] = await Promise.all([getMeta<{ events?: CalEvent[] }>('calendar'), getDrafts()])
   const mine = taskEventIds(drafts)
   return [...(cal?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)]
+}
+
+/**
+ * V0.51 : l'agenda complet, programme du voyage compris, pour les créneaux libres et la journée proposée.
+ * `knownEvents` reste le vrai Calendrier (rappels, comptes rendus, modification d'un rendez-vous).
+ */
+export async function agendaEvents(): Promise<CalEvent[]> {
+  const [events, trips] = await Promise.all([knownEvents(), getMeta<Record<string, ProgramTrip>>('trips')])
+  return withProgram(events, Object.values(trips ?? {}))
 }
 
 async function patchCalendarCache(id: string, fn: (e: CalEvent) => CalEvent | null): Promise<CalEvent | undefined> {

@@ -10,6 +10,7 @@ import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
 import { currentDb } from '../actions'
 import type { TripRecord } from '../tripImport'
+import { dayProgram, tripOn } from '../program'
 import { findDate } from './dates'
 import { stripWake } from './parse'
 import { stripAccents } from '../../lib/text'
@@ -49,7 +50,7 @@ async function trips(): Promise<TripRecord[]> {
 /** Le voyage concerné : en cours, sinon le prochain, sinon le dernier. */
 function pick(list: TripRecord[], now: Date): TripRecord | undefined {
   const today = ymd(now)
-  return list.find((t) => t.start && t.end && t.start <= today && today <= t.end)
+  return tripOn(list, today)
     ?? list.filter((t) => t.start && t.start > today).sort((a, b) => a.start!.localeCompare(b.start!))[0]
     ?? list.sort((a, b) => (b.end ?? '').localeCompare(a.end ?? ''))[0]
 }
@@ -161,11 +162,18 @@ export async function answerFocus(text: string, now: Date = new Date()): Promise
 }
 
 /** Résumé du voyage pour l'IA (questions plus libres : « on a le temps de voir Pai ? »). */
-export async function tripContext(now: Date = new Date()): Promise<string> {
+const clock = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`
+/** V0.51 : le programme à l'heure d'une journée, sur une ligne. */
+const hours = (d: Day) => dayProgram(d).map((p) => `${clock(p.start)}-${clock(p.end)} ${p.title}${p.kind === 'fixed' ? ' (fixe)' : p.kind === 'free' ? ' (libre)' : ''}`).join(' ; ')
+
+export async function tripContext(now: Date = new Date(), text = ''): Promise<string> {
   const trip = pick(await trips(), now)
   if (!trip?.days?.length) return ''
   const today = ymd(now)
   const days = trip.days.filter((d) => d.date >= ymd(addDays(now, -1))).slice(0, 14)
-  return `Voyage « ${trip.title} »${trip.version ? ` v${trip.version}` : ''} du ${trip.start} au ${trip.end}${trip.start && trip.start <= today ? ' (en cours)' : ''}. Jours :\n`
+  // Aujourd'hui, demain et le jour nommé dans la phrase : heure par heure
+  const wanted = [...new Set([today, ymd(addDays(now, 1)), ...(text ? [findDate(text, now)?.date].flatMap((d) => (d ? [ymd(d)] : [])) : [])])]
+  const detail = trip.days.filter((d) => wanted.includes(d.date)).map((d) => ({ d, h: hours(d) })).filter((x) => x.h).map((x) => `Programme du ${x.d.date} : ${x.h}`).join('\n')
+  return `Voyage « ${trip.title} »${trip.version ? ` v${trip.version}` : ''} du ${trip.start} au ${trip.end}${trip.start && trip.start <= today ? ' (en cours)' : ''}.\n${detail ? `${detail}\n` : ''}Jours :\n`
     + days.map((d) => `${d.date} ${d.place ?? ''} : ${d.title}${d.sleep ? ` · nuit : ${d.sleep}` : ''}${d.holiday ? ' · férié' : ''}`).join('\n')
 }

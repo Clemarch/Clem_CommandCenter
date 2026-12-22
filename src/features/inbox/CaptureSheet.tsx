@@ -11,6 +11,7 @@ import { extractUrl } from '../../lib/text'
 import { isJarvisText } from '../../domain/jarvis/parse'
 import { runJarvis, runPendingJarvisInbox, runPendingAndAnnounce } from '../../domain/jarvis/run'
 import { useJarvisToast } from '../jarvis/JarvisBar'
+import { openJarvis } from '../jarvis/JarvisChat'
 import { DEST_LABEL, routeTo, type Dest } from '../../domain/jarvis/dest'
 
 export function CaptureSheet() {
@@ -105,11 +106,13 @@ export function CaptureSheet() {
       const text = await pdfToText(f).catch(() => '')
       const { parseTrip } = await import('../../domain/trip')
       if (text && parseTrip(text)) {
-        const { importTripPdf } = await import('../../domain/tripPdf')
-        const r = await importTripPdf(f, async () => text)
+        // V0.51 : les trajets et réservations sont ensuite proposés pour le Calendrier, dans la conversation
+        const { receiveTrip } = await import('../../domain/jarvis/tripCalendar')
+        const r = await receiveTrip(f, f.name.replace(/\.pdf$/i, ''), text, `Itinéraire : ${f.name.replace(/\.pdf$/i, '')}`)
         if (r.ok) setText('')
         close()
-        showJarvis({ ok: r.ok, message: r.message, undo: r.undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : undefined })
+        if (r.clarify) openJarvis()
+        else showJarvis(r)
         return
       }
       const { importDocPdf } = await import('../../domain/docPdf')

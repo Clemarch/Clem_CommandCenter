@@ -38,5 +38,6 @@ export async function importTripPdf(file: Blob, toText?: (b: Blob) => Promise<st
 /** Le carnet (et son PDF) lié à un projet, s'il y en a un. */
 export async function tripOfProject(projectId: string): Promise<TripRecord | null> {
   const trips = (await getMeta<Record<string, TripRecord>>('trips')) ?? {}
-  return Object.values(trips).find((t) => t.projectId === projectId) ?? null
+  // Deux carnets dans le même projet (le voyage, puis son étape en détail) : le dernier rangé
+  return Object.values(trips).filter((t) => t.projectId === projectId).sort((a, b) => b.importedAt.localeCompare(a.importedAt))[0] ?? null
 }

@@ -594,13 +594,13 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'planDay': {
       const { planDay } = await import('../rules/plan')
-      const { knownEvents } = await import('../calendar')
+      const { agendaEvents } = await import('../calendar')
       const { applyDayPlan } = await import('./answer')
       const all = await db.tasks.toArray()
       const now = new Date()
       const day = cmd.day === 'tomorrow' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8) : now
       const D = await import('./deepwork')
-      const plan = planDay(all, now, await D.planOpts(await knownEvents(), day))
+      const plan = planDay(all, now, await D.planOpts(await agendaEvents(), day))
       if (!plan.blocks.length) return { ok: true, message: plan.freeMinutes < 30 ? 'Journée déjà pleine : rien à caser de plus' : 'Rien de pressant à caler', command: cmd }
       const r = await applyDayPlan(plan)
       const hm = (d: Date) => `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`
@@ -638,8 +638,8 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const { synthesize, withSection } = await import('./notesAi')
       const ep = await aiEndpoint()
       // V0.25 : le texte des PDF joints compte (une note créée depuis un PDF a un corps vide)
-      const { noteContent } = await import('./noteText')
-      const r = await synthesize(ep, n.title, await noteContent(n, 9000), cmd.mode)
+      const { noteContent, WHOLE_DOC } = await import('./noteText')
+      const r = await synthesize(ep, n.title, await noteContent(n, WHOLE_DOC), cmd.mode)
       if (ep) await bumpAiCount()
       if (!r.md) return { ok: false, message: cmd.mode === 'plan' ? 'Pas d’action repérée dans cette note (l’IA aiderait : hors ligne ?)' : 'Rien à résumer', command: cmd }
       const heading = cmd.mode === 'plan' ? 'Plan d’action (Jarvis)' : 'Résumé (Jarvis)'
@@ -653,8 +653,8 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (ep) {
         try {
           const ctx = await buildCtx()
-          const { noteContent } = await import('./noteText')
-          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, await noteContent(n, 12000))
+          const { noteContent, WHOLE_DOC } = await import('./noteText')
+          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, await noteContent(n, WHOLE_DOC))
           await bumpAiCount()
           const tasks = plan.commands.filter((c) => c.kind === 'task')
           if (tasks.length) {
@@ -934,10 +934,27 @@ export async function journaled(said: string, opts: RunOpts, fn: () => Promise<J
   if (r.journalId) return r
   const id = uid()
   r.journalId = id
-  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app', ...(r.ok && r.parts ? { parts: r.parts } : {}), ...(r.ok && (r.kinds?.length || r.command) ? { kinds: r.kinds?.length ? r.kinds : [r.command!.kind] } : {}) })
+  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, ...(r.clarify ? { clarify: r.clarify } : {}), ...(r.pending?.length ? { pending: r.pending } : {}), ...(r.attached ? { attached: r.attached } : {}), ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app', ...(r.ok && r.parts ? { parts: r.parts } : {}), ...(r.ok && (r.kinds?.length || r.command) ? { kinds: r.kinds?.length ? r.kinds : [r.command!.kind] } : {}) })
   const u = r.undo
   if (u) r.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
   return r
+}
+
+/**
+ * V0.51 : une réponse écrite (« v12 je voulais dire », « le 24 plutôt ») à la question que Jarvis vient de poser :
+ * la demande d'origine repart avec la précision, au lieu d'une phrase sans contexte.
+ */
+async function answerInWords(text: string, opts: RunOpts, now: Date): Promise<JarvisResult | null> {
+  const e = (await getJournal()).at(-1)
+  const q = e?.clarify
+  if (!e || !q || q.answered || e.pending?.length || (e.source ?? 'app') !== 'app' || q.options.includes(OPT_MAKE_TASK)) return null
+  if (now.getTime() - new Date(e.at).getTime() > PENDING_MIN * 60_000 || opts.attached) return null
+  const t = stripWake(text).trim()
+  if (!t || t.length > 200 || soundsLikeCommand(t)) return null
+  // Une nouvelle demande (« ajoute du lait », « crée une tâche… ») n'est pas une réponse
+  if (/^(?:ajoute|cr[ée]e|note|rappelle|mets|supprime|organise|planifie|retiens|cherche|trouve|lance|ouvre|montre)\b/i.test(t)) return null
+  await patchJournal(e.id, { clarify: { ...q, answered: t } })
+  return runJarvisNow(`${e.said} (précision : ${t})`, { ...opts, fallback: opts.fallback === 'task' ? 'inbox' : opts.fallback, focus: (e.focus as Target[] | undefined) ?? opts.focus })
 }
 
 /** Répond à une question de Jarvis : bouton touché (opts.answer = son id) ou réponse courte tapée. */
@@ -945,7 +962,7 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
   const now = opts.now ?? new Date()
   const j = opts.answer ? (await getJournal()).find((e) => e.id === opts.answer) ?? null : null
   const kind = opts.answer ? null : shortReply(text)
-  if (!opts.answer && kind === null) return null
+  if (!opts.answer && kind === null) return answerInWords(text, opts, now)
   const e = j ?? await openQuestion(now)
   if (!e?.clarify) {
     if (opts.answer) return null
@@ -1042,6 +1059,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   if (focus.length) ctx.focus = focus
   const objects = focus.filter((f) => f.type !== 'project')
   let result: JarvisResult | null = null
+  let fromTrip: JarvisResult | null = null
   // V0.25 : un lien dans la phrase est lu (page web, Instagram) ; un PDF joint arrive déjà lu sur l'iPhone
   let attached = opts.attached
   const link = !attached && clean ? findLink(clean) : undefined
@@ -1079,6 +1097,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       : { ok: false, ai: true, message: (await aiEndpoint()) ? `Je n’ai rien trouvé d’utile à faire avec « ${short(attached.label, 60)} ». Dis-moi ce que tu veux en tirer (événements, tâches, note…).` : 'Il me faut l’IA pour exploiter ce contenu (Réglages › Jarvis)' }
     result.attached = { kind: attached.kind, label: attached.label, ...(attached.url ? { url: attached.url } : {}), ...(attached.noteId ? { noteId: attached.noteId } : {}) }
   }
+  // V0.51 : « génère les événements de mon itinéraire » : lu sur l'iPhone, rien n'est inventé
+  else if (clean && (fromTrip = await (await import('./tripCalendar')).tripEventsFromPhrase(clean, opts.now))) result = fromTrip
   // V0.49 : un compte rendu dicté : note structurée + tâches + relances, toujours relu avant d'agir s'il y a plus qu'une note
   else if (clean && isDebrief(clean)) result = await runDebrief(clean, ctx, opts)
   else if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
@@ -1299,11 +1319,11 @@ export async function placeHabit(resolutionId: string, minutes = 60, now: Date =
   const { habitSlots, missingThisWeek } = await import('../life/habits')
   const left = missingThisWeek(r, entries, tasks, now)
   if (!left) return { ok: true, message: `${r.name} : rien à placer, l’objectif de la semaine est atteint ou déjà prévu` }
-  const { knownEvents } = await import('../calendar')
+  const { agendaEvents } = await import('../calendar')
   const D = await import('./deepwork')
   const conf = await D.getDeepWork()
   const deep = [0, 1, 2, 3, 4, 5, 6].map((i) => D.deepWindow(conf, new Date(now.getFullYear(), now.getMonth(), now.getDate() + i))).filter((w): w is { start: Date; end: Date } => Boolean(w))
-  const slots = habitSlots({ tasks, events: await knownEvents(), entries, resolutionId: r.id, deep }, now, left, minutes)
+  const slots = habitSlots({ tasks, events: await agendaEvents(), entries, resolutionId: r.id, deep }, now, left, minutes)
   if (!slots.length) return { ok: false, message: `Pas de créneau libre d’ici dimanche pour ${r.name.toLowerCase()} (${left} séance${left > 1 ? 's' : ''} à caser)` }
   const log = new UndoLog()
   for (const s of slots) {
@@ -1357,6 +1377,21 @@ function withPlanText(r: JarvisResult, plan: AiPlan): JarvisResult {
  * null : un plan ordinaire, à appliquer ou proposer comme avant.
  */
 export function aiOutcome(plan: AiPlan): JarvisResult | null {
+  // V0.51 : une question n'est pas une action à valider. Seule, elle est posée avec ses vraies réponses ;
+  // mêlée à d'autres actions, elle devient un point à vérifier.
+  const asks = plan.commands.filter((c): c is Extract<Command, { kind: 'ask' }> => c.kind === 'ask')
+  if (asks.length && asks.length === plan.commands.length) {
+    const { question, options } = asks[0]
+    const message = [plan.warning ? `⚠️ ${plan.warning}` : '', plan.say ?? '', question].filter(Boolean).join('\n')
+    return { ok: false, ai: true, keepText: false, ...(plan.warning ? { warning: plan.warning } : {}), message: withExtras(message, plan), clarify: { question, options }, command: asks[0] }
+  }
+  if (asks.length) {
+    const keep = plan.commands.map((c) => c.kind !== 'ask')
+    if (plan.lines?.length === plan.commands.length) plan.lines = plan.lines.filter((_, i) => keep[i])
+    plan.commands = plan.commands.filter((_, i) => keep[i])
+    plan.doubts = [...(plan.doubts ?? []), ...asks.map((a) => a.question)]
+    if (plan.lines?.length) plan.summary = plan.lines.join(' · ')
+  }
   if (plan.warning) {
     const lead = `⚠️ ${plan.warning}`
     if (!plan.commands.length) return { ok: true, ai: true, warning: plan.warning, message: withExtras(plan.say ? `${lead}\n${plan.say}` : lead, plan) }
@@ -1508,9 +1543,9 @@ export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 
 export async function replanNow(now: Date = new Date()): Promise<JarvisResult> {
   const db = currentDb()
   const { replanConflicts } = await import('../rules/plan')
-  const { knownEvents } = await import('../calendar')
+  const { agendaEvents } = await import('../calendar')
   const { rhythmOpts } = await import('../rhythm')
-  const moves = replanConflicts(await db.tasks.toArray(), await knownEvents(), now, await rhythmOpts(now))
+  const moves = replanConflicts(await db.tasks.toArray(), await agendaEvents(), now, await rhythmOpts(now))
   if (!moves.length) return { ok: true, message: 'Rien ne chevauche : ta journée tient' }
   const log = new UndoLog()
   for (const m of moves) {
@@ -1528,10 +1563,10 @@ export async function replanNow(now: Date = new Date()): Promise<JarvisResult> {
 export async function watchConflicts(now: Date = new Date()): Promise<JarvisResult | null> {
   const db = currentDb()
   const { replanConflicts } = await import('../rules/plan')
-  const { knownEvents } = await import('../calendar')
+  const { agendaEvents } = await import('../calendar')
   const D = await import('./deepwork')
   const { rhythmOpts } = await import('../rhythm')
-  const moves = replanConflicts(await db.tasks.toArray(), (await knownEvents()).filter((e) => !D.isDeepEvent(e)), now, await rhythmOpts(now))
+  const moves = replanConflicts(await db.tasks.toArray(), (await agendaEvents()).filter((e) => !D.isDeepEvent(e)), now, await rhythmOpts(now))
   if (!moves.length) return null
   const key = moves.map((m) => `${m.taskId}@${m.from.toISOString()}`).sort().join('|')
   if ((await getMeta<string>('replanAsked')) === key) return null
@@ -1565,9 +1600,9 @@ export async function watchDayPlan(now: Date = new Date()): Promise<JarvisResult
   if ((await getMeta<string>('autoplanDay')) === today) return null
   const db = currentDb()
   const { planDay } = await import('../rules/plan')
-  const { knownEvents } = await import('../calendar')
+  const { agendaEvents } = await import('../calendar')
   const D = await import('./deepwork')
-  const plan = planDay(await db.tasks.toArray(), now, await D.planOpts(await knownEvents()))
+  const plan = planDay(await db.tasks.toArray(), now, await D.planOpts(await agendaEvents()))
   // Rien à caler (ou une seule chose) : on ne dérange pas, on réessaiera demain
   if (plan.blocks.length < 2) return null
   await setMeta('autoplanDay', today)

@@ -14,7 +14,8 @@ import type { Task } from '../../db/types'
 import { currentDb, createTask, updateProject, updateTask } from '../actions'
 import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
-import { agendaOfDay, focusOfDay, radar, type CalEvent } from '../rules/dashboard'
+import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
+import { agendaEvents } from '../calendar'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
 import { computeStreak, describeStreak } from '../rules/streak'
 import { bestDays, goalProgress } from '../rules/goals'
@@ -119,7 +120,8 @@ async function load() {
     db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
     db.notes.filter((n) => !n.deletedAt).toArray(), db.lists.filter((l) => !l.deletedAt).toArray(),
   ])
-  const events = ((await db.meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined)?.events ?? []
+  // V0.51 : le programme du voyage compte dans l'agenda et les créneaux libres
+  const events = await agendaEvents()
   return { tasks, projects, resolutions, entries, sessions, notes, events, lists }
 }
 

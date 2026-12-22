@@ -24,6 +24,8 @@ import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 import { triageNote, type NoteTriage } from '../../domain/notes/triage'
 import { tidyable } from '../../domain/notes/notebook'
 import { haptic } from '../../lib/haptic'
+import { useJarvisToast } from '../jarvis/JarvisBar'
+import { openJarvis } from '../jarvis/JarvisChat'
 
 const notebookId = async (projectId: string) => (await import('../../domain/notes/notebook').then((m) => m.notebookOf(projectId)))?.id
 
@@ -365,6 +367,7 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
               : <AttachmentView id={a} />}
           </div>
         ))}
+        {note && note.attachmentIds.length > 0 && <TripFound noteId={id} files={note.attachmentIds.length} />}
         {note && (
           <>
             <Button variant="soft" className="mt-3 w-full" onClick={() => pdfInput.current?.click()}>Joindre un PDF</Button>
@@ -381,6 +384,34 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
         {note && note.keywords.length > 0 && <p className="mt-4 text-[12px] text-ink-3">Mots-clés : {note.keywords.join(', ')}</p>}
       </div>
     </>
+  )
+}
+
+/** V0.51 : le PDF de la note est un itinéraire pas encore rangé : un bouton en fait un voyage, jour par jour. */
+function TripFound({ noteId, files }: { noteId: string; files: number }) {
+  const show = useJarvisToast()
+  const [found, setFound] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    void import('../../domain/jarvis/tripCalendar').then((m) => m.tripInNote(noteId)).then((s) => { if (live) setFound(s ? `${s.trip.title}${s.trip.version ? ` v${s.trip.version}` : ''}, ${s.trip.days.length} jours` : null) }).catch(() => {})
+    return () => { live = false }
+  }, [noteId, files])
+  if (!found) return null
+  return (
+    <div className="card mt-3 p-3">
+      <div className="text-[14.5px]">Ce PDF est un itinéraire ({found}). Je peux afficher son programme dans ta journée.</div>
+      <Button variant="tinted" className="mt-2 w-full" disabled={busy} onClick={async () => {
+        setBusy(true)
+        try {
+          const { adoptTripNote } = await import('../../domain/jarvis/tripCalendar')
+          const r = await adoptTripNote(noteId)
+          if (r.ok) setFound(null)
+          if (r.clarify) openJarvis()
+          else show(r)
+        } finally { setBusy(false) }
+      }}>Ranger cet itinéraire</Button>
+    </div>
   )
 }
 

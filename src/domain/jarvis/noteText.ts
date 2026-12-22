@@ -7,6 +7,9 @@
  */
 import type { Note } from '../../db/types'
 import { currentDb } from '../actions'
+import { passages, WHOLE_DOC } from './passages'
+
+export { WHOLE_DOC }
 
 export type PdfReader = (blob: Blob) => Promise<string>
 let reader: PdfReader | null = null
@@ -28,8 +31,8 @@ export async function attachmentText(id: string): Promise<{ name: string; text: 
   return { name, text }
 }
 
-/** Le contenu complet d'une note, PDF compris, coupé à `max` caractères. */
-export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>, max = 8000): Promise<string> {
+/** Le contenu d'une note, PDF compris. Trop long pour `max` : les passages qui répondent à `about.query` (V0.51), sinon le début. */
+export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>, max = 8000, about?: { query: string; now?: Date }): Promise<string> {
   const parts: string[] = []
   if (n.body.trim()) parts.push(n.body.trim())
   for (const id of n.attachmentIds ?? []) {
@@ -38,6 +41,7 @@ export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentId
     parts.push(t.text ? `[PDF joint « ${t.name} »]\n${t.text}` : `[PDF joint « ${t.name} » : sans texte lisible (scan ?)]`)
   }
   const all = parts.join('\n\n')
+  if (about && all.length > max) return passages(all, about.query, max, about.now)
   return all.length > max ? `${all.slice(0, max)}\n[…coupé]` : all
 }
 

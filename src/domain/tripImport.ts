@@ -7,6 +7,7 @@ import { applyMatrixRules } from './rules/matrix'
 import { UndoLog, type Undo } from './actions/undo'
 import { bestMatch } from './jarvis/parse'
 import type { Trip, TripDay } from './trip'
+import { tripOn } from './program'
 
 export interface TripRecord {
   key: string
@@ -42,8 +43,7 @@ export async function getTrips(): Promise<Record<string, TripRecord>> {
 
 /** Le voyage en cours (aujourd'hui entre le début et la fin), s'il y en a un. */
 export async function currentTrip(now: Date = new Date()): Promise<TripRecord | null> {
-  const today = localDay(now)
-  return Object.values(await getTrips()).find((t) => t.start && t.end && t.start <= today && today <= t.end) ?? null
+  return tripOn(Object.values(await getTrips()), localDay(now))
 }
 
 const OVERVIEW = /coup d['’]œil|en bref|vue d['’]ensemble/i
@@ -96,6 +96,11 @@ export async function importTrip(t: Trip, now: Date = new Date()): Promise<TripI
   if (!projectId) {
     const projects = (await db.projects.toArray()).filter((p) => !p.deletedAt)
     projectId = bestMatch(t.title, projects, (p) => [p.name], 0.6)?.id
+    // V0.51 : un carnet tiré d'un voyage déjà rangé (« Thaïlande » pendant « Asie — la suite ») va dans le même projet
+    if (!projectId) {
+      const around = Object.values(trips).find((o) => o.key !== t.key && o.start && o.end && t.start && t.end && o.start <= t.start && t.end <= o.end)
+      projectId = projects.find((p) => p.id === around?.projectId)?.id
+    }
   }
   let createdProject = false
   if (!projectId) {

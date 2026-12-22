@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.51 : tes documents et ta journée en voyage
+
+- **Un itinéraire est reconnu partout** : trombone de Jarvis, Capture › PDF, ou bouton « Ranger cet itinéraire » dans une note qui contient déjà le PDF. Les carnets courts (« Du 22 au 26 décembre 2026 », « À réserver ou vérifier ») sont lus aussi. S'il tombe pendant un voyage déjà rangé, il va dans le même projet.
+- **Le programme du jour est dans l'agenda** du Cockpit : visites et repas (🧭), trajets et réservations (🎫). Les créneaux libres, « organise ma journée », les séances d'habitudes et les créneaux proposés par e-mail en tiennent compte. « Après-midi libre » laisse la place aux tâches. Une durée absente du carnet est estimée, jamais au-delà du moment suivant.
+- **Calendrier de l'iPhone** : seuls les trajets et réservations sont proposés, à cocher. « génère les événements de la v12 » le redemande, sans doublon et sans IA. Si la version n'existe pas, Jarvis le dit et part de la dernière.
+- **Longs PDF, quel que soit le sujet** : Jarvis cherche le passage utile dans tout le document (mots et dates de ta phrase), au lieu de lire seulement le début. « Résume » ou « tous les événements » : lu jusqu'à 60 000 caractères.
+- **Ses questions** ne sont plus coupées et montrent leurs vraies réponses. Une réponse écrite (« la bleue je voulais dire ») repart avec ta demande d'origine.
+
 ## V0.50 : mémoire et équilibre (vague 4)
 
 - **Journal de vie** (Suivi) : une ligne par jour, sans rien écrire : rendez-vous, tâches faites, focus, suivis, notes, nuit et pas. « qu’est-ce que j’ai fait hier ? », « mon journal de la semaine ».

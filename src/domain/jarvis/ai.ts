@@ -10,6 +10,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { passages, wantsWhole, WHOLE_DOC } from './passages'
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
 import { daysOf, parseEvery, stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
 import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/types'
@@ -273,7 +274,8 @@ export const ATTACHED_MAX = 24000
 
 export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: string): { messages: Array<{ role: string; content: string }>; refs: Refs } {
   const { text: context, refs } = buildContext(ctx)
-  const shared = attached ? `\n\nContenu partagé :\n"""\n${attached.slice(0, ATTACHED_MAX)}${attached.length > ATTACHED_MAX ? '\n[…coupé]' : ''}\n"""` : ''
+  // V0.51 : un long document n'est plus coupé au début : en entier si la demande porte sur tout, sinon ses passages utiles
+  const shared = attached ? `\n\nContenu partagé :\n"""\n${passages(attached, text, wantsWhole(text) ? WHOLE_DOC : ATTACHED_MAX, now)}\n"""` : ''
   // « @T2 tu peux supprimer » : les objets cités sont rappelés en tête de phrase, comme dans les exemples
   const cite = (ctx.focus ?? []).map((f) => {
     const k = f.type === 'task' ? 'T' : f.type === 'project' ? 'P' : f.type === 'note' ? 'N' : null
@@ -564,7 +566,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
     }
     case 'remember': { const fact = str(a.fact, 220); return fact ? { kind: 'remember', fact } : null }
     case 'ask': {
-      const question = str(a.question, 200)
+      const question = str(a.question, 600)
       const options = Array.isArray(a.options) ? a.options.map((o) => str(o, 80)).filter((o): o is string => Boolean(o)).slice(0, 4) : []
       return question ? { kind: 'ask', question, options } : null
     }
