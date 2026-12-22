@@ -17,7 +17,7 @@ import { LIST_ITEM_KINDS, type ListItemInfo, type ListItemKind } from '../../db/
 import type { Level } from './types'
 import { wordRulesForAi } from './wordRules'
 import { DOC_TYPES, docType } from '../docRead'
-import { defaultNudge } from '../waiting'
+import { defaultNudge, deWho } from '../waiting'
 
 export interface AiPlan {
   commands: Command[]
@@ -683,7 +683,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
     ((arr?.find((x) => x.id === id) as Record<string, string> | undefined)?.[key]) ?? '…'
   return cmds.map((c) => {
     switch (c.kind) {
-      case 'task': return `${c.thread ? 'Fil' : c.waitingOn ? `En attente de ${c.waitingOn.who}` : 'Tâche'} : ${c.title}${c.thread && c.nudgeEveryDays ? (c.nudgeEveryDays === 1 ? ' (relance chaque jour)' : ` (relance tous les ${c.nudgeEveryDays} jours)`) : ''}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
+      case 'task': return `${c.thread ? 'Fil' : c.waitingOn ? `En attente ${deWho(c.waitingOn.who)}` : 'Tâche'} : ${c.title}${c.thread && c.nudgeEveryDays ? (c.nudgeEveryDays === 1 ? ' (relance chaque jour)' : ` (relance tous les ${c.nudgeEveryDays} jours)`) : ''}${c.hardDeadline ? ` avant${fmt(c.hardDeadline)}` : fmt(c.dueAt)}`
       case 'listAdd': return `${c.newList ? 'Dans la nouvelle liste' : name(ctx?.lists, c.listId, 'name')} : ${c.items.join(', ')}`
       case 'list': return `Créer la liste « ${c.name} »`
       case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`

@@ -208,3 +208,41 @@ describe('V0.49 : « cr » n’attrape pas « crée »', () => {
     expect(isDebrief('CR réunion budget : on valide le devis et Paul relance le client')).toBe(true)
   })
 })
+
+describe('V0.50.1 : délégations et attentes, plus de formes', () => {
+  beforeEach(async () => {
+    const db = new CockpitDB(`v501-${Math.random()}`); A.useDb(db); await seed(db); resetGraphCache()
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW)
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('lit les formes inversées, « demande à », « j’attends que », « relance X pour » ; garde les articles', () => {
+    expect(parseWaiting("délègue à Marie l'organisation du pot", NOW)).toMatchObject({ title: 'Organisation du pot (délégué à Marie)', who: 'Marie', kind: 'delegated' })
+    expect(parseWaiting('confie au plombier la fuite de la cuisine', NOW)).toMatchObject({ title: 'Fuite de la cuisine (délégué au plombier)', who: 'le plombier' })
+    expect(parseWaiting('demande à Paul de faire les plans', NOW)).toMatchObject({ title: 'Faire les plans (délégué à Paul)', who: 'Paul', kind: 'delegated' })
+    expect(parseWaiting("j'attends que Léa me rappelle", NOW)).toMatchObject({ title: 'Rappel de Léa', who: 'Léa', kind: 'reply' })
+    expect(parseWaiting("j'attends que le garage me renvoie le devis", NOW)).toMatchObject({ title: 'Devis : renvoyé par le garage', who: 'le garage' })
+    expect(parseWaiting("j'attends la réponse du notaire", NOW)).toMatchObject({ title: 'Réponse du notaire', who: 'le notaire' })
+    expect(parseWaiting('en attente du remboursement de la mutuelle', NOW)).toMatchObject({ title: 'Remboursement (attendu de la mutuelle)', who: 'la mutuelle' })
+    expect(parseWaiting('confie les courses à mon frère', NOW)).toMatchObject({ who: 'mon frère' })
+    const r = parseWaiting('relance Paul pour le devis lundi', NOW)!
+    expect(r).toMatchObject({ title: 'Devis (attendu de Paul)', kind: 'reply', said: true })
+    expect(new Date(r.dueAt).getDay()).toBe(1)
+    expect(parseWaiting("j'attends quoi de Paul ?", NOW)).toBeNull()
+    expect(parseWaiting('relance-moi pour le devis demain', NOW)).toBeNull()
+    expect(waitingLabel({ who: 'le notaire', kind: 'reply', since: NOW.toISOString() }, NOW)).toBe('En attente du notaire · depuis aujourd’hui')
+    expect(nudgeMessage({ title: 'Réponse du notaire', waitingOn: { who: 'le notaire', kind: 'reply', since: NOW.toISOString() } }, NOW)).toMatch(/^Bonjour,/)
+  })
+
+  it('« qu’est-ce que j’attends ? », « j’attends quoi de Paul ? », « mes délégations »', async () => {
+    await runJarvis('délègue la compta à Paul', { now: NOW, fallback: 'ask' })
+    await runJarvis("j'attends le devis de Marc", { now: NOW, fallback: 'ask' })
+    expect(await isQuestionFor("qu'est-ce que j'attends ?", NOW)).toBe(true)
+    const all = await answerQuestion("qu'est-ce que j'attends ?", { now: NOW })
+    expect(all.text).toBe('2 attentes :')
+    expect(all.items.map((i) => i.label).sort()).toEqual(['Compta (délégué à Paul)', 'Devis (attendu de Marc)'])
+    expect((await answerQuestion("j'attends quoi de Paul ?", { now: NOW })).text).toBe('1 attente de Paul :')
+    expect((await answerQuestion('mes délégations', { now: NOW })).items).toHaveLength(1)
+    expect((await answerQuestion("j'attends quoi de Léa ?", { now: NOW })).text).toBe('Tu n’attends rien de Léa en ce moment.')
+  })
+})

@@ -176,3 +176,13 @@ describe('V0.50 : nombres envoyés par Raccourcis', () => {
     expect(parseHealth('santé sommeil 420', NOW)).toMatchObject({ sleepMin: 420 })
   })
 })
+
+describe('V0.50.1 : corrections', () => {
+  it('« c’est quand la dernière fois… » et « propose-lui » sont compris', async () => {
+    expect(parsePastQuestion("c'est quand la dernière fois que j'ai fait du sport ?")).toBe('sport')
+    const { parseSlotAsk } = await import('./slots')
+    expect(parseSlotAsk('propose-lui 2 créneaux de 30 min mardi', NOW)).toMatchObject({ count: 2, minutes: 30 })
+    const { localDebriefNote } = await import('./debrief')
+    expect(localDebriefNote('compte rendu réunion budget : on valide', NOW).title).toBe('CR · Réunion budget · 21 déc.')
+  })
+})

@@ -4,6 +4,7 @@
  * - « quand suis-je allé chez le dentiste ? » → rendez-vous archivés, tâches faites, suivis, notes
  * - « qu'est-ce que j'ai fait hier ? », « mon journal de la semaine » → journal de vie
  * - « où va mon temps ? » → minutes par projet et suivis face à leurs objectifs
+ * - « qu'est-ce que j'attends ? », « mes délégations », « j'attends quoi de Paul ? » → tâches en attente, les plus anciennes d'abord
  */
 import { startOfDay, subDays } from 'date-fns'
 import type { Answer } from './answer'
@@ -18,6 +19,7 @@ export type MoreIntent =
   | { kind: 'past'; q: string }
   | { kind: 'journal'; day?: Date; days?: number }
   | { kind: 'time'; days: number }
+  | { kind: 'waiting'; who?: string; delegated?: boolean }
 
 export async function detectMore(raw: string, now: Date = new Date()): Promise<MoreIntent | null> {
   const text = stripWake(raw)
@@ -31,6 +33,16 @@ export async function detectMore(raw: string, now: Date = new Date()): Promise<M
     if (/\bsemaine\b/.test(t) || /^(?:mon |le )?journal/.test(t)) return { kind: 'journal', days: 7 }
     const f = /\bhier\b/.test(t) ? { date: subDays(now, 1) } : findDate(text, now)
     return { kind: 'journal', day: f && f.date <= now ? f.date : now }
+  }
+  // « qu'est-ce que j'attends ? », « j'attends quoi de Paul ? », « mes délégations », « qu'ai-je délégué à Marie ? »
+  let w: RegExpMatchArray | null
+  const orig = (g?: string) => (g ? text.replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().replace(/[?!.]+$/, '').trim().slice(-g.length) : undefined)
+  if (/^(?:(?:mes |les )?(?:taches |choses )?en attente|(?:mes |les )attentes|qu'est[- ]ce qu'on me doit)$/.test(t)) return { kind: 'waiting' }
+  if ((w = t.match(/^(?:qu'est[- ]ce que j'attends|j'attends quoi|ce que j'attends)(?: (?:de |d'|du |des )(.+))?$/))) {
+    return { kind: 'waiting', who: orig(w[1]) }
+  }
+  if ((w = t.match(/^(?:(?:mes|les) delegations?|qu'est[- ]ce que j'ai delegue|qu'ai[- ]je delegue|j'ai delegue quoi)(?: (?:a |au |aux )(.+))?$/))) {
+    return { kind: 'waiting', who: orig(w[1]), delegated: true }
   }
   const { parsePastQuestion } = await import('../life/past')
   const q = parsePastQuestion(text)
@@ -83,6 +95,22 @@ export async function answerMore(raw: string, now: Date = new Date()): Promise<A
       }
       const logs = P.lifeJournal(data, now, intent.days ?? 7)
       return { intent: 'none', text: logs.map((l) => `• ${fmt(l.day)} : ${l.line}`).join('\n'), items: [], actions: [] }
+    }
+    case 'waiting': {
+      const { currentDb } = await import('../actions')
+      const W = await import('../waiting')
+      const who = intent.who ? s(intent.who).replace(/^(?:le |la |les |l')/, '') : ''
+      const all = (await currentDb().tasks.filter((t) => !t.deletedAt && t.status === 'active' && Boolean(t.waitingOn)).toArray())
+        .filter((t) => (!intent.delegated || t.waitingOn!.kind === 'delegated') && (!who || s(t.waitingOn!.who).includes(who)))
+        .sort((a, b) => a.waitingOn!.since.localeCompare(b.waitingOn!.since))
+      const scope = intent.who ? ` ${intent.delegated ? W.aWho(intent.who) : W.deWho(intent.who)}` : ''
+      if (!all.length) return { intent: 'none', text: intent.delegated ? `Rien de délégué${scope} en cours.` : `Tu n’attends rien${scope} en ce moment.`, items: [], actions: [] }
+      const late = all.filter((t) => t.dueAt && new Date(t.dueAt) <= now).length
+      const head = `${all.length} ${intent.delegated ? `délégation${all.length > 1 ? 's' : ''}` : `attente${all.length > 1 ? 's' : ''}`}${scope}${late ? `, dont ${late} à relancer` : ''} :`
+      return {
+        intent: 'none', text: head, actions: [],
+        items: all.slice(0, 8).map((t) => ({ type: 'task' as const, id: t.id, label: t.title, detail: W.waitingLabel(t.waitingOn!, now) })),
+      }
     }
     case 'time': {
       const { loadLife } = await import('../life/lifeData')
