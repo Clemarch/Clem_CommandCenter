@@ -190,7 +190,16 @@ export interface Project extends Base {
   coverCredit?: { label: string; url: string }
   /** Étapes datées à l'intérieur du projet (ex. les pays d'un roadtrip). */
   stages?: ProjectStage[]
+  /** V0.53 : présentation choisie à la main (sinon elle suit le contenu, voir projectPage.ts). */
+  look?: ProjectLook
+  /** V0.53 : blocs épinglés en haut ou masqués de la page. */
+  pinnedBlocks?: ProjectBlock[]
+  hiddenBlocks?: ProjectBlock[]
 }
+
+/** V0.53 : ce que montre le haut de la page : la journée, les préparatifs, le chantier, le fil continu ou l'idée. */
+export type ProjectLook = 'day' | 'ready' | 'build' | 'thread' | 'idea'
+export type ProjectBlock = 'stages' | 'todo' | 'waiting' | 'rhythm' | 'threads' | 'book' | 'lists' | 'docs' | 'notes'
 
 export interface ProjectStage {
   id: ID

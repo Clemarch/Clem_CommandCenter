@@ -3,7 +3,7 @@ import { expect, openApp, test } from './fixtures'
 test('l’accueil démarre et montre la navigation', async ({ page }) => {
   await openApp(page)
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-  for (const name of ['Cockpit', 'Listes', 'Capturer', 'Notes', 'Suivi']) await expect(page.getByRole('navigation').getByRole('button', { name })).toBeVisible()
+  for (const name of ['Cockpit', 'Projets', 'Capturer', 'Notes', 'Suivi']) await expect(page.getByRole('navigation').getByRole('button', { name })).toBeVisible()
   await expect(page.getByText(/^v\d+\.\d+\.\d+/)).toBeVisible()
 })
 
@@ -27,8 +27,8 @@ test('Jarvis crée une tâche depuis l’accueil, et Annuler la retire', async (
 
 test('la bulle Jarvis s’ouvre ailleurs que sur l’accueil et se ferme', async ({ page }) => {
   await openApp(page)
-  await page.getByRole('navigation').getByRole('button', { name: 'Listes' }).click()
-  await expect(page.getByRole('heading', { name: 'Listes & projets' })).toBeVisible()
+  await page.getByRole('navigation').getByRole('button', { name: 'Projets' }).click()
+  await expect(page.getByRole('heading', { name: 'Projets' })).toBeVisible()
   await page.getByRole('button', { name: 'Écrire à Jarvis' }).click()
   const chat = page.getByRole('dialog', { name: 'Jarvis' })
   await expect(chat.getByLabel('Message pour Jarvis')).toBeVisible()

@@ -1,119 +1,110 @@
+/**
+ * Onglet « Projets » (V0.53) : ce qui compte maintenant dans chaque projet, le plus chaud d'abord.
+ * Les listes restent dans le même onglet, à un geste : le sélecteur garde le dernier côté ouvert.
+ */
 import { useState } from 'react'
-import type { ListItemKind } from '../../db/types'
-import { AttachmentView } from '../../ui/Attachment'
-import { KIND_ICON } from '../lists/kinds'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { format } from 'date-fns'
-import { fr } from 'date-fns/locale'
-import { db } from '../../db/schema'
-import type { Project } from '../../db/types'
-import { Header, Button, SectionTitle, Empty } from '../../ui/primitives'
-import { IconChevron } from '../../ui/icons'
+import { useNow } from '../../app/lifecycle'
 import { useNav } from '../../app/nav'
-import { createList, createProject } from '../../domain/actions'
-import { useAttachmentUrl } from '../../ui/Attachment'
+import { getPane, setPane, type Pane } from '../../app/pane'
+import { createProject } from '../../domain/actions'
+import { headline, heat, lookOf, nowLine, type PageData } from '../../domain/projectPage'
+import type { ProjectLook } from '../../db/types'
+import { Button, Empty } from '../../ui/primitives'
+import { IconChevron, IconPlus } from '../../ui/icons'
+import { ListsPane } from './ListsPane'
+import { STATUS_LABEL } from './labels'
+import { Cover } from './scenes'
+import { useAllProjects } from './useProjectData'
 
-function ProjectThumb({ p }: { p: Project }) {
-  const { url } = useAttachmentUrl(p.coverAttachmentId)
-  if (url) return <img src={url} alt="" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
-  return <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bg-3 text-[22px]">{p.emoji ?? '◆'}</span>
-}
-
-const d = (iso: string) => format(new Date(iso), 'd MMM yy', { locale: fr })
-export function projectDates(p: Project): string {
-  if (p.startDate && p.targetDate) return `${d(p.startDate)} → ${d(p.targetDate)}`
-  if (p.startDate) return `dès le ${d(p.startDate)}`
-  if (p.targetDate) return `fin ${d(p.targetDate)}`
-  return ''
-}
-
-export const STATUS_LABEL: Record<Project['status'], string> = { idea: 'Idée', active: 'En cours', paused: 'En pause', done: 'Terminé' }
-
-/** Onglet « Listes » (V0.29) : les listes thématiques d'abord, en cartes, puis les projets. */
 export function ProjectsView() {
-  const { push } = useNav()
-  const projects = useLiveQuery(async () => {
-    const ps = (await db.projects.orderBy('order').filter((p) => !p.deletedAt).toArray())
-    return Promise.all(ps.map(async (p) => {
-      const tasks = await db.tasks.where('projectId').equals(p.id).filter((t) => !t.deletedAt && t.kind === 'task').toArray()
-      return { ...p, total: tasks.length, done: tasks.filter((t) => t.status === 'done').length }
-    }))
-  }, [], [])
-  const lists = useLiveQuery(async () => {
-    const ls = await db.lists.orderBy('order').filter((l) => !l.deletedAt).toArray()
-    return Promise.all(ls.map(async (l) => {
-      const items = await db.listItems.where('listId').equals(l.id).filter((i) => !i.done && !i.deletedAt).toArray()
-      items.sort((a, b) => b.order - a.order)
-      // V0.29 : ce que contient la liste (📍 3 · 🔗 2…), le dernier ajout et la dernière photo
-      const kinds = new Map<ListItemKind, number>()
-      for (const i of items) if (i.kind && i.kind !== 'item') kinds.set(i.kind, (kinds.get(i.kind) ?? 0) + 1)
-      return { ...l, open: items.length, photo: items.find((i) => i.kind === 'photo' && i.attachmentId)?.attachmentId, kinds: [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 4) }
-    }))
-  }, [], [])
-  const [adding, setAdding] = useState<'project' | 'list' | null>(null)
-  const [name, setName] = useState('')
-  const [showDone, setShowDone] = useState(false)
-
-  const submit = async () => {
-    if (!name.trim()) return
-    const kind = adding
-    setName(''); setAdding(null)
-    if (kind === 'project') push({ kind: 'project', id: await createProject({ name }) })
-    else push({ kind: 'list', id: await createList(name) })
-  }
-  const live = projects.filter((p) => p.status !== 'done')
-  const done = projects.filter((p) => p.status === 'done')
-
-  const addForm = (kind: 'project' | 'list') => adding === kind ? (
-    <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); submit() }}>
-      <input autoFocus className="field" placeholder={kind === 'project' ? 'Ex. Voyage Thaïlande' : 'Nom de la liste'} value={name} onChange={(e) => setName(e.target.value)} />
-      <Button variant="primary" type="submit">Créer</Button>
-    </form>
-  ) : null
-
+  const [pane, show] = useState<Pane>(getPane)
+  const [adding, setAdding] = useState(false)
+  const pick = (p: Pane) => { setPane(p); show(p); setAdding(false) }
   return (
     <>
-      <Header title="Listes & projets" />
+      <header className="safe-top px-5 pb-3">
+        <div className="flex items-center justify-between pt-4">
+          <h1 className="title-xl">{pane === 'projects' ? 'Projets' : 'Listes'}</h1>
+          <button type="button" aria-label={pane === 'projects' ? 'Nouveau projet' : 'Nouvelle liste'} aria-expanded={adding} onClick={() => setAdding((v) => !v)} className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-accent-ink active:opacity-70"><IconPlus /></button>
+        </div>
+      </header>
       <div className="px-4">
-        <SectionTitle count={lists.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => { setAdding('list'); setName('') }}>＋ Liste</Button>}>Listes</SectionTitle>
-        {addForm('list')}
-        <p className="px-1 text-[12.5px] text-ink-3">Une liste garde tout ce que tu veux retrouver : lieux, liens, photos, documents, notes vocales ou écrites. Jarvis y range ce que tu lui partages.</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {lists.map((l) => (
-            <button key={l.id} onClick={() => push({ kind: 'list', id: l.id })} className="card flex flex-col overflow-hidden p-3 text-left active:opacity-70">
-              <span className="flex items-start gap-2">
-                <span className="min-w-0 flex-1 text-[16px] font-semibold leading-tight tracking-tight">{l.name}</span>
-                {l.photo && <AttachmentView id={l.photo} compact />}
-              </span>
-              <span className="num mt-1 text-[12.5px] text-ink-3">{l.open} élément{l.open > 1 ? 's' : ''}{l.kinds.length > 0 && ` · ${l.kinds.map(([k, n]) => `${KIND_ICON[k]}${n}`).join(' ')}`}</span>
-            </button>
-          ))}
+        <div className="segmented mb-4" role="group" aria-label="Projets ou listes">
+          <button type="button" aria-pressed={pane === 'projects'} onClick={() => pick('projects')} className="min-h-[40px]">Projets</button>
+          <button type="button" aria-pressed={pane === 'lists'} onClick={() => pick('lists')} className="min-h-[40px]">Listes</button>
         </div>
-
-        <SectionTitle count={live.length} right={<Button variant="ghost" className="-my-3 !px-2" onClick={() => { setAdding('project'); setName('') }}>＋ Projet</Button>}>Projets</SectionTitle>
-        {addForm('project')}
-        <div className="mt-2 space-y-2">
-          {live.length === 0 && !adding && <Empty>Un projet regroupe tâches, notes et listes autour d’un sujet (un voyage, un déménagement…).</Empty>}
-          {live.map((p) => (
-            <button key={p.id} onClick={() => push({ kind: 'project', id: p.id })} className="card flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
-              <ProjectThumb p={p} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[17px] font-semibold tracking-tight">{p.name}</span>
-                <span className="num block text-[13px] text-ink-3">{STATUS_LABEL[p.status]}{projectDates(p) && ` · ${projectDates(p)}`}{p.total > 0 && ` · ${p.done}/${p.total} tâches`}</span>
-                {p.total > 0 && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-bg-3"><span className="block h-full rounded-full bg-accent" style={{ width: `${Math.round((p.done / p.total) * 100)}%` }} /></span>}
-              </span>
-              <IconChevron className="text-ink-3" />
-            </button>
-          ))}
-          {done.length > 0 && <button className="px-1 text-[14px] text-accent" onClick={() => setShowDone((v) => !v)}>{showDone ? 'Masquer' : 'Voir'} les projets terminés ({done.length})</button>}
-          {showDone && done.map((p) => (
-            <button key={p.id} onClick={() => push({ kind: 'project', id: p.id })} className="card flex w-full items-center gap-3 px-4 py-3 text-left opacity-70">
-              <span className="text-[18px]">{p.emoji ?? '◆'}</span><span className="flex-1 truncate">{p.name}</span><IconChevron className="text-ink-3" />
-            </button>
-          ))}
-        </div>
-
+        {pane === 'projects' ? <ProjectsPane adding={adding} onAdded={() => setAdding(false)} /> : <ListsPane adding={adding} onAdded={() => setAdding(false)} />}
       </div>
     </>
+  )
+}
+
+interface Row { d: PageData; look: ProjectLook }
+
+function ProjectsPane({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
+  const { push } = useNav()
+  const now = useNow()
+  const all = useAllProjects()
+  const [name, setName] = useState('')
+  const [rest, setRest] = useState(false)
+  if (!all) return null
+  const rows: Row[] = all.map((d) => ({ d, look: lookOf(d, now) }))
+  const active = rows.filter((r) => r.d.project.status === 'active' && r.look !== 'idea').map((r) => ({ ...r, heat: heat(r.d, r.look, now) })).sort((a, b) => b.heat - a.heat)
+  const [first, ...others] = active
+  const ideas = rows.filter((r) => r.d.project.status === 'idea' || (r.d.project.status === 'active' && r.look === 'idea'))
+  const quiet = rows.filter((r) => r.d.project.status === 'paused' || r.d.project.status === 'done')
+  const open = (r: Row) => push({ kind: 'project', id: r.d.project.id })
+  return (
+    <div className="space-y-6">
+      {adding && (
+        <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (!name.trim()) return; const id = await createProject({ name }); onAdded(); push({ kind: 'project', id }) }}>
+          <input autoFocus className="field" placeholder="Ex. Voyage Thaïlande" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button variant="primary" type="submit">Créer</Button>
+        </form>
+      )}
+      {rows.length === 0 && !adding && <Empty>Un projet regroupe tâches, notes et listes autour d’un sujet : un voyage, un déménagement, une idée. Touche + pour créer le premier.</Empty>}
+      {first && <Featured r={first} now={now} onOpen={() => open(first)} />}
+      {others.length > 0 && <Group title="Ça avance">{others.map((r) => <Small key={r.d.project.id} r={r} now={now} onOpen={() => open(r)} />)}</Group>}
+      {ideas.length > 0 && <Group title="En train de mûrir">{ideas.map((r) => <Small key={r.d.project.id} r={r} now={now} onOpen={() => open(r)} />)}</Group>}
+      {quiet.length > 0 && (
+        <section>
+          <button type="button" aria-expanded={rest} onClick={() => setRest((v) => !v)} className="flex min-h-[48px] w-full items-center gap-2 border-t border-line px-1 text-left text-[15px] font-medium"><span className="flex-1">Terminés et en pause</span><span className="num text-ink-2">{quiet.length}</span><IconChevron width={16} height={16} className={`text-ink-3 transition-transform ${rest ? 'rotate-90' : ''}`} /></button>
+          {rest && <div className="space-y-2.5">{quiet.map((r) => <Small key={r.d.project.id} r={r} now={now} onOpen={() => open(r)} state />)}</div>}
+        </section>
+      )}
+    </div>
+  )
+}
+
+const Group = ({ title, children }: { title: string; children: React.ReactNode }) => <section aria-label={title}><h2 className="mb-2.5 px-1 text-[19px] leading-tight font-bold tracking-tight">{title}</h2><div className="space-y-2.5">{children}</div></section>
+
+/** Le projet du moment, en grand. */
+function Featured({ r, now, onOpen }: { r: Row; now: Date; onOpen: () => void }) {
+  const line = nowLine(r.d, r.look, now)
+  const sub = headline(r.d, r.look, now)
+  return (
+    <button type="button" onClick={onOpen} className="card block w-full overflow-hidden text-left active:opacity-80">
+      <Cover p={r.d.project} trip={!!r.d.trip} className="h-[150px] w-full" />
+      <span className="block p-4">
+        <span className="block truncate text-[22px] leading-tight font-bold tracking-tight">{r.d.project.name}</span>
+        <span className="num block truncate text-[14px] text-ink-2">{sub}</span>
+        <span className="mt-2.5 line-clamp-2 text-[16px] leading-snug font-semibold">{line.title}</span>
+        {line.detail && line.detail !== sub && <span className="line-clamp-2 text-[14px] leading-snug text-ink-2">{line.detail}</span>}
+      </span>
+    </button>
+  )
+}
+
+function Small({ r, now, onOpen, state }: { r: Row; now: Date; onOpen: () => void; state?: boolean }) {
+  const line = nowLine(r.d, r.look, now)
+  return (
+    <button type="button" onClick={onOpen} className="card flex w-full items-center gap-3 p-3 text-left active:opacity-80">
+      <Cover p={r.d.project} trip={!!r.d.trip} square className="h-[72px] w-[72px] shrink-0 rounded-[14px]" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[17px] font-bold tracking-tight">{r.d.project.name}</span>
+        <span className="line-clamp-2 text-[14px] leading-snug text-ink-2">{state ? STATUS_LABEL[r.d.project.status] : [line.title, line.detail].filter(Boolean).join(' · ')}</span>
+      </span>
+      <IconChevron width={16} height={16} className="shrink-0 text-ink-3" />
+    </button>
   )
 }

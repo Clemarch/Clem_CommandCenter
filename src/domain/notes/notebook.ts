@@ -92,6 +92,16 @@ export function sectionText(doc: string, title: string): string | null {
   const end = lines.findIndex((l, i) => i > start && l.startsWith('## '))
   return lines.slice(start + 1, end < 0 ? lines.length : end).join('\n').trim()
 }
+
+/** V0.53 : les rubriques remplies d'un carnet, avec leur nombre de passages (page projet). */
+export function filledRubrics(doc: string): Array<{ key: string; title: string; label: string; count: number }> {
+  return doc.split('\n').filter((l) => /^## \S/.test(l)).flatMap((l) => {
+    const title = l.slice(3).trim()
+    const text = sectionText(doc, title)
+    if (!text) return []
+    return [{ key: ALL.find((r) => r.title === title)?.key ?? 'other', title, label: title.replace(/^[^\p{L}\p{N}]+/u, ''), count: Math.max(1, text.match(/^### /gm)?.length ?? 0) }]
+  })
+}
 export function replaceSection(doc: string, title: string, text: string): string {
   const lines = doc.split('\n')
   const start = lines.findIndex((l) => l.trim() === `## ${title}`)

@@ -157,6 +157,16 @@
   .segmented > button[aria-pressed="true"] { background: var(--c-bg-2); color: var(--c-ink-1); box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-weight: 600; }
 }
 
+/* V0.53 : page projet. La teinte du projet (--pj-l en clair, --pj-d en sombre) colore son en-tête, ses boutons et ses barres. */
+.pj { --pj: var(--pj-l); --pj-ink: #ffffff; --pj-soft: color-mix(in srgb, var(--pj) 12%, transparent); }
+:root[data-theme="dark"] .pj { --pj: var(--pj-d); --pj-ink: #0b0b0f; --pj-soft: color-mix(in srgb, var(--pj) 20%, transparent); }
+/* Les cartes de la page sont opaques : le défilement reste fluide, et la première recouvre l'image */
+.pj .card { background: var(--pj-card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.pj { --pj-card: #ffffff; }
+:root[data-theme="dark"] .pj { --pj-card: #1c1c1e; }
+.pj-sub { color: #636368; }
+:root[data-theme="dark"] .pj-sub { color: #a1a1a8; }
+
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes screen-in { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
