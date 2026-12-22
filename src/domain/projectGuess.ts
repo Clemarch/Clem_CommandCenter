@@ -8,6 +8,7 @@
  */
 import type { List, ListItem, Note, Project, Task } from '../db/types'
 import { normalizePhrase } from '../lib/text'
+import { fitsProject } from './countries'
 
 export interface ProjectData { projects: Project[]; tasks?: Task[]; notes?: Note[]; lists?: List[]; listItems?: ListItem[] }
 export interface ProjectGuess { project: Project; score: number; words: string[] }
@@ -38,7 +39,7 @@ export function placeNames(text: string): string[] {
 }
 
 export function guessProject(text: string, data: ProjectData): ProjectGuess | undefined {
-  const projects = data.projects.filter((p) => !p.deletedAt && p.status !== 'done')
+  const projects = data.projects.filter((p) => !p.deletedAt && p.status !== 'done' && fitsProject(text, p))
   if (!projects.length) return undefined
   const asked = keywords(text)
   if (!asked.length) return undefined

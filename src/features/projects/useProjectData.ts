@@ -5,7 +5,8 @@ import type { CalEvent } from '../../domain/rules/dashboard'
 import { draftsAsEvents, taskEventIds, type CalDraft } from '../../domain/calendar'
 import { withProgram } from '../../domain/program'
 import { docLine, listDocs, usefulNow } from '../../domain/docs'
-import type { PageData } from '../../domain/projectPage'
+import { splitAbroad, type PageData } from '../../domain/projectPage'
+import { countriesIn } from '../../domain/countries'
 import type { TripRecord } from '../../domain/tripImport'
 
 interface Shared { tasks: Task[]; events: CalEvent[]; trips: TripRecord[] }
@@ -55,7 +56,7 @@ export function useProjectData(id: string): PageData | null | undefined {
     const docs = [...mine.filter((x) => usefulNow(x, now)), ...mine.filter((x) => !usefulNow(x, now))].map((x) => ({ id: x.id, title: x.title, line: docLine(x), badge: x.badge }))
     const files = await db.attachments.bulkGet([...new Set([...notes.flatMap((n) => n.attachmentIds), ...items.flatMap((i) => (i.attachmentId ? [i.attachmentId] : []))])])
     const images = files.filter((a): a is Attachment => !!a && a.mime.startsWith('image/')).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((a) => a.id)
-    return { ...base, docs, images }
+    return splitAbroad({ ...base, docs, images })
   }, [id])
 }
 
@@ -72,7 +73,12 @@ export function useAllProjects(): PageData[] | undefined {
       const ids = new Set(own.map((t) => t.id))
       const ls = lists.filter((l) => l.projectId === p.id)
       const lids = new Set(ls.map((l) => l.id))
-      return { ...assemble(p, s, { tasks: own, notes: notes.filter((n) => n.projectId === p.id), lists: ls, items: items.filter((i) => lids.has(i.listId)), sessions: sessions.filter((x) => ids.has(x.taskId)) }), docs: [], images: [] }
+      return splitAbroad({ ...assemble(p, s, { tasks: own, notes: notes.filter((n) => n.projectId === p.id), lists: ls, items: items.filter((i) => lids.has(i.listId)), sessions: sessions.filter((x) => ids.has(x.taskId)) }), docs: [], images: [] })
     })
   }, [])
+}
+
+/** Les pays qui ont déjà leur propre projet. */
+export function useCountryProjects(): string[] {
+  return useLiveQuery(async () => (await db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray()).map((p) => countriesIn(p.name)).filter((c) => c.length === 1).flat(), [], [] as string[])
 }

@@ -17,6 +17,7 @@ import { compareTasks } from './rules/matrix'
 import { agendaOfDay, type CalEvent } from './rules/dashboard'
 import { eventInProject, isWaitingTask } from './situation'
 import { PROGRAM_PREFIX } from './program'
+import { abroad, countriesIn, projectCountries } from './countries'
 import type { TripRecord } from './tripImport'
 import type { DocEntry } from './docs'
 
@@ -38,6 +39,8 @@ export interface PageData {
   docs: PageDoc[]
   /** Images gardées dans les notes et les listes du projet, les plus récentes d'abord. */
   images: string[]
+  /** Ce qui parle d'un autre pays que celui du projet (voir splitAbroad). */
+  elsewhere?: Elsewhere[]
 }
 
 export const LOOKS: Array<{ id: ProjectLook; name: string; what: string }> = [
@@ -45,7 +48,7 @@ export const LOOKS: Array<{ id: ProjectLook; name: string; what: string }> = [
   { id: 'ready', name: 'Préparatifs', what: 'Ce qu’il manque, par date limite' },
   { id: 'build', name: 'Chantier', what: 'L’étape en cours et la prochaine chose utile' },
   { id: 'thread', name: 'Fil continu', what: 'Reprendre où tu en étais, à ton rythme' },
-  { id: 'idea', name: 'Idée', what: 'Ce que tu as gardé, et ce qui manque pour te lancer' },
+  { id: 'idea', name: 'Collection', what: 'Ce que tu as gardé, et par quoi commencer' },
 ]
 export const lookName = (l: ProjectLook) => LOOKS.find((x) => x.id === l)!.name
 
@@ -101,10 +104,11 @@ export function autoLook(d: PageData, now: Date): { look: ProjectLook; why: stri
   const threads = openThreads(d)
   if (start && !started) return { look: 'ready', why: `ça commence dans ${plural(differenceInCalendarDays(start, now), 'jour')}` }
   if (end && today <= ymd(end) && differenceInCalendarDays(end, now) <= 14 && tasks.length) return { look: 'ready', why: 'la date de fin approche' }
+  if (tasks.filter((t) => { const n = t.hardDeadline ? daysLeft(t, now) : undefined; return n !== undefined && n >= 0 && n <= SOON }).length >= 2) return { look: 'ready', why: 'plusieurs dates limites approchent' }
   if (threads.length && threads.length >= tasks.length) return { look: 'thread', why: 'il avance par séances, sans date de fin' }
   if (tasks.length || p.stages?.length) return { look: 'build', why: 'il avance par tâches et par étapes' }
   if (threads.length) return { look: 'thread', why: 'il avance par séances' }
-  return { look: 'idea', why: 'il n’a pas encore de tâche' }
+  return { look: 'idea', why: 'il garde des notes et des listes, sans rien à faire' }
 }
 export const lookOf = (d: PageData, now: Date): ProjectLook => d.project.look ?? autoLook(d, now).look
 
@@ -155,8 +159,10 @@ export function stepsOf(d: PageData, now: Date): Step[] {
   let raw: ProjectStage[] = d.project.stages ?? []
   if (!raw.length && d.trip?.days?.length) {
     raw = []
+    const home = projectCountries(d.project)
     for (const day of [...d.trip.days].sort((a, b) => a.date.localeCompare(b.date))) {
-      const place = day.place?.replace(/\s*\(.*$/, '').trim()
+      // « Pakbeng (Laos) » dans un projet Thaïlande : le trajet dit simplement « Laos »
+      const place = abroad(day.sleep ?? day.place ?? '', home) ?? day.place?.replace(/\s*\(.*$/, '').trim()
       if (!place) continue
       const iso = new Date(`${day.date}T00:00`).toISOString()
       const last = raw.at(-1)
@@ -286,7 +292,7 @@ export function headline(d: PageData, look: ProjectLook, now: Date): string {
   if (d.project.status === 'done') return 'Projet terminé'
   if (d.project.status === 'paused') return 'En pause'
   if (start && ymd(start) > ymd(now)) { const n = differenceInCalendarDays(start, now); return n === 1 ? 'Ça commence demain' : `Ça commence dans ${n} jours` }
-  if (look === 'idea') { const n = keptThings(d).length + d.docs.length; return n ? `Une idée, ${plural(n, 'chose gardée', 'choses gardées')}` : 'Une idée à remplir' }
+  if (look === 'idea') { const n = keptThings(d).length + d.docs.length; const what = n ? plural(n, 'chose gardée', 'choses gardées') : 'Rien pour l’instant'; return d.project.status === 'idea' && n ? `Une idée, ${what}` : what }
   if (look === 'thread') { const l = lastSession(d); if (l) { const n = differenceInCalendarDays(now, at(l)); return `Dernière séance ${n <= 0 ? 'aujourd’hui' : n === 1 ? 'hier' : `il y a ${n} jours`}` } return 'Un fil sans fin, à ton rythme' }
   if (start && end && ymd(now) <= ymd(end)) {
     const step = currentStep(d, now)
@@ -318,18 +324,71 @@ export function nowLine(d: PageData, look: ProjectLook, now: Date): { title: str
   if (look === 'ready') { const m = missing(d)[0]; return m ? { title: `Il manque ${plural(n, 'chose')}`, detail: [m.title, dueLine(m, now)].filter(Boolean).join(', ') } : { title: 'Tout est prêt', detail: waitText } }
   if (look === 'thread') { const t = openThreads(d)[0]; return { title: t ? `Reprendre : ${t.title}` : headline(d, look, now), detail: t ? headline(d, look, now) : undefined } }
   if (look === 'build') { const t = nextUseful(d, now); return t ? { title: `À suivre : ${t.title}`, detail: waitText } : { title: waitText ?? headline(d, look, now) } }
-  return { title: headline(d, 'idea', now), detail: spanOf(d).start ? undefined : 'pas encore de date' }
+  return { title: headline(d, 'idea', now) }
 }
 
-/** Ordre de l'accueil des projets : ce qui se passe aujourd'hui, puis ce qui approche, puis ce qui a bougé récemment. */
-export function heat(d: PageData, look: ProjectLook, now: Date): number {
-  if (d.project.status !== 'active') return 0
-  if (look === 'day') return 1000
+// ─── L'accueil des projets ──────────────────────────────────────────────────
+
+/** now : une date approche ou c'est en cours ; going : des choses à faire, rien d'urgent ; kept : rien à faire. */
+export type Tier = 'now' | 'going' | 'kept'
+export interface Attention { tier: Tier; score: number; /** Pourquoi il est là, en quelques mots. */ why?: string; /** La chose datée qui presse, quand c'est elle qui décide. */ about?: string }
+/** Jusqu'où une date compte comme proche. */
+const SOON = 7, START_SOON = 14
+
+/**
+ * Ce que le projet demande maintenant. Seules les dates et le travail fait comptent : ranger une note ou un réel
+ * dans « Loisir » ne le fait pas remonter (V0.53 le faisait).
+ */
+export function attention(d: PageData, now: Date): Attention {
+  const { project: p } = d
+  const found: Array<{ score: number; why: string; about?: string }> = []
   const { start, end } = spanOf(d)
-  const target = start && start > now ? start : end
-  const near = target ? differenceInCalendarDays(target, now) : undefined
-  const soon = look === 'ready' && near !== undefined && near >= 0 ? Math.max(0, 500 - near * 10) : 0
-  const moves = [...d.tasks.map((t) => t.completedAt ?? t.updatedAt), ...d.notes.map((x) => x.updatedAt), ...d.sessions.map((s) => s.at), d.project.updatedAt].filter(Boolean).sort()
-  const idle = moves.length ? Math.max(0, differenceInCalendarDays(now, at(moves.at(-1)!))) : 99
-  return soon + Math.max(0, 100 - idle * 3) + Math.min(20, openTasks(d).length)
+  const today = ymd(now)
+  if (p.pinned) found.push({ score: 5000, why: 'Épinglé par toi' })
+  const over = p.status === 'done' || p.status === 'paused'
+  if (!over) {
+    const trip = d.trip?.start && d.trip.end && d.trip.start <= today && today <= d.trip.end
+    if (trip) {
+      const from = new Date(`${d.trip!.start}T00:00`), to = new Date(`${d.trip!.end}T00:00`)
+      found.push({ score: 1000, why: `Voyage en cours, jour ${differenceInCalendarDays(now, from) + 1} sur ${differenceInCalendarDays(to, from) + 1}` })
+    }
+    const running = (!start || ymd(start) <= today) && !!end && today <= ymd(end)
+    if (running && projectEvents(d).some((e) => !e.allDay && onDay(e, now) && at(e.end) > now)) found.push({ score: 900, why: 'Rendez-vous aujourd’hui' })
+    if (start && ymd(start) > today) { const n = differenceInCalendarDays(start, now); if (n <= START_SOON) found.push({ score: 700 - 20 * n, why: n === 1 ? 'Commence demain' : `Commence dans ${n} jours` }) }
+    if (end && today <= ymd(end) && !trip && openTasks(d).length) { const n = differenceInCalendarDays(end, now); if (n <= START_SOON) found.push({ score: 600 - 20 * n, why: n === 0 ? 'Se termine aujourd’hui' : n === 1 ? 'Se termine demain' : `Se termine dans ${n} jours` }) }
+    // La tâche datée la plus pressante, celles mises à part comprises ; une date oubliée depuis plus de 3 jours ne presse plus
+    for (const t of [...openTasks(d), ...(d.elsewhere ?? []).flatMap((x) => x.tasks.filter((y) => y.kind === 'task' && isOpen(y)))]) {
+      const n = daysLeft(t, now)
+      if (n === undefined || n > SOON || n < -3) continue
+      found.push({ score: (n < 0 ? 450 : 750 - 50 * n) + (t.hardDeadline ? 100 : 0) + 10 * t.importance, about: t.title, why: n < 0 ? 'Une date vient de passer' : t.hardDeadline ? `À faire ${n === 0 ? 'aujourd’hui' : n === 1 ? 'd’ici demain' : `avant ${format(at(dueOf(t)!), 'EEEE', { locale: fr })}`}` : `Prévu ${dueLine(t, now)}` })
+    }
+  }
+  const best = found.sort((a, b) => b.score - a.score)[0]
+  if (best) return { tier: 'now', ...best }
+  const worked = [...d.tasks.flatMap((t) => (t.completedAt ? [t.completedAt] : [])), ...d.sessions.map((s) => s.at)].sort().at(-1)
+  const idle = worked ? Math.max(0, differenceInCalendarDays(now, at(worked))) : 60
+  const open = openTasks(d)
+  const score = Math.max(0, 60 - idle) + 10 * Math.max(0, ...open.map((t) => t.importance)) + Math.min(9, open.length)
+  return { tier: p.status !== 'idea' && (open.length || openThreads(d).length || p.stages?.length) ? 'going' : 'kept', score }
 }
+
+// ─── Ce qui concerne un autre pays ──────────────────────────────────────────
+
+/** Éléments du projet qui parlent d'un autre pays que le sien : montrés à part, jamais cachés. */
+export interface Elsewhere { country: string; tasks: Task[]; notes: Note[]; lists: List[] }
+
+export function splitAbroad(d: PageData): PageData {
+  const home = projectCountries(d.project)
+  if (!home.length) return d
+  const out = new Map<string, Elsewhere>()
+  const box = (c: string) => out.get(c) ?? out.set(c, { country: c, tasks: [], notes: [], lists: [] }).get(c)!
+  // Le titre décide ; une note sans pays dans son titre est jugée sur son texte
+  const tasks = d.tasks.filter((t) => { const c = abroad(t.title, home); if (c) box(c).tasks.push(t); return !c })
+  const notes = d.notes.filter((n) => { const c = n.notebook ? undefined : abroad(countriesIn(n.title).length ? n.title : n.body.slice(0, 3000), home); if (c) box(c).notes.push(n); return !c })
+  const lists = d.lists.filter((l) => { const c = abroad(l.name, home); if (c) box(c).lists.push(l); return !c })
+  if (!out.size) return d
+  const kept = new Set(lists.map((l) => l.id))
+  return { ...d, tasks, notes, lists, items: d.items.filter((i) => kept.has(i.listId)), elsewhere: [...out.values()] }
+}
+/** Mis à part, mais avec une date proche : à montrer tout de suite sous le haut de page. */
+export const abroadSoon = (d: PageData, now: Date): boolean => (d.elsewhere ?? []).some((x) => x.tasks.some((t) => { const n = isOpen(t) ? daysLeft(t, now) : undefined; return n !== undefined && n <= SOON }))
