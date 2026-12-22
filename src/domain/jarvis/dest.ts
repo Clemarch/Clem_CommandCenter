@@ -29,7 +29,7 @@ async function aiFor(dest: Exclude<Dest, 'note'>, text: string, now: Date): Prom
   try {
     const ctx = await buildCtx(now)
     // Haiku suffit : la destination est déjà choisie, il ne reste qu'à lire la date et le titre
-    const plan = await askAi(ep, `${ORDER[dest]} : ${text}`, ctx, now, fetch, undefined, 'fast')
+    const plan = await askAi(ep, `${ORDER[dest]} : ${text}`, ctx, now, fetch, undefined, 'fast', 'commande')
     await bumpAiCount()
     const kind = dest === 'task' ? 'task' : 'event'
     return plan.commands.filter((c) => c.kind === kind)

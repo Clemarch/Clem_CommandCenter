@@ -34,7 +34,13 @@ export async function loadCheckInput() {
 /** Passe les contrôles et garde le résultat (meta `dataCheck`). */
 export async function computeDataCheck(now: Date = new Date()): Promise<DataCheck> {
   const input = await loadCheckInput()
-  const findings = checkData(input, now)
+  // V0.56 : un titre venu d'un carnet garde ses mots, même long
+  const fromDoc = await import('../tripTitles').then((m) => m.tripTaskIds())
+  const findings = checkData(input, now).flatMap((f) => {
+    if (f.id !== 'longTitle') return [f]
+    const items = f.items.filter((it) => !fromDoc.has(it.id))
+    return items.length ? [{ ...f, items, title: items.length === f.items.length ? f.title : `${items.length} titre${items.length > 1 ? 's' : ''} trop long${items.length > 1 ? 's' : ''}` }] : []
+  })
   // Deep work (V0.22) : rendez-vous qui empiètent sur les plages protégées
   const D = await import('./deepwork')
   const inv = D.deepInvasions(await D.getDeepWork(), input.events, now)

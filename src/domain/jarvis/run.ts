@@ -2,6 +2,8 @@
  * Exécution des commandes Jarvis : uniquement via la couche d'actions, toujours annulable.
  * Ce qui n'est pas compris part dans l'Inbox : rien n'est perdu.
  */
+import { asksToCheck, plainCommand } from './gate'
+import { abroad, countriesIn, projectCountries, projectOfCountry } from '../countries'
 import type { Screen } from '../../app/nav'
 import type { InboxItem } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
@@ -685,7 +687,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         try {
           const ctx = await buildCtx()
           const { noteContent, WHOLE_DOC } = await import('./noteText')
-          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, await noteContent(n, WHOLE_DOC))
+          const plan = await askAi(ep, 'crée une tâche par action concrète demandée dans ce contenu (dates, durées, importance, urgence et projet compris) ; rien d’autre', ctx, new Date(), fetch, await noteContent(n, WHOLE_DOC), undefined, 'taches-note')
           await bumpAiCount()
           const tasks = plan.commands.filter((c) => c.kind === 'task')
           if (tasks.length) {
@@ -838,6 +840,21 @@ function unreadLabel(url: string): string {
   } catch { return 'Lien (non lu)' }
 }
 
+/** V0.56 : « Pakbeng » ne va pas dans le projet Thaïlande, sauf si tu nommes ce projet toi-même. */
+export async function inRightCountry(commands: Command[], said: string): Promise<Command[]> {
+  if (!commands.some((c) => (c.kind === 'task' || c.kind === 'note') && c.projectId)) return commands
+  const projects = await currentDb().projects.filter((p) => !p.deletedAt).toArray()
+  const named = countriesIn(said)
+  return commands.map((c) => {
+    if ((c.kind !== 'task' && c.kind !== 'note') || !c.projectId) return c
+    const p = projects.find((x) => x.id === c.projectId)
+    const home = p ? projectCountries(p) : []
+    const away = abroad(c.title, home)
+    if (!away || named.some((x) => home.includes(x))) return c
+    return { ...c, projectId: projectOfCountry(away, projects)?.id }
+  })
+}
+
 /** Demande à l'IA ; null si pas d'IA, échec réseau ou rien d'actionnable. */
 async function tryAi(text: string, ctx: Ctx, now?: Date, attached?: string): Promise<AiPlan | null> {
   aiUnreachable = false
@@ -851,6 +868,7 @@ async function tryAi(text: string, ctx: Ctx, now?: Date, attached?: string): Pro
     }
     const plan = await askAi(ep, text || 'exploite ce contenu', ctx, now, fetch, attached)
     await bumpAiCount()
+    plan.commands = await inRightCountry(plan.commands, text)
     return plan.commands.length || plan.warning || plan.say ? plan : null
   } catch (e) {
     await noteAiError(e)
@@ -1108,7 +1126,10 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   }
   // Objet ouvert à l'écran (cité d'office) : une action claire s'applique à lui, sinon la phrase suit le chemin normal
   const soft = objects.length > 0 && objects.every((o) => o.auto)
-  const softCmd = soft && clean && !attached ? parseFocused(clean, objects, ctx, opts.now) : null
+  const softAny = soft && clean && !attached ? parseFocused(clean, objects, ctx, opts.now) : null
+  // V0.56 : « c'est fait mais il manque l'attestation » : une phrase nuancée va d'abord à l'IA, la règle reste en secours
+  const aiReady = Boolean(await aiEndpoint())
+  const softCmd = softAny && (!aiReady || plainCommand(clean, softAny)) ? softAny : null
 
   // « Une seule tâche pour cet après-midi, afin de… » : un bloc de temps, sur la tâche citée ou une nouvelle
   const block = clean ? parseBlockRequest(clean, opts.now ?? new Date()) : null
@@ -1135,7 +1156,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     result.attached = { kind: attached.kind, label: attached.label, ...(attached.url ? { url: attached.url } : {}), ...(attached.noteId ? { noteId: attached.noteId } : {}) }
   }
   // V0.51 : « génère les événements de mon itinéraire » : lu sur l'iPhone, rien n'est inventé
-  else if (clean && (fromTrip = await (await import('./tripCalendar')).tripEventsFromPhrase(clean, opts.now))) result = fromTrip
+  else if (clean && !(aiReady && asksToCheck(clean)) && (fromTrip = await (await import('./tripCalendar')).tripEventsFromPhrase(clean, opts.now))) result = fromTrip
   // V0.52 : « le bus est à 9h », « c'est payé », « l'échéance est le 12 » : le programme ou le document, sans IA
   else if (clean && !objects.some((o) => !o.auto && o.type === 'task') && (local = await (await import('./docCommands')).localPhrase(clean, ctx, journal, objects, opts.now ?? new Date()))) result = local.kind === 'docDates' ? await (await import('./docCommands')).docProposal(local.docId, opts.now ?? new Date()) : await execute(local)
   // V0.49 : un compte rendu dicté : note structurée + tâches + relances, toujours relu avant d'agir s'il y a plus qu'une note
@@ -1147,7 +1168,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   else if (objects.length && !soft && clean) {
     // 1. Une tâche ou une note citée : la phrase parle d'elle, l'intention peut être n'importe où
     const cmd = parseFocused(clean, objects, ctx, opts.now)
-    if (cmd) result = await execute(cmd)
+    if (cmd && (!aiReady || plainCommand(clean, cmd))) result = await execute(cmd)
     else {
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
@@ -1155,6 +1176,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       if (early) result = early
       else if (plan && plan.confidence >= sureFor(autonomy) && (autonomy === 'auto' || plan.commands.length < BIG_PLAN)) result = withPlanText(await executePlan(plan), plan)
       else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
+      else if (cmd) result = await execute(cmd)
       else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
       else {
         // 3. Rien de sûr : on demande, la phrase reste dans la barre pour la reformuler
@@ -1203,8 +1225,12 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     // (« assez important », « pour fin de journée ») ; le découpage local reste en secours, hors ligne ou IA coupée.
     // V0.49 : une délégation ou une réponse attendue reconnue reste locale (l'IA en ferait une tâche ordinaire)
     const preferAi = cmd?.kind === 'task' && !cmd.waitingOn
-    if (!result && clean && (!cmd || preferAi || looksMulti(clean))) {
+    // V0.56 : un ordre nuancé (condition, exception, raison) aussi : la règle n'en lirait qu'un bout
+    const nuanced = Boolean(cmd && aiReady && !plainCommand(clean, cmd))
+    if (!result && clean && (!cmd || preferAi || nuanced || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)
+      // Pas sûre d'une phrase nuancée : l'IA propose, la règle n'agit pas à sa place
+      const rule = nuanced ? null : cmd
       // Plusieurs suppressions décidées par l'IA : on montre avant d'agir (une erreur coûterait cher)
       const risky = plan && autonomy !== 'auto' ? plan.commands.filter((c) => c.kind === 'delete').length >= 2 : false
       const early = plan ? aiOutcome(plan) : null
@@ -1213,10 +1239,10 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       if (early) result = early
       else if (plan && big) result = { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'Je propose'), plan) }
       else if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: proposalText(plan, 'À confirmer, avant de supprimer') }
-      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi)) result = withPlanText(await executePlan(plan), plan)
-      else if (plan && autonomy === 'suggest' && !cmd) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
-      else if (plan && !cmd && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
-      else if (plan && !cmd) {
+      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi || nuanced)) result = withPlanText(await executePlan(plan), plan)
+      else if (plan && autonomy === 'suggest' && !rule) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
+      else if (plan && !rule && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
+      else if (plan && !rule) {
         const id = opts.inboxId ?? await captureInbox({ kind: 'text', text: clean })
         await currentDb().inbox.update(id, { autoTried: true, aiPlan: inboxPlan(plan) })
         result = {

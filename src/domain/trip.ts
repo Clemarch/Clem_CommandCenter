@@ -175,12 +175,39 @@ function dateFromWords(s: string, startIso?: string): string | undefined {
   return ymd(year, month, day)
 }
 
+function fullTitle(raw: string): string {
+  const t = oneLine(raw).replace(/^(?:et|puis)\s+/i, '').replace(/[.;,\s]+$/, '')
+  return cap(/^(?:les?|la|l'|l’|un|une|des|le\s)/i.test(t) ? `Réserver ${t}` : t)
+}
+const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 3).replace(/\s+\S*$/, '')}…` : t)
+/** Le titre d'avant la V0.56 : il ne sert plus qu'à la clé, pour retrouver les tâches déjà créées. */
+const keyTitle = (raw: string) => clip(fullTitle(raw), 110)
+
+/**
+ * V0.56 : un titre trop long garde des morceaux entiers de la phrase du carnet, dans ses mots (le reste est dans les détails).
+ * « Prévoir des dollars pour le visa lao, une photo chacun, des bahts pour la navette » → « Prévoir des dollars, une photo chacun, des bahts ».
+ */
+export function fitTitle(raw: string, max = 90): string {
+  const t = raw.replace(/\s*\([^)]*\)/g, '').trim()
+  if (raw.length <= max || t.length <= max) return raw.length <= max ? raw : t
+  const parts = t.split(/,\s+(?:et\s+)?/)
+  // Une énumération : chaque chose reste, sans son « pour … »
+  if (parts.length > 1 && parts.slice(1).every((p) => /^(?:des|du|de la|un|une|les?|la)\s|^l['’]/i.test(p))) {
+    const all = parts.map((p) => p.replace(/\s+pour\s+.*$/, '')).join(', ')
+    if (all.length <= max) return all
+  }
+  for (let n = parts.length - 1; n > 0; n--) {
+    const start = parts.slice(0, n).join(', ')
+    if (start.length <= max && start.length >= 12) return start
+  }
+  const head = t.slice(0, max + 1)
+  const cut = Math.max(...[' pour ', ' avec ', ' et ', ' afin ', ' parce ', ' qui '].map((w) => head.lastIndexOf(w)))
+  return cut >= 12 ? t.slice(0, cut) : clip(t, max)
+}
+
 function todoTitle(raw: string, max = 110): string {
-  let t = oneLine(raw).replace(/^(?:et|puis)\s+/i, '').replace(/[.;,\s]+$/, '')
-  if (/^(?:les?|la|l'|l’|un|une|des|le\s)/i.test(t)) t = `Réserver ${t}`
-  t = cap(t)
-  if (t.length > max) t = `${t.slice(0, max - 3).replace(/\s+\S*$/, '')}…`
-  return t
+  const t = fullTitle(raw)
+  return t.length > max ? fitTitle(t) : t
 }
 
 /** « jeu. 3 déc. » */
@@ -218,8 +245,7 @@ function withContext(title: string, date: string, place?: string): string {
     for (let i = 0; i < 7; i++) { d = nextDate(d); const [y, m, dd] = d.split('-').map(Number); if (DAYS[new Date(y, m - 1, dd).getDay()] === wd.toLowerCase()) break }
     return `${w.toLowerCase() === 'de' ? 'du' : w} ${dayLabel(d)}`
   })
-  if (t.length > 90) t = `${t.slice(0, 87).replace(/\s+\S*$/, '')}…`
-  return `${t} — ${place ? `${place}, ` : ''}${dayLabel(date)}`
+  return `${fitTitle(t)} — ${place ? `${place}, ` : ''}${dayLabel(date)}`
 }
 
 const keyOf = (date: string | undefined, title: string) => `${date ?? 'x'}:${slug(title).slice(0, 60)}`
@@ -228,8 +254,9 @@ const keyOf = (date: string | undefined, title: string) => `${date ?? 'x'}:${slu
 function dayTodos(date: string, body: string): TripTodo[] {
   const out: TripTodo[] = []
   const seen = new Set<string>()
-  const add = (title: string, details: string, h = 9, m = 0) => {
-    const k = keyOf(date, title)
+  const add = (raw: string, details: string, h = 9, m = 0) => {
+    const title = todoTitle(raw)
+    const k = keyOf(date, keyTitle(raw))
     if (seen.has(k) || title.length < 6) return
     seen.add(k)
     const at = isoAt(date, h, m)
@@ -248,12 +275,12 @@ function dayTodos(date: string, body: string): TripTodo[] {
     if (todo) {
       // « acheter le ferry …, le billet du téléphérique …, réserver le chauffeur, et demander … » : une tâche par verbe
       const parts = todo[1].replace(/\.\s.*$/, '').split(/,\s*(?=(?:et\s+)?(?:acheter|réserver|demander|prendre|retirer|payer|appeler|vérifier|confirmer|imprimer|télécharger|changer)\b)/i)
-      for (const p of parts) add(todoTitle(p), flat, h, mi)
+      for (const p of parts) add(p, flat, h, mi)
       continue
     }
     const re = /(?:^|[;:.]\s+|,\s+|\bet\s+|·\s*)(réserver\s+(?!:)(?:le|la|les|l'|l’|un|une|des|du|sa|son|ses|notre|nos)\b[^.;:]*)/gi
     let r: RegExpExecArray | null
-    while ((r = re.exec(flat))) add(todoTitle(r[1]), flat, h, mi)
+    while ((r = re.exec(flat))) add(r[1], flat, h, mi)
   }
   return out
 }
@@ -276,21 +303,23 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
     const label = m[1].trim()
     const text = m[2].trim()
     if (/^maintenant$/i.test(label)) {
-      const key = keyOf(undefined, todoTitle(text))
+      const key = keyOf(undefined, keyTitle(text))
       out.push({ key, title: todoTitle(text, 150), details: it, importance: 3, ...(versionDate ? { dueAt: isoAt(versionDate, 18), windowEnd: isoAt(versionDate, 20) } : {}) })
     } else if (/au plus tard$/i.test(label)) {
       const d = dateFromWords(label, startIso)
-      const key = keyOf(d, todoTitle(text))
+      const key = keyOf(d, keyTitle(text))
       out.push({ key, title: todoTitle(text, 150), details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
     } else if (toBook) {
       // V0.51 : « À réserver ou vérifier, et pour quand » : chaque ligne est à faire, à la date de son étiquette
       const n = label.match(/\b(\d{1,2})\b/)
       const d = dateFromWords(label, startIso) ?? (/aujourd/i.test(label) ? versionDate : n && startIso ? dateFromWords(`lundi ${n[1]}`, startIso) : undefined)
       for (const part of text.split(/\s*;\s*(?:et\s+)?/)) {
-        let title = todoTitle(part.replace(/\s*\([^)]*\)?/g, ''), 110)
+        const plainPart = part.replace(/\s*\([^)]*\)?/g, '')
+        let title = todoTitle(plainPart)
+        let old = keyTitle(plainPart)
         // Des espèces ou une photo d'identité ne se réservent pas
-        if (/^(?:des|un|une)\s/i.test(part.trim()) && /\b(?:dollars|euros|esp[èe]ces|photos?|passeports?|copies?)\b/i.test(title)) title = title.replace(/^Réserver/, 'Prévoir')
-        if (title.length >= 8) out.push({ key: keyOf(d, title), title, details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
+        if (/^(?:des|un|une)\s/i.test(part.trim()) && /\b(?:dollars|euros|esp[èe]ces|photos?|passeports?|copies?)\b/i.test(title)) [title, old] = [title, old].map((x) => x.replace(/^Réserver/, 'Prévoir'))
+        if (title.length >= 8) out.push({ key: keyOf(d, old), title, details: it, importance: 3, ...(d ? { deadline: isoAt(d, 20) } : {}) })
       }
     }
   }

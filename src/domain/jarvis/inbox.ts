@@ -209,7 +209,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
       const ep = await aiEndpoint()
       if (ep) {
         let plan: AiPlan | null = null
-        try { plan = await askAi(ep, clean, ctx); await bumpAiCount() } catch (e) {
+        try { plan = await askAi(ep, clean, ctx, new Date(), fetch, undefined, undefined, 'commande'); await bumpAiCount() } catch (e) {
           await noteAiError(e)
           // Réseau coupé : on réessaiera au prochain passage, sans rien annoncer
           if (!cmd && !(e instanceof AiError && e.status)) continue
