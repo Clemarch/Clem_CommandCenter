@@ -223,7 +223,8 @@ export async function readPage(raw, fetchImpl = fetch, tools = {}) {
     const user = data?.user || html.user
     // La légende complète du JSON (retours à la ligne gardés), sinon celle de la page
     const caption = trimCaption(data?.caption || html.caption)
-    const desc = ph ? meta(ph, 'og:description') || meta(ph, 'description') : ''
+    // V0.54 : « 12 likes, 0 comments - compte le 2 juin 2026 » n'apprend rien : retiré (la légende qui suit reste)
+    const desc = (ph ? meta(ph, 'og:description') || meta(ph, 'description') : '').replace(/^[\d.,\s KMk]+(?:likes?|J’aime|J'aime|mentions? J’aime)[^-–]*[-–]\s*[\w.]+\s+(?:on|le)\s+[^:]{3,40}?(?::\s*|$)/i, '').replace(/^["“]|["”]\.?$/g, '').trim()
     // og:title recopie souvent toute la légende (« X on Instagram: "…" ») : un titre court à la place
     const ogTitle = ph ? meta(ph, 'og:title') : ''
     const title = / (?:on|sur) Instagram ?: /i.test(ogTitle) || ogTitle.length > 120 ? '' : ogTitle

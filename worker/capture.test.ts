@@ -226,6 +226,33 @@ describe('POST /capture (feuille de partage)', () => {
     expect(isLoginWall("Voir cette publication dans l'appli")).toBe(true)
     expect(isLoginWall('# Tarifs ferry\n| Aller | 30 € |')).toBe(false)
   })
+  it('V0.54 : un Reel lu arrive avec son récap (titre parlant, puces utiles) en plus de ce qui a été lu', async () => {
+    const ctx = JSON.stringify({ context: { copyright_blocked: false }, gql_data: { shortcode_media: { is_video: true, product_type: 'clips', owner: { username: 'atelier.crayon' }, edge_media_to_caption: { edges: [{ node: { text: '✏️ Apprends à dessiner un portrait en 3 étapes : ovale, axe des yeux, ombres au 4B. #dessin #art' } }] }, display_url: 'https://cdn.example/c.jpg' } } })
+    const embed = `<script>{"contextJSON":${JSON.stringify(ctx)}}</script>`
+    const recaps: string[] = []
+    const ig = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/embed/captioned/')) return new Response(embed, { headers: { 'content-type': 'text/html' } })
+      if (url.includes('instagram.com/reel/')) return new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+      if (url.includes('anthropic')) {
+        const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
+        const sys = JSON.stringify(body.system ?? '')
+        if (sys.includes('récap')) recaps.push(JSON.stringify(body.messages))
+        const text = sys.includes('récap') ? '# Portrait au crayon : la méthode\n- Ovale et axe des yeux\n- Ombres au crayon 4B' : 'Un crayon sur une feuille'
+        return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
+      }
+      return groq(input, init)
+    }
+    const form = new FormData()
+    form.append('consigne', 'dessin')
+    form.append('texte', 'https://www.instagram.com/reel/DAbc123/')
+    await handle(new Request('https://w.dev/capture', { method: 'POST', body: form, headers: { Authorization: 'Bearer k' } }), env, ig)
+    expect(recaps.length).toBe(1)
+    expect(recaps[0]).toContain('Apprends à dessiner un portrait')
+    const [entry] = await box()
+    expect(entry).toContain('Récap :\n# Portrait au crayon : la méthode\n- Ovale et axe des yeux\n- Ombres au crayon 4B\nFin du récap.')
+    expect(entry.startsWith('Jarvis dessin\n---\n[Reel Instagram : https://www.instagram.com/reel/DAbc123/]')).toBe(true)
+  })
   it('clé exigée, capture vide refusée', async () => {
     expect((await handle(new Request('https://w.dev/capture', { method: 'POST', body: 'x' }), env)).status).toBe(401)
     expect((await post(new FormData())).status).toBe(400)

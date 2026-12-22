@@ -16,6 +16,8 @@ export interface PageRead {
   /** V0.26 : Reel (vidéo) ou publication ; audio transcrit. */
   media?: 'reel' | 'post'
   transcribed?: boolean
+  /** V0.54 : récap des infos importantes (« # Titre » puis des puces), fait par la boîte aux lettres. */
+  recap?: string
 }
 
 /** Le premier lien http(s) d'une phrase, sans la ponctuation qui le suit. */
@@ -40,7 +42,7 @@ export async function readLink(ep: AiEndpoint, url: string, fetchImpl: typeof fe
     if (!res.ok) return null
     const p = (await res.json()) as Partial<PageRead>
     if (!p || typeof p.text !== 'string' || (!p.text.trim() && !p.title)) return null
-    return { url: p.url ?? url, kind: p.kind === 'instagram' ? 'instagram' : 'web', title: String(p.title ?? '').slice(0, 200), ...(p.site ? { site: String(p.site).slice(0, 80) } : {}), ...(p.description ? { description: String(p.description).slice(0, 600) } : {}), text: p.text.slice(0, 9000), ...(p.media === 'reel' || p.media === 'post' ? { media: p.media } : {}), ...(p.transcribed ? { transcribed: true } : {}) }
+    return { url: p.url ?? url, kind: p.kind === 'instagram' ? 'instagram' : 'web', title: String(p.title ?? '').slice(0, 200), ...(p.site ? { site: String(p.site).slice(0, 80) } : {}), ...(p.description ? { description: String(p.description).slice(0, 600) } : {}), text: p.text.slice(0, 9000), ...(p.media === 'reel' || p.media === 'post' ? { media: p.media } : {}), ...(p.transcribed ? { transcribed: true } : {}), ...(typeof p.recap === 'string' && p.recap.trim() ? { recap: p.recap.slice(0, 1500) } : {}) }
   } catch {
     return null
   } finally { clearTimeout(timer) }
@@ -52,6 +54,7 @@ export function pageAsContent(p: PageRead): string {
     `[${p.kind === 'instagram' ? (p.media === 'reel' ? 'Reel Instagram' : 'Publication Instagram') : 'Page web'} : ${p.url}]`,
     p.title ? `Titre : ${p.title}` : '',
     p.site ? `Site : ${p.site}` : '',
+    p.recap ? `Récap :\n${p.recap}\nFin du récap.` : '',
     p.description && !p.text.includes(p.description.slice(0, 60)) ? `Description : ${p.description}` : '',
     p.text,
   ].filter(Boolean).join('\n')

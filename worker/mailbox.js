@@ -518,7 +518,32 @@ async function readFull(env, raw, fetchImpl, opts = {}) {
     const found = await webDescribe(env, u.href, fetchImpl).catch(() => '')
     if (found) r = { url: u.href, kind: 'instagram', title: r.title || (/\/(?:reel|reels|tv)\//.test(u.pathname) ? 'Reel Instagram' : 'Publication Instagram'), site: 'Instagram', text: [r.text, `D'après le web : ${found}`].filter(Boolean).join('\n'), media: /\/(?:reel|reels|tv)\//.test(u.pathname) ? 'reel' : 'post', web: true }
   }
+  // V0.54 : un récap des infos importantes (pas la légende recopiée) : c'est lui qui fait la note
+  if (env.ANTHROPIC_KEY && opts.recap !== false && !r.error && r.kind === 'instagram') {
+    const recap = await recapPost(env, r, fetchImpl).catch(() => '')
+    if (recap) r = { ...r, recap }
+  }
   return r
+}
+
+const RECAP_PROMPT = `Tu fais le récap d'un Reel ou d'une publication Instagram pour une app personnelle de notes.
+On te donne ce qui a été lu : titre, légende, transcription de l'audio, description de l'image.
+Écris en français, sans rien inventer :
+- une première ligne « # Titre » de 3 à 7 mots qui dit le sujet (ex. « # Plongée et hôtel à Rasdhoo », « # Portrait au crayon : la méthode ») ;
+- puis 3 à 8 puces « - » avec seulement l'utile : de quoi ça parle, lieu et adresse, prix, horaires, étapes ou conseils clés, à qui ça s'adresse, ce qu'il faut retenir ou faire.
+Pas de recopie de la légende, pas de hashtags, pas d'emojis, pas de nombre de likes. Si le contenu ne dit rien d'utile, réponds exactement « RIEN ».`
+
+/** V0.54 : récap court d'une publication lue (Haiku, environ 0,1 centime). '' si rien d'utile. */
+async function recapPost(env, page, fetchImpl) {
+  const text = String(page.text || '').trim()
+  if (text.length < 60) return ''
+  const out = await claudeWithEscalation(env, fetchImpl, {
+    model: CLAUDE_FAST, feature: 'recap', system: RECAP_PROMPT, maxTokens: 600, effort: 'low',
+    messages: [{ role: 'user', content: [page.title ? `Titre : ${page.title}` : '', page.description ? `Auteur : ${page.description}` : '', text].filter(Boolean).join('\n').slice(0, 6000) }],
+  })
+  await countUsage(env.DB, 'recap')
+  const t = String(out.text || '').trim()
+  return !t || /^«?\s*RIEN\b/i.test(t) ? '' : t.slice(0, 1500)
 }
 
 /** V0.47 : un lien partagé seul (un Reel, une page) : le premier lien, si le reste tient en quelques mots. */
@@ -541,7 +566,7 @@ export function isLoginWall(t) {
 /** La page lue, comme le Cockpit la met en forme (pageAsContent). */
 function pageContent(p) {
   const label = p.kind === 'instagram' ? (p.media === 'reel' ? 'Reel Instagram' : 'Publication Instagram') : 'Page web'
-  return [`[${label} : ${p.url}]`, p.title ? `Titre : ${p.title}` : '', p.site ? `Site : ${p.site}` : '', p.description && !String(p.text).includes(String(p.description).slice(0, 60)) ? `Description : ${p.description}` : '', p.text].filter(Boolean).join('\n')
+  return [`[${label} : ${p.url}]`, p.title ? `Titre : ${p.title}` : '', p.site ? `Site : ${p.site}` : '', p.recap ? `Récap :\n${p.recap}\nFin du récap.` : '', p.description && !String(p.text).includes(String(p.description).slice(0, 60)) ? `Description : ${p.description}` : '', p.text].filter(Boolean).join('\n')
 }
 
 /**
