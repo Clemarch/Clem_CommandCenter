@@ -23,6 +23,7 @@ import { compressImage } from '../../lib/image'
 import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 import { triageNote, type NoteTriage } from '../../domain/notes/triage'
 import { tidyable } from '../../domain/notes/notebook'
+import { rereadLink } from '../../domain/notes/reread'
 import { haptic } from '../../lib/haptic'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
@@ -175,6 +176,19 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
     } catch { toast.show('Mise au propre impossible') } finally { setFormatting(false) }
   }
 
+  /** V0.55 : relire le lien d'une note mal lue (écran de connexion Instagram, partage brut) : la note devient le récap. */
+  const rereadNow = async () => {
+    setFormatting(true)
+    try {
+      await flush()
+      const [{ rereadNote }, { aiEndpoint }] = await Promise.all([import('../../domain/notes/reread'), import('../../domain/jarvis/run')])
+      const r = await rereadNote(id, await aiEndpoint())
+      const fresh = await db.notes.get(id)
+      if (fresh) { setTitle(fresh.title); setBody(fresh.body) }
+      toast.show(r.message, r.undo ? { undo: async () => { await r.undo!(); const n = await db.notes.get(id); if (n) { setTitle(n.title); setBody(n.body) } } } : undefined)
+    } catch { toast.show('Relecture impossible') } finally { setFormatting(false) }
+  }
+
   /** V0.36 : résumé en tête d'une note longue (dictée…), avec Annuler. */
   const summarize = async () => {
     setFormatting(true)
@@ -312,6 +326,11 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             } catch { toast.show('Photo impossible à ajouter') }
           }} />
         </div>
+        {note && !editing && !note.notebook && rereadLink({ title, body }) && (
+          <button className="mt-3 mr-2 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={rereadNow}>
+            {formatting ? 'Je relis…' : '🔄 Relire la publication'}
+          </button>
+        )}
         {note && !editing && body.trim() && !note.notebook && (
           <button className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent/12 px-3.5 py-2 text-[14px] font-semibold text-accent active:opacity-70 disabled:opacity-50" disabled={formatting} onClick={formatNow}>
             {formatting ? 'Mise en forme…' : '✨ Mettre en forme'}
