@@ -17,6 +17,7 @@ import type { Level, Task } from '../../db/types'
 import type { Finding } from '../rules/checkups'
 import type { Autonomy, JarvisResult, PendingPlan } from './run'
 import type { JournalEntry } from './journal'
+import { tripTaskIds } from '../tripTitles'
 
 /** Champs d'une tâche que Jarvis peut changer seul : la forme, pas le fond. */
 const SAFE_TASK_KEYS = new Set(['importance', 'urgency', 'title', 'addDetails', 'durationMin'])
@@ -53,6 +54,23 @@ export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'd
     out.push(c)
   }
   return out
+}
+
+/**
+ * V0.55 : un titre venu d'un carnet garde ses mots, et un titre raccourci laisse l'original dans les détails :
+ * « Préparer le visa lao » ne disait plus qu'il fallait des dollars et une photo.
+ */
+export function keepTitles(commands: Command[], tasks: Array<Pick<Task, 'id' | 'title' | 'details'>>, fromDoc: Set<string>): Command[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  return commands.flatMap((c): Command[] => {
+    if (c.kind !== 'edit' || c.patch.title === undefined) return [c]
+    const { title, ...rest } = c.patch
+    if (fromDoc.has(c.taskId)) return Object.keys(rest).length ? [{ ...c, patch: rest }] : []
+    const t = byId.get(c.taskId)
+    const kept = `${t?.details ?? ''}\n${rest.addDetails ?? ''}`
+    if (!t || title.length >= t.title.length || kept.includes(t.title)) return [c]
+    return [{ ...c, patch: { ...c.patch, addDetails: [`Titre d’origine : ${t.title}`, rest.addDetails].filter(Boolean).join('\n') } }]
+  })
 }
 
 /** Partage un plan de corrections : à faire seul, ou à te proposer. */
@@ -162,7 +180,8 @@ export async function runHygiene(deps: HygieneDeps = {}): Promise<HygieneOutcome
       await R.bumpAiCount()
       // Rien sur un objet écarté, et jamais de tâche qui reprend la consigne
       const kept = plan.commands.filter((c) => !targetsOf(c).some((id) => dismissed.has(id)) && !(c.kind === 'task' && /contr[ôo]le des donn[ée]es/i.test(c.title)))
-      commands = tameFixes(kept, await currentDb().tasks.toArray(), now)
+      const all = await currentDb().tasks.toArray()
+      commands = keepTitles(tameFixes(kept, all, now), all, await tripTaskIds())
     } catch (e) { await R.noteAiError(e) }
     const { auto, review } = splitFixes(commands, autonomy)
     if (auto.length) {

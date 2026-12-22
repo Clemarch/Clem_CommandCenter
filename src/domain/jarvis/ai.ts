@@ -287,7 +287,7 @@ export function buildMessages(text: string, ctx: Ctx, now: Date, attached?: stri
     const i = k ? refs[k].indexOf(f.id) : -1
     return k && i >= 0 ? `@${k}${i + 1}` : ''
   }).filter(Boolean).join(' ')
-  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${cite ? `${cite} ` : ''}${text.slice(0, 600) || '(aucune consigne)'} »${shared}`
+  const user = `Maintenant : ${localIso(now)}\n${context || 'Aucune donnée.'}\n\nPhrase : « ${cite ? `${cite} ` : ''}${text.slice(0, 2000) || '(aucune consigne)'} »${shared}`
   return { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], refs }
 }
 
@@ -805,10 +805,18 @@ export const ESCALATE_BELOW = 0.5
 export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = new Date(), fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'fast' | 'heavy', feature?: AiFeature): Promise<AiPlan> {
   const { messages, refs } = buildMessages(text, ctx, now, attached)
   const tier = forceTier ?? tierOf(text, attached)
-  const body = () => JSON.stringify({ messages, json: true, maxTokens: attached ? 4000 : 3000, ...engineOf(ep, tier, feature ?? (attached ? 'taches-note' : 'commande')) })
-  const res = await post(ep, '/ai/chat', body(), 'application/json', fetchImpl, aiTimeout(ep, tier))
-  const { content } = (await res.json()) as { content: string }
-  const plan = sanitizePlan(parseAiReply(content ?? '', refs, now, ctx), text, ctx)
+  const send = async (list: Array<{ role: string; content: string }>) => {
+    const body = JSON.stringify({ messages: list, json: true, maxTokens: attached ? 4000 : 3000, ...engineOf(ep, tier, feature ?? (attached ? 'taches-note' : 'commande')) })
+    const res = await post(ep, '/ai/chat', body, 'application/json', fetchImpl, aiTimeout(ep, tier))
+    return ((await res.json()) as { content?: string }).content ?? ''
+  }
+  // V0.55 : pour une demande de l'utilisateur, l'IA peut chercher dans l'app avant d'agir (pas pour un e-mail ou un partage reçu)
+  let content: string
+  if (feature === undefined) {
+    const { converse, LookSession, LOOK_RULES } = await import('./lookup')
+    content = (await converse([{ ...messages[0], content: messages[0].content + LOOK_RULES }, ...messages.slice(1)], new LookSession(refs, now), send)).content
+  } else content = await send(messages)
+  const plan = sanitizePlan(parseAiReply(content, refs, now, ctx), text, ctx)
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
   // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
   const settled = plan.warning || (plan.say && !plan.commands.length)

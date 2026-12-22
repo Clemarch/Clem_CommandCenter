@@ -28,6 +28,8 @@ import { buildContext, localIso, summarize, toCommand, AiError, aiTimeout, engin
 import { gatherContext } from './context'
 import { getJournal, type JournalEntry } from './journal'
 import { findLink, pageAsContent, readLink } from './link'
+import { coversQuestion, unexplained } from './gate'
+import { converse, LOOK_RULES, LookSession, type ChatMessage } from './lookup'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
 import { normalizePhrase, stripAccents } from '../../lib/text'
 import { describeSituation, situationOf } from '../situation'
@@ -65,6 +67,8 @@ export function isQuestion(text: string): boolean {
   const t = s(stripWake(text))
   if (!t) return false
   if (t.endsWith('?')) return true
+  // V0.55 : dictées sans « ? » : « où on dort à Chiang Rai », « tu as bien pris en compte la v12 », « on part à quelle heure »
+  if (/^(?:où|ou est|ou on)(?=\s)/i.test(stripWake(text).trim()) || /^(?:c'est quoi|tu as|t'as|as[- ]tu|a quelle heure|il y a quoi|y a[- ]t[- ]il|on \w+ (?:quand|ou|quoi|comment|a quelle heure))\b/.test(t)) return true
   return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|lis|relis|que dit|qu'y a|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
     || /\b(j'ai quoi|au programme|en retard|on en est|j'en suis)\b/.test(t)
 }
@@ -339,7 +343,8 @@ Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"a
   {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"} {"type":"increment","resolution":"R1","n":1}
   {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?,"project":"P1"?,"addDetails":"…"?}
   {"type":"event","title":"…","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?,"notes":"…"?} {"type":"noteEdit","note":"N1","append":"…"?,"project":"P1"?}
-N'invente jamais d'identifiant. Sans action utile : "actions":[].`
+N'invente jamais d'identifiant. Sans action utile : "actions":[].
+Si, même après avoir cherché, tu n'es pas sûr de ta réponse, ajoute "unsure":true.`
 
 export interface AnswerContext { text: string; refs: ReturnType<typeof buildContext>['refs'] & { N: string[] }; nodes: Map<string, AnswerItem> }
 
@@ -456,26 +461,36 @@ export function parseAnswerReply(content: string, actx: AnswerContext, now: Date
   return { text: clean, items: items.slice(0, 8), commands, ...(warning ? { warning } : {}) }
 }
 
-async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string): Promise<string> {
+async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'heavy', now: Date = new Date()): Promise<string> {
   const shared = attached ? `\n\nContenu partagé :\n\"\"\"\n${attached.slice(0, ATTACHED_MAX)}\n\"\"\"` : ''
   const messages = [
-    { role: 'system', content: ANSWER_SYSTEM },
+    { role: 'system', content: ANSWER_SYSTEM + LOOK_RULES },
     { role: 'user', content: `Données de l'app :\n${actx.text}` },
     { role: 'assistant', content: '{"answer":"Compris, j\'ai les données.","refs":[],"actions":[]}' },
-    ...history.slice(-8).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
+    ...history.slice(-6).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
     { role: 'user', content: `${question.slice(0, 1500)}${shared}` },
   ]
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, 'fast'))
-  try {
-    const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, HEAVY_WORDS.test(question) || question.length > 280 || (attached?.length ?? 0) > 3000 ? 'heavy' : 'fast', 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
-    if (!res.ok) throw new AiError(res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
-    return ((await res.json()) as { content?: string }).content ?? ''
-  } catch (e) {
-    if (e instanceof AiError) throw e
-    throw new AiError('IA injoignable (hors ligne ?)', 0)
-  } finally { clearTimeout(timer) }
+  const tier = forceTier ?? (HEAVY_WORDS.test(question) || question.length > 280 || (attached?.length ?? 0) > 3000 ? 'heavy' : 'fast')
+  const send = async (list: ChatMessage[]): Promise<string> => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), aiTimeout(ep, tier))
+    try {
+      const res = await fetchImpl(`${ep.url}/ai/chat`, { method: 'POST', cache: 'no-store', signal: ctrl.signal, body: JSON.stringify({ messages: list, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, tier, 'question') }), headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' } })
+      if (!res.ok) throw new AiError(res.status === 429 ? 'Trop de demandes à l’IA : réessaie dans une minute' : `IA : erreur ${res.status}`, res.status)
+      return ((await res.json()) as { content?: string }).content ?? ''
+    } catch (e) {
+      if (e instanceof AiError) throw e
+      throw new AiError('IA injoignable (hors ligne ?)', 0)
+    } finally { clearTimeout(timer) }
+  }
+  // V0.55 : Jarvis cherche lui-même ce qui lui manque avant de répondre ; ce qu'il a trouvé peut être cité
+  const session = new LookSession(actx.refs, now)
+  const { content } = await converse(messages, session, send)
+  for (const [ref, it] of session.seen) if (!actx.nodes.has(ref)) actx.nodes.set(ref, it)
+  return content
 }
+
+const unsure = (content: string): boolean => /"unsure"\s*:\s*true/.test(content)
 
 /**
  * Répond à une question : d'abord localement (agenda, retard, plan, créneau, suivi, projet, recherche),
@@ -495,16 +510,28 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
     const page = await readLink(ep, link, opts.fetchImpl)
     if (page) attached = pageAsContent(page)
   }
+  let local: Answer | null = null
   if (!opts.preferAi && !focus.length && !attached) {
-    const local = await answerLocally(q, now)
-    if (local) return local
+    local = await answerLocally(q, now)
+    // V0.55 : une règle ne répond à la place de l'IA que si elle explique toute la question
+    if (local && (!ep || coversQuestion(q, local))) return local
   }
   if (ep) {
     try {
-      const actx = await buildAnswerContext(q, history, now, focus, opts.journal)
-      const content = await askAnswer(ep, q, history, actx, opts.fetchImpl, attached)
+      let actx = await buildAnswerContext(q, history, now, focus, opts.journal)
+      let content = await askAnswer(ep, q, history, actx, opts.fetchImpl, attached, undefined, now)
       await bumpAiCount()
-      const r = parseAnswerReply(content, actx, now)
+      let r = parseAnswerReply(content, actx, now)
+      // Rien, ou pas sûr : Sonnet reprend une fois, plutôt qu'une réponse au hasard
+      if (ep.engine !== 'sonnet' && (unsure(content) || (!r.text && !r.commands.length))) {
+        try {
+          const again = await buildAnswerContext(q, history, now, focus, opts.journal)
+          const second = await askAnswer(ep, q, history, again, opts.fetchImpl, attached, 'heavy', now)
+          await bumpAiCount()
+          const better = parseAnswerReply(second, again, now)
+          if (better.text || better.commands.length) { actx = again; content = second; r = better }
+        } catch (e) { if (!r.text) throw e }
+      }
       if (r.text || r.commands.length) {
         const ctx = await buildCtx()
         const actions: AnswerAction[] = r.commands.length ? [{ label: r.commands.length === 1 ? `Appliquer : ${summarize(r.commands, ctx)}` : `Appliquer les ${r.commands.length} actions`, run: () => executePlan({ commands: r.commands }) }] : []
@@ -512,9 +539,11 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
       }
     } catch (e) { await noteAiError(e) }
   }
+  // L'IA n'a pas pu répondre : la réponse de l'iPhone, en disant ce qu'elle vaut
+  if (local) return { ...local, text: `L’IA n’a pas répondu, voici ce que je sais sans elle :\n${local.text}` }
   if (focus.length) {
-    const local = await answerLocally(q, now)
-    if (local) return local
+    const own = await answerLocally(q, now)
+    if (own) return own
     return { intent: 'none', text: ep ? 'L’IA n’a pas répondu. Voici ce que tu as mentionné :' : 'Sans IA, je ne peux pas raisonner sur un objet précis. Le voici :', items: focus.map((m) => ({ type: m.type, id: m.id, label: m.label })), actions: [] }
   }
   const words = normalizePhrase(q).split(' ').filter((w) => w.length > 3).join(' ')
@@ -527,7 +556,8 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
 export async function isQuestionFor(text: string, now: Date = new Date()): Promise<boolean> {
   // « où on dort jeudi », « reste à réserver », « combien de focus cette semaine » : questions même sans « ? » (dictée)
   const { detectTripIntent } = await import('./tripAnswer')
-  if (detectTripIntent(text, now) || /\b(combien|bilan|temps)\b.*\b(focus|pomodoros?)\b/.test(s(stripWake(text)))) return true
+  // « il faut réserver un hôtel à Pakbeng » est une tâche ; « reste à réserver » est une question
+  if ((detectTripIntent(text, now) && (isQuestion(text) || !unexplained(text).length)) || /\b(combien|bilan|temps)\b.*\b(focus|pomodoros?)\b/.test(s(stripWake(text)))) return true
   const { detectMore } = await import('./answerMore')
   if (await detectMore(text, now)) return true
   if (!isQuestion(text)) return false

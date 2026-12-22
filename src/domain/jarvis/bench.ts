@@ -7,6 +7,7 @@ import { getMeta, setMeta } from '../actions'
 import { nowIso } from '../../lib/ids'
 import { askAi, type AiEndpoint, type AiEngine } from './ai'
 import { isQuestionFor } from './answer'
+import { plainCommand } from './gate'
 import { getJournal } from './journal'
 import { parseRemember } from './memory'
 import { parseCommand, stripWake } from './parse'
@@ -38,6 +39,15 @@ export const BASE_CASES: BenchCase[] = [
   { said: 'il faudrait que je pense à réserver le restaurant pour l’anniversaire de Léa vendredi, assez urgent', expect: ['task'] },
   { said: 'j’ai fait 30 minutes de sport', expect: ['increment'] },
   { said: 'fais-moi le bilan', expect: ['digest'] },
+  // V0.55 : comprendre toute la phrase (vérifier n'est pas refaire, une condition ou une exception compte)
+  { said: 'tu as bien pris en compte la dernière version de mon carnet', expect: ['question'] },
+  { said: 'pourquoi tu as créé cette tâche ?', expect: ['question'] },
+  { said: 'que faire si on rate le bus ?', expect: ['question'] },
+  { said: 'il faut réserver un hôtel à Pakbeng pour le 26', expect: ['task'] },
+  { said: 'mets du lait dans les courses mais pas de beurre', expect: ['listAdd'] },
+  { said: 'ajoute dans les courses ce qu’il faut pour un pad thaï pour deux', expect: ['listAdd'] },
+  { said: 'crée un projet Dessin avec une première tâche pour commencer', expect: ['project', 'task'] },
+  { said: 'rappelle-moi la veille du 5 janvier de préparer mon sac', expect: ['task'] },
 ]
 
 const set = (a: string[]) => [...new Set(a)].sort().join('+')
@@ -51,7 +61,7 @@ export async function dryRun(said: string, ep: AiEndpoint | null, now: Date = ne
   if (parseRemember(clean)) return { kinds: ['remember'], ai: false }
   const ctx = await buildCtx(now)
   const local = parseCommand(clean, ctx, now)
-  if (local && local.kind !== 'task') return { kinds: [local.kind === 'batch' ? 'batch' : local.kind], ai: false }
+  if (local && local.kind !== 'task' && (!ep || plainCommand(clean, local))) return { kinds: [local.kind === 'batch' ? 'batch' : local.kind], ai: false }
   if (!ep) return { kinds: local ? [local.kind] : ['none'], ai: false }
   const plan = await askAi(ep, clean, ctx, now)
   const kinds = plan.commands.flatMap((c) => (c.kind === 'batch' ? c.commands.map((x) => x.kind) : [c.kind]))

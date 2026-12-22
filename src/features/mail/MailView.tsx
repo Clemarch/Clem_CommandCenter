@@ -89,8 +89,9 @@ export function MailView() {
       setData(withoutQueued(list, await queuedIds())); setOffline('')
       if (v === 'todo' || v === 'important') whenIdle(() => void prefetchMail(list).catch(() => 0))
     } catch (e) {
-      const cached = await cachedMail(v, a)
-      if (cached) setData(withoutQueued(cached, await queuedIds()))
+      // Copie locale illisible (base refermée) : la liste reste telle quelle, sans erreur
+      const cached = await cachedMail(v, a).then(async (c) => (c ? withoutQueued(c, await queuedIds()) : null)).catch(() => null)
+      if (cached) setData(cached)
       setOffline(isNetworkError(e) ? 'pas de réseau' : e instanceof Error ? e.message : 'Hors ligne')
     } finally { setLoading(false) }
   }, [])

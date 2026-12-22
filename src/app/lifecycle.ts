@@ -61,6 +61,12 @@ export function useBoot(): { ready: boolean; error?: string } {
         const r = await import('../domain/jarvis/hygiene').then((m) => m.repairV046()).catch(() => null)
         if (r) announce([r])
       }
+      // V0.55 : une fois, les tâches tirées d'un carnet reprennent les mots du carnet (titres coupés ou réécrits)
+      if (!(await getMeta('tripTitles55'))) {
+        await setMeta('tripTitles55', nowIso())
+        const r = await import('../domain/tripTitles').then((m) => m.repairTripTitles()).catch(() => null)
+        if (r?.count) announce([{ ok: true, message: `${r.count} titre${r.count > 1 ? 's' : ''} de tâche remis dans les mots du carnet (ex. « ${r.example} »)`, undo: r.undo }])
+      }
       // V0.44 : une fois, « Tâche : appeler maman » devient « Appeler maman » dans les tâches déjà créées
       const fixed = await repairTaskLabels().catch(() => 0)
       if (fixed) announce([{ ok: true, message: `${fixed} titre${fixed > 1 ? 's' : ''} de tâche nettoyé${fixed > 1 ? 's' : ''} (plus de « Tâche : » en tête)` }])
