@@ -57,7 +57,7 @@ export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'd
 }
 
 /**
- * V0.55 : un titre venu d'un carnet garde ses mots, et un titre raccourci laisse l'original dans les détails :
+ * V0.56 : un titre venu d'un carnet garde ses mots, et un titre raccourci laisse l'original dans les détails :
  * « Préparer le visa lao » ne disait plus qu'il fallait des dollars et une photo.
  */
 export function keepTitles(commands: Command[], tasks: Array<Pick<Task, 'id' | 'title' | 'details'>>, fromDoc: Set<string>): Command[] {

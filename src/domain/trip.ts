@@ -180,11 +180,11 @@ function fullTitle(raw: string): string {
   return cap(/^(?:les?|la|l'|l’|un|une|des|le\s)/i.test(t) ? `Réserver ${t}` : t)
 }
 const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 3).replace(/\s+\S*$/, '')}…` : t)
-/** Le titre d'avant la V0.55 : il ne sert plus qu'à la clé, pour retrouver les tâches déjà créées. */
+/** Le titre d'avant la V0.56 : il ne sert plus qu'à la clé, pour retrouver les tâches déjà créées. */
 const keyTitle = (raw: string) => clip(fullTitle(raw), 110)
 
 /**
- * V0.55 : un titre trop long garde des morceaux entiers de la phrase du carnet, dans ses mots (le reste est dans les détails).
+ * V0.56 : un titre trop long garde des morceaux entiers de la phrase du carnet, dans ses mots (le reste est dans les détails).
  * « Prévoir des dollars pour le visa lao, une photo chacun, des bahts pour la navette » → « Prévoir des dollars, une photo chacun, des bahts ».
  */
 export function fitTitle(raw: string, max = 90): string {

@@ -810,7 +810,7 @@ export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = 
     const res = await post(ep, '/ai/chat', body, 'application/json', fetchImpl, aiTimeout(ep, tier))
     return ((await res.json()) as { content?: string }).content ?? ''
   }
-  // V0.55 : pour une demande de l'utilisateur, l'IA peut chercher dans l'app avant d'agir (pas pour un e-mail ou un partage reçu)
+  // V0.56 : pour une demande de l'utilisateur, l'IA peut chercher dans l'app avant d'agir (pas pour un e-mail ou un partage reçu)
   let content: string
   if (feature === undefined) {
     const { converse, LookSession, LOOK_RULES } = await import('./lookup')

@@ -1,5 +1,5 @@
 /**
- * Titres des tâches tirées d'un carnet (V0.55) : ils restent dans les mots du document.
+ * Titres des tâches tirées d'un carnet (V0.56) : ils restent dans les mots du document.
  *
  * L'hygiène des données raccourcissait seule les titres trop longs : « Prévoir des dollars américains pour le visa lao,
  * une photo d'identité chacun… » devenait « Préparer le visa lao », et ce qu'il fallait préparer disparaissait du titre.

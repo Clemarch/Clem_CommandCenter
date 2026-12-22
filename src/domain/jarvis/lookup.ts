@@ -1,5 +1,5 @@
 /**
- * Jarvis va voir par lui-même (V0.55).
+ * Jarvis va voir par lui-même (V0.56).
  *
  * Avant, l'iPhone devinait à l'avance ce que l'IA devait savoir, puis elle répondait en une fois : une info absente
  * de l'extrait n'existait pas pour elle. Maintenant elle peut demander, avant de répondre ou d'agir :

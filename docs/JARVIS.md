@@ -2,7 +2,7 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.55 : Jarvis lit toute la phrase et va voir avant de répondre
+## V0.56 : Jarvis lit toute la phrase et va voir avant de répondre
 
 - **Les règles n'ont plus le dernier mot.** Avant, une règle qui reconnaissait un bout de phrase répondait pour toute la phrase (« … en lien avec la v12 ? » donnait « Je ne trouve rien sur « v12 » », sans que l'IA soit consultée). Quand l'IA est là, une règle ne répond que si elle explique toute la phrase : « j'ai quoi demain ? », « ajoute du lait aux courses » restent instantanés. Une condition, une raison, une exception ou une vérification va à l'IA. Hors ligne, rien ne change. Le tri est dans `gate.ts`.
 - **Jarvis cherche lui-même.** L'IA peut demander à l'app, jusqu'à 3 fois avant de répondre : chercher des mots partout (tâches faites comprises, notes, PDF, listes, agenda, Inbox), lire un objet en entier, voir l'agenda entre deux dates, relire son propre journal, vérifier l'état du voyage (version, import, ce qui est ou non dans le Calendrier). Lecture seule ; les documents verrouillés et les notes non partagées restent fermés ; un e-mail ou un partage reçu ne peut rien faire chercher. Voir `lookup.ts`.

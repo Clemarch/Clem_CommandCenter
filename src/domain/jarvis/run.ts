@@ -840,7 +840,7 @@ function unreadLabel(url: string): string {
   } catch { return 'Lien (non lu)' }
 }
 
-/** V0.55 : « Pakbeng » ne va pas dans le projet Thaïlande, sauf si tu nommes ce projet toi-même. */
+/** V0.56 : « Pakbeng » ne va pas dans le projet Thaïlande, sauf si tu nommes ce projet toi-même. */
 export async function inRightCountry(commands: Command[], said: string): Promise<Command[]> {
   if (!commands.some((c) => (c.kind === 'task' || c.kind === 'note') && c.projectId)) return commands
   const projects = await currentDb().projects.filter((p) => !p.deletedAt).toArray()
@@ -1127,7 +1127,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   // Objet ouvert à l'écran (cité d'office) : une action claire s'applique à lui, sinon la phrase suit le chemin normal
   const soft = objects.length > 0 && objects.every((o) => o.auto)
   const softAny = soft && clean && !attached ? parseFocused(clean, objects, ctx, opts.now) : null
-  // V0.55 : « c'est fait mais il manque l'attestation » : une phrase nuancée va d'abord à l'IA, la règle reste en secours
+  // V0.56 : « c'est fait mais il manque l'attestation » : une phrase nuancée va d'abord à l'IA, la règle reste en secours
   const aiReady = Boolean(await aiEndpoint())
   const softCmd = softAny && (!aiReady || plainCommand(clean, softAny)) ? softAny : null
 
@@ -1225,7 +1225,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     // (« assez important », « pour fin de journée ») ; le découpage local reste en secours, hors ligne ou IA coupée.
     // V0.49 : une délégation ou une réponse attendue reconnue reste locale (l'IA en ferait une tâche ordinaire)
     const preferAi = cmd?.kind === 'task' && !cmd.waitingOn
-    // V0.55 : un ordre nuancé (condition, exception, raison) aussi : la règle n'en lirait qu'un bout
+    // V0.56 : un ordre nuancé (condition, exception, raison) aussi : la règle n'en lirait qu'un bout
     const nuanced = Boolean(cmd && aiReady && !plainCommand(clean, cmd))
     if (!result && clean && (!cmd || preferAi || nuanced || looksMulti(clean))) {
       const plan = await tryAi(clean, ctx, opts.now)

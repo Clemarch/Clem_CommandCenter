@@ -39,7 +39,7 @@ export const BASE_CASES: BenchCase[] = [
   { said: 'il faudrait que je pense à réserver le restaurant pour l’anniversaire de Léa vendredi, assez urgent', expect: ['task'] },
   { said: 'j’ai fait 30 minutes de sport', expect: ['increment'] },
   { said: 'fais-moi le bilan', expect: ['digest'] },
-  // V0.55 : comprendre toute la phrase (vérifier n'est pas refaire, une condition ou une exception compte)
+  // V0.56 : comprendre toute la phrase (vérifier n'est pas refaire, une condition ou une exception compte)
   { said: 'tu as bien pris en compte la dernière version de mon carnet', expect: ['question'] },
   { said: 'pourquoi tu as créé cette tâche ?', expect: ['question'] },
   { said: 'que faire si on rate le bus ?', expect: ['question'] },

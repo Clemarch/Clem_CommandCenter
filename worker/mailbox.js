@@ -310,7 +310,7 @@ async function handleAi(request, env, path, fetchImpl) {
     try {
       const out = await claudeWithEscalation(env, fetchImpl, {
         model: claudeModelFor(env, input), feature, json: input.json === true && !search, system, messages: conv,
-        maxTokens: Math.min(16000, wanted + 4000), // V0.55 : comprendre une phrase ou une question demande un peu de réflexion ; le tri et les résumés restent au plus léger
+        maxTokens: Math.min(16000, wanted + 4000), // V0.56 : comprendre une phrase ou une question demande un peu de réflexion ; le tri et les résumés restent au plus léger
         effort: input.tier === 'heavy' || feature === 'commande' || feature === 'question' ? 'medium' : 'low',
         ...(search ? { tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 3 }] } : {}),
       })

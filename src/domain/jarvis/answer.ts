@@ -67,7 +67,7 @@ export function isQuestion(text: string): boolean {
   const t = s(stripWake(text))
   if (!t) return false
   if (t.endsWith('?')) return true
-  // V0.55 : dictées sans « ? » : « où on dort à Chiang Rai », « tu as bien pris en compte la v12 », « on part à quelle heure »
+  // V0.56 : dictées sans « ? » : « où on dort à Chiang Rai », « tu as bien pris en compte la v12 », « on part à quelle heure »
   if (/^(?:où|ou est|ou on)(?=\s)/i.test(stripWake(text).trim()) || /^(?:c'est quoi|tu as|t'as|as[- ]tu|a quelle heure|il y a quoi|y a[- ]t[- ]il|on \w+ (?:quand|ou|quoi|comment|a quelle heure))\b/.test(t)) return true
   return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|lis|relis|que dit|qu'y a|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
     || /\b(j'ai quoi|au programme|en retard|on en est|j'en suis)\b/.test(t)
@@ -483,7 +483,7 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
       throw new AiError('IA injoignable (hors ligne ?)', 0)
     } finally { clearTimeout(timer) }
   }
-  // V0.55 : Jarvis cherche lui-même ce qui lui manque avant de répondre ; ce qu'il a trouvé peut être cité
+  // V0.56 : Jarvis cherche lui-même ce qui lui manque avant de répondre ; ce qu'il a trouvé peut être cité
   const session = new LookSession(actx.refs, now)
   const { content } = await converse(messages, session, send)
   for (const [ref, it] of session.seen) if (!actx.nodes.has(ref)) actx.nodes.set(ref, it)
@@ -513,7 +513,7 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
   let local: Answer | null = null
   if (!opts.preferAi && !focus.length && !attached) {
     local = await answerLocally(q, now)
-    // V0.55 : une règle ne répond à la place de l'IA que si elle explique toute la question
+    // V0.56 : une règle ne répond à la place de l'IA que si elle explique toute la question
     if (local && (!ep || coversQuestion(q, local))) return local
   }
   if (ep) {

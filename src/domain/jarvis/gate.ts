@@ -1,5 +1,5 @@
 /**
- * Qui décide : une règle de l'iPhone ou l'IA ? (V0.55)
+ * Qui décide : une règle de l'iPhone ou l'IA ? (V0.56)
  *
  * Les règles reconnaissaient un bout de phrase et répondaient pour toute la phrase : « que faire si on rate le bus ? »
  * donnait la première tâche du jour, « … en lien avec la v12 ? » cherchait le mot « v12 » et concluait « je ne trouve rien ».

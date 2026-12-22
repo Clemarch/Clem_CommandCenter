@@ -34,7 +34,7 @@ export async function loadCheckInput() {
 /** Passe les contrôles et garde le résultat (meta `dataCheck`). */
 export async function computeDataCheck(now: Date = new Date()): Promise<DataCheck> {
   const input = await loadCheckInput()
-  // V0.55 : un titre venu d'un carnet garde ses mots, même long
+  // V0.56 : un titre venu d'un carnet garde ses mots, même long
   const fromDoc = await import('../tripTitles').then((m) => m.tripTaskIds())
   const findings = checkData(input, now).flatMap((f) => {
     if (f.id !== 'longTitle') return [f]

@@ -49,10 +49,10 @@ function fakeAi(...answers: unknown[]) {
 }
 const last = (s: Sent) => s.messages.at(-1)!.content
 
-describe('V0.55 : Jarvis comprend toute la phrase et va voir', () => {
+describe('V0.56 : Jarvis comprend toute la phrase et va voir', () => {
   let db: CockpitDB
   beforeEach(async () => {
-    db = new CockpitDB(`v55-${Math.random()}`)
+    db = new CockpitDB(`v56-${Math.random()}`)
     A.useDb(db)
     await seed(db)
     resetGraphCache()
@@ -180,10 +180,10 @@ describe('V0.55 : Jarvis comprend toute la phrase et va voir', () => {
   })
 })
 
-describe('V0.55 : les recherches', () => {
+describe('V0.56 : les recherches', () => {
   let db: CockpitDB
   const session = () => new LookSession({ L: [], I: [], R: [], P: [], T: [], N: [], E: [] }, NOW)
-  beforeEach(async () => { db = new CockpitDB(`v55b-${Math.random()}`); A.useDb(db); await seed(db); resetGraphCache() })
+  beforeEach(async () => { db = new CockpitDB(`v56b-${Math.random()}`); A.useDb(db); await seed(db); resetGraphCache() })
 
   it('lit les demandes de l’IA et ignore le reste', () => {
     expect(parseLooks('{"look":[{"find":" visa "},{"read":"n3"},{"agenda":"2026-12-24"},{"log":""},{"trip":true},{"rm":"x"}]}')).toHaveLength(4)
@@ -222,7 +222,7 @@ describe('V0.55 : les recherches', () => {
   })
 })
 
-describe('V0.55 : qui décide', () => {
+describe('V0.56 : qui décide', () => {
   it('une règle n’a le dernier mot que si elle explique toute la phrase', () => {
     const a = { text: 'Rien en retard.', intent: 'late', items: [], actions: [] }
     expect(coversQuestion('qu’est-ce qui est en retard ?', a)).toBe(true)
@@ -237,9 +237,9 @@ describe('V0.55 : qui décide', () => {
   })
 })
 
-describe('V0.55 : les tâches d’un carnet gardent ses mots', () => {
+describe('V0.56 : les tâches d’un carnet gardent ses mots', () => {
   let db: CockpitDB
-  beforeEach(async () => { db = new CockpitDB(`v55c-${Math.random()}`); A.useDb(db); await seed(db); resetGraphCache() })
+  beforeEach(async () => { db = new CockpitDB(`v56c-${Math.random()}`); A.useDb(db); await seed(db); resetGraphCache() })
 
   it('un titre long garde des morceaux entiers, jamais une phrase coupée', () => {
     const t = parseTrip(CARNET)!.todos[0]

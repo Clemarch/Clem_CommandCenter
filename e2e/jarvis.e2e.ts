@@ -1,7 +1,7 @@
 import { BOX, mockMailbox } from './mailbox'
 import { expect, openApp, setMeta, test } from './fixtures'
 
-/** V0.55 : « tu as bien fait… ? » : l'IA cherche dans l'app, puis répond ; plus de « Je ne trouve rien sur « v12 » ». */
+/** V0.56 : « tu as bien fait… ? » : l'IA cherche dans l'app, puis répond ; plus de « Je ne trouve rien sur « v12 » ». */
 test('Jarvis vérifie dans l’app avant de répondre', async ({ page }) => {
   await mockMailbox(page)
   const sent: string[] = []
