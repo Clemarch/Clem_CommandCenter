@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, Resolution, ResolutionEntry, Task } from '../../db/types'
-import { activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, leftForToday, localBriefing, radar, streakCards } from './dashboard'
+import { activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, introLines, leftForToday, radar, streakCards } from './dashboard'
 
 const NOW = new Date(2026, 11, 7, 10, 0) // lundi 7 déc. 2026 10:00
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -116,15 +116,34 @@ describe('projets, suivis, bilan', () => {
     const review = dayReview(tasks, [res()], [{ id: 'e', resolutionId: 'r1', at: at(7, 12), delta: 1 }], evening)
     expect(review.done).toHaveLength(1)
     expect(review.progressed).toEqual(['Sport'])
-    const text = localBriefing({ part: 'evening', focus: [], radar: [], agenda: agendaOfDay([], evening), review, now: evening })
-    expect(text).toBe('1 tâche faite, Sport avancé aujourd\'hui. 2 tâches restent : tu peux tout reporter à demain, sans culpabilité.')
+    expect(introLines({ part: 'evening', focus: [], agenda: agendaOfDay([], evening), review, now: evening }).map((l) => `${l.when} : ${l.text}`))
+      .toEqual(['Fait : 1 tâche, Sport', 'Reste : 2 tâches'])
   })
-  it('briefing du matin', () => {
-    const tasks = [task({ title: 'Déclarer les impôts', importance: 3, urgency: 3, hardDeadline: at(8, 9) })]
-    const focus = focusOfDay(tasks, NOW)
-    const r = radar({ tasks, projects: [], resolutions: [], entries: [], now: NOW })
-    const text = localBriefing({ part: 'morning', focus, radar: r, agenda: agendaOfDay(tasks, NOW), review: dayReview(tasks, [], [], NOW), now: NOW })
-    expect(text).toBe('1 chose compte aujourd\'hui, dont déclarer les impôts (deadline demain). Prochain créneau libre : 10 h–20 h.')
+  it('V0.60 introduction : le moment, la suite, puis deux tâches au plus, chacune avec son échéance', () => {
+    const now = new Date(2026, 11, 23, 15, 48)
+    const iso = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).toISOString()
+    const events = [
+      { id: 'e1', title: 'Le Doi Inthanon, toit de la Thaïlande', start: iso(23, 7), end: iso(23, 18), program: 'fixed' as const },
+      { id: 'e2', title: 'Massage', start: iso(23, 19, 30), end: iso(23, 22, 30) },
+    ]
+    const focus = [
+      task({ id: 'bus', title: 'Réserver le bus Green Bus du 24', hardDeadline: iso(22, 12) }),
+      task({ id: 'car', title: 'Réserver la voiture', hardDeadline: iso(23, 20) }),
+      task({ id: 'x', title: 'Troisième' }),
+    ]
+    const lines = introLines({ part: 'day', focus, agenda: agendaOfDay(focus, now, { events }), review: dayReview(focus, [], [], now), now })
+    expect(lines.map((l) => [l.when, l.text, !!l.late, l.taskId])).toEqual([
+      ['Jusqu’à 18h', 'Le Doi Inthanon', false, undefined],
+      ['À 19h30', 'Massage', false, undefined],
+      ['En retard', 'Réserver le bus Green Bus du 24', true, 'bus'],
+      ['Avant 20h', 'Réserver la voiture', false, 'car'],
+    ])
+  })
+  it('V0.60 introduction : une tâche déjà à l’agenda n’est pas répétée, une journée vide ne donne rien', () => {
+    const t = task({ id: 'a', title: 'Appeler', dueAt: at(7, 15) })
+    const review = dayReview([], [], [], NOW)
+    expect(introLines({ part: 'morning', focus: [t], agenda: agendaOfDay([t], NOW), review, now: NOW }).map((l) => l.when)).toEqual(['À 15h'])
+    expect(introLines({ part: 'morning', focus: [], agenda: agendaOfDay([], NOW), review, now: NOW })).toEqual([])
   })
   it('après minuit, « tout reporter » ne touche pas aux tâches du matin qui vient', () => {
     const night = new Date(2026, 11, 7, 1, 30)

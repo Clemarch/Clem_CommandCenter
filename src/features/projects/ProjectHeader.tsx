@@ -10,11 +10,11 @@ export function ProjectHeader({ d, look, now, onBack, onMore, preview }: { d: Pa
   const round = 'flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#1c1c1e] shadow-sm active:opacity-70'
   const Name = preview ? 'p' : 'h1'
   return (
-    <header className="relative overflow-hidden" style={{ height: preview ? 250 : 'calc(var(--sat) + 250px)', background: color }}>
+    <header className="relative overflow-hidden" style={{ height: 250, marginTop: preview ? undefined : 'var(--top)', background: color }}>
       <Cover p={p} trip={!!d.trip} className="absolute inset-0 h-full w-full" />
       <div className="absolute inset-x-0 bottom-0 h-[150px]" style={{ background: `linear-gradient(to top, ${color} 28%, color-mix(in srgb, ${color} 78%, transparent) 62%, transparent)` }} />
       {!preview && (
-        <div className="absolute inset-x-3 flex justify-between" style={{ top: 'calc(var(--sat) + 8px)' }}>
+        <div className="absolute inset-x-3 top-2 flex justify-between">
           <button type="button" onClick={onBack} aria-label="Retour" className={round}><IconBack /></button>
           <button type="button" onClick={onMore} aria-label="Réglages du projet" className={round}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg></button>
         </div>

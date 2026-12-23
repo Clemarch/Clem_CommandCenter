@@ -27,10 +27,9 @@ import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
 import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
 import {
-  activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, localBriefing, programLine, radar, streakCards,
-  type Agenda, type CalEvent, type DayPart, type ProjectCard, type RadarItem, type StreakCard,
+  activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, introLines, radar, streakCards,
+  type Agenda, type CalEvent, type DayPart, type IntroLine, type ProjectCard, type RadarItem, type StreakCard,
 } from '../../domain/rules/dashboard'
-import { cachedAiBriefing } from '../../domain/jarvis/run'
 import { askJarvis } from '../jarvis/JarvisChat'
 import { isStandalone, versionLabel } from '../../lib/version'
 import { levelColor } from '../../ui/primitives'
@@ -141,8 +140,7 @@ export function DashboardView() {
       focus, today, agenda, radar: r, review, tomorrow, pick,
       projects: activeProjects(projects, tasks, now),
       streaks: streakCards(resolutions, entries, now),
-      briefing: localBriefing({ part, focus, radar: r, agenda, review, now }),
-      facts: briefingFacts(part, focus, agenda, r, review, tomorrow, now),
+      intro: introLines({ part, focus, agenda, review, now }),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, minute, part, pace])
@@ -151,20 +149,7 @@ export function DashboardView() {
   useEffect(() => { noteLaunch(APP_VERSION) }, [])
   const [seg, setSegState] = useState<Seg>(() => (localStorage.getItem('cockpit.view') as Seg | null) ?? 'today')
   const setSeg = (v: Seg) => { setSegState(v); localStorage.setItem('cockpit.view', v) }
-  const [aiText, setAiText] = useState<string | null>(null)
   const [newEvent, setNewEvent] = useState(false)
-  const day = format(now, 'yyyy-MM-dd')
-  const hasData = data.tasks.length + data.resolutions.length > 0
-  useEffect(() => {
-    if (!hasData) return
-    let alive = true
-    // V0.21 : le texte suit les tâches (une tâche supprimée ou faite change le résumé) ; l'IA est rappelée au plus toutes les 10 min,
-    // entre-temps c'est le résumé local, toujours à jour
-    setAiText(null)
-    const t = window.setTimeout(() => void cachedAiBriefing(view.facts, part, day).then((x) => { if (alive) setAiText(x) }), 1200)
-    return () => { alive = false; window.clearTimeout(t) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part, day, hasData, view.facts])
 
   const inboxCount = data.inbox.length
   // V0.59 : tout ce qui attend une décision (captures, propositions, questions, événements), sur une seule page
@@ -241,10 +226,7 @@ export function DashboardView() {
           </button>
         )}
         {/* V0.39 : plus de barre Jarvis ici : le bouton flottant Jarvis (et le micro) reste toujours à portée */}
-        <p className="mt-1 px-1 text-[16px] leading-snug" aria-live="polite">
-          {aiText ?? view.briefing}
-          {waiting > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'jarvis' })}>{waiting} à décider ›</button>}
-        </p>
+        <Intro lines={view.intro} waiting={waiting} onTask={(id) => push({ kind: 'task', id })} onDecide={() => push({ kind: 'jarvis' })} />
         {/* V0.39 : la vue (Aujourd’hui, Calendrier, Tâches) se choisit d'un rond en entonnoir, à côté des raccourcis */}
         <div className="mt-3 flex items-center gap-1.5">
           <ViewFilter seg={seg} onSeg={setSeg} today={view.today.length} />
@@ -299,25 +281,30 @@ export function DashboardView() {
   )
 }
 
-/** Faits envoyés à l'IA pour écrire le briefing : titres et horaires seulement. */
-export function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarItem[], review: ReturnType<typeof dayReview>, tomorrow: number, now: Date): string {
-  const lines = [`Moment : ${part === 'morning' ? 'matin' : part === 'day' ? 'journée' : 'soir'}, ${format(now, "EEEE d MMMM, HH'h'mm", { locale: fr })}`]
-  if (focus.length) lines.push('Tâches à faire en priorité : ' + focus.map((t) => `« ${t.title} »`).join(' ; '))
-  const events = agenda.items.filter((i) => !i.program)
-  // V0.51 : en voyage, le moment en cours et le suivant (le programme entier est dans l'agenda)
-  const trip = programLine(agenda, now)
-  if (trip) lines.push(`Programme du voyage : ${trip}`)
-  if (events.length) lines.push('Agenda : ' + events.map((i) => `${hm(i.start)} ${i.title}`).join(' ; '))
-  if (agenda.free[0]) lines.push(`Prochain créneau libre : ${hm(agenda.free[0].start)}–${hm(agenda.free[0].end)}`)
-  // V0.58 : « Réserver le bus (en retard) » devenait « le bus est en retard » : le retard est dit de la tâche, pas de son sujet
-  const kind = (x: RadarItem) => (x.target.kind === 'task' ? 'la tâche' : x.target.kind === 'project' ? 'le projet' : x.target.kind === 'resolution' ? 'le suivi' : '')
-  if (r.length) lines.push('À surveiller : ' + r.slice(0, 4).map((x) => (kind(x) ? `${kind(x)} « ${x.label} » n’est pas terminé${x.target.kind === 'task' ? 'e' : ''} : ${x.detail}` : `${x.label} : ${x.detail}`)).join(' ; '))
-  if (part === 'evening') {
-    lines.push(`Fait aujourd'hui : ${review.done.length} tâche(s)${review.done.length ? ' : ' + review.done.slice(0, 3).map((t) => t.title).join(' ; ') : ''}`)
-    if (review.progressed.length) lines.push(`Suivis avancés : ${review.progressed.join(', ')}`)
-    lines.push(`Reste prévu aujourd'hui : ${review.leftToday.length} ; prévu demain : ${tomorrow}`)
-  }
-  return lines.join('\n')
+/** V0.60 : l'introduction en lignes courtes : quand à gauche, quoi à droite. Une tâche s'ouvre au toucher. */
+function Intro({ lines, waiting, onTask, onDecide }: { lines: IntroLine[]; waiting: number; onTask: (id: string) => void; onDecide: () => void }) {
+  const row = 'grid w-full grid-cols-[104px_1fr] items-baseline py-1.5 text-left'
+  const when = 'text-[14px]'
+  const body = (l: IntroLine) => (
+    <>
+      <span className={`num ${when} ${l.late ? 'font-semibold text-late' : 'text-ink-2'}`}>{l.when}</span>
+      <span className="line-clamp-2 text-[16px] leading-snug font-semibold">{l.text}</span>
+    </>
+  )
+  return (
+    <section aria-label="En bref" className="mt-2 px-1">
+      {lines.map((l) => l.taskId
+        ? <button key={l.key} className={`${row} active:opacity-70`} onClick={() => onTask(l.taskId!)}>{body(l)}</button>
+        : <div key={l.key} className={row}>{body(l)}</div>)}
+      {!lines.length && <p className="py-1.5 text-[16px] text-ink-2">Rien ne presse pour le moment.</p>}
+      {waiting > 0 && (
+        <button className={`${row} active:opacity-70`} onClick={onDecide}>
+          <span className={`${when} text-ink-2`}>Jarvis</span>
+          <span className="text-[16px] font-semibold text-accent">{waiting} à décider ›</span>
+        </button>
+      )}
+    </section>
+  )
 }
 
 /** En voyage : le programme du jour tiré du carnet (où on dort, demain), le PDF à la bonne page. */

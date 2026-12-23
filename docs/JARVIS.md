@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.60 : un accueil lisible
+
+- **L'introduction du Cockpit tient en lignes courtes** : quand à gauche, quoi à droite (le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste). Toucher une tâche l'ouvre. Elle est écrite sur l'iPhone, sans appel à l'IA.
+- **Le haut des pages n'est plus flou.** iOS 26 et 27 floutent le haut des apps installées ; une bande opaque fixée au bord (`.top-edge`, `src/index.css`) les en empêche.
+
 ## V0.59 : la page « Jarvis »
 
 Une seule page dit où en est Jarvis. On l'ouvre par « N à décider › » sur l'accueil, par « Activité de Jarvis » en bas de l'accueil, ou par « Activité » en haut de la conversation.
