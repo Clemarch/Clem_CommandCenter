@@ -3,7 +3,7 @@ import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
 import * as A from '../actions'
 import { buildContext, buildMessages, dateOf, looksMulti, parseAiReply } from './ai'
-import { buildCtx, runJarvis, runPendingJarvisInbox, applyInboxPlan, cachedAiBriefing } from './run'
+import { buildCtx, runJarvis, runPendingJarvisInbox, applyInboxPlan } from './run'
 
 const NOW = new Date(2026, 11, 6, 17, 0)
 
@@ -226,18 +226,6 @@ describe('Jarvis IA : dans l’app', () => {
     expect(r2.message).toBe('E-mail · Ta commande est expédiée, rien à faire.')
     expect((await db.inbox.get(id))!.status).toBe('triaged')
     expect(await db.notes.count()).toBe(0)
-  })
-
-  it('briefing IA : mêmes faits → même texte ; faits changés → texte local (null) jusqu’au prochain appel, sans IA → null', async () => {
-    reply = new Response(JSON.stringify({ content: '« Trois choses comptent, commence par les impôts. »' }), { status: 200 })
-    const t1 = await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')
-    expect(t1).toBe('Trois choses comptent, commence par les impôts.')
-    expect(await cachedAiBriefing('Focus : Impôts', 'morning', '2026-12-07')).toBe(t1)
-    // Une tâche supprimée change les faits : plus l'ancien texte, le résumé local prend le relais
-    expect(await cachedAiBriefing('Focus : autre', 'morning', '2026-12-07')).toBeNull()
-    expect(calls).toHaveLength(1)
-    await db.meta.put({ key: 'aiEnabled', value: false })
-    expect(await cachedAiBriefing('x', 'evening', '2026-12-07')).toBeNull()
   })
 
   it('tout reporter à demain : un seul Annuler', async () => {

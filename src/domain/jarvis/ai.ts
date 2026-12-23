@@ -949,18 +949,3 @@ export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch):
     return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [], ...(j.month ? { month: j.month } : {}) }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
 }
-
-/**
- * Briefing écrit par l'IA (une ou deux phrases, tutoiement).
- * N'envoie que des titres de tâches, l'agenda du jour et le radar : jamais les notes.
- */
-export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' | 'day' | 'evening', fetchImpl: typeof fetch = fetch): Promise<string> {
-  const moment = part === 'morning' ? 'le matin, pour lancer la journée' : part === 'day' ? 'en journée, pour recentrer' : 'le soir, pour faire le bilan sans culpabiliser'
-  const messages = [
-    { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Un retard ou une date limite dépassée est celui de la tâche à faire, jamais de ce dont elle parle : pour « Réserver le bus du 24 », écris « il reste à réserver le bus du 24, c'était à faire hier », jamais « le bus est en retard ». Réponds avec le texte seul.` },
-    { role: 'user', content: facts.slice(0, 3000) },
-  ]
-  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast', 'briefing') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
-  const { content } = (await res.json()) as { content: string }
-  return (content ?? '').replace(/^["«\s]+|["»\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
-}

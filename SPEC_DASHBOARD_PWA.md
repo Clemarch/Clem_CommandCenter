@@ -107,7 +107,7 @@ Les ajouts de la v7 sont signalés par **[v7]**.
 ## [v11] V0.5 : Voir (accueil tableau de bord)
 
 - **L'onglet Cockpit devient un tableau de bord** (`src/features/dashboard/DashboardView.tsx`), règles pures et testées dans `src/domain/rules/dashboard.ts`. L'ancienne liste par sections reste à un tap : « Toutes les tâches ».
-- **Briefing** en une ou deux phrases. Écrit localement, et reformulé par Jarvis IA quand elle est active (au plus 3 appels par jour, un par moment ; seuls des titres de tâches, l'agenda et le radar sont envoyés, jamais les notes).
+- **Introduction** en lignes courtes (V0.61) : quand à gauche, quoi à droite : le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste. Écrite sur l'iPhone, sans appel à l'IA ; toucher une tâche l'ouvre.
 - **Agenda du jour** : frise 8 h–20 h, tâches à heure précise (30 min par défaut), deadlines du jour, créneaux libres d'au moins 1 h, trait rouge « maintenant ». Les événements iOS arrivent en V0.6.
 - **Focus du jour** : 3 tâches au plus (dont un seul fil continu), choisies par la pression de la matrice, l'échéance et le retard.
 - **Radar** : deadlines à moins de 72 h, retards importants, reports en série, fils oubliés, projets figés depuis 14 jours ou proches de leur fin, séries en danger, Inbox qui traîne, tâches à la dérive.

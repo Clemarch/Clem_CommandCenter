@@ -19,6 +19,7 @@
   --color-imp: var(--c-imp);
   --color-urg: var(--c-urg);
   --color-ok: var(--c-ok);
+  --color-late: var(--c-late);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
   --radius-card: 20px;
 }
@@ -40,6 +41,7 @@
   --c-lv2: #f08c00;
   --c-lv3: #ff3b30;
   --c-urg: #5856d6;
+  --c-late: #d70015;
   --c-ok: #34c759;
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(31, 38, 135, 0.07);
   --glass-blur: saturate(180%) blur(22px);
@@ -50,6 +52,8 @@
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --nav-h: 64px;
+  /* V0.61 : bas de la bande opaque du haut ; le contenu et les barres collantes commencent dessous */
+  --top: calc(var(--sat) + 12px);
 }
 
 
@@ -69,6 +73,7 @@
   --c-lv2: #ff9f0a;
   --c-lv3: #ff453a;
   --c-urg: #7d7aff;
+  --c-late: #ff6961;
   --c-ok: #30d158;
   --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   --backdrop: rgba(0, 0, 0, 0.5);
@@ -89,8 +94,9 @@
   }
   body {
     margin: 0;
-    /* Halo coloré très doux derrière le verre */
+    /* Halo coloré très doux derrière le verre ; il s'efface en haut pour se fondre dans .top-edge */
     background-image:
+      linear-gradient(to bottom, var(--c-bg-0) var(--top), transparent calc(var(--top) + 90px)),
       radial-gradient(60vmax 45vmax at 0% 0%, var(--blob-1), transparent 70%),
       radial-gradient(50vmax 40vmax at 100% 30%, var(--blob-2), transparent 70%),
       radial-gradient(60vmax 45vmax at 30% 100%, var(--blob-3), transparent 70%);
@@ -103,6 +109,18 @@
 }
 
 @layer components {
+  /* V0.61 : dans une app installée, iOS 26 et 27 floutent ce qui passe en haut de l'écran, jusque sous la barre d'état.
+     Ils y renoncent si un élément fixé en haut, pleine largeur, de plus de 10 px et de couleur unie, couvre le bord.
+     Ne pas lui donner de transparence, de backdrop-filter ni de display: none : le flou reviendrait. */
+  .top-edge {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 25;
+    height: var(--top);
+    background-color: var(--c-bg-0);
+    pointer-events: none;
+  }
+
   .num { font-variant-numeric: tabular-nums; }
 
   /* V0.41 : listes longues fluides. Un bloc hors de l'écran n'est ni mis en page ni dessiné ;
@@ -148,7 +166,7 @@
 
   .tap { min-height: 44px; min-width: 44px; }
 
-  .safe-top { padding-top: calc(var(--sat) + 8px); }
+  .safe-top { padding-top: calc(var(--top) + 2px); }
   .vv-fix { transform: translateY(var(--vv-fix, 0px)); }
   .pb-nav { padding-bottom: calc(var(--nav-h) + var(--sab) + 80px); }
 

@@ -24,7 +24,7 @@ import {
 } from '../actions'
 import { cleanTaskTitle, parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
-import { aiBriefing, askAi, looksMulti, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
+import { askAi, looksMulti, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { dailyDataCheck, fixData, DATA_CHECK_ASK } from './checkup'
 import { fillContent } from './capture'
@@ -1588,34 +1588,6 @@ export function takeAnnounced(): JarvisResult[] {
   const r = announced
   announced = []
   return r
-}
-
-/**
- * Briefing IA du tableau de bord, mis en cache par moment de la journée (matin, journée, soir) :
- * au plus 3 appels par jour. Renvoie null sans IA ; le briefing local s'affiche alors.
- */
-export async function cachedAiBriefing(facts: string, part: 'morning' | 'day' | 'evening', day: string): Promise<string | null> {
-  // V0.52 : le programme d'un carnet verrouillé n'est pas envoyé
-  if ((await (await import('../docLock')).aiBlocked()).trips.size) facts = facts.split('\n').filter((l) => !l.startsWith('Programme du voyage :')).join('\n')
-  const db = currentDb()
-  const key = `${day}:${part}`
-  const cached = (await db.meta.get('aiBriefing'))?.value as { key: string; text: string; facts?: string; at?: string } | undefined
-  // Même moment, mêmes faits : le texte de l'IA vaut toujours
-  if (cached?.key === key && cached.facts === facts) return cached.text
-  // Les faits ont changé : texte local (à jour) ; l'IA ne réécrit qu'au plus toutes les 10 minutes
-  if (cached?.key === key && cached.at && Date.now() - new Date(cached.at).getTime() < 10 * 60_000) return null
-  const ep = await aiEndpoint()
-  if (!ep) return null
-  try {
-    const text = await aiBriefing(ep, facts, part)
-    await bumpAiCount()
-    if (!text) return null
-    await db.meta.put({ key: 'aiBriefing', value: { key, text, facts, at: new Date().toISOString() } })
-    return text
-  } catch (e) {
-    await noteAiError(e)
-    return null
-  }
 }
 
 /**
