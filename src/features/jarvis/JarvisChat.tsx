@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { working } from '../../lib/busy'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
-import { aiEnabled, OPT_YES, QUICK, quickTaskReply, runJarvis, type AttachedContent } from '../../domain/jarvis/run'
+import { aiEnabled, OPT_YES, QUICK, quickTaskReply, runJarvis, type AttachedContent, type JarvisResult } from '../../domain/jarvis/run'
 import { CHECK_SEE } from '../../domain/jarvis/checkup'
 import { getSyncConfig } from '../../bridge/mailbox'
 import { useNav, type Screen } from '../../app/nav'
@@ -98,25 +98,28 @@ export function endWork(id: string): void {
 }
 
 /** Réponse à une question de Jarvis (V0.21, unifiée en V0.23) : le même chemin que « ok » ou « la 2 » tapés. */
-async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<void> {
+export async function answerClarify(e: JournalEntry, option: string, goSuivi: () => void): Promise<JarvisResult | undefined> {
   if (e.source === 'check' && option === CHECK_SEE) {
     await patchJournal(e.id, { clarify: { ...e.clarify!, answered: option } })
     goSuivi()
-    return
+    return undefined
   }
   const w = beginWork(option, e.focus as Mention[] | undefined)
-  try { await runJarvis(option, { answer: e.id, keepIfMissed: false }) } finally { endWork(w) }
+  try { return await runJarvis(option, { answer: e.id, keepIfMissed: false }) } finally { endWork(w) }
 }
 
 /** Écran de revue (V0.23) : une case par action proposée, toutes cochées au départ. */
-function Review({ e, onSee }: { e: JournalEntry; onSee: () => void }) {
+export function Review({ e, onSee, onResult }: { e: JournalEntry; onSee: () => void; onResult?: (r: JarvisResult | undefined) => void }) {
   const lines = e.clarify!.review!
   const [on, setOn] = useState<boolean[]>(() => lines.map(() => true))
   const n = on.filter(Boolean).length
   const apply = async () => {
     const pick = on.flatMap((v, i) => (v ? [i] : []))
     const w = beginWork(n === lines.length ? OPT_YES : `Seulement ${n} sur ${lines.length}`, e.focus as Mention[] | undefined)
-    try { await runJarvis(OPT_YES, { answer: e.id, keepIfMissed: false, pick }) } finally { endWork(w) }
+    try {
+      const r = await runJarvis(OPT_YES, { answer: e.id, keepIfMissed: false, pick })
+      onResult?.(r)
+    } finally { endWork(w) }
   }
   return (
     <div className="rounded-2xl bg-bg-2 p-2">
@@ -130,7 +133,7 @@ function Review({ e, onSee }: { e: JournalEntry; onSee: () => void }) {
         <button disabled={!n} onClick={() => void apply()} className="rounded-xl bg-accent px-3 py-2.5 text-[14.5px] font-semibold text-accent-ink disabled:opacity-40">
           {n === lines.length ? 'Tout appliquer' : `Appliquer ${n}`}
         </button>
-        <button onClick={() => void answerClarify(e, 'Non', onSee)} className="rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent">Rien</button>
+        <button onClick={() => void answerClarify(e, 'Non', onSee).then(onResult)} className="rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent">Rien</button>
       </div>
     </div>
   )
@@ -165,6 +168,14 @@ export function screenOf(it: Pick<AnswerItem, 'type' | 'id'>): Screen | 'suivi' 
     case 'list': return { kind: 'list', id: it.id }
     default: return 'suivi'
   }
+}
+
+/** L'écran de l'objet créé ou modifié par une action. */
+export async function touchedScreen(t: NonNullable<JournalEntry['touched']>): Promise<Screen | undefined> {
+  if (t.type === 'task' || t.type === 'note' || t.type === 'project' || t.type === 'list') return { kind: t.type, id: t.id }
+  if (t.type !== 'listItem') return undefined
+  const it = await db.listItems.get(t.id)
+  return it ? { kind: 'list', id: it.listId } : { kind: 'inbox' }
 }
 
 const ICON: Record<AnswerItem['type'], string> = { task: '☐', note: '✎', resolution: '◎', project: '◆', list: '≡' }
@@ -224,11 +235,10 @@ export async function undoOnClose(since: string, now = Date.now()): Promise<Jour
   return last
 }
 
-export function JarvisChat() {
-  const snap = useSyncExternalStore(store.subscribe, store.get)
-  const journal = useLiveQuery(getJournal, [], [] as JournalEntry[])
+/** État de l'IA et demandes gardées hors réseau, en une ligne (vide si tout va bien). */
+export function useAiStatus(refresh?: unknown): string {
   // État de l'IA, visible : sans elle, Jarvis ne comprend que les phrases « carrées »
-  const ai = useLiveQuery(async () => {
+  return useLiveQuery(async () => {
     const [on, paused, box] = await Promise.all([aiEnabled(), db.meta.get('aiPausedUntil'), getSyncConfig()])
     const until = paused?.value as string | undefined
     if (!on) return 'IA coupée (Réglages › Jarvis)'
@@ -237,10 +247,16 @@ export function JarvisChat() {
     const waiting = ((await db.meta.get('jarvisQueue'))?.value as unknown[] | undefined)?.length ?? 0
     const wait = waiting ? ` · ${waiting} demande${waiting > 1 ? 's' : ''} en attente du réseau` : ''
     return typeof navigator !== 'undefined' && navigator.onLine === false ? `Hors ligne : Jarvis local seulement${wait}` : wait.slice(3)
-  }, [snap.open], '')
+  }, [refresh], '')
+}
+
+export function JarvisChat() {
+  const snap = useSyncExternalStore(store.subscribe, store.get)
+  const journal = useLiveQuery(getJournal, [], [] as JournalEntry[])
+  const ai = useAiStatus(snap.open)
   const show = useJarvisToast()
   const toast = useToast()
-  const { push, setTab } = useNav()
+  const { push, setTab, stack } = useNav()
   const [q, setQ] = useState('')
   // Stable : le panneau fige la page dessous une seule fois (pas à chaque rendu, ce qui faisait sauter iOS)
   const toastRef = useRef(toast)
@@ -279,9 +295,7 @@ export function JarvisChat() {
     const t = e.touched
     if (!t) return
     close()
-    if (t.type === 'task' || t.type === 'note' || t.type === 'project') push({ kind: t.type, id: t.id } as Screen)
-    else if (t.type === 'list') push({ kind: 'list', id: t.id })
-    else if (t.type === 'listItem') void db.listItems.get(t.id).then((it) => push(it ? { kind: 'list', id: it.listId } : { kind: 'inbox' }))
+    void touchedScreen(t).then((s) => { if (s) push(s) })
   }
   const openAttached = (a: Attached) => {
     if (a.kind === 'pdf' && a.noteId) { close(); push({ kind: 'note', id: a.noteId }); return }
@@ -303,7 +317,7 @@ export function JarvisChat() {
   const sendToIos = async () => { const { sendNow } = await import('../calendar/sendNow'); await sendNow((m) => toast.show(m), { confirmDrafts: true }) }
 
   return (
-    <JarvisPanel open={snap.open} onClose={close} follow={`${journal.length}:${snap.pending.length}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} footer={
+    <JarvisPanel open={snap.open} onClose={close} onActivity={() => { close(); if (stack[stack.length - 1]?.kind !== 'jarvis') push({ kind: 'jarvis' }) }} follow={`${journal.length}:${snap.pending.length}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} footer={
       <>
         {snap.open && <JarvisBar chat key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill) || snap.keys} />}
         <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
@@ -420,7 +434,7 @@ export function JarvisChat() {
  * V0.25 : le fil reste collé en bas quand on y est (nouveau message, champ qui grandit, clavier qui s'ouvre),
  * mais ne saute plus quand on relit plus haut : un bouton « ↓ » ramène au dernier message.
  */
-function JarvisPanel({ open: isOpen, onClose, footer, children, follow, mine }: { open: boolean; onClose: () => void; footer: ReactNode; children: ReactNode; follow: string; mine: number }) {
+function JarvisPanel({ open: isOpen, onClose, onActivity, footer, children, follow, mine }: { open: boolean; onClose: () => void; onActivity?: () => void; footer: ReactNode; children: ReactNode; follow: string; mine: number }) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -473,7 +487,10 @@ function JarvisPanel({ open: isOpen, onClose, footer, children, follow, mine }: 
     <div className="fixed inset-x-0 z-40 flex flex-col overflow-hidden" style={{ top: 'var(--vvtop, 0px)', height: 'var(--vvh, 100dvh)', background: 'var(--c-bg-0)', overscrollBehavior: 'contain' }} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="flex shrink-0 items-center justify-between border-b border-line px-4 pb-2" style={{ paddingTop: 'calc(var(--sat, 0px) + 8px)' }}>
         <span className="text-[17px] font-semibold">Jarvis</span>
+        <div className="flex items-center gap-1">
+        {onActivity && <button onClick={onActivity} className="h-10 px-3 text-[15px] font-semibold text-accent active:opacity-70">Activité</button>}
         <button onClick={onClose} className="h-10 rounded-full bg-bg-3 px-5 text-[15px] font-semibold text-accent active:opacity-70">Fermer</button>
+        </div>
       </div>
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto px-4 pt-3" style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }} aria-live="polite">

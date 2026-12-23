@@ -32,7 +32,7 @@ const ProjectView = lazyScreen(() => import('../features/projects/ProjectView').
 const NetworkView = lazyScreen(() => import('../features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
 const ReviewView = lazyScreen(() => import('../features/review/ReviewView').then((m) => ({ default: m.ReviewView })))
 const MailView = lazyScreen(() => import('../features/mail/MailView').then((m) => ({ default: m.MailView })))
-
+const JarvisView = lazyScreen(() => import('../features/jarvis/JarvisView').then((m) => ({ default: m.JarvisView })))
 const DocView = lazyScreen(() => import('../features/docs/DocView').then((m) => ({ default: m.DocView })))
 
 function Screens() {
@@ -54,6 +54,7 @@ function Screens() {
       case 'network': content = <NetworkView focus={top.focus} />; break
       case 'review': content = <ReviewView />; break
       case 'mail': content = <MailView />; break
+      case 'jarvis': content = <JarvisView />; break
       case 'doc': content = <DocView id={top.id} />; break
     }
   } else {

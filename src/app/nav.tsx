@@ -15,6 +15,8 @@ export type Screen =
   | { kind: 'network'; focus?: string }
   | { kind: 'review' }
   | { kind: 'mail' }
+  /** V0.59 : ce que Jarvis fait, a fait, et ce qui attend ta décision. */
+  | { kind: 'jarvis' }
   /** V0.52 : la fiche d'un document (id de la pièce jointe). */
   | { kind: 'doc'; id: string }
 
