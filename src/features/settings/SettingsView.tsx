@@ -1,5 +1,5 @@
 /**
- * Réglages (V0.61) : un sommaire qui tient sur un écran. Chaque ligne dit son état actuel et ouvre une page courte ;
+ * Réglages (V0.62) : un sommaire qui tient sur un écran. Chaque ligne dit son état actuel et ouvre une page courte ;
  * en tête, « Tout fonctionne », ou seulement ce qui cloche.
  */
 import { useState } from 'react'

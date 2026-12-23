@@ -1,4 +1,4 @@
-/** Réglages › Raccourcis et guides (V0.61) : ce qui se règle une seule fois sur l'iPhone. */
+/** Réglages › Raccourcis et guides (V0.62) : ce qui se règle une seule fois sur l'iPhone. */
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -60,7 +60,7 @@ function ManualReminders() {
       const r = await importFromReminders(t)
       await runPendingAndAnnounce()
       setPaste('')
-      toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
+      toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.sessions.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
     } catch {
       toast.show('Lecture refusée : colle le texte ci-dessous')
     }

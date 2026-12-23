@@ -17,6 +17,7 @@ import { toggleCheckAt } from '../../lib/markdown'
 import { applyFormat, continueList, type Edit } from '../../lib/mdEdit'
 import { FormatBar } from './FormatBar'
 import { ProjectSelect } from '../../ui/ProjectSelect'
+import { ProjectChoices } from '../../ui/ProjectChoices'
 import { addNotePhoto, insertAt, setPinned } from '../../domain/notes/organize'
 import { fromTemplate, NOTE_TEMPLATES } from '../../domain/notes/templates'
 import { compressImage } from '../../lib/image'
@@ -131,11 +132,16 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
         return
       }
       const t = await triageFor(id)
-      const p = t?.project
-      const where = p ? `${p.emoji ? `${p.emoji} ` : ''}${p.name}` : ''
-      if (named && p) toast.show(`Note titrée « ${named.title} ». La ranger dans ${where} ?`, { choices: [{ label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) }, { label: 'Retirer le titre', run: () => void named.undo() }] })
+      // V0.60 : les projets possibles (2 au plus) en boutons, et « Autre… » qui rouvre la note pour tout choisir ou créer
+      const picks = (t?.choices ?? []).slice(0, 2)
+      const name = (p: { name: string; emoji?: string }) => `${p.emoji ? `${p.emoji} ` : ''}${p.name}`
+      const choices = picks.length ? [
+        ...picks.map((p) => ({ label: name(p), run: () => void setNoteMeta(id, { projectId: p.id }).then(() => toast.show(`Rangée dans ${p.name}`, { undo: () => setNoteMeta(id, { projectId: null }) })) })),
+        { label: 'Autre…', run: () => push({ kind: 'note', id }) },
+      ] : []
+      const lead = named ? `Note titrée « ${named.title} ».` : ''
+      if (choices.length) toast.show(`${lead ? `${lead} ` : ''}Ranger dans quel projet ?`, { choices: named ? [...choices, { label: 'Retirer le titre', run: () => void named.undo() }] : choices })
       else if (named) toast.show(`Note titrée « ${named.title} »`, { undo: named.undo })
-      else if (p) toast.show(`Ranger la note dans ${where} ?`, { action: { label: 'Ranger', run: () => void setNoteMeta(id, { projectId: p.id }) } })
     })(), 700)
   } }, [id])
 
@@ -387,14 +393,17 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
             </div>
           </div>
         )}
-        {triage && (triage.project && !skipped.includes('p') || triage.twins.some((t) => !skipped.includes(t.note.id)) || (triage.long && !skipped.includes('long'))) && (
+        {triage && (triage.choices?.length && !skipped.includes('p') || triage.twins.some((t) => !skipped.includes(t.note.id)) || (triage.long && !skipped.includes('long'))) && (
           <div className="card mt-3 space-y-2 p-3" aria-label="Suggestions de rangement">
             <p className="text-[13px] font-semibold text-ink-2">✨ Jarvis propose</p>
-            {triage.project && !skipped.includes('p') && (
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 text-[14px]">Ranger dans <b>{triage.project.emoji ? `${triage.project.emoji} ` : ''}{triage.project.name}</b><span className="block truncate text-[12px] text-ink-3">mots reconnus : {triage.project.words.join(', ')}</span></span>
-                <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, 'p'])}>Non</button>
-                <Button variant="tinted" className="shrink-0 !px-3 !py-1.5 text-[13.5px]" onClick={() => fileIn(triage.project!.id, triage.project!.name)}>Ranger</Button>
+            {/* V0.60 : plusieurs projets possibles (ou un nouveau), jamais une seule proposition imposée */}
+            {!!triage.choices?.length && !skipped.includes('p') && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 text-[14px]">{triage.project ? <>Ranger dans <b>{triage.project.emoji ? `${triage.project.emoji} ` : ''}{triage.project.name}</b> ?</> : 'Ranger dans quel projet ?'}<span className="block truncate text-[12px] text-ink-3">mots reconnus : {[...new Set(triage.choices.flatMap((c) => c.words))].slice(0, 4).join(', ')}</span></span>
+                  <button className="tap shrink-0 text-[12.5px] text-ink-3" onClick={() => setSkipped((x) => [...x, 'p'])}>Non</button>
+                </div>
+                <ProjectChoices choices={triage.choices} projects={projects} suggestedName={title.split(/\s+/).slice(0, 3).join(' ')} onPick={(pid, name) => void fileIn(pid, name)} />
               </div>
             )}
             {triage.long && !skipped.includes('long') && (

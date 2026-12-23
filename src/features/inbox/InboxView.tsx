@@ -10,6 +10,9 @@ import { useToast } from '../../ui/Toast'
 import { dismissInbox, triageInboxMany } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
+import { inboxProjectChoices, planProject, retargetInboxPlan } from '../../domain/jarvis/inbox'
+import type { Command } from '../../domain/jarvis/parse'
+import { ProjectChoices } from '../../ui/ProjectChoices'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
@@ -168,9 +171,30 @@ export function Proposal({ item, onDone }: { item: InboxItem; onDone: (r: Jarvis
   const [off, setOff] = useState<number[]>([])
   const pick = lines ? lines.map((_, i) => i).filter((i) => !off.includes(i)) : undefined
   const apply = async () => onDone(await applyInboxPlan(item.id, pick))
+  // V0.60 : le projet choisi par Jarvis se change avant de valider : les autres projets possibles, ou un nouveau
+  const dest = planProject(plan.commands as Command[])
+  const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt && p.status !== 'done').toArray(), [], [])
+  const guesses = useLiveQuery(() => inboxProjectChoices(item.text ?? ''), [item.id], [])
+  const [changing, setChanging] = useState(false)
+  const destName = dest?.id ? projects.find((p) => p.id === dest.id)?.name : dest?.newName ? `${dest.newName} (nouveau)` : undefined
+  const alternatives = guesses.filter((g) => g.id !== dest?.id)
+  const retarget = async (to: { id: string } | { newName: string }) => { await retargetInboxPlan(item.id, to); setChanging(false); setOff([]) }
   return (
     <div className="mt-3">
       {plan.say && <p className="mb-2 text-[14px] leading-snug text-ink-2">{plan.say}</p>}
+      {(dest || alternatives.length > 0) && (
+        <div className="mb-2 rounded-xl bg-bg-2 px-2.5 py-2 text-[13px]">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 text-ink-2">Projet : <b className="text-ink-1">{destName ?? 'aucun'}</b>{!dest && alternatives.length > 0 && <span className="text-ink-3"> · Jarvis hésite</span>}</span>
+            <button className="tap shrink-0 font-semibold text-accent" onClick={() => setChanging((x) => !x)}>{changing ? 'Fermer' : dest ? 'Changer' : 'Choisir'}</button>
+          </div>
+          {changing && (
+            <div className="mt-2">
+              <ProjectChoices choices={alternatives} projects={projects} suggestedName={dest?.newName ?? ''} onPick={(id) => void retarget({ id })} />
+            </div>
+          )}
+        </div>
+      )}
       {lines ? (
         <div className="rounded-xl bg-urg/5 p-2">
           <p className="px-1 pb-1 text-[12px] text-ink-3">Jarvis propose</p>

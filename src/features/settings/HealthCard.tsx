@@ -1,5 +1,5 @@
 /**
- * État du Cockpit (V0.36), en deux tailles depuis la V0.61 : une ligne en tête des Réglages, qui ne s'allonge que
+ * État du Cockpit (V0.36), en deux tailles depuis la V0.62 : une ligne en tête des Réglages, qui ne s'allonge que
  * s'il y a un problème, et le détail (budget IA, boîtes, synchro, démarrage) dans « État et coûts ».
  */
 import { useEffect, useState } from 'react'

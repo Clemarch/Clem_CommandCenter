@@ -2,12 +2,22 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.61 : des Réglages courts
+## V0.62 : des Réglages courts
 
 - **Un sommaire au lieu d'une longue page** (7 085 px et 105 boutons ou champs avant, moins de 1 000 px après). Chaque ligne dit son état et ouvre une page courte : Jarvis, Ce que Jarvis sait de toi, Journée et tâches, Calendrier, Notifications, E-mails, Données, État et coûts, Raccourcis et guides.
 - **« Tout fonctionne »** en tête, ou seulement ce qui cloche (IA en pause, boîte refusée, synchro en erreur, Google Drive), avec un accès direct à la page concernée.
 - **Le banc d'essai et « Tester l'IA »** sont dans État et coûts ; la copie des photos et fichiers dans Données.
 - **Retirés** : la carte E-mails (elle doublait la page E-mails), « Sauvegarder sans médias », « Relire maintenant » (la fiche est relue à l'enregistrement et chaque jour), les compteurs de captures, l'interrupteur de la carte « Maintenant » s'il est éteint, et Rappels à la main une fois la synchro branchée.
+
+## V0.61 : un accueil lisible
+
+- **L'introduction du Cockpit tient en lignes courtes** : quand à gauche, quoi à droite (le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste). Toucher une tâche l'ouvre. Elle est écrite sur l'iPhone, sans appel à l'IA.
+- **Le haut des pages n'est plus flou.** iOS 26 et 27 floutent le haut des apps installées ; une bande opaque fixée au bord (`.top-edge`, `src/index.css`) les en empêche.
+
+## V0.59.1 : des boutons clairs sur les documents
+
+- Deux boutons par document, sur sa carte et sur sa fiche : **Ouvrir le PDF** et **Demander à Jarvis** (la conversation s'ouvre avec le document déjà cité). « Tout le programme › » ou « Dates et détails › » ouvre la fiche.
+- Sur la fiche, **Ajouter ses dates à l'agenda** (ou trajets et réservations) n'apparaît que s'il reste une date à venir.
 
 ## V0.59 : la page « Jarvis »
 
@@ -53,7 +63,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 ## V0.52 : la page Documents, et corriger un PDF en répondant
 
 - **Notes | Documents** : l'onglet Notes a deux faces. Documents réunit tous les PDF (voyage, billet, réservation, facture, devis, contrat, santé, papier officiel, notice, planning), rangés par projet, avec une recherche dans leur texte. En tête, « Utile maintenant » : le voyage en cours, et ce qui tombe dans les 7 jours. Une note vide qui ne portait qu'un PDF n'encombre plus la liste des notes.
-- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Agenda** propose ses dates à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
+- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Ajouter ses dates à l'agenda** les propose à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
 - **Itinéraires de tout pays** : la mise en page de ton carnet, mais aussi « Jour 1 - Samedi 6 mars : … », « 08:30 … », « Hôtel : … », en français ou en anglais. Un planning de chantier n'est pas pris pour un voyage.
 - **Répondre pour corriger**, sans IA pour les phrases simples :
   - programme : « le bus est à 9h », « décale le massage à 20h », « enlève la visite du temple », « ajoute un dîner à 21h au programme de mercredi ». Le PDF ne change pas ; l'agenda du Cockpit suit, et l'événement du Calendrier aussi s'il y est ;
@@ -134,7 +144,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 - **Météo sur tes sorties** (n°27) : pluie (50 % et plus), orage, neige, forte chaleur (32 °C), vent fort (50 km/h) ou gel sur un événement en extérieur des 7 prochains jours, avec une alternative (« Prévois un plan B à l'abri, ou décale »). Gratuit et sans compte (Open-Meteo) ; seul le lieu part (la ville pour une adresse), jamais le titre. Visible dans « À l'horizon », annoncé une fois, et en tête des alertes du widget dans les 48 h.
 - **Rappels par lieu** (n°28) : « quand je serai au supermarché, acheter des piles » donne une tâche taguée « courses ». En arrivant au magasin, une automatisation Raccourcis lance le script Scriptable **Cockpit Ici**, qui affiche la liste Courses et ces tâches dans une notification. Voir [Capturer partout § Rappels par lieu](CAPTURER_PARTOUT.md#6-bis-rappels-par-lieu-v044).
 - **Écran verrouillé** (n°53) : le widget Scriptable « Cockpit Widget » montre le prochain rendez-vous avec un compte à rebours tenu à jour par iOS (« dans 25 min »). Trois formats : rectangulaire, rond (minutes restantes), en ligne au-dessus de l'heure. Mets à jour le script avec `scriptable/Cockpit Widget.js` (V0.44).
-- **Carte « Maintenant »** masquée par défaut (la fonction n°33 est écartée) ; l'interrupteur a disparu des Réglages en V0.61.
+- **Carte « Maintenant »** masquée par défaut (la fonction n°33 est écartée) ; l'interrupteur a disparu des Réglages en V0.62.
 
 ## V0.42.1 : « Annuler » survit à la fermeture
 

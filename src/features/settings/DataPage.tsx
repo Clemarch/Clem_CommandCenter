@@ -1,4 +1,4 @@
-/** Réglages › Données (V0.61) : la synchro, la copie automatique, et de quoi sauvegarder ou restaurer. */
+/** Réglages › Données (V0.62) : la synchro, la copie automatique, et de quoi sauvegarder ou restaurer. */
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { format } from 'date-fns'

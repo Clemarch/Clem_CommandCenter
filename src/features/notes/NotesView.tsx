@@ -18,7 +18,8 @@ import { normalizePhrase } from '../../lib/text'
 import { noteWeights, setNoteMeta } from '../../domain/actions'
 import { noteRanking } from '../../domain/network'
 import { groupNotes, isUnsorted, noteHasMore, noteTitle } from '../../domain/notes/organize'
-import { guessProject } from '../../domain/projectGuess'
+import { projectChoices } from '../../domain/projectGuess'
+import { ProjectChoices } from '../../ui/ProjectChoices'
 import { getCards, isJustDoc, readMissing } from '../../domain/docs'
 import { DocumentsView } from '../docs/DocumentsView'
 import { projectColor } from '../projectColor'
@@ -112,7 +113,8 @@ function NotesList({ tabs, onDocs }: { tabs: ReactNode; onDocs: (q: string) => v
     const [tasks, lists, listItems] = await Promise.all([db.tasks.filter((t) => !t.deletedAt && !!t.projectId).toArray(), db.lists.filter((l) => !l.deletedAt && !!l.projectId).toArray(), db.listItems.toArray()])
     return { tasks, lists, listItems }
   }, [], null)
-  const guessFor = (n: Note) => (guessData ? guessProject(`${n.title} ${n.body.slice(0, 4000)}`, { projects, notes, ...guessData })?.project : undefined)
+  // V0.60 : les projets possibles (3 au plus), pas un seul imposé
+  const guessFor = (n: Note) => (guessData ? projectChoices(`${n.title} ${n.body.slice(0, 4000)}`, { projects, notes, ...guessData }).choices.map((g) => g.project) : [])
 
   // V0.57 : notes de Reels restées brutes (« Jarvis dessin --- [Reel Instagram : … ») remises au propre, avec Annuler
   useEffect(() => {
@@ -196,7 +198,7 @@ function NotesList({ tabs, onDocs }: { tabs: ReactNode; onDocs: (q: string) => v
             ) : <div className="kicker mb-1.5 px-1">{s.title === 'Épinglées' ? '📌 ' : ''}{s.title}</div>}
             <div className="card divide-y divide-line overflow-hidden">
               {s.notes.map((n) => {
-                const suggestion = filter.kind === 'unsorted' || (byProject && !n.projectId) ? guessFor(n) : undefined
+                const suggestion = filter.kind === 'unsorted' || (byProject && !n.projectId) ? guessFor(n) : []
                 const proj = n.projectId ? projectById.get(n.projectId) : undefined
                 return (
                   <div key={n.id} className="px-4 py-3" style={proj ? { boxShadow: `inset 4px 0 0 ${projectColor(proj.id)}` } : undefined}>
@@ -206,8 +208,11 @@ function NotesList({ tabs, onDocs }: { tabs: ReactNode; onDocs: (q: string) => v
                       <div className="num mt-0.5 text-[12.5px] text-ink-3">{ago(n.updatedAt)}</div>
                       {filter.kind === 'useful' && rank.get(n.id)?.forTask && <div className="mt-0.5 truncate text-[12px] text-accent">Pour : {rank.get(n.id)!.forTask}</div>}
                     </button>
-                    {suggestion && (
-                      <Button variant="tinted" className="mt-2 !px-3 !py-1.5 text-[13px]" onClick={() => file(n, suggestion.id, suggestion.name)}>Ranger dans {suggestion.emoji ? `${suggestion.emoji} ` : ''}{suggestion.name}</Button>
+                    {!!suggestion?.length && (
+                      <div className="mt-2">
+                        <p className="mb-1 text-[12px] text-ink-3">Ranger dans :</p>
+                        <ProjectChoices choices={suggestion} projects={projects} suggestedName={noteTitle(n).split(/\s+/).slice(0, 3).join(' ')} onPick={(pid, name) => void file(n, pid, name)} />
+                      </div>
                     )}
                   </div>
                 )

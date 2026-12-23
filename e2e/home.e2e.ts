@@ -36,3 +36,16 @@ test('la bulle Jarvis s’ouvre ailleurs que sur l’accueil et se ferme', async
   await expect(chat).toBeHidden()
   await expect(page.getByRole('button', { name: 'Écrire à Jarvis' })).toBeVisible()
 })
+
+test('V0.61 : une bande opaque couvre le bord du haut (sinon iOS floute la date), le contenu commence dessous', async ({ page }) => {
+  await openApp(page)
+  const edge = page.locator('.top-edge')
+  const css = await edge.evaluate((e) => { const c = getComputedStyle(e); return { position: c.position, display: c.display, opacity: c.opacity, color: c.backgroundColor, filter: c.backdropFilter } })
+  expect(css).toEqual({ position: 'fixed', display: 'block', opacity: '1', color: 'rgb(242, 242, 247)', filter: 'none' })
+  const box = (await edge.boundingBox())!
+  expect(box.y).toBe(0)
+  expect(box.height).toBeGreaterThan(10)
+  expect(box.width).toBe(page.viewportSize()!.width)
+  const date = (await page.locator('header .kicker').first().boundingBox())!
+  expect(date.y).toBeGreaterThanOrEqual(box.y + box.height)
+})

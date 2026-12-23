@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.22 (08/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.23 (23/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -61,7 +61,7 @@ const EV_FILE = 'cockpit-events.json'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.22'
+const VERSION = 'V0.23'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -272,6 +272,23 @@ async function push(cfg, lists) {
     r.save()
   }
   return lines.length
+}
+
+/**
+ * Fils continus en attente (V0.23) : un rappel laissé en retard la veille sonne de nouveau aujourd'hui, à la même heure.
+ * Il reste en retard, en rouge, tant qu'il n'est pas coché. Seuls les rappels des fils (« ccid:….s3 ») sont concernés.
+ */
+async function rollThreads(lists) {
+  const midnight = new Date()
+  midnight.setHours(0, 0, 0, 0)
+  for (const r of await Reminder.allIncomplete(lists.mine)) {
+    if (!/\.s\d+$/.test(ccIdOf(r)) || !r.dueDate || r.dueDate.getTime() >= midnight.getTime()) continue
+    const d = new Date(midnight.getTime())
+    d.setHours(r.dueDate.getHours(), r.dueDate.getMinutes(), 0, 0)
+    r.dueDate = d
+    r.dueDateIncludesTime = true
+    r.save()
+  }
 }
 
 /** Cockpit → Rappels */
@@ -606,6 +623,7 @@ async function main() {
   let agenda = { n: 0, status: '' }
   if (mode !== 'pull') { try { agenda = await pushCalendar(cfg) } catch (e) { agenda = { n: 0, status: 'Agenda : erreur (' + String((e && e.message) || e) + ').' } } }
   if (mode !== 'push') applied = await pull(cfg, lists)
+  await rollThreads(lists)
   saveIds()
   if (mode !== 'push') { try { await morningBrief(cfg) } catch (e) { /* pas de résumé : rien à dire */ } }
   if (mode === 'alarmes') return alarmsToCreate()

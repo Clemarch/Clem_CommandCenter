@@ -1,4 +1,4 @@
-import { currentDb, captureInbox, completeTask, addListItem } from '../domain/actions'
+import { currentDb, captureInbox, completeTask, logThreadSession, addListItem } from '../domain/actions'
 import { nowIso } from '../lib/ids'
 import { buildExportPacket, parseImportPacket, planImport, selectForExport, type ImportPlan, type OutgoingReminder } from './remindersBridge'
 
@@ -51,9 +51,10 @@ export async function importFromReminders(text: string): Promise<ImportReport> {
   })
   for (const c of plan.captures) await captureInbox({ kind: 'text', text: c.text, source: parsed.kind === 'packet' ? 'reminders' : 'clipboard', externalId: c.externalId })
   for (const id of plan.completeTasks) await completeTask(id)
+  for (const id of plan.sessions) await logThreadSession(id, 'Coché dans Rappels')
   for (const id of plan.checkItems) await db.listItems.update(id, { done: true, doneAt: nowIso(), updatedAt: nowIso() })
   for (const n of plan.newListItems) await addListItem(n.listId, n.text, { externalId: n.externalId })
-  return { captured: plan.captures.length, added: plan.newListItems.length, completeTasks: plan.completeTasks, checkItems: plan.checkItems, skipped: plan.skipped }
+  return { captured: plan.captures.length, added: plan.newListItems.length, completeTasks: plan.completeTasks, sessions: plan.sessions, checkItems: plan.checkItems, skipped: plan.skipped }
 }
 
 export function looksLikeCockpitPacket(text: string): boolean {

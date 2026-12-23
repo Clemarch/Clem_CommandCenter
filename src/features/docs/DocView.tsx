@@ -22,7 +22,7 @@ import { useToast } from '../../ui/Toast'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
 import { clock } from './DocumentsView'
-import { DocBadge, DocThumb } from './DocParts'
+import { DocActions, DocBadge, DocThumb } from './DocParts'
 import { ymd } from './ymd'
 
 export function DocView({ id }: { id: string }) {
@@ -56,7 +56,6 @@ export function DocView({ id }: { id: string }) {
   const shownDays = past ? days : days.filter((d) => d.date >= today)
   const old = trip?.old ?? []
   const apply = async (patch: Parameters<typeof patchDoc>[1], said: string) => toast.show(said, { undo: await patchDoc(id, patch) })
-  const ask = () => openJarvis({ keyboard: true, ...(doc.noteId ? { page: { type: 'note', id: doc.noteId } } : doc.taskId ? { page: { type: 'task', id: doc.taskId } } : {}) })
   const agenda = async () => {
     setBusy(true)
     try {
@@ -97,11 +96,8 @@ export function DocView({ id }: { id: string }) {
           </div>
           <DocBadge badge={doc.badge} />
         </div>
-        <div className="mt-3 flex gap-2">
-          <Button variant="primary" className="flex-1 !px-2" onClick={() => setReading({ id })}>Lire</Button>
-          <Button className="flex-1 !px-2" onClick={ask}>Demander</Button>
-          <Button className="flex-1 !px-2" disabled={busy || (!trip && !upcoming.length)} onClick={() => void agenda()}>Agenda</Button>
-        </div>
+        <DocActions doc={doc} onOpen={() => setReading({ id })} />
+        {(trip ? days.some((d) => d.date >= today) : upcoming.length > 0) && <Button className="mt-2 w-full text-[14.5px]" disabled={busy} onClick={() => void agenda()}>{trip ? 'Ajouter trajets et réservations à l’agenda' : 'Ajouter ses dates à l’agenda'}</Button>}
 
         {doc.card.scan && <p className="card mt-3 p-3.5 text-[14.5px] text-ink-2">Ce PDF est un scan, sans texte lisible. Dis ce qu’il contient à Jarvis (« l’échéance est le 12 janvier ») et sa fiche se complète.</p>}
 

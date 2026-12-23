@@ -4,11 +4,12 @@
  * - les notes qui parlent du même sujet, à réunir en une seule (même titre, ou beaucoup de mots forts en commun).
  */
 import type { Note } from '../../db/types'
-import { guessProject, keywords, type ProjectData } from '../projectGuess'
+import { keywords, projectChoices, type ProjectData } from '../projectGuess'
 import { noteTitle } from './organize'
 import { normalizePhrase } from '../../lib/text'
 
-export interface NoteTriage { project?: { id: string; name: string; emoji?: string; words: string[] }; twins: Array<{ note: Note; why: string }>; /** V0.36 : note longue (dictée…) sans résumé : nombre de mots. */ long?: number }
+export interface ProjectPick { id: string; name: string; emoji?: string; words: string[] }
+export interface NoteTriage { project?: ProjectPick; /** V0.60 : tous les projets possibles (3 au plus), le plus probable d'abord ; `project` = le premier s'il est sûr. */ choices?: ProjectPick[]; twins: Array<{ note: Note; why: string }>; /** V0.36 : note longue (dictée…) sans résumé : nombre de mots. */ long?: number }
 
 /** Au-delà, une note se relit mal sur l'iPhone : Jarvis propose un résumé en tête. */
 export const LONG_NOTE_WORDS = 250
@@ -29,8 +30,10 @@ export function triageNote(note: Note, notes: Note[], data: ProjectData): NoteTr
   if (words >= LONG_NOTE_WORDS && !/^## Résumé/m.test(note.body)) out.long = words
   if (!note.projectId && textOf(note).trim().length >= 12) {
     // La note elle-même n'entre pas dans le vocabulaire (elle n'a pas de projet) : pas d'auto-confirmation
-    const g = guessProject(textOf(note), data)
-    if (g) out.project = { id: g.project.id, name: g.project.name, emoji: g.project.emoji, words: g.words.slice(0, 3) }
+    const { choices, sure } = projectChoices(textOf(note), data)
+    const picks = choices.map((g) => ({ id: g.project.id, name: g.project.name, emoji: g.project.emoji, words: g.words.slice(0, 3) }))
+    if (picks.length) out.choices = picks
+    if (sure && picks[0]) out.project = picks[0]
   }
   const title = normalizePhrase(noteTitle(note))
   for (const other of notes) {

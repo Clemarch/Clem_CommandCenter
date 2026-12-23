@@ -1,4 +1,4 @@
-/** V0.61 : briques communes des Réglages : une ligne qui ouvre une page, un interrupteur, une page. */
+/** V0.62 : briques communes des Réglages : une ligne qui ouvre une page, un interrupteur, une page. */
 import type { ReactNode } from 'react'
 import { Header } from '../../ui/primitives'
 import { IconChevron } from '../../ui/icons'

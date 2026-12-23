@@ -366,6 +366,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
   const hasContent = Boolean(text.trim() || doc)
   const placeholder = take ? 'Je t’écoute… (touche ■ quand tu as fini)' : hearing ? hearing : listening ? 'Je t’écoute…' : reading ? 'Je lis la pièce jointe…'
     : doc ? `Que faire de ${doc.kind === 'image' ? 'cette capture' : 'ce PDF'} ? (ou envoie tel quel)`
+    : picked.length && picked.every((m) => m.type === 'note') ? 'Ta question, ou ce qu’il faut changer…'
     : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…')
     : chat ? 'Écris à Jarvis…' : 'Tâche, commande, question…'
 
