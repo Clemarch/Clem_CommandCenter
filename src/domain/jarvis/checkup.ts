@@ -72,7 +72,7 @@ export async function computeDataCheck(now: Date = new Date()): Promise<DataChec
 
 const FIX_PROMPT: Record<string, string> = {
   taskNoProject: 'range chaque tâche sans projet dans le projet qui lui correspond, et regroupe sous un même projet les tâches et notes d’un même sujet (crée le projet s’il manque vraiment)',
-  noteNoProject: 'rattache chaque note sans projet au bon projet',
+  noteNoProject: 'rattache une note sans projet seulement au projet dont elle parle vraiment ("noteEdit" avec "project"), sinon laisse-la ; ne relie pas les notes entre elles ni aux tâches',
   taskNoLevels: 'donne à chaque tâche une importance et une urgence réalistes et sobres : urgence 3 seulement si sa date tombe dans les 2 jours, 2 dans la semaine, sinon 0 ou 1 ; importance 3 rare (santé, argent, démarche qui bloque), dans le doute 1',
   instructionTitle: 'réécris les titres qui contiennent une consigne pour ne garder que l’action',
   longTitle: 'raccourcis les titres trop longs (le reste dans les détails)',
