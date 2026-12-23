@@ -23,18 +23,15 @@ export function NotifCard() {
     try {
       const cfg = await getSyncConfig()
       if (prefs.on) { await disablePush(cfg); setMsg('Notifications coupées') }
-      else if (!cfg) setMsg('Configure d’abord la synchro (boîte aux lettres) plus haut.')
+      else if (!cfg) setMsg('Branche d’abord la boîte aux lettres (Réglages › Données).')
       else setMsg((await enablePush(cfg)).message)
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Échec') } finally { setBusy(false) }
   }
   const supported = pushSupported()
   return (
     <div>
-      <div className="text-[14px] font-semibold">Notifications iPhone</div>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">
-        Jarvis te prévient même app fermée. {!isInstalled() ? 'Il faut ouvrir le Cockpit depuis l’écran d’accueil (Partager › Sur l’écran d’accueil).' : ''}
-      </p>
-      <Button className="mt-2 w-full" variant={prefs.on ? 'soft' : 'tinted'} disabled={busy || (!supported && !prefs.on)} onClick={() => void toggle()}>
+      {!isInstalled() && <p className="mb-2 text-[13px] text-imp">Ouvre le Cockpit depuis l’écran d’accueil pour les activer (Partager › Sur l’écran d’accueil).</p>}
+      <Button className="w-full" variant={prefs.on ? 'soft' : 'tinted'} disabled={busy || (!supported && !prefs.on)} onClick={() => void toggle()}>
         {busy ? 'Un instant…' : prefs.on ? 'Couper les notifications' : 'Activer les notifications'}
       </Button>
       {prefs.on && (

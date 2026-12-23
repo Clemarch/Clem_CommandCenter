@@ -11,7 +11,7 @@ Cockpit ◀─relève─── [to-cockpit]  ◀─dépose─── Raccourci «
 - Côté Rappels, ce sont les **automatisations Raccourcis** (7 h, 13 h, 19 h, ouverture et fermeture de Rappels).
 - Coût : 0 €. Le compte gratuit Cloudflare autorise 100 000 requêtes par jour ; le Cockpit en fait quelques dizaines.
 - Confidentialité : seuls les titres, listes, priorités et échéances transitent, protégés par HTTPS et ta clé secrète. Ce qui est relevé est effacé aussitôt, et rien ne reste plus de 30 jours.
-- Le copier-coller (Réglages › Pont app Rappels) reste disponible en secours.
+- Le copier-coller (Réglages › Raccourcis et guides › Rappels à la main) reste proposé tant que la synchro n'est pas branchée.
 
 ---
 
@@ -88,7 +88,7 @@ Si la liste montre un autre Worker créé par un import GitHub (par exemple `cle
 
 #### Étape 8. Activer dans le Cockpit
 
-1. Ouvre le Cockpit **depuis son icône** (pas dans Safari) › **Réglages** › **Synchro automatique**.
+1. Ouvre le Cockpit **depuis son icône** (pas dans Safari) › **Réglages** › **Données**.
 2. **Adresse** : celle du Worker, **sans** `/health`. **Clé** : appui long › Coller (le presse-papier contient encore la clé).
 3. Touche **Tester et activer**. Le message « Synchro active » confirme. « Boîte aux lettres : erreur 500 » veut dire qu'il manque la base (étape 4) ou la clé (étape 6) ; « Clé refusée » que la clé diffère de celle du Worker.
 
@@ -351,7 +351,7 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 
 | Symptôme | Cause probable |
 |---|---|
-| Réglages › Synchro affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
+| Réglages › Données affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
 | « Adresse injoignable » | Adresse mal copiée, ou `/health` ajouté à la fin. |
 | « Boîte aux lettres : erreur 500 » | La liaison D1 `DB` ou le secret `TOKEN` manque : vérifie l'onglet Bindings (méthode A, étape 4) et le secret (étape 6). |
 | `/health` affiche « Hello World! » | Le code de la boîte aux lettres n'est pas encore déployé : vérifie l'étape 3 (Settings › Build › Git repository doit afficher `Clem_CommandCenter`) puis l'étape 4 (un build vert dans Deployments). Un build ne part qu'au changement suivant sur `main`. |

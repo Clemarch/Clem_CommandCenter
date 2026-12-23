@@ -47,6 +47,7 @@ test('la copie automatique restaure notes et photos sur un iPhone neuf', async (
   await expect(page.getByText('Copie en cours : 1 photo ou fichier encore à envoyer')).toBeVisible()
   await page.reload()
   await page.getByRole('button', { name: 'Réglages' }).click()
+  await page.getByRole('button', { name: /^Données/ }).click()
   await expect(page.getByText('Photos et PDF : tous copiés (1)')).toBeVisible()
 
   const phone = await browser.newContext()
@@ -57,6 +58,7 @@ test('la copie automatique restaure notes et photos sur un iPhone neuf', async (
   // Rouverte avant la restauration : sa copie vide ne doit pas remplacer la bonne
   await fresh.reload()
   await fresh.getByRole('button', { name: 'Réglages' }).click()
+  await fresh.getByRole('button', { name: /^Données/ }).click()
   await fresh.getByRole('button', { name: 'Restaurer la copie automatique…' }).click()
   await fresh.getByRole('button', { name: 'Restaurer', exact: true }).click()
   await expect(fresh.getByText('Photos et PDF repris : 1')).toBeVisible()

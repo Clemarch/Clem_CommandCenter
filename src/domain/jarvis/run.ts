@@ -460,7 +460,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     case 'remember': {
       const { addFact } = await import('./memory')
       const r = await addFact(cmd.fact)
-      return { ok: true, message: `Retenu : ${r.fact.text}. Tu peux le revoir dans Réglages › Jarvis › Ce que Jarvis sait de toi`, undo: r.undo, command: cmd }
+      return { ok: true, message: `Retenu : ${r.fact.text}. Tu peux le revoir dans Réglages › Ce que Jarvis sait de toi`, undo: r.undo, command: cmd }
     }
     case 'learn': {
       await saveRule(cmd.rule)
@@ -1645,7 +1645,7 @@ export async function watchConflicts(now: Date = new Date()): Promise<JarvisResu
 /**
  * Autopilote (V0.42) : à la première ouverture de la journée (6 h à 14 h), Jarvis prépare le plan du jour avec ton
  * rythme (marge autour des rendez-vous, durées corrigées, meilleures heures). En Autonome, il le pose (avec Annuler) ;
- * sinon il le propose une fois dans sa conversation. Réglages › Jarvis › Autopilote pour l'arrêter.
+ * sinon il le propose une fois dans sa conversation. Réglages › Journée et tâches pour l'arrêter.
  */
 export async function watchDayPlan(now: Date = new Date()): Promise<JarvisResult | null> {
   if ((await getMeta<boolean>('autoplan')) === false) return null

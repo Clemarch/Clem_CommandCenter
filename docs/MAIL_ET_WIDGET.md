@@ -1,6 +1,6 @@
 # E-mails et widget Claude : mode d'emploi (V0.38)
 
-Ce guide est aussi accessible depuis le Cockpit : **Réglages › Raccourcis iPhone et guides**.
+Ce guide est aussi accessible depuis le Cockpit : **Réglages › Raccourcis et guides**.
 
 ---
 
@@ -68,7 +68,7 @@ Utilise **le même projet** que pour la connexion Gmail du Cockpit.
 
 ### B. Le Cockpit
 
-1. **Réglages › État du Cockpit › « Widget Claude : Google Drive » › Connecter.**
+1. **Réglages › Raccourcis et guides › « Google Drive (widget Claude) » › Connecter.**
 2. Choisis ton compte Google. Si Google affiche « Google n'a pas validé cette application », touche **Paramètres avancés**, puis **Accéder à …**. C'est ton appli, c'est normal.
 3. Coche l'accès demandé, puis **Continuer**. La page « Google Drive connecté ✓ » s'affiche.
 4. Reviens dans le Cockpit et fais une petite modification (coche une tâche, par exemple) : le résumé part et le fichier est créé.
@@ -149,7 +149,7 @@ La Poste refuse les serveurs du Cockpit, mais accepte Mail sur l'iPhone. Une aut
 | Ce que tu vois | Quoi faire |
 |---|---|
 | Widget : « Fichier introuvable » | Le fichier n'existe pas encore dans Mon Drive. Refais l'étape B, puis vérifie que Claude utilise le même compte Google (étape C1). |
-| Réglages › État du Cockpit : une erreur Drive | Reconnecte Google Drive (bouton de la même ligne). En mode « Test », c'est à refaire tous les 7 jours (voir A4). |
+| Réglages : une erreur Drive | Reconnecte Google Drive (bouton de la même ligne). En mode « Test », c'est à refaire tous les 7 jours (voir A4). |
 | Google : « accès bloqué » / « app non autorisée » | Ton adresse n'est pas dans les utilisateurs de test (A4). |
 | E-mails : « 4 connexions en 10 min, le Cockpit attend… » | Normal : le plafond La Poste protège le compte. L'action marchera après l'attente indiquée. |
 | E-mails : une action reste dans « Échec » | Ouvre Réglages › E-mails › Dossiers de chaque boîte et vérifie les trois dossiers de cette boîte. |

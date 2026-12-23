@@ -20,7 +20,7 @@ Prérequis : la boîte aux lettres installée, Claude activé pour lire les imag
 
 ## 1. Raccourci « Vers Cockpit »
 
-Dans le Cockpit : **Réglages** › **Synchro automatique** › **Partager vers le Cockpit** a deux boutons, **Copier l'adresse** et **Copier l'en-tête**. Ils te donnent les deux valeurs à coller ci-dessous.
+Dans le Cockpit : **Réglages** › **Raccourcis et guides** › **Raccourci « Vers Cockpit »** a deux boutons, **Copier l'adresse** et **Copier l'en-tête**. Ils te donnent les deux valeurs à coller ci-dessous.
 
 1. App **Raccourcis** › **＋** › nomme-le `Vers Cockpit`.
 2. Touche **ⓘ** (en bas) › active **Afficher dans la feuille de partage**. Garde tous les types proposés (Images, Texte, URL, Pages web Safari, Fichiers PDF, Médias, Fichiers).
@@ -93,7 +93,7 @@ Une action **Ajouter un rappel** (*Entrée du raccourci* vers la liste Inbox) ne
 
 Plutôt que la clé principale (celle de la synchro, qui peut tout lire), donne aux raccourcis une clé à part qui ne sait que **déposer** dans le Cockpit (`/capture` et l'écriture dans le casier `to-cockpit`). Elle ne lit rien, n'appelle pas l'IA en direct et ne touche ni aux e-mails ni aux rappels. Si un raccourci fuit, tu la changes sans reconfigurer la synchro.
 
-1. Cockpit › **Réglages › Synchro › Partager vers le Cockpit** › **Créer la clé** (elle est copiée).
+1. Cockpit › **Réglages › Raccourcis et guides › Raccourci « Vers Cockpit »** › **Créer la clé** (elle est copiée).
 2. Cloudflare › Workers › **cockpit-mailbox** › Settings › **Variables and Secrets** › Add › type **Secret**, nom `SHORTCUT_TOKEN`, valeur = la clé collée › Deploy.
 3. De retour dans le Cockpit : **Vérifier qu'elle est active** (« Active ✓»).
 4. **Copier l'en-tête** donne maintenant `Bearer ` + la clé des raccourcis : colle-le dans le champ `Authorization` de chaque raccourci (Vers Cockpit, Dicter à Jarvis…).
@@ -295,7 +295,7 @@ Partage un Reel ou une publication au Cockpit, sans rien dire : il le lit et le 
 1. App **Raccourcis** › **＋** › nomme-le `Reel → Cockpit`.
 2. Touche **ⓘ** › active **Afficher dans la feuille de partage**, types **URL** et **Texte**.
 3. Ajoute **Obtenir le contenu de l'URL** :
-   - URL : l'adresse `…/capture` (Réglages › Synchro › Partager vers le Cockpit › **Copier l'adresse**) ;
+   - URL : l'adresse `…/capture` (Réglages › Raccourcis et guides › Raccourci « Vers Cockpit » › **Copier l'adresse**) ;
    - **Méthode** `POST`, **En-têtes** : `Authorization` = l'en-tête copié (clé des raccourcis) ;
    - **Corps** : **Formulaire**, un champ Texte, clé `texte`, valeur *Entrée du raccourci*.
 4. Ajoute **Afficher la notification** : *Contenu de l'URL*.
@@ -392,4 +392,4 @@ Les noms des actions peuvent varier selon ta version d'iOS. Pour tester sans aut
 | Publication Instagram notée « Voir cette publication dans l'appli » | Corrigé côté serveur (V0.48.3) : l'image que le raccourci tire d'un lien Instagram n'est que l'aperçu de la page web, avec le mur de connexion. Le lien est maintenant lu (légende, auteur, image de la publication) et cet aperçu est ignoré. Rien à changer dans le raccourci : redéploie le Worker. |
 | Reel « lu sans l'audio (musique protégée) » | Normal pour un Reel sur une musique du catalogue : la légende et l'image de couverture sont lues. |
 | Capture d'un Reel : « 1 image lue » sans « Reel lu » | Le lien n'est pas parti : copie-le juste avant (Partager › Copier le lien), vérifie l'étape « Obtenir le presse-papiers » (§6 ter), et que le Worker est à jour. |
-| Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Synchro automatique montre le dernier échange. |
+| Rien n'arrive dans le Cockpit | Ouvre le Cockpit : il relève à l'ouverture. Réglages › Données montre la dernière synchro. |

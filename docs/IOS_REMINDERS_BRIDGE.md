@@ -102,7 +102,7 @@ Où le placer :
 
 ### B. « Cockpit → Rappels » (envoyer les relances)
 
-À lancer juste après avoir touché **Réglages › Pont app Rappels › Vers Rappels** dans le Cockpit.
+À lancer juste après avoir touché **Réglages › Raccourcis et guides › Rappels à la main › Vers Rappels** dans le Cockpit.
 
 1. **Obtenir le presse-papiers**.
 2. **Séparer le texte** par *Nouvelles lignes*.
@@ -133,7 +133,7 @@ Où le placer :
 8. **Répéter avec chaque élément** de `Inbox` : **Modifier le rappel** → terminé (ils restent visibles 7 jours dans « Terminés », ce qui permet de réimporter sans perte : le Cockpit ignore les doublons).
 9. **Afficher la notification** « Ouvre le Cockpit › Réglages › Depuis Rappels ».
 
-Ensuite, dans le Cockpit : **Réglages › Pont app Rappels › Depuis Rappels**. iOS demande l'autorisation de coller : accepte. Si la lecture est refusée, appuie longuement dans le champ « colle ici » puis **Coller**, et touche « Importer ce texte ».
+Ensuite, dans le Cockpit : **Réglages › Raccourcis et guides › Rappels à la main › Depuis Rappels**. iOS demande l'autorisation de coller : accepte. Si la lecture est refusée, appuie longuement dans le champ « colle ici » puis **Coller**, et touche « Importer ce texte ».
 
 ---
 

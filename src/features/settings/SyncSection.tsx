@@ -16,7 +16,7 @@ const ago = (iso?: string) => (iso ? formatDistanceToNow(new Date(iso), { addSuf
 export function SyncSection() {
   const toast = useToast()
   const meta = useLiveQuery(async () => {
-    const rows = await db.meta.bulkGet(['syncUrl', 'syncToken', 'lastSyncAt', 'lastSyncError', 'lastSyncSummary'])
+    const rows = await db.meta.bulkGet(['syncUrl', 'syncToken', 'lastSyncAt', 'lastSyncError'])
     return Object.fromEntries(rows.filter(Boolean).map((m) => [m!.key, m!.value as string])) as Record<string, string | undefined>
   }, [], {} as Record<string, string | undefined>)
   const [url, setUrl] = useState('')
@@ -56,9 +56,8 @@ export function SyncSection() {
           <>
             <p className="num text-[13px] text-ink-2">
               {meta.lastSyncError ? <span className="text-imp">{meta.lastSyncError}</span> : <span className="text-ok">Active ✓</span>}
-              {' · '}dernière synchro {ago(meta.lastSyncAt)}
+              {' · '}dernière {ago(meta.lastSyncAt)}
             </p>
-            {meta.lastSyncSummary && <p className="text-[12.5px] text-ink-3">Dernier échange : {meta.lastSyncSummary}</p>}
             <div className="grid grid-cols-2 gap-2">
               <Button variant="primary" disabled={busy} onClick={now}>{busy ? 'Synchro…' : 'Synchroniser'}</Button>
               <Button variant="ghost" onClick={async () => { await setMetaSync(null); toast.show('Synchro désactivée') }}>Désactiver</Button>
@@ -124,25 +123,22 @@ export function ShareSetup() {
     toast.show(s === 'ok' ? 'Clé des raccourcis active ✓' : s === 'absent' ? 'Pas encore dans Cloudflare (secret SHORTCUT_TOKEN)' : 'Test impossible pour l’instant')
   }
   return (
-    <div className="space-y-2">
-      <p className="text-[14px] font-semibold">Partager vers le Cockpit</p>
-      <p className="text-[12.5px] text-ink-3">Photos, captures d’écran, e-mails, liens : Partager › Vers Cockpit, puis dis quoi en faire (« note ça pour la Thaïlande », « crée les tâches »). Les images sont lues par l’IA.</p>
+    <div className="space-y-3">
+      <a className="block text-[14px] font-semibold text-accent" href={CAPTURE_GUIDE} target="_blank" rel="noreferrer">Mode d’emploi du raccourci →</a>
+      <p className="text-[12.5px] text-ink-3">Les deux valeurs à coller dans le raccourci :</p>
       <div className="grid grid-cols-2 gap-2">
         <Button onClick={() => copy('url')}>Copier l’adresse</Button>
         <Button onClick={() => copy('header')}>Copier l’en-tête</Button>
       </div>
-      <div className="rounded-xl bg-bg-2 p-3 text-[12.5px] text-ink-3">
-        <p>
-          <span className="font-semibold text-ink-2">Clé des raccourcis</span> : une clé à part qui ne sait que déposer dans le Cockpit. Si un raccourci fuit, tu la changes sans toucher à la synchro.
-          {shortcutKey ? (state === 'ok' ? <span className="text-ok"> Active ✓</span> : state === 'absent' ? <span className="text-imp"> À coller dans Cloudflare (secret SHORTCUT_TOKEN).</span> : null) : null}
-        </p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <Button onClick={create}>{shortcutKey ? 'Changer la clé' : 'Créer la clé'}</Button>
-          {shortcutKey && <Button onClick={() => void clip(shortcutKey, 'Clé copiée (pour Cloudflare)')}>Copier la clé</Button>}
-        </div>
-        {shortcutKey && <button className="tap mt-2 text-urg" onClick={() => void check()}>Vérifier qu’elle est active</button>}
+      <p className="text-[12.5px] text-ink-3">
+        <span className="font-semibold text-ink-2">Clé des raccourcis</span> (facultative) : elle ne sait que déposer dans le Cockpit.
+        {shortcutKey ? (state === 'ok' ? <span className="text-ok"> Active ✓</span> : state === 'absent' ? <span className="text-imp"> À coller dans Cloudflare (secret SHORTCUT_TOKEN).</span> : null) : null}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={create}>{shortcutKey ? 'Changer la clé' : 'Créer la clé'}</Button>
+        {shortcutKey && <Button onClick={() => void clip(shortcutKey, 'Clé copiée (pour Cloudflare)')}>Copier</Button>}
+        {shortcutKey && <Button onClick={() => void check()}>Vérifier</Button>}
       </div>
-      <a className="block text-[13.5px] text-urg" href={CAPTURE_GUIDE} target="_blank" rel="noreferrer">Créer le raccourci « Vers Cockpit » →</a>
     </div>
   )
 }

@@ -53,7 +53,7 @@ export function shareUrl(base: string, id: string): string {
 
 async function workerConfig() {
   const cfg = await getSyncConfig()
-  if (!cfg) throw new ShareError('Partage impossible : branche d’abord la boîte aux lettres (Réglages › Synchro)')
+  if (!cfg) throw new ShareError('Partage impossible : branche d’abord la boîte aux lettres (Réglages › Données)')
   return cfg
 }
 

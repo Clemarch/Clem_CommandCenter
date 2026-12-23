@@ -1,4 +1,4 @@
-/** Réglages › Jarvis › Banc d'essai (V0.23) : rejoue des phrases connues avec un modèle et donne un score. */
+/** Réglages › État et coûts › Banc d'essai (V0.23) : rejoue des phrases connues avec un modèle et donne un score. */
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
@@ -34,9 +34,8 @@ export function BenchCard() {
 
   return (
     <div>
-      <div className="text-[14px] font-semibold">Banc d’essai</div>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">
-        Rejoue {total} phrases « à blanc » (rien n’est créé) et vérifie que Jarvis comprend ce qu’il faut faire{mine.length ? ` : ${BASE_CASES.length} de base et ${mine.length} des tiennes` : ''}.
+      <p className="text-[12.5px] text-ink-3">
+        Rejoue {total} phrases sans rien créer, pour voir si Jarvis les comprend{mine.length ? ` : ${BASE_CASES.length} de base et ${mine.length} des tiennes` : ''}.
       </p>
       <div className="mt-2 grid grid-cols-1 gap-2">
         {(['auto', 'sonnet'] as AiEngine[]).map((e) => (
