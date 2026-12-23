@@ -7,7 +7,7 @@
 import { addDays, differenceInCalendarDays, endOfDay, isSameDay, startOfDay, startOfWeek, subDays } from 'date-fns'
 import type { Note, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
 import { agendaOfDay, focusOfDay, focusScore, type CalEvent, type FreeSlot } from './dashboard'
-import { pressure } from './matrix'
+import { pressure, quietUntil } from './matrix'
 import { taskHasClock } from './clock'
 import { notActionable } from './deps'
 
@@ -81,7 +81,7 @@ export function planDay(tasks: Task[], now: Date, opts: PlanOpts = {}): DayPlan 
       if (focus.includes(t.id)) return true
       const due = t.dueAt ? new Date(t.dueAt) : undefined
       if (t.kind === 'thread') return !due || due <= endOfDay(day)
-      return (due && due <= endOfDay(day)) || (t.hardDeadline && differenceInCalendarDays(new Date(t.hardDeadline), day) <= 3) || (!due && pressure(t) >= 6)
+      return (due && due <= endOfDay(day)) || (t.hardDeadline && differenceInCalendarDays(new Date(t.hardDeadline), day) <= 3) || (!due && pressure(t) >= 6 && !quietUntil(t, ref))
     })
     .sort((a, b) => Number(focus.includes(b.id)) - Number(focus.includes(a.id)) || focusScore(b, ref) - focusScore(a, ref))
   // Puis, s'il reste de la place, deux tâches sans date (les plus importantes, puis les plus anciennes)

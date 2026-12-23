@@ -130,7 +130,7 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
     const r = await importFromReminders(packet)
     out.captured += r.captured
     out.added += r.added
-    out.checked += r.completeTasks.length + r.checkItems.length
+    out.checked += r.completeTasks.length + r.sessions.length + r.checkItems.length
   }
   if (plain.length) {
     const known = new Set((await currentDb().inbox.toArray()).map((i) => i.externalId).filter(Boolean))

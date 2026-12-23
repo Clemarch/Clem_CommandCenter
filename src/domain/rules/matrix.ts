@@ -1,4 +1,4 @@
-import { differenceInMinutes, endOfDay, addDays } from 'date-fns'
+import { differenceInCalendarDays, differenceInMinutes, endOfDay, addDays, startOfDay } from 'date-fns'
 import type { Level, Task } from '../../db/types'
 
 /**
@@ -78,11 +78,33 @@ export const nextLevel = (l: Level): Level => ((l + 1) % 4) as Level
 
 export type Section = 'now' | 'today' | 'threads' | 'soon' | 'planned' | 'threadsIdle' | 'drift' | 'hidden'
 
-/** Fil continu négligé : pas de séance depuis plus de nudgeEveryDays. */
+const threadEvery = (t: Task) => Math.max(1, t.nudgeEveryDays ?? 7)
+/** Jours (de calendrier) depuis la dernière séance, ou depuis la création du fil. */
+export const threadDays = (t: Task, now: Date): number => Math.max(0, differenceInCalendarDays(now, d(t.lastSessionAt) ?? d(t.createdAt)!))
+/** Le jour où le fil passe en attente s'il n'a pas de séance d'ici là. */
+export const threadDueDay = (t: Task): Date => startOfDay(addDays(d(t.lastSessionAt) ?? d(t.createdAt)!, threadEvery(t)))
+
+/** Fil continu négligé : pas de séance depuis au moins nudgeEveryDays jours. */
 export function threadIsDue(t: Task, now: Date): boolean {
-  const every = t.nudgeEveryDays ?? 7
-  const last = d(t.lastSessionAt) ?? d(t.createdAt)!
-  return now.getTime() - last.getTime() >= every * 86_400_000
+  return threadDueDay(t) <= now
+}
+
+export interface ThreadGauge { task: Task; days: number; every: number; /** 0 à 1 : la part du délai déjà passée. */ fill: number; /** En attente : donc en retard. */ late: boolean; /** Reporté jusqu'à cette date. */ until?: Date }
+
+/** Tous les fils actifs, les plus en retard sur leur rythme d'abord ; les reportés à la fin. */
+export function threadGauges(tasks: Task[], now: Date): ThreadGauge[] {
+  return tasks.filter((t) => t.kind === 'thread' && t.status === 'active' && !t.deletedAt).map((t) => {
+    const days = threadDays(t, now)
+    const every = threadEvery(t)
+    const until = t.dueAt && new Date(t.dueAt) > now ? new Date(t.dueAt) : undefined
+    return { task: t, days, every, fill: Math.min(1, days / every), late: !until && threadIsDue(t, now), ...(until ? { until } : {}) }
+  }).sort((a, b) => Number(b.late) - Number(a.late) || Number(Boolean(a.until)) - Number(Boolean(b.until)) || b.days / b.every - a.days / a.every || a.task.createdAt.localeCompare(b.task.createdAt))
+}
+
+/** Le fil du jour : chaque jour un autre fil en attente, pour qu'aucun ne reste dans l'ombre des autres. */
+export function threadOfDay(gauges: ThreadGauge[], now: Date): ThreadGauge | undefined {
+  const late = gauges.filter((g) => g.late)
+  return late[differenceInCalendarDays(now, new Date(2026, 0, 1)) % (late.length || 1)]
 }
 
 /**
@@ -91,6 +113,21 @@ export function threadIsDue(t: Task, now: Date): boolean {
  */
 export function isCritical(t: Pick<Task, 'kind' | 'importance' | 'urgency' | 'urgencySource'>): boolean {
   return t.kind === 'task' && ((t.importance === 3 && t.urgency === 3) || (t.urgency === 3 && t.urgencySource === 'user'))
+}
+
+/** Combien de jours avant sa date une tâche remonte dans « Aujourd'hui » : plus elle est importante, plus on s'y prend tôt. */
+export const leadDays = (t: Pick<Task, 'importance'>): number => (t.importance >= 3 ? 14 : t.importance === 2 ? 7 : 3)
+
+/**
+ * Date encore lointaine : le jour où la tâche remontera d'elle-même (`leadDays` avant l'échéance ou le début de la fenêtre).
+ * Rien si elle doit déjà être visible : pas de date, date proche ou passée, fenêtre ouverte, urgence haute, ou retour choisi (`dueAt`).
+ */
+export function quietUntil(t: Task, now: Date): Date | undefined {
+  if (t.kind === 'thread' || t.dueAt || t.urgency >= 2) return undefined
+  const dates = [t.hardDeadline, t.windowStart ?? t.windowEnd].filter(Boolean).map((x) => new Date(x!).getTime())
+  if (!dates.length) return undefined
+  const from = startOfDay(addDays(new Date(Math.min(...dates)), -leadDays(t)))
+  return from > now ? from : undefined
 }
 
 export function sectionOf(t: Task, now: Date): Section {
@@ -105,6 +142,9 @@ export function sectionOf(t: Task, now: Date): Section {
   }
   if (due && due > eod) return due <= addDays(eod, 7) ? 'soon' : 'planned'
   if (due && due > now) return 'today'
+  // Une échéance le mois prochain n'est pas « aujourd'hui », même importante : la tâche attend son heure
+  const quiet = quietUntil(t, now)
+  if (quiet) return quiet <= addDays(eod, 7) ? 'soon' : 'planned'
   const q = quadrant(t)
   if (q === 'IU' || (t.urgency === 3 && t.importance >= 1)) return 'now'
   if (q !== 'none' || due || t.importance === 1 || t.urgency === 1) return 'today'

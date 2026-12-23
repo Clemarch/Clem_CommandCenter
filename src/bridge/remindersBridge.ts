@@ -19,9 +19,9 @@
  *   ccin:<id>    capture née dans Rappels (écrite par le Raccourci « Vers Cockpit »)
  */
 import type { List, ListItem, Task } from '../db/types'
-import { quadrant } from '../domain/rules/matrix'
+import { quadrant, quietUntil, threadDueDay } from '../domain/rules/matrix'
 import { atHour } from '../domain/rules/time'
-import { addDays, format } from 'date-fns'
+import { addDays, format, startOfDay } from 'date-fns'
 
 export const BRIDGE_HEADER = 'COCKPIT/1'
 /**
@@ -86,7 +86,9 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
   if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? t.createdAt ?? now.toISOString()
   else if (q === 'I') {
     const next9 = atHour(now) > now ? atHour(now) : atHour(addDays(now, 1))
-    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : next9.toISOString()
+    // Échéance lointaine : premier rappel quand la tâche remonte dans le Cockpit, pas chaque matin d'ici là
+    const quiet = quietUntil(t, now)
+    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : (quiet ? atHour(quiet) : next9).toISOString()
   } else if (q === 'U') due = t.windowStart ?? t.dueAt
   else due = t.dueAt
   // Champs ajoutés par la V0.3 (relance et sonnerie) : lus sans dépendre de leur déclaration.
@@ -98,6 +100,43 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
   return { ...base, hash: shortHash(JSON.stringify(base)) }
 }
 
+/**
+ * Fils continus dans Rappels. Un rappel coché le reste : chaque tour du fil (une séance = un tour) a donc son
+ * propre identifiant, « <id du fil>.s<tour> ». Cocher le rappel note une séance, le tour suivant sonnera à son heure.
+ */
+export const threadCcid = (t: Pick<Task, 'id' | 'threadRun'>, run = t.threadRun ?? 0): string => `${t.id}.s${run}`
+/** Les fils sonnent à des heures différentes de la journée, pas tous d'un coup. */
+export const THREAD_HOURS = [10, 13, 16, 19] as const
+/** À partir de cette heure, le rappel d'un fil en attente se cale sur le lendemain, pour resonner même sans ouvrir le Cockpit. */
+const THREAD_NIGHT = 21
+
+/** Quand le rappel d'un fil sonne : le jour où il passe en attente, puis chaque jour ; un report choisi l'emporte. */
+export function threadReminderAt(t: Task, hour: number, now: Date): Date {
+  if (t.dueAt && new Date(t.dueAt) > now) return new Date(t.dueAt)
+  const from = t.dueAt && new Date(t.dueAt) > threadDueDay(t) ? startOfDay(new Date(t.dueAt)) : threadDueDay(t)
+  const today = startOfDay(now)
+  const day = from > today ? from : now.getHours() >= THREAD_NIGHT ? addDays(today, 1) : today
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour)
+}
+
+function threadReminders(threads: Task[], now: Date): OutgoingReminder[] {
+  const make = (t: Task, run: number, done: boolean, dueAt?: string): OutgoingReminder => {
+    const base = { ccid: threadCcid(t, run), list: TASKS_LIST, priority: 'Moyenne' as const, dueAt, done, title: clean(t.title) }
+    return { ...base, hash: shortHash(JSON.stringify(base)) }
+  }
+  const out: OutgoingReminder[] = []
+  const live = (t: Task) => t.status === 'active' && !t.deletedAt
+  // L'heure suit l'ordre de création : elle ne change pas quand un autre fil est relancé
+  threads.filter(live).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .forEach((t, i) => out.push(make(t, t.threadRun ?? 0, false, threadReminderAt(t, THREAD_HOURS[i % THREAD_HOURS.length], now).toISOString())))
+  // Tours finis (séance notée dans le Cockpit) et fils fermés : leurs rappels se cochent
+  for (const t of threads) {
+    const run = t.threadRun ?? 0
+    for (let k = live(t) ? run - 1 : run; k >= Math.max(0, run - 2); k--) out.push(make(t, k, true))
+  }
+  return out
+}
+
 export interface ExportInput {
   tasks: Task[]
   lists: List[]
@@ -107,6 +146,7 @@ export interface ExportInput {
 /**
  * Sélectionne ce qui part vers Rappels :
  * - tâches actives Important et/ou Urgent, ou datées ;
+ * - fils continus, chacun à son heure (`threadReminders`) ;
  * - tâches terminées/supprimées déjà exportées (pour les cocher côté Rappels) ;
  * - items non cochés des listes miroirs (+ items cochés déjà exportés).
  */
@@ -118,6 +158,7 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
     if (live) out.push(taskReminder(t, now))
     else if (exported) out.push({ ...taskReminder({ ...t, status: 'done' }, now) })
   }
+  out.push(...threadReminders(input.tasks.filter((t) => t.kind === 'thread'), now))
   const lists = new Map(input.lists.filter((l) => l.mirrorToReminders && !l.deletedAt).map((l) => [l.id, l]))
   for (const it of input.listItems) {
     const l = lists.get(it.listId)
@@ -202,7 +243,7 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
 export interface ImportContext {
   /** externalId déjà connus (Inbox + items de liste). */
   knownExternalIds: Set<string>
-  tasks: Map<string, Pick<Task, 'id' | 'status'>>
+  tasks: Map<string, Pick<Task, 'id' | 'status'> & Partial<Pick<Task, 'kind' | 'threadRun'>>>
   listItems: Map<string, Pick<ListItem, 'id' | 'done'>>
   /** nom de liste Rappels (« Courses ») → id de liste Cockpit */
   listsByReminderName: Map<string, string>
@@ -211,6 +252,8 @@ export interface ImportContext {
 export interface ImportPlan {
   captures: Array<{ text: string; externalId?: string }>
   completeTasks: string[]
+  /** Fils dont le rappel du tour en cours a été coché : une séance chacun. */
+  sessions: string[]
   checkItems: string[]
   newListItems: Array<{ listId: string; text: string; externalId?: string }>
   skipped: number
@@ -218,10 +261,18 @@ export interface ImportPlan {
 
 /** Fonction pure : décide quoi faire de chaque rappel, sans doublon. */
 export function planImport(items: IncomingReminder[], ctx: ImportContext): ImportPlan {
-  const plan: ImportPlan = { captures: [], completeTasks: [], checkItems: [], newListItems: [], skipped: 0 }
+  const plan: ImportPlan = { captures: [], completeTasks: [], sessions: [], checkItems: [], newListItems: [], skipped: 0 }
   const seen = new Set<string>()
   for (const it of items) {
     if (it.ccid) {
+      const run = it.ccid.match(/^(.+)\.s(\d+)$/)
+      if (run) {
+        // Rappels renvoie un rappel coché pendant 7 jours : seul le tour en cours compte, une seule fois
+        const th = ctx.tasks.get(run[1])
+        if (it.done && th?.kind === 'thread' && th.status === 'active' && (th.threadRun ?? 0) === Number(run[2]) && !plan.sessions.includes(th.id)) plan.sessions.push(th.id)
+        else plan.skipped++
+        continue
+      }
       const t = ctx.tasks.get(it.ccid)
       const li = ctx.listItems.get(it.ccid)
       if (it.done && t && t.status !== 'done') plan.completeTasks.push(t.id)
