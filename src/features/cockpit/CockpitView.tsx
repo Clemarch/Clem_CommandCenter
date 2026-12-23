@@ -16,7 +16,7 @@ import { useTaskActions } from './useTaskActions'
 const SECTIONS: Array<{ key: Section; label: string; collapsible?: boolean }> = [
   { key: 'now', label: 'Maintenant' },
   { key: 'today', label: "Aujourd'hui" },
-  { key: 'threads', label: 'Fils à relancer' },
+  { key: 'threads', label: 'Fils en retard' },
   { key: 'soon', label: 'Bientôt' },
   { key: 'planned', label: 'Prévu plus tard', collapsible: true },
   { key: 'threadsIdle', label: 'Fils continus' },

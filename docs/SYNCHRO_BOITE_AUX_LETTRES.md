@@ -118,7 +118,7 @@ Les listes portent **le même nom que dans le Cockpit, sans préfixe** :
 | Liste dans Rappels | Rôle |
 |---|---|
 | `Inbox` | Tes captures faites hors du Cockpit. Elles partent dans le Cockpit puis sont cochées dans Rappels. |
-| `Tâches` | Les tâches importantes, urgentes ou datées du Cockpit, avec une alarme à l'échéance. |
+| `Tâches` | Les tâches importantes, urgentes ou datées du Cockpit, avec une alarme à l'échéance. Et tes fils continus : cocher le rappel d'un fil note une séance, sans terminer le fil. |
 | `Courses` | Miroir de la liste Courses du Cockpit. |
 | `Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka. |
 
@@ -237,6 +237,8 @@ Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la li
 **Notifications** : à l'heure de l'échéance, c'est l'app **Rappels** qui te notifie (le rappel est daté avec l'heure). Si la tâche a une relance, Cockpit Sync programme en plus une notification Scriptable « Relance : … » N minutes après. Une tâche cochée (dans Rappels ou dans le Cockpit) perd sa relance. Pour que Scriptable notifie aussi à l'échéance (ancien comportement), remplace `const NOTIFY_AT_DUE = false` par `true` en haut du script ; pour couper ses relances, `const NOTIFY = false`.
 
 **Identifiants** : depuis la V0.5.1, le lien entre un rappel et sa tâche du Cockpit est gardé dans un petit fichier de Scriptable (`cockpit-ids.json`), plus dans les notes du rappel. Au premier passage, les lignes `ccid:…` déjà présentes dans les notes sont retirées automatiquement. Si tu réinstalles Scriptable, rien n'est perdu : un rappel au même titre dans la même liste est reconnu et réutilisé.
+
+**Fils continus** (script V0.23) : un fil en attente a son rappel, à 10 h, 13 h, 16 h ou 19 h selon le fil. Laissé sans réponse, il reste en retard et resonne le lendemain à la même heure. Pour qu'il s'affiche sur l'écran verrouillé même en mode Concentration : Réglages de l'iPhone › Notifications › Rappels, active **Écran verrouillé** et les notifications urgentes (« Time Sensitive »).
 
 **Sonnerie type réveil** : seules les alarmes de l'app **Horloge** sonnent vraiment. Le script ne peut pas les créer lui-même, mais il donne la liste à un Raccourci. Transforme tes 3 automatisations horaires (7:00, 13:00, 19:00) ainsi :
 

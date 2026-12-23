@@ -9,6 +9,7 @@
 import { addDays, isSameDay, startOfDay } from 'date-fns'
 import type { Resolution, ResolutionEntry, Task } from '../../db/types'
 import { dayReview, focusOfDay, type CalEvent } from '../rules/dashboard'
+import { threadGauges, threadOfDay } from '../rules/matrix'
 import { checkData } from '../rules/checkups'
 import { estimateMinutes, fmtDuration } from '../rules/plan'
 
@@ -24,14 +25,19 @@ const meetings = (events: CalEvent[], day: Date) => events.filter((e) => !e.allD
   .sort((a, b) => a.start.localeCompare(b.start))
 
 export function morningDigest(d: DigestInput, now: Date): Digest {
-  const focus = focusOfDay(d.tasks, now, 3)
+  // Les fils ont leur propre phrase : ils ne disputent plus une place aux tâches
+  const focus = focusOfDay(d.tasks.filter((t) => t.kind === 'task'), now, 3)
+  const gauges = threadGauges(d.tasks, now)
+  const thread = threadOfDay(gauges, now)
+  const others = gauges.filter((g) => g.late).length - 1
   const evs = meetings(d.events, now).filter((e) => new Date(e.end) > now)
   const findings = checkData({ tasks: d.tasks, notes: [], projects: [], events: d.events }, now)
   const vig: string[] = []
   const late = d.tasks.filter((t) => !t.deletedAt && t.status === 'active' && t.hardDeadline && new Date(t.hardDeadline) < addDays(now, 2) && new Date(t.hardDeadline) > now)
   if (late.length) vig.push(`${late.length > 1 ? `${late.length} dates limites` : `date limite « ${late[0].title} »`} d’ici 48 h`)
   for (const f of findings.filter((x) => ['overload', 'overlap', 'deadlinePassed', 'blockerLate'].includes(x.id))) vig.push(f.title.charAt(0).toLowerCase() + f.title.slice(1))
-  const parts = [focus.length ? `Priorités : ${focus.map((t, i) => `${i + 1}. ${t.title}`).join(' ; ')}.` : 'Rien d’urgent aujourd’hui : avance un fil continu ou prends de l’avance.']
+  const parts = [focus.length ? `Priorités : ${focus.map((t, i) => `${i + 1}. ${t.title}`).join(' ; ')}.` : thread ? 'Rien d’urgent aujourd’hui.' : 'Rien d’urgent aujourd’hui : avance un fil continu ou prends de l’avance.']
+  if (thread) parts.push(`Fil du jour, en retard : ${thread.task.title} (${thread.days} j sans séance)${others > 0 ? `, et ${others} autre${others > 1 ? 's' : ''} en attente` : ''}.`)
   if (evs.length) parts.push(`${evs.length > 1 ? `${evs.length} rendez-vous, le premier` : 'Rendez-vous'} : ${evs[0].title} à ${hm(new Date(evs[0].start))}.`)
   if (vig.length) parts.push(`Vigilance : ${vig.slice(0, 3).join(' ; ')}.`)
   return { kind: 'morning', text: `Bonjour. ${parts.join(' ')}`, options: [OPT_PLAN_TODAY], leftIds: [] }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, Resolution, ResolutionEntry, Task } from '../../db/types'
 import { activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, leftForToday, localBriefing, radar, streakCards } from './dashboard'
+import { planDay } from './plan'
 
 const NOW = new Date(2026, 11, 7, 10, 0) // lundi 7 déc. 2026 10:00
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -43,6 +44,15 @@ describe('focus du jour', () => {
   })
 })
 
+describe('échéance lointaine', () => {
+  it('ni dans les tâches du jour, ni dans le plan de la journée', () => {
+    const far = task({ id: 'far', importance: 2, urgency: 1, hardDeadline: new Date(2027, 0, 31, 12).toISOString() })
+    const near = task({ id: 'near', importance: 2, urgency: 1, hardDeadline: new Date(2026, 11, 12, 12).toISOString() })
+    expect(focusOfDay([far, near], NOW, 10).map((t) => t.id)).toEqual(['near'])
+    expect(planDay([far, near], NOW).blocks.map((b) => b.taskId)).toEqual(['near'])
+  })
+})
+
 describe('agenda du jour', () => {
   it('heures précises seulement, créneaux libres d’au moins 1 h jusqu’à 20 h', () => {
     const tasks = [
@@ -76,7 +86,7 @@ describe('radar', () => {
     })
     expect(r[0]).toMatchObject({ key: 'dl:imp', tone: 'alert' })
     expect(r.map((x) => x.key)).toEqual(expect.arrayContaining(['thr:photos', 'stk:r1', 'inbox']))
-    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('6 j sans séance')
+    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('en retard, 6 j sans séance')
     expect(r.some((x) => x.key === 'prj:p1')).toBe(false) // une tâche touchée il y a 6 jours
   })
   it('projet figé depuis 14 jours', () => {

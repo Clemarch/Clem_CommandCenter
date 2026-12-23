@@ -93,7 +93,7 @@ export function SettingsView() {
       const r = await importFromReminders(t)
       await runPendingAndAnnounce()
       setPaste('')
-      toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
+      toast.show(`Importé : ${r.captured} captures, ${r.added} éléments, ${r.completeTasks.length + r.sessions.length + r.checkItems.length} cochés · ${r.skipped} déjà connus`)
     } catch {
       toast.show('Lecture refusée : colle le texte ci-dessous')
     }
