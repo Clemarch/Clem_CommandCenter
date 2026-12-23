@@ -17,6 +17,7 @@ import { DupeCard } from './DupeCard'
 import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
+import { useActivity } from '../jarvis/useActivity'
 import { BackupReminder } from '../backup/BackupReminder'
 import { setPane } from '../../app/pane'
 import { useToast } from '../../ui/Toast'
@@ -166,6 +167,8 @@ export function DashboardView() {
   }, [part, day, hasData, view.facts])
 
   const inboxCount = data.inbox.length
+  // V0.59 : tout ce qui attend une décision (captures, propositions, questions, événements), sur une seule page
+  const waiting = useActivity(now)?.todo.count ?? 0
   const plus = async (r: Resolution) => {
     const id = await incrementResolution(r.id, 1)
     toast.show(`${r.name} +1`, { undo: () => undoEntry(id) })
@@ -240,7 +243,7 @@ export function DashboardView() {
         {/* V0.39 : plus de barre Jarvis ici : le bouton flottant Jarvis (et le micro) reste toujours à portée */}
         <p className="mt-1 px-1 text-[16px] leading-snug" aria-live="polite">
           {aiText ?? view.briefing}
-          {inboxCount > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'inbox' })}>{inboxCount} à trier ›</button>}
+          {waiting > 0 && <button className="ml-1 text-accent" onClick={() => push({ kind: 'jarvis' })}>{waiting} à décider ›</button>}
         </p>
         {/* V0.39 : la vue (Aujourd’hui, Calendrier, Tâches) se choisit d'un rond en entonnoir, à côté des raccourcis */}
         <div className="mt-3 flex items-center gap-1.5">
@@ -270,6 +273,11 @@ export function DashboardView() {
           <button onClick={() => { setSeg('tasks'); window.scrollTo(0, 0) }} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
             <span className="flex-1 text-[15px]">Toutes les tâches</span>
             <span className="num text-[14px] text-ink-3">{data.tasks.filter((t) => t.status === 'active').length}</span>
+            <IconChevron className="text-ink-3" />
+          </button>
+          <button onClick={() => push({ kind: 'jarvis' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
+            <span className="flex-1 text-[15px]">Activité de Jarvis</span>
+            {waiting > 0 && <span className="num text-[14px] text-ink-3">{waiting} à décider</span>}
             <IconChevron className="text-ink-3" />
           </button>
           <button onClick={() => push({ kind: 'review' })} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">

@@ -162,7 +162,7 @@ export function InboxView() {
 }
 
 /** V0.28 : ce que Jarvis a compris + plusieurs actions cochées d'avance, à décocher au besoin. */
-function Proposal({ item, onDone }: { item: InboxItem; onDone: (r: JarvisResult) => void }) {
+export function Proposal({ item, onDone }: { item: InboxItem; onDone: (r: JarvisResult) => void }) {
   const plan = item.aiPlan!
   const lines = plan.lines && plan.lines.length === plan.commands.length ? plan.lines : null
   const [off, setOff] = useState<number[]>([])

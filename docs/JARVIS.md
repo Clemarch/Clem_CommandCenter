@@ -2,6 +2,16 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.59 : la page « Jarvis »
+
+Une seule page dit où en est Jarvis. On l'ouvre par « N à décider › » sur l'accueil, par « Activité de Jarvis » en bas de l'accueil, ou par « Activité » en haut de la conversation.
+
+- **À toi de décider** : questions et propositions de la conversation (7 jours au plus, le jour même pour le plan du jour), propositions de l'Inbox, santé des données, événements à envoyer, captures à ranger. On répond sur place.
+- **En cours** : ce que Jarvis traite, les captures à lire, les demandes en attente du réseau, les événements en route vers le Calendrier.
+- **Fait** : les actions tirées des 40 derniers échanges, avec « Ouvrir » et « Annuler », et un filtre « De lui-même ».
+
+Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les événements (`src/domain/jarvis/activity.ts`).
+
 ## V0.58 : une sauvegarde complète, et qui se restaure
 
 - **Photos, PDF et vocaux dans la copie automatique.** Avant, seuls les textes partaient. Chaque fichier part une fois vers la boîte aux lettres, les PDF d'abord, 40 Mo par jour au plus. Réglages › Données montre l'avancement et propose de tout envoyer d'un coup (en Wi-Fi). 400 Mo au total ; un fichier disparu de l'iPhone est gardé 60 jours.
