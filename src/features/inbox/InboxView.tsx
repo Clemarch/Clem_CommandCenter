@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { InboxItem, TriageTarget } from '../../db/types'
@@ -16,6 +16,8 @@ import { domainOf } from '../../lib/text'
 import { MailPeek } from '../mail/MailPeek'
 import { suggestTriage } from '../../domain/rules/inboxRules'
 import { onlyPhotoName } from '../../domain/jarvis/capture'
+import { INBOX_STATE, inboxState } from '../../domain/jarvis/inboxState'
+import { busyStore } from '../../lib/busy'
 
 const LABEL: Record<TriageTarget, string> = { task: 'Tâche créée', list: 'Ajouté à la liste', note: 'Note créée', resolution: 'Suivi +1' }
 const SHORT: Record<TriageTarget, string> = { task: 'Tâche', list: 'Liste', note: 'Note', resolution: 'Suivi' }
@@ -30,6 +32,10 @@ export function InboxView() {
   const resolutions = useLiveQuery(() => db.resolutions.orderBy('order').filter((r) => !r.autoTrack).toArray(), [], [])
   const refs = useMemo(() => ({ lists: lists.map((l) => ({ id: l.id, slug: l.slug, name: l.name })), resolutions: resolutions.map((r) => ({ id: r.id, slug: r.slug, name: r.name })) }), [lists, resolutions])
   const [picker, setPicker] = useState<{ item: InboxItem; kind: 'list' | 'resolution' } | null>(null)
+  // V0.57 : Jarvis est-il en train de ranger l'Inbox ? (repère sur chaque carte)
+  const jobs = useSyncExternalStore(busyStore.subscribe, busyStore.get)
+  const filing = jobs.some((j) => /range tes entrées/i.test(j.label))
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false
   // V0.48 : les choix cochés de chaque élément, rangés ensemble par « Ranger »
   const [picks, setPicks] = useState<Record<string, Pick[]>>({})
   const picksOf = (id: string) => picks[id] ?? []
@@ -85,6 +91,15 @@ export function InboxView() {
         {items.length === 0 && <Empty>Tout est trié. Rien ne traîne.</Empty>}
         {items.map((it) => { const nameOnly = onlyPhotoName(it); return (
           <article key={it.id} className="card p-4">
+            {!nameOnly && (() => {
+              const st = INBOX_STATE[inboxState(it, { busy: filing, online })]
+              return (
+                <div className={`mb-2 flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] ${st.mine ? 'bg-accent/10 text-accent' : 'bg-bg-2 text-ink-2'}`} role="status">
+                  <span aria-hidden className={st.mine ? '' : 'animate-pulse'}>{st.icon}</span>
+                  <span><b className="font-semibold">{st.label}</b> · {st.hint}</span>
+                </div>
+              )
+            })()}
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 {it.text && it.text !== it.url && <p className={`text-[16px] leading-snug whitespace-pre-wrap break-words ${it.kind === 'photo' || it.text.startsWith('Jarvis ') ? 'line-clamp-6' : ''}`}>{it.text.replace('\n— lu sur l’image —\n', '\n').replace(/^Jarvis [^\n]*\n---\n/, '')}</p>}

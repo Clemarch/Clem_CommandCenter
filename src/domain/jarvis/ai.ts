@@ -204,7 +204,7 @@ Règles :
   • conseils, tutoriel, astuces (cuisine, sport, maison, finances, travail) = une note structurée qui garde les points clés, jamais une simple recopie de la légende.
   • "author" = le @compte, "url" = le lien du Reel, sur chaque élément.
   • RATTACHEMENT (V0.55) : le projet listé du thème. Aucun projet ne correspond et le thème est clair (dessin, plongée, couture, jardinage, un sport…) : propose de le créer, {"type":"project","name":"<Thème>"} en PREMIÈRE action, puis la note et la liste avec "project":"NEW", et dis-le dans "say" (« je te propose un projet Dessin »). Une consigne qui nomme un thème sans projet (« dessin », « pour la plongée ») veut dire la même chose. Jamais un Reel au thème clair laissé sans projet.
-  • NOTE = RÉCAP : si le contenu a un « Récap : », la note part de lui (titre parlant, puces utiles) ; jamais la légende recopiée telle quelle, jamais les hashtags.
+  • NOTE = RÉCAP (V0.57) : si le contenu a un « Récap : », la note le reprend tel quel (titre = sa ligne « # », body = le reste : « En bref », « ## À retenir », « ## Étapes », « ## Pratique ») et finit par la ligne « Source : @compte · lien ». Jamais la légende ni la transcription recopiées, jamais les hashtags ; un appel à s'abonner ou commenter tient en une ligne « Appel de l'auteur : … » ou disparaît.
   • audio non disponible : ne devine rien depuis la musique ; si la légende et l'image ne disent pas de quoi il s'agit, "actions":[] et "say" = ce que tu vois et la question « tu le gardais pour quoi ? ».
 - MESSAGES REÇUS (e-mail, SMS, notification, capture) : comprends la SITUATION avant d'agir. Qui écrit, ce qui s'est passé, ce que l'utilisateur doit faire, où, quand c'est possible (horaires, date limite, rendez-vous déjà dans l'agenda), ce que ça change à ses projets. Puis l'action la plus utile, rattachée au bon projet :
   • quelque chose à faire dans un lieu à horaires (retrait, dépôt, rendez-vous à prendre au guichet) = "pickup" ; sans horaires connus = "task" + un doute.
@@ -751,7 +751,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
 export type AiEngine = 'auto' | 'sonnet'
 export interface AiEndpoint { url: string; token: string; engine?: AiEngine }
 /** Fonction de l'app à l'origine de l'appel : le Worker tient un journal par fonction (Réglages › Jarvis). */
-export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille' | 'mail-jarvis' | 'partage' | 'titre-note' | 'doublons' | 'hygiene'
+export type AiFeature = 'commande' | 'question' | 'briefing' | 'notes' | 'synthese' | 'coherence' | 'recherche-notes' | 'liens' | 'site' | 'taches-note' | 'banc' | 'liste' | 'reponse-mail' | 'veille' | 'mail-jarvis' | 'partage' | 'titre-note' | 'doublons' | 'hygiene' | 'recap'
 /** Ce que la boîte aux lettres doit savoir pour choisir le modèle : moteur réglé, poids de la demande, fonction. */
 export const engineOf = (ep: AiEndpoint, tier: 'fast' | 'heavy' = 'fast', feature?: AiFeature) => ({ engine: ep.engine ?? 'auto', tier, ...(feature ? { feature } : {}) })
 /** Sonnet réfléchit plus longtemps : on lui laisse le temps de répondre (Haiku reprend par Sonnet en cas d'échec). */

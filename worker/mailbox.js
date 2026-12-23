@@ -527,19 +527,27 @@ async function readFull(env, raw, fetchImpl, opts = {}) {
   return r
 }
 
+// Même consigne que src/domain/notes/recap.ts (RECAP_SYSTEM) : garder les deux en phase
 const RECAP_PROMPT = `Tu fais le récap d'un Reel ou d'une publication Instagram pour une app personnelle de notes.
 On te donne ce qui a été lu : titre, légende, transcription de l'audio, description de l'image.
-Écris en français, sans rien inventer :
-- une première ligne « # Titre » de 3 à 7 mots qui dit le sujet (ex. « # Plongée et hôtel à Rasdhoo », « # Portrait au crayon : la méthode ») ;
-- puis 3 à 8 puces « - » avec seulement l'utile : de quoi ça parle, lieu et adresse, prix, horaires, étapes ou conseils clés, à qui ça s'adresse, ce qu'il faut retenir ou faire.
-Pas de recopie de la légende, pas de hashtags, pas d'emojis, pas de nombre de likes. Si le contenu ne dit rien d'utile, réponds exactement « RIEN ».`
+Écris en français, court, sans rien inventer, en Markdown, dans cet ordre :
+# Titre de 3 à 7 mots qui dit le sujet, lisible (ex. « Dessiner un requin en 5 traits », « 3 réglages Safari d'iOS 27.3 », « Plongée et hôtel à Rasdhoo ») ; jamais « Reel de @compte »
+En bref : une seule phrase qui dit de quoi il s'agit.
+## À retenir
+2 à 6 puces « - » : seulement l'utile (idées, conseils, chiffres, noms).
+## Étapes
+(seulement pour un tutoriel, une méthode ou une recette) étapes numérotées « 1. », une ligne chacune.
+## Pratique
+(seulement si c'est donné) lieu et adresse, prix, horaires, lien ou appli à utiliser.
+Les appels de l'auteur (s'abonner, commenter un mot, liker, « lien en bio », DM) : une seule ligne en fin, « Appel de l'auteur : commenter SAFARI pour recevoir le pas-à-pas en DM. », ou rien s'ils n'apportent rien.
+Pas de recopie de la légende ou de la transcription, pas de hashtags, pas d'emojis, pas de likes. Si le contenu ne dit rien d'utile, réponds exactement « RIEN ».`
 
 /** V0.55 : récap court d'une publication lue (Haiku, environ 0,1 centime). '' si rien d'utile. */
 async function recapPost(env, page, fetchImpl) {
   const text = String(page.text || '').trim()
   if (text.length < 60) return ''
   const out = await claudeWithEscalation(env, fetchImpl, {
-    model: CLAUDE_FAST, feature: 'recap', system: RECAP_PROMPT, maxTokens: 600, effort: 'low',
+    model: CLAUDE_FAST, feature: 'recap', system: RECAP_PROMPT, maxTokens: 900, effort: 'low',
     messages: [{ role: 'user', content: [page.title ? `Titre : ${page.title}` : '', page.description ? `Auteur : ${page.description}` : '', text].filter(Boolean).join('\n').slice(0, 6000) }],
   })
   await countUsage(env.DB, 'recap')
