@@ -19,7 +19,7 @@
  *   ccin:<id>    capture née dans Rappels (écrite par le Raccourci « Vers Cockpit »)
  */
 import type { List, ListItem, Task } from '../db/types'
-import { quadrant } from '../domain/rules/matrix'
+import { quadrant, quietUntil } from '../domain/rules/matrix'
 import { atHour } from '../domain/rules/time'
 import { addDays, format } from 'date-fns'
 
@@ -86,7 +86,9 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
   if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? t.createdAt ?? now.toISOString()
   else if (q === 'I') {
     const next9 = atHour(now) > now ? atHour(now) : atHour(addDays(now, 1))
-    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : next9.toISOString()
+    // Échéance lointaine : premier rappel quand la tâche remonte dans le Cockpit, pas chaque matin d'ici là
+    const quiet = quietUntil(t, now)
+    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : (quiet ? atHour(quiet) : next9).toISOString()
   } else if (q === 'U') due = t.windowStart ?? t.dueAt
   else due = t.dueAt
   // Champs ajoutés par la V0.3 (relance et sonnerie) : lus sans dépendre de leur déclaration.

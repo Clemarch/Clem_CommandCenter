@@ -1,4 +1,4 @@
-import { differenceInMinutes, endOfDay, addDays } from 'date-fns'
+import { differenceInMinutes, endOfDay, addDays, startOfDay } from 'date-fns'
 import type { Level, Task } from '../../db/types'
 
 /**
@@ -93,6 +93,21 @@ export function isCritical(t: Pick<Task, 'kind' | 'importance' | 'urgency' | 'ur
   return t.kind === 'task' && ((t.importance === 3 && t.urgency === 3) || (t.urgency === 3 && t.urgencySource === 'user'))
 }
 
+/** Combien de jours avant sa date une tâche remonte dans « Aujourd'hui » : plus elle est importante, plus on s'y prend tôt. */
+export const leadDays = (t: Pick<Task, 'importance'>): number => (t.importance >= 3 ? 14 : t.importance === 2 ? 7 : 3)
+
+/**
+ * Date encore lointaine : le jour où la tâche remontera d'elle-même (`leadDays` avant l'échéance ou le début de la fenêtre).
+ * Rien si elle doit déjà être visible : pas de date, date proche ou passée, fenêtre ouverte, urgence haute, ou retour choisi (`dueAt`).
+ */
+export function quietUntil(t: Task, now: Date): Date | undefined {
+  if (t.kind === 'thread' || t.dueAt || t.urgency >= 2) return undefined
+  const dates = [t.hardDeadline, t.windowStart ?? t.windowEnd].filter(Boolean).map((x) => new Date(x!).getTime())
+  if (!dates.length) return undefined
+  const from = startOfDay(addDays(new Date(Math.min(...dates)), -leadDays(t)))
+  return from > now ? from : undefined
+}
+
 export function sectionOf(t: Task, now: Date): Section {
   if (t.deletedAt || t.status === 'done' || t.status === 'ghost') return 'hidden'
   if (isCritical(t)) return 'now'
@@ -105,6 +120,9 @@ export function sectionOf(t: Task, now: Date): Section {
   }
   if (due && due > eod) return due <= addDays(eod, 7) ? 'soon' : 'planned'
   if (due && due > now) return 'today'
+  // Une échéance le mois prochain n'est pas « aujourd'hui », même importante : la tâche attend son heure
+  const quiet = quietUntil(t, now)
+  if (quiet) return quiet <= addDays(eod, 7) ? 'soon' : 'planned'
   const q = quadrant(t)
   if (q === 'IU' || (t.urgency === 3 && t.importance >= 1)) return 'now'
   if (q !== 'none' || due || t.importance === 1 || t.urgency === 1) return 'today'

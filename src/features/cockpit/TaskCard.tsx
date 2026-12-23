@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { formatDistanceToNowStrict } from 'date-fns'
+import { format, formatDistanceToNowStrict } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Level, Task } from '../../db/types'
 import { LevelChip } from '../../ui/primitives'
 import { IconCheck, IconClock, IconRepeat, IconThread, IconPlus } from '../../ui/icons'
 import { relDay } from '../../lib/format'
+import { quietUntil } from '../../domain/rules/matrix'
 import { describeRecurrence } from '../../domain/rules/recurrence'
 
 export function contextLine(t: Task, now: Date): string | undefined {
@@ -12,7 +13,10 @@ export function contextLine(t: Task, now: Date): string | undefined {
     return t.lastSessionAt ? `Dernière séance ${formatDistanceToNowStrict(new Date(t.lastSessionAt), { locale: fr, addSuffix: true })}` : 'Pas encore de séance'
   }
   if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
-  if (t.hardDeadline) return `${new Date(t.hardDeadline) < now ? 'Échéance passée' : 'Échéance'} ${relDay(t.hardDeadline, now)}`
+  if (t.hardDeadline) {
+    const quiet = quietUntil(t, now)
+    return `${new Date(t.hardDeadline) < now ? 'Échéance passée' : 'Échéance'} ${relDay(t.hardDeadline, now)}${quiet ? ` · remonte le ${format(quiet, 'd MMM', { locale: fr })}` : ''}`
+  }
   if (t.windowStart && new Date(t.windowStart) > now) return `Fenêtre dès ${relDay(t.windowStart, now)}`
   if (t.windowEnd) return `Fenêtre jusqu’à ${relDay(t.windowEnd, now)}`
   if (t.recurrence) return describeRecurrence(t.recurrence)

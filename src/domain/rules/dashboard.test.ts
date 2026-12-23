@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, Resolution, ResolutionEntry, Task } from '../../db/types'
 import { activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, leftForToday, localBriefing, radar, streakCards } from './dashboard'
+import { planDay } from './plan'
 
 const NOW = new Date(2026, 11, 7, 10, 0) // lundi 7 déc. 2026 10:00
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -40,6 +41,15 @@ describe('focus du jour', () => {
     expect(f[0].title).toBe('Impôts')
     expect(f.map((t) => t.title)).not.toContain('Plus tard')
     expect(f.filter((t) => t.kind === 'thread').length).toBeLessThanOrEqual(1)
+  })
+})
+
+describe('échéance lointaine', () => {
+  it('ni dans les tâches du jour, ni dans le plan de la journée', () => {
+    const far = task({ id: 'far', importance: 2, urgency: 1, hardDeadline: new Date(2027, 0, 31, 12).toISOString() })
+    const near = task({ id: 'near', importance: 2, urgency: 1, hardDeadline: new Date(2026, 11, 12, 12).toISOString() })
+    expect(focusOfDay([far, near], NOW, 10).map((t) => t.id)).toEqual(['near'])
+    expect(planDay([far, near], NOW).blocks.map((b) => b.taskId)).toEqual(['near'])
   })
 })
 

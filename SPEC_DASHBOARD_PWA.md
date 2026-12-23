@@ -326,6 +326,7 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 | **Urg. seul** | *Aujourd'hui* pendant la fenêtre | 1 alarme au début de la fenêtre | — | Archivage doux en `ghost` (restaurable), toast d'information |
 | **Ni l'un ni l'autre** | *Bientôt*, puis *À la dérive* | Pas d'alarme (liste Rappels sans heure) | Après 3 reports : passe en `drift` (section repliée) ; proposition « → liste » | — |
 
+- **Échéance lointaine** (`quietUntil`) : sans date de retour choisie et sous le niveau « Urgent », une tâche datée attend dans *Prévu plus tard* (ou *Bientôt*, la dernière semaine) et remonte dans *Aujourd'hui* 3 jours avant sa date (mineure, utile), 7 jours (importante) ou 14 jours (critique). « Organiser ma journée » suit la même règle ; dans Rappels, l'alarme quotidienne des importantes commence ce jour-là, à 9 h.
 - **Drift** (à la dérive) = tâche toujours vivante, hors du champ de vision principal, revue en 1 geste.
 - **Ghost** = archivée en douceur, invisible sauf filtre « Fantômes », restaurable à tout moment.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../db/types'
-import { applyMatrixRules, sectionOf, setImportance, urgencyFromDates, nudgeProfile, threadIsDue, compareTasks } from './matrix'
+import { applyMatrixRules, quietUntil, sectionOf, setImportance, urgencyFromDates, nudgeProfile, threadIsDue, compareTasks } from './matrix'
 import { applySnooze, shouldGhost, snoozeTarget } from './snooze'
 import { nextOccurrence, buildNextOccurrence } from './recurrence'
 import { computeLinks } from './linking'
@@ -55,6 +55,23 @@ describe('matrice Important × Urgent', () => {
     const old = { ...th, lastSessionAt: new Date(2026, 10, 20).toISOString() }
     expect(sectionOf(old, NOW)).toBe('threads')
     expect(applyMatrixRules({ ...old, hardDeadline: new Date(2026, 11, 6, 12).toISOString() }, NOW).urgency).toBe(0)
+  })
+  it('une échéance lointaine n’est pas « aujourd’hui » : elle remonte 3, 7 ou 14 jours avant selon l’importance', () => {
+    const jan31 = new Date(2027, 0, 31, 12).toISOString()
+    const far = (p: Partial<Task>) => task({ hardDeadline: jan31, urgency: 1, ...p })
+    for (const importance of [0, 1, 2, 3] as const) expect(sectionOf(far({ importance }), NOW)).toBe('planned')
+    expect([1, 2, 3].map((i) => quietUntil(far({ importance: i as 1 | 2 | 3 }), NOW)!.getDate())).toEqual([28, 24, 17])
+    // La veille elle est encore « Bientôt », le jour dit elle est là
+    expect(sectionOf(far({ importance: 1 }), new Date(2027, 0, 27, 10))).toBe('soon')
+    expect(sectionOf(far({ importance: 1 }), new Date(2027, 0, 28, 0, 0))).toBe('today')
+    expect(sectionOf(far({ importance: 2 }), new Date(2027, 0, 24, 9))).toBe('today')
+    // Passée, elle reste visible ; une urgence haute ou un report arrivé à terme passent devant la règle
+    expect(sectionOf(far({ importance: 1 }), new Date(2027, 1, 2))).toBe('today')
+    expect(sectionOf(far({ importance: 1, urgency: 2, urgencySource: 'user' }), NOW)).toBe('today')
+    expect(sectionOf(far({ importance: 1, dueAt: new Date(2026, 11, 6, 9).toISOString() }), NOW)).toBe('today')
+    // Fenêtre future : même règle ; fenêtre ouverte : visible
+    expect(sectionOf(task({ importance: 1, urgency: 1, windowStart: jan31 }), NOW)).toBe('planned')
+    expect(sectionOf(applyMatrixRules(task({ windowStart: new Date(2026, 11, 1).toISOString(), windowEnd: jan31 }), NOW), NOW)).toBe('today')
   })
   it('range les tâches dans les bonnes sections', () => {
     expect(sectionOf(task({ importance: 2, urgency: 2 }), NOW)).toBe('now')
