@@ -114,6 +114,14 @@ function NotesList({ tabs, onDocs }: { tabs: ReactNode; onDocs: (q: string) => v
   }, [], null)
   const guessFor = (n: Note) => (guessData ? guessProject(`${n.title} ${n.body.slice(0, 4000)}`, { projects, notes, ...guessData })?.project : undefined)
 
+  // V0.57 : notes de Reels restées brutes (« Jarvis dessin --- [Reel Instagram : … ») remises au propre, avec Annuler
+  useEffect(() => {
+    void (async () => {
+      const [{ repairSharedNotes }, { aiEndpoint }] = await Promise.all([import('../../domain/notes/recap'), import('../../domain/jarvis/run')])
+      const r = await repairSharedNotes(await aiEndpoint())
+      if (r.repaired.length) toast.show(`${r.repaired.length} note${r.repaired.length > 1 ? 's' : ''} de Reel remise${r.repaired.length > 1 ? 's' : ''} au propre`, { undo: r.undo })
+    })().catch(() => {})
+  }, [])
   // V0.48 : carnets de projet. Les notes au calme (non touchées depuis 10 min) d'un projet qui a un carnet y entrent
   useEffect(() => {
     void fileQuietNotes().then((r) => {
