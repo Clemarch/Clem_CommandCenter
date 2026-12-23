@@ -17,7 +17,7 @@ const ctx = {
 const refs: Refs = { L: [], I: [], R: [], P: [], T: ['t1', 't2'], N: [], E: ['bus', 'temple', 'twin'] }
 const NOW = new Date('2026-12-23T19:00')
 
-describe('V0.61 : une proposition de Jarvis, dite en clair', () => {
+describe('V0.63 : une proposition de Jarvis, dite en clair', () => {
   const plan = parseAiReply(JSON.stringify({
     confidence: 0.9,
     actions: [{ type: 'eventEdit', event: 'E1', start: '2026-12-24T09:45', end: '2026-12-24T13:05' }, { type: 'eventDelete', event: 'E3' }],
@@ -49,7 +49,7 @@ describe('V0.61 : une proposition de Jarvis, dite en clair', () => {
     expect(headline(changes)).toEqual({ title: '2 changements', text: 'Réserver l’hôtel · Horaires' })
   })
 
-  it('une proposition gardée avant la V0.61 reste lisible', () => {
+  it('une proposition gardée avant la V0.63 reste lisible', () => {
     const old = { commands: [{}, {}], summary: 'x', confidence: 0.6, lines: [`Modifier l’événement : ${BUS} (24/12 09h45)`, `Retirer l’événement : ${BUS}`], warning: 'Arrivée à 11h00, E27, puis temple. E3 était un doublon.' }
     expect(changesOf(old)[1]).toEqual({ action: 'Retirer l’événement', subject: BUS })
     expect(notesOf(old)).toEqual(['Arrivée à 11h00, puis temple. Cet événement était un doublon.'])
@@ -68,7 +68,7 @@ describe('V0.61 : une proposition de Jarvis, dite en clair', () => {
   })
 })
 
-describe('V0.61 : les autres messages', () => {
+describe('V0.63 : les autres messages', () => {
   it('ce qui s’est passé, puis sur quoi', () => {
     expect(splitMessage('Tâche créée : Appeler maman')).toEqual({ title: 'Tâche créée', detail: 'Appeler maman' })
     expect(splitMessage('Jarvis IA · 2 actions · Tâche créée : A · Note créée : B')).toEqual({ title: '2 actions', detail: 'Tâche créée : A · Note créée : B' })

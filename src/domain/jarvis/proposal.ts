@@ -1,5 +1,5 @@
 /**
- * V0.61 : une proposition de Jarvis, dite en clair. Chaque action devient « quoi faire, sur quoi, avant → après » ;
+ * V0.63 : une proposition de Jarvis, dite en clair. Chaque action devient « quoi faire, sur quoi, avant → après » ;
  * le bandeau en montre l'essentiel en deux lignes, la fiche montre tout.
  */
 import type { InboxItem } from '../../db/types'
@@ -77,7 +77,7 @@ function change(c: Command, line: string, all: Command[], ctx?: Ctx): Change {
 export const describeChanges = (plan: Pick<AiPlan, 'commands' | 'lines' | 'summary'>, ctx?: Ctx): Change[] =>
   plan.commands.map((c, i) => change(c, plan.lines?.[i] ?? plan.summary, plan.commands, ctx))
 
-/** Une proposition gardée avant la V0.61 n'a que ses lignes de texte. */
+/** Une proposition gardée avant la V0.63 n'a que ses lignes de texte. */
 export function changesOf(plan: StoredPlan): Change[] {
   if (plan.changes?.length === plan.commands.length) return plan.changes
   const lines = plan.lines?.length === plan.commands.length ? plan.lines : [plan.summary]
@@ -111,7 +111,7 @@ export function headline(changes: Change[]): Headline {
 /** Ce qu'il faut savoir avant d'accepter : l'alerte, puis les doutes. */
 export const notesOf = (plan: StoredPlan): string[] => [plan.warning, ...(plan.doubts ?? [])]
   .filter((x): x is string => Boolean(x))
-  // Avant la V0.61, les codes de l'IA étaient gardés tels quels, sans moyen de retrouver l'objet
+  // Avant la V0.63, les codes de l'IA étaient gardés tels quels, sans moyen de retrouver l'objet
   .map((x) => (plan.changes ? x : x.replace(/,\s*E\d{1,2}\b/g, '').replace(/(^|[.!?]\s+)E\d{1,2}\b/g, '$1Cet événement').replace(/\bE\d{1,2}\b/g, 'cet événement')))
 
 /** D'où vient la proposition : « d’après l’e-mail « Your 12Go booking » ». */

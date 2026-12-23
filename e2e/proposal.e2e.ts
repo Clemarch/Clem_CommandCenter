@@ -2,7 +2,7 @@ import { expect, openApp, test } from './fixtures'
 
 const BUS = 'Bus Chiang Mai → Chiang Rai'
 
-test('Proposition de Jarvis (V0.61) : un bandeau court, la fiche, puis « Plus tard »', async ({ page }) => {
+test('Proposition de Jarvis (V0.63) : un bandeau court, la fiche, puis « Plus tard »', async ({ page }) => {
   await openApp(page)
   await page.evaluate(async (title) => {
     const load = (path: string) => import(/* @vite-ignore */ path)

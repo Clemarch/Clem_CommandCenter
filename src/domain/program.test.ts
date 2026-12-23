@@ -12,7 +12,7 @@ import { OPT_YES, runJarvis } from './jarvis/run'
 import { adoptTripNote, receiveTrip, tripInNote } from './jarvis/tripCalendar'
 import { resetGraphCache } from './network'
 import { dayProgram, tripOn, withProgram } from './program'
-import { agendaOfDay, localBriefing, type CalEvent } from './rules/dashboard'
+import { agendaOfDay, introLines, type CalEvent } from './rules/dashboard'
 import { parseTrip } from './trip'
 import { currentTrip, getTrips } from './tripImport'
 
@@ -141,8 +141,9 @@ describe('V0.51 : le programme dans l’agenda', () => {
   it('le résumé du matin dit où tu en es', () => {
     const now = new Date(2027, 3, 6, 10, 30)
     const agenda = agendaOfDay([], now, { events: withProgram([], [trip()]) })
-    const text = localBriefing({ part: 'morning', focus: [], radar: [], agenda, review: { done: [], progressed: [], leftToday: [], snoozed: 0 } as never, now })
-    expect(text).toMatch(/^En ce moment : Tour de Belém jusqu’à 11h15, puis Le marché de Campo.* à 12h30\./)
+    const lines = introLines({ part: 'morning', focus: [], agenda, review: { done: [], progressed: [], leftToday: [], snoozed: 0 } as never, now })
+    expect(lines[0]).toMatchObject({ when: 'Jusqu’à 11h15', text: 'Tour de Belém' })
+    expect(lines[1]).toMatchObject({ when: 'À 12h30', text: expect.stringMatching(/^Le marché de Campo/) })
   })
 })
 

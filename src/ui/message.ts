@@ -1,4 +1,4 @@
-/** V0.61 : un message coupé en deux : ce qui s'est passé, puis sur quoi. « Tâche créée : Appeler maman » → titre et détail. */
+/** V0.63 : un message coupé en deux : ce qui s'est passé, puis sur quoi. « Tâche créée : Appeler maman » → titre et détail. */
 export type Tone = 'ok' | 'warn'
 
 const FAILED = /impossible|refus[ée]|indisponible|illisible|hors ligne|erreur|en échec|pas compris|non enregistrée?\b|introuvable/i

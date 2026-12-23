@@ -4,7 +4,7 @@ import type { JarvisResult } from '../../domain/jarvis/run'
 import { Sheet } from '../../ui/Sheet'
 import { Proposal, ToKnow } from '../inbox/InboxView'
 
-/** V0.61 : le détail d'une proposition : une case par action, avant → après, puis ce qu'il faut savoir. */
+/** V0.63 : le détail d'une proposition : une case par action, avant → après, puis ce qu'il faut savoir. */
 export function ProposalSheet({ item, onDone, onLater, onClose }: { item: InboxItem; onDone: (r: JarvisResult) => void; onLater: () => void; onClose: () => void }) {
   const plan = item.aiPlan!
   const changes = changesOf(plan)

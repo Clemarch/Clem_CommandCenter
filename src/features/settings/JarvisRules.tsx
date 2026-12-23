@@ -21,9 +21,8 @@ export function JarvisRules() {
   }, [], [])
   return (
     <div className="space-y-2">
-      <p className="text-[14px] font-semibold">Ce que Jarvis a appris</p>
       {data.length === 0
-        ? <p className="text-[12.5px] text-ink-3">Rien pour l’instant. Corrige-le (« non, je voulais un fil continu tous les 2 jours ») ou dicte une règle (« retiens que quand je dis bouffe, c’est la liste Courses ») : il s’en souviendra.</p>
+        ? <p className="text-[12.5px] text-ink-3">Rien pour l’instant. Dicte une règle : « retiens que quand je dis bouffe, c’est la liste Courses ».</p>
         : <ul className="divide-y divide-line">
             {data.map(({ r, label }) => (
               <li key={r.word + r.at} className="flex items-center gap-3 py-2">
@@ -40,7 +39,7 @@ export function JarvisRules() {
 /** Corrections retenues (V0.18) : envoyées à l'IA comme exemples pour ne pas refaire la même erreur. */
 function Lessons() {
   const lessons = useLiveQuery(async () => ((await db.meta.get('jarvisLessons'))?.value as Lesson[] | undefined) ?? [], [], [])
-  if (!lessons.length) return <p className="pt-1 text-[12.5px] text-ink-3">Quand tu touches Annuler puis redemandes autrement, ou que tu corriges (« non, je voulais… »), Jarvis retient la leçon et ne refait pas l’erreur.</p>
+  if (!lessons.length) return null
   return (
     <>
       <p className="pt-2 text-[14px] font-semibold">Corrections retenues</p>

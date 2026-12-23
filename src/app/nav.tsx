@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 
 export type Tab = 'cockpit' | 'lists' | 'notes' | 'suivi'
+/** V0.62 : les pages derrière le sommaire des Réglages. */
+export type SettingsPage = 'jarvis' | 'memoire' | 'journee' | 'calendrier' | 'notifications' | 'donnees' | 'guides' | 'etat'
 export type Screen =
   | { kind: 'inbox' }
   | { kind: 'list'; id: string }
   | { kind: 'note'; id?: string; projectId?: string }
   | { kind: 'task'; id: string }
-  | { kind: 'settings' }
+  | { kind: 'settings'; page?: SettingsPage }
   | { kind: 'archive' }
   | { kind: 'search'; q?: string }
   | { kind: 'project'; id: string }

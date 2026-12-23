@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { BUFFER_MIN, energyLabel, paceLabel } from '../../domain/rules/autopilot'
+import { Choice, Toggle } from './SettingsUi'
 import type { Rhythm } from '../../domain/rhythm'
 
-const BUFFERS = [0, 5, 10, 15] as const
+const BUFFERS = [0, 5, 10, 15]
 
 export function AutopilotCard() {
   const conf = useLiveQuery(async () => {
@@ -19,34 +20,19 @@ export function AutopilotCard() {
     void import('../../domain/rhythm').then((m) => m.forgetRhythm())
   }
   return (
-    <div className="space-y-2.5">
-      <label className="flex items-center justify-between gap-3">
-        <span className="text-[15px]">Autopilote : plan du jour chaque matin</span>
-        <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={conf.on} onChange={(e) => void db.meta.put({ key: 'autoplan', value: e.target.checked })} />
-      </label>
-      {/* V0.44 : la carte « Maintenant » de l'accueil est masquée par défaut (fonction n°33 écartée) */}
-      <label className="flex items-center justify-between gap-3">
-        <span className="text-[15px]">Carte « Maintenant » sur l’accueil</span>
-        <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={conf.nowCard} onChange={(e) => void db.meta.put({ key: 'nowCard', value: e.target.checked })} />
-      </label>
-      <div>
-        <div className="mb-1.5 text-[14px] text-ink-2">Marge autour des rendez-vous</div>
-        <div className="segmented" role="radiogroup" aria-label="Marge autour des rendez-vous">
-          {BUFFERS.map((n) => <button key={n} type="button" aria-pressed={conf.buffer === n} onClick={() => void setBuffer(n)}>{n ? `${n} min` : 'Aucune'}</button>)}
-        </div>
-      </div>
-      <p className="text-[12.5px] text-ink-3">
-        {conf.on ? 'À ta première ouverture de la matinée, Jarvis prépare le plan du jour et te le propose (en Autonome, il le pose, avec Annuler). ' : 'Le plan du jour reste à la demande (« organise ma journée »). '}
-        Un rendez-vous ajouté recale les tâches avec la même marge.
-      </p>
-      {rhythm && (
+    <>
+      <Toggle label="Plan du jour chaque matin" hint="Jarvis le prépare à ta première ouverture." checked={conf.on} onChange={(v) => void db.meta.put({ key: 'autoplan', value: v })} />
+      {/* V0.44 : carte écartée ; l'interrupteur ne reste que pour qui l'a remise */}
+      {conf.nowCard && <Toggle label="Carte « Maintenant » sur l’accueil" checked onChange={(v) => void db.meta.put({ key: 'nowCard', value: v })} />}
+      <Choice label="Marge autour des rendez-vous" value={conf.buffer} onChange={(n) => void setBuffer(n)} options={BUFFERS.map((n) => [n, n ? `${n} min` : 'Aucune'] as const)} />
+      {rhythm && (rhythm.pace.samples >= 3 || rhythm.energy) && (
         <p className="text-[12.5px] text-ink-3" aria-label="Ton rythme appris">
           Ton rythme appris :{' '}
-          {rhythm.pace.samples >= 3 ? <>tu mets <span className="num">{paceLabel(rhythm.pace.factor)}</span> (sur {rhythm.pace.samples} tâches suivies en focus), les durées sont corrigées</> : <>les durées réelles s’apprennent avec le focus ({rhythm.pace.samples}/3 tâches suivies)</>}
-          {' · '}
-          {rhythm.energy ? <>tes meilleures heures : <span className="num">{energyLabel(rhythm.energy)}</span>, le travail important y va d’abord</> : 'tes meilleures heures apparaîtront après quelques jours de tâches cochées'}.
+          {rhythm.pace.samples >= 3 && <>tu mets <span className="num">{paceLabel(rhythm.pace.factor)}</span></>}
+          {rhythm.pace.samples >= 3 && rhythm.energy && ' · '}
+          {rhythm.energy && <>tes meilleures heures : <span className="num">{energyLabel(rhythm.energy)}</span></>}.
         </p>
       )}
-    </div>
+    </>
   )
 }

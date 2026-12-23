@@ -23,7 +23,7 @@ export function useJarvisToast() {
   const toast = useToast()
   const { push } = useNav()
   const show = (r: JarvisResult, prefix = '', later = false): void => {
-    // V0.61 : une proposition gardée dans l'Inbox a son propre bandeau, court, qui reste jusqu'à ta décision
+    // V0.63 : une proposition gardée dans l'Inbox a son propre bandeau, court, qui reste jusqu'à ta décision
     if (r.proposal && r.apply && !r.choices) { announceProposal(r.proposal); return }
     toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
     undo: r.undo,
@@ -372,6 +372,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
   const hasContent = Boolean(text.trim() || doc)
   const placeholder = take ? 'Je t’écoute… (touche ■ quand tu as fini)' : hearing ? hearing : listening ? 'Je t’écoute…' : reading ? 'Je lis la pièce jointe…'
     : doc ? `Que faire de ${doc.kind === 'image' ? 'cette capture' : 'ce PDF'} ? (ou envoie tel quel)`
+    : picked.length && picked.every((m) => m.type === 'note') ? 'Ta question, ou ce qu’il faut changer…'
     : picked.length ? (picked.some((m) => m.type === 'project') && !picked.some((m) => m.type !== 'project') ? 'Nouvelle tâche dans ce projet, question…' : 'Que faire ? supprime, fait, reporte à lundi…')
     : chat ? 'Écris à Jarvis…' : 'Tâche, commande, question…'
 
@@ -450,7 +451,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
               </div>
             </div>
           ))}
-          <p className="px-1 pt-1 text-[12.5px] text-ink-3">Hors de l’app : « Dis Siri, Jarvis » (voir Réglages › Jarvis) dépose la phrase dans Rappels ; elle est exécutée à la prochaine ouverture du Cockpit.</p>
+          <p className="px-1 pt-1 text-[12.5px] text-ink-3">Hors de l’app : « Dis Siri, Jarvis » (voir Réglages › Raccourcis et guides) dépose la phrase dans Rappels ; elle est exécutée à la prochaine ouverture du Cockpit.</p>
         </div>
       </Sheet>
     </>

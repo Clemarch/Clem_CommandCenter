@@ -14,8 +14,7 @@ export function MemoryCard() {
   const add = async () => { if (draft.trim().length >= 3) { await addFact(draft); setDraft('') } }
   return (
     <div>
-      <div className="text-[14px] font-semibold">Ce que Jarvis sait de toi</div>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">Envoyé à l’IA avec chaque demande : tes préférences, ton vocabulaire, tes habitudes. Dis aussi « Jarvis, retiens que… ».</p>
+      <p className="text-[12.5px] text-ink-3">Envoyé à l’IA avec chaque demande. Touche une ligne pour la corriger, ou dis « Jarvis, retiens que… ».</p>
       <ul className="mt-2 divide-y divide-line">
         {facts.map((f) => (
           <li key={f.at} className="flex items-start gap-2 py-2">
@@ -38,10 +37,7 @@ export function MemoryCard() {
         <input className="field flex-1 !py-1.5 text-[14px]" placeholder="Ex. : mes projets de voyage commencent par un emoji drapeau" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
         <button className="text-[14px] font-semibold text-accent disabled:opacity-40" disabled={draft.trim().length < 3} onClick={() => void add()}>Ajouter</button>
       </div>
-      <p className="mt-3 text-[12.5px] text-ink-3">
-        Mémoire longue : {past ? `${past} ancien${past > 1 ? 's' : ''} échange${past > 1 ? 's' : ''} gardé${past > 1 ? 's' : ''} sur l’iPhone` : 'vide'}. Jarvis y retrouve les échanges liés à ta demande (recherche locale, gratuite) pour rester cohérent.
-        {past > 0 && <button className="ml-1 font-semibold text-accent" onClick={() => void forgetArchive()}>Tout oublier</button>}
-      </p>
+      {past > 0 && <p className="mt-3 text-[12.5px] text-ink-3">{past} ancien{past > 1 ? 's' : ''} échange{past > 1 ? 's' : ''} gardé{past > 1 ? 's' : ''} sur l’iPhone.<button className="tap ml-1 font-semibold text-accent" onClick={() => void forgetArchive()}>Tout oublier</button></p>}
     </div>
   )
 }

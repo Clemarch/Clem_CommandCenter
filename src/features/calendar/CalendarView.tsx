@@ -82,7 +82,7 @@ export function CalendarView({ tasks, events, now }: { tasks: Task[]; events: Ca
 
       {/* Tâches à caler : appui long puis glisser dans la grille */}
       {mode !== 'month' && (
-        <div className="sticky z-10 -mx-4 mt-2 px-4 py-2" style={{ top: 'var(--sat, 0px)', background: 'color-mix(in srgb, var(--c-bg-0) 92%, transparent)', WebkitBackdropFilter: 'blur(12px)', backdropFilter: 'blur(12px)' }} data-drop-day={ymd(cursor)} data-drop-kind="unschedule">
+        <div className="sticky z-10 -mx-4 mt-2 px-4 py-2" style={{ top: 'var(--top)', background: 'color-mix(in srgb, var(--c-bg-0) 92%, transparent)', WebkitBackdropFilter: 'blur(12px)', backdropFilter: 'blur(12px)' }} data-drop-day={ymd(cursor)} data-drop-kind="unschedule">
           <div className="mb-1 flex items-baseline justify-between px-1">
             <span className="kicker !text-[11.5px]">À caler {tray.length ? `· ${tray.length}` : ''}</span>
             <button className="text-[12.5px] font-semibold text-accent" onClick={() => void askJarvis(isSameDay(cursor, now) ? 'organise ma journée' : `fais-moi un plan pour ${format(cursor, 'EEEE d MMMM', { locale: fr })}`)}>Jarvis, organise ›</button>

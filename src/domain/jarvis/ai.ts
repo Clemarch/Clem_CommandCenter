@@ -178,6 +178,7 @@ Règles :
 - LECTURE : le texte des notes et des PDF fourni (« lue en entier ») est leur vrai contenu : appuie-toi dessus (dates, villes, horaires, prix, adresses) et n'invente rien qui n'y est pas.
 - ESPRIT CRITIQUE : confronte chaque demande aux fiches des projets, au voyage, aux notes et à l'agenda. Si elle les contredit (lieu hors du pays ou de l'itinéraire du projet, date hors du séjour ou déjà passée, doublon d'une tâche ou d'un événement existant, chevauchement avec un rendez-vous, projet terminé, horaire ou montant différent de la note), n'exécute pas aveuglément : "warning" = ce qui cloche en une ou deux phrases factuelles (et d'où vient l'info), "actions" = la version corrigée la plus probable, "alt" = la demande telle quelle, "confidence" 0.6 au plus. Pas de "warning" pour une simple préférence ou un détail sans conséquence.
   Ex. voyage en Thaïlande (Chiang Mai du 12 au 15/01) + « réserve un train pour Shanghai le 13 » → {"warning":"Le 13, tu es à Chiang Mai (voyage Thaïlande) : Shanghai est en Chine, hors de l'itinéraire. Tu pensais au train Chiang Mai → Bangkok ?","actions":[{"type":"task","title":"Réserver le train Chiang Mai → Bangkok","deadline":"<12/01>T12:00","project":"P1","importance":2,"urgency":2}],"alt":{"actions":[{"type":"task","title":"Réserver un train pour Shanghai","due":"<13/01>T09:00"}],"confidence":0.3},"confidence":0.55}
+- PROJET INCERTAIN (V0.60) : ne range jamais au hasard dans un seul projet. Quand rien dans la phrase ou le contenu ne désigne clairement un projet listé (son nom, un lieu ou un sujet qui n'appartient qu'à lui), et que l'objet ne peut pas rester sans projet : pour une demande directe, "ask" avec 2 ou 3 projets listés plausibles et « Nouveau projet : <nom> » en dernière réponse ; pour un contenu partagé (proposition à valider), mets le projet le plus probable et ajoute dans "doubts" « Projet incertain : A, B ou un nouveau projet ? » (l'utilisateur change le projet d'un toucher). Un projet fourre-tout (Loisir, Divers, Perso) n'est jamais un choix par défaut.
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
 - AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
 - PROGRAMME DU VOYAGE (événements marqués « programme du voyage ») : ils viennent du carnet PDF. Pour les corriger (« le bus est à 9h », « on saute le temple »), "eventEdit" ou "eventDelete" sur l'événement listé : jamais une tâche ni un nouvel événement en double.
@@ -637,7 +638,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
   const extra = obj as { warning?: unknown; doubts?: unknown; say?: unknown }
-  // V0.61 : les codes internes (E3, T12) ne sortent jamais dans une phrase affichée
+  // V0.63 : les codes internes (E3, T12) ne sortent jamais dans une phrase affichée
   const plain = (x: string) => plainRefs(x.trim(), refs, ctx, said)
   const warning = typeof extra.warning === 'string' && extra.warning.trim() ? plain(extra.warning).slice(0, 400) : undefined
   const doubts = [...(Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => plain(d).slice(0, 200)) : []), ...extraDoubts].slice(0, 8)
@@ -951,19 +952,4 @@ export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch):
     const dict = j.groq === false ? ' · dictée des mémos absente (secret GROQ_KEY)' : ''
     return { ok: true, message: `IA prête (Claude Haiku 5.5 et Sonnet 5.5)${dict}`, today: j.today ?? {}, days: j.days ?? [], claude: Boolean(j.claude), groq: j.groq !== false, calls: j.calls ?? [], ...(j.month ? { month: j.month } : {}) }
   } catch { return { ok: false, message: 'Boîte aux lettres injoignable' } }
-}
-
-/**
- * Briefing écrit par l'IA (une ou deux phrases, tutoiement).
- * N'envoie que des titres de tâches, l'agenda du jour et le radar : jamais les notes.
- */
-export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' | 'day' | 'evening', fetchImpl: typeof fetch = fetch): Promise<string> {
-  const moment = part === 'morning' ? 'le matin, pour lancer la journée' : part === 'day' ? 'en journée, pour recentrer' : 'le soir, pour faire le bilan sans culpabiliser'
-  const messages = [
-    { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Un retard ou une date limite dépassée est celui de la tâche à faire, jamais de ce dont elle parle : pour « Réserver le bus du 24 », écris « il reste à réserver le bus du 24, c'était à faire hier », jamais « le bus est en retard ». Réponds avec le texte seul.` },
-    { role: 'user', content: facts.slice(0, 3000) },
-  ]
-  const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast', 'briefing') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))
-  const { content } = (await res.json()) as { content: string }
-  return (content ?? '').replace(/^["«\s]+|["»\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 300)
 }

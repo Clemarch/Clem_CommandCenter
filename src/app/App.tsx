@@ -46,7 +46,7 @@ function Screens() {
       case 'list': content = <ListView id={top.id} />; break
       case 'note': content = <NoteEditor id={top.id} projectId={top.projectId} />; break
       case 'task': content = <TaskEditor id={top.id} />; break
-      case 'settings': content = <SettingsView />; break
+      case 'settings': content = <SettingsView page={top.page} />; break
       case 'archive': content = <ArchiveView />; break
       case 'search': content = <SearchView initial={top.q} />; break
       case 'project': content = <ProjectView id={top.id} />; break
@@ -61,7 +61,7 @@ function Screens() {
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />
   }
-  const key = top ? `${top.kind}-${'id' in top ? top.id : ''}` : tab
+  const key = top ? `${top.kind}-${'id' in top ? top.id : 'page' in top ? top.page : ''}` : tab
   return <main key={key} className={`pb-nav min-h-dvh ${motion === 'push' ? 'anim-screen' : motion === 'pop' ? 'anim-back' : 'anim-fade'}`}><Guard name="écran" screen resetKey={key}><Suspense fallback={null}>{content}</Suspense></Guard></main>
 }
 

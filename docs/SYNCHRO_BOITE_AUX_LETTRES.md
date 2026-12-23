@@ -11,7 +11,7 @@ Cockpit ◀─relève─── [to-cockpit]  ◀─dépose─── Raccourci «
 - Côté Rappels, ce sont les **automatisations Raccourcis** (7 h, 13 h, 19 h, ouverture et fermeture de Rappels).
 - Coût : 0 €. Le compte gratuit Cloudflare autorise 100 000 requêtes par jour ; le Cockpit en fait quelques dizaines.
 - Confidentialité : seuls les titres, listes, priorités et échéances transitent, protégés par HTTPS et ta clé secrète. Ce qui est relevé est effacé aussitôt, et rien ne reste plus de 30 jours.
-- Le copier-coller (Réglages › Pont app Rappels) reste disponible en secours.
+- Le copier-coller (Réglages › Raccourcis et guides › Rappels à la main) reste proposé tant que la synchro n'est pas branchée.
 
 ---
 
@@ -88,7 +88,7 @@ Si la liste montre un autre Worker créé par un import GitHub (par exemple `cle
 
 #### Étape 8. Activer dans le Cockpit
 
-1. Ouvre le Cockpit **depuis son icône** (pas dans Safari) › **Réglages** › **Synchro automatique**.
+1. Ouvre le Cockpit **depuis son icône** (pas dans Safari) › **Réglages** › **Données**.
 2. **Adresse** : celle du Worker, **sans** `/health`. **Clé** : appui long › Coller (le presse-papier contient encore la clé).
 3. Touche **Tester et activer**. Le message « Synchro active » confirme. « Boîte aux lettres : erreur 500 » veut dire qu'il manque la base (étape 4) ou la clé (étape 6) ; « Clé refusée » que la clé diffère de celle du Worker.
 
@@ -118,7 +118,7 @@ Les listes portent **le même nom que dans le Cockpit, sans préfixe** :
 | Liste dans Rappels | Rôle |
 |---|---|
 | `Inbox` | Tes captures faites hors du Cockpit. Elles partent dans le Cockpit puis sont cochées dans Rappels. |
-| `Tâches` | Les tâches importantes, urgentes ou datées du Cockpit, avec une alarme à l'échéance. |
+| `Tâches` | Les tâches importantes, urgentes ou datées du Cockpit, avec une alarme à l'échéance. Et tes fils continus : cocher le rappel d'un fil note une séance, sans terminer le fil. |
 | `Courses` | Miroir de la liste Courses du Cockpit. |
 | `Cadeaux Inoushka` | Miroir de la liste Cadeaux Inoushka. |
 
@@ -238,6 +238,8 @@ Variante encore plus rapide : dicte à Siri « Rappelle-moi de … » avec la li
 
 **Identifiants** : depuis la V0.5.1, le lien entre un rappel et sa tâche du Cockpit est gardé dans un petit fichier de Scriptable (`cockpit-ids.json`), plus dans les notes du rappel. Au premier passage, les lignes `ccid:…` déjà présentes dans les notes sont retirées automatiquement. Si tu réinstalles Scriptable, rien n'est perdu : un rappel au même titre dans la même liste est reconnu et réutilisé.
 
+**Fils continus** (script V0.23) : un fil en attente a son rappel, à 10 h, 13 h, 16 h ou 19 h selon le fil. Laissé sans réponse, il reste en retard et resonne le lendemain à la même heure. Pour qu'il s'affiche sur l'écran verrouillé même en mode Concentration : Réglages de l'iPhone › Notifications › Rappels, active **Écran verrouillé** et les notifications urgentes (« Time Sensitive »).
+
 **Sonnerie type réveil** : seules les alarmes de l'app **Horloge** sonnent vraiment. Le script ne peut pas les créer lui-même, mais il donne la liste à un Raccourci. Transforme tes 3 automatisations horaires (7:00, 13:00, 19:00) ainsi :
 
 1. Ouvre l'automatisation, touche l'action **Run Script** et mets **Parameter** = `alarmes`.
@@ -349,7 +351,7 @@ Possible mais beaucoup plus long à construire (30 blocs). Les trois Raccourcis 
 
 | Symptôme | Cause probable |
 |---|---|
-| Réglages › Synchro affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
+| Réglages › Données affiche « Clé refusée » | La clé du Cockpit ou d'un Raccourci diffère du secret `TOKEN` du Worker. |
 | « Adresse injoignable » | Adresse mal copiée, ou `/health` ajouté à la fin. |
 | « Boîte aux lettres : erreur 500 » | La liaison D1 `DB` ou le secret `TOKEN` manque : vérifie l'onglet Bindings (méthode A, étape 4) et le secret (étape 6). |
 | `/health` affiche « Hello World! » | Le code de la boîte aux lettres n'est pas encore déployé : vérifie l'étape 3 (Settings › Build › Git repository doit afficher `Clem_CommandCenter`) puis l'étape 4 (un build vert dans Deployments). Un build ne part qu'au changement suivant sur `main`. |

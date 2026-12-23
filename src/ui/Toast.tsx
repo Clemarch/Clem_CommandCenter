@@ -4,8 +4,8 @@ import { splitMessage, toneOf, type Tone } from './message'
 
 interface ToastData { id: number; top?: boolean; message: string; tone?: Tone; undo?: () => Promise<void> | void; action?: { label: string; run: () => void }; choices?: Array<{ label: string; run: () => void }> }
 /** `later` (V0.42) : une annonce de fond qui attend qu'un bandeau avec Annuler ou un choix ait disparu, au lieu de le remplacer. */
-type ToastOpts = { /** V0.61 : ✓ ou !, déduit du message s'il manque */ tone?: Tone; undo?: ToastData['undo']; action?: ToastData['action']; choices?: ToastData['choices']; later?: boolean }
-interface ToastApi { show: (message: string, opts?: ToastOpts) => void; /** V0.61 : un message est affiché (le bandeau de proposition lui laisse la place) */ visible: boolean }
+type ToastOpts = { /** V0.63 : ✓ ou !, déduit du message s'il manque */ tone?: Tone; undo?: ToastData['undo']; action?: ToastData['action']; choices?: ToastData['choices']; later?: boolean }
+interface ToastApi { show: (message: string, opts?: ToastOpts) => void; /** V0.63 : un message est affiché (le bandeau de proposition lui laisse la place) */ visible: boolean }
 
 const Ctx = createContext<ToastApi>({ show: () => {}, visible: false })
 export const useToast = () => useContext(Ctx)
@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * V0.61 : un seul modèle : ce qui s'est passé, sur quoi, et un bouton. Avec « Annuler » et un écran à ouvrir,
+ * V0.63 : un seul modèle : ce qui s'est passé, sur quoi, et un bouton. Avec « Annuler » et un écran à ouvrir,
  * le texte ouvre l'écran ; sinon, toucher un long message le déplie.
  */
 function Bubble({ toast, close }: { toast: ToastData; close: () => void }) {

@@ -20,10 +20,10 @@ Chaque fusion sur `main` relance les tests puis déploie automatiquement (onglet
 1. Ouvre l'app depuis l'icône. Au retour au premier plan, elle vérifie s'il y a une nouvelle version.
 2. Un bandeau « **Nouvelle version prête · Mettre à jour** » apparaît en haut : touche-le.
 3. Vérifie la version en bas du Cockpit ou dans **Réglages › Version** (`v0.1.0 · <commit> · <date>`). Le code commit doit correspondre au dernier commit de `main`.
-4. Si rien ne bouge : **Réglages › Vérifier**, puis si besoin **Recharger à neuf** (vide le cache de l'app, **garde tes données**).
+4. Si rien ne bouge : **Réglages › Version › Vérifier**, puis si besoin **Recharger à neuf** (vide le cache de l'app, **garde tes données**).
 5. En tout dernier recours : fermer l'app (balayer vers le haut dans le sélecteur d'apps) et la rouvrir.
 
-⚠️ Ne supprime pas l'icône pour « réinstaller » : cela efface toutes les données. Fais d'abord **Réglages › Sauvegarde**.
+⚠️ Ne supprime pas l'icône pour « réinstaller » : cela efface toutes les données. Fais d'abord **Réglages › Données › Sauvegarder**.
 
 ## Parcours de test V0.1 (5 minutes)
 
@@ -39,8 +39,8 @@ Chaque fusion sur `main` relance les tests puis déploie automatiquement (onglet
 10. **Recherche** : loupe en haut du Cockpit › tape 2 lettres : tâches, éléments de listes et notes.
 11. **Suivi automatique** : dans une tâche, « Compte pour » › Sport : la valider ajoute +1 à Sport.
 12. **Brouillon** : commence une capture, ferme l'app, rouvre : le texte est toujours là.
-13. **Sauvegarde** : Réglages › Sauvegarder › Enregistrer dans Fichiers.
-14. **Badge** : Réglages › Activer le badge (iOS demande l'autorisation des notifications ; l'app n'en envoie pas).
+13. **Sauvegarde** : Réglages › Données › Sauvegarder › Enregistrer dans Fichiers.
+14. **Badge** : Réglages › Notifications › Activer le badge (iOS demande l'autorisation des notifications ; l'app n'en envoie pas).
 15. **Pont Rappels** : voir [`IOS_REMINDERS_BRIDGE.md`](IOS_REMINDERS_BRIDGE.md).
 
 ## Nouveautés V0.2 à tester
@@ -49,7 +49,7 @@ Chaque fusion sur `main` relance les tests puis déploie automatiquement (onglet
 2. **Fil continu** : crée « Trier les photos », ouvre-le › Fil continu › « Me le rappeler après 1 jour ». Le lendemain il apparaît dans « Fils à relancer » ; touche ＋ pour noter une séance.
 3. **Projet** : Projets › ＋ Projet « Voyage Thaïlande » › icône 🌴 › ajoute 2 tâches et une note. La progression se met à jour quand tu valides une tâche.
 4. **Tags** : dans une note, écris « #voyage » ; la loupe › « #voyage » retrouve la note et les tâches taguées.
-5. **Apparence** : Réglages › Apparence › Auto, puis bascule l'iPhone en mode sombre.
+5. **Apparence** : Réglages, bas de page › Auto, puis bascule l'iPhone en mode sombre.
 
 ## Développement local (ordinateur)
 

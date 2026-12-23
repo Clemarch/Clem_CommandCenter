@@ -12,7 +12,7 @@ import { closeProposal, proposalStore } from './proposalStore'
 const ProposalSheet = lazy(() => import('./ProposalSheet').then((m) => ({ default: m.ProposalSheet })))
 
 /**
- * V0.61 : Jarvis propose quelque chose. Deux lignes : le sujet, puis ce qui change ; « Voir » ouvre la fiche.
+ * V0.63 : Jarvis propose quelque chose. Deux lignes : le sujet, puis ce qui change ; « Voir » ouvre la fiche.
  * Le bandeau reste jusqu'à ta décision, et s'efface seul si la proposition est réglée ailleurs.
  */
 export function ProposalBanner() {

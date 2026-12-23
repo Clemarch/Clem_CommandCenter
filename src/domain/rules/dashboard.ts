@@ -5,7 +5,7 @@
 import { addDays, differenceInCalendarDays, differenceInMinutes, endOfDay, format, isSameDay, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
-import { isCritical, pressure, sectionOf, threadIsDue } from './matrix'
+import { isCritical, pressure, sectionOf, threadDays, threadIsDue } from './matrix'
 import { taskHasClock } from './clock'
 import { computeStreak, type StreakState } from './streak'
 import { findDuplicates } from './duplicates'
@@ -172,10 +172,8 @@ export function radar(input: RadarInput): RadarItem[] {
     if (t.kind === 'task' && t.snoozeCount >= 5 && t.importance >= 2) {
       out.push({ key: `snz:${t.id}`, label: t.title, detail: `reportée ${t.snoozeCount} fois`, tone: 'calm', target: { kind: 'task', id: t.id } })
     }
-    if (t.kind === 'thread' && threadIsDue(t, now)) {
-      const last = new Date(t.lastSessionAt ?? t.createdAt)
-      const days = differenceInCalendarDays(now, last)
-      if (days >= (t.nudgeEveryDays ?? 7) + 2) out.push({ key: `thr:${t.id}`, label: t.title, detail: t.lastSessionAt ? `${days} j sans séance` : 'jamais commencé', tone: 'calm', target: { kind: 'task', id: t.id } })
+    if (t.kind === 'thread' && threadIsDue(t, now) && !(t.dueAt && new Date(t.dueAt) > now)) {
+      out.push({ key: `thr:${t.id}`, label: t.title, detail: `en retard, ${threadDays(t, now)} j sans séance`, tone: 'warn', target: { kind: 'task', id: t.id } })
     }
   }
   // Projets actifs figés : rien de touché depuis 14 jours
@@ -274,49 +272,59 @@ export function leftForToday(tasks: Task[], now: Date): Task[] {
   return tasks.filter((t) => open(t) && t.kind === 'task' && t.dueAt && new Date(t.dueAt) <= eod && !(t.hardDeadline && new Date(t.hardDeadline) <= eod))
 }
 
-export interface BriefingInput {
+export interface IntroInput {
   part: DayPart
   focus: Task[]
-  radar: RadarItem[]
   agenda: Agenda
   review: DayReview
   now: Date
 }
 
-const lower = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s)
-const n = (k: number, one: string, many: string) => `${k} ${k > 1 ? many : one}`
-
-/** Briefing en une ou deux phrases, écrit localement (l'IA peut le reformuler). */
-const at = (d: Date) => format(d, "H'h'mm").replace(/h00$/, 'h')
-/** V0.51 : en voyage, où tu en es dans le programme : « En ce moment : … jusqu'à 14h30, puis … à 15h. » */
-export function programLine(agenda: Agenda, now: Date): string {
-  const items = agenda.items.filter((i) => i.program)
-  const name = (i: AgendaItem) => i.title.split(',')[0]
-  const cur = items.filter((i) => i.start <= now && i.end > now).at(-1)
-  const next = items.find((i) => i.start > now)
-  if (cur) return `En ce moment : ${name(cur)} jusqu’à ${at(cur.end)}${next ? `, puis ${name(next)} à ${at(next.start)}` : ''}.`
-  return next ? `Prochaine étape : ${name(next)} à ${at(next.start)}.` : ''
+/** Une ligne de l'introduction du Cockpit : quand, puis quoi. */
+export interface IntroLine {
+  key: string
+  when: string
+  text: string
+  late?: boolean
+  /** Tâche à ouvrir quand on touche la ligne. */
+  taskId?: string
 }
 
-export function localBriefing(input: BriefingInput): string {
-  const line = programLine(input.agenda, input.now)
-  return line ? `${line} ${briefingText({ ...input, agenda: { ...input.agenda, items: input.agenda.items.filter((i) => !i.program) } })}` : briefingText(input)
+const plural = (k: number, one: string, many: string) => `${k} ${k > 1 ? many : one}`
+const at = (x: Date) => format(x, "H'h'mm").replace(/h00$/, 'h')
+
+/** Quand la tâche est attendue. Le retard est toujours dit de la tâche, jamais de ce dont elle parle. */
+function whenDue(t: Task, now: Date): Pick<IntroLine, 'when' | 'late'> {
+  const due = d(t.hardDeadline) ?? d(t.dueAt)
+  if (!due) return { when: 'À faire' }
+  const days = differenceInCalendarDays(due, now)
+  const clock = Boolean(t.hardDeadline) || taskHasClock(t)
+  if (days < 0 || (days === 0 && clock && due < now)) return { when: 'En retard', late: true }
+  // Une date limite sans heure tombe en toute fin de journée : « Aujourd’hui » suffit
+  if (days === 0) return { when: !clock || due.getHours() === 23 ? 'Aujourd’hui' : t.hardDeadline ? `Avant ${at(due)}` : at(due) }
+  return { when: !t.hardDeadline ? 'À faire' : days === 1 ? 'Pour demain' : `Pour ${format(due, 'EEEE', { locale: fr })}` }
 }
 
-function briefingText({ part, focus, radar: r, agenda, review }: BriefingInput): string {
-  const alert = r.find((x) => x.tone === 'alert')
+/**
+ * V0.61 : l'introduction du Cockpit, en lignes courtes plutôt qu'en un bloc de texte :
+ * où tu en es, ce qui vient, les deux tâches qui comptent (le soir : ce qui est fait et ce qui reste).
+ */
+export function introLines({ part, focus, agenda, review, now }: IntroInput): IntroLine[] {
+  const moments = agenda.items.filter((i) => i.kind !== 'deadline')
+  const line = (key: string, when: string, i: AgendaItem): IntroLine =>
+    ({ key, when, text: i.program ? i.title.split(',')[0] : i.title, ...(i.kind === 'task' ? { taskId: i.id } : {}) })
+  const out: IntroLine[] = []
+  const cur = moments.filter((i) => i.start <= now && i.end > now).at(-1)
+  const next = moments.find((i) => i.start > now)
+  if (cur) out.push(line('now', `Jusqu’à ${at(cur.end)}`, cur))
+  if (next) out.push(line('next', `À ${at(next.start)}`, next))
   if (part === 'evening') {
-    const parts = [review.done.length ? `${n(review.done.length, 'tâche faite', 'tâches faites')}` : 'Pas de tâche cochée']
-    if (review.progressed.length) parts.push(`${review.progressed.join(', ')} avancé${review.progressed.length > 1 ? 's' : ''}`)
-    const left = review.leftToday.length
-    return `${parts.join(', ')} aujourd'hui.${left ? ` ${n(left, 'tâche reste', 'tâches restent')} : tu peux tout reporter à demain, sans culpabilité.` : ' Rien ne traîne pour ce soir.'}`
+    const did = [...(review.done.length ? [plural(review.done.length, 'tâche', 'tâches')] : []), ...review.progressed]
+    if (did.length) out.push({ key: 'done', when: 'Fait', text: did.join(', ') })
+    if (review.leftToday.length) out.push({ key: 'left', when: 'Reste', text: plural(review.leftToday.length, 'tâche', 'tâches') })
+    return out
   }
-  if (!focus.length && !r.length) return part === 'morning' ? 'Journée libre : rien ne presse. Un fil continu ou un suivi, peut-être ?' : 'Rien ne presse pour le reste de la journée.'
-  const head = focus.length ? `${n(focus.length, 'chose compte', 'choses comptent')} aujourd'hui` : 'Peu de choses pressent aujourd’hui'
-  const extra = alert ? `, dont ${lower(alert.label)} (${alert.detail})` : focus[0] ? `, à commencer par ${lower(focus[0].title)}` : ''
-  const slot = agenda.free[0]
-  const free = slot ? ` Prochain créneau libre : ${format(slot.start, 'H')} h–${format(slot.end, 'H')} h.` : ''
-  if (part === 'day') return `${head}${extra}.${free}`
-  const events = agenda.items.length ? ` ${n(agenda.items.length, 'rendez-vous', 'rendez-vous')} à l’agenda.` : ''
-  return `${head}${extra}.${events}${free}`.replace(/\s+/g, ' ').trim()
+  const shown = new Set([cur?.id, next?.id])
+  for (const t of focus.filter((x) => !shown.has(x.id)).slice(0, 2)) out.push({ key: `task:${t.id}`, text: t.title, taskId: t.id, ...whenDue(t, now) })
+  return out
 }

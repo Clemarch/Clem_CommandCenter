@@ -11,6 +11,9 @@ import { dismissInbox, triageInboxMany } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
 import { changesOf, commonSubject, notesOf, type Change, type ChangeRow } from '../../domain/jarvis/proposal'
+import { inboxProjectChoices, planProject, retargetInboxPlan } from '../../domain/jarvis/inbox'
+import type { Command } from '../../domain/jarvis/parse'
+import { ProjectChoices } from '../../ui/ProjectChoices'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
@@ -84,7 +87,7 @@ export function InboxView() {
           try {
             const r = await importFromReminders(await navigator.clipboard.readText())
             toast.show(`Depuis Rappels : ${r.captured} captures, ${r.added} éléments, ${r.skipped} déjà connus`)
-          } catch { toast.show('Lecture du presse-papier refusée : passe par Réglages') }
+          } catch { toast.show('Lecture du presse-papier refusée : touche « Coller » quand iOS le demande') }
         }}>Depuis Rappels</Button>}
       />
       <div className="space-y-3 px-4">
@@ -160,17 +163,40 @@ export function InboxView() {
 }
 
 /** V0.28 : ce que Jarvis a compris + plusieurs actions cochées d'avance, à décocher au besoin. */
-export function Proposal({ item, onDone, onLater, children }: { item: InboxItem; onDone: (r: JarvisResult) => void; /** V0.61 : la fiche ajoute « Plus tard » et ses remarques avant les boutons. */ onLater?: () => void; children?: ReactNode }) {
+export function Proposal({ item, onDone, onLater, children }: { item: InboxItem; onDone: (r: JarvisResult) => void; /** V0.63 : la fiche ajoute « Plus tard » et ses remarques avant les boutons. */ onLater?: () => void; children?: ReactNode }) {
   const plan = item.aiPlan!
-  // V0.61 : chaque action en clair : quoi, sur quoi, avant → après
+  // V0.63 : chaque action en clair : quoi, sur quoi, avant → après
   const changes = changesOf(plan)
   const subject = commonSubject(changes)
   const [off, setOff] = useState<number[]>([])
   const pick = changes.map((_, i) => i).filter((i) => !off.includes(i))
   const apply = async () => onDone(await applyInboxPlan(item.id, pick))
+  // V0.60 : le projet choisi par Jarvis se change avant de valider : les autres projets possibles, ou un nouveau
+  const dest = planProject(plan.commands as Command[])
+  const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt && p.status !== 'done').toArray(), [], [])
+  const guesses = useLiveQuery(() => inboxProjectChoices(item.text ?? ''), [item.id], [])
+  const [changing, setChanging] = useState(false)
+  const destName = dest?.id ? projects.find((p) => p.id === dest.id)?.name : dest?.newName ? `${dest.newName} (nouveau)` : undefined
+  // V0.63 : sans rien à ranger (un horaire à changer), pas de question de projet
+  const fileable = (plan.commands as Command[]).some((c) => c.kind === 'note' || c.kind === 'task' || c.kind === 'list')
+  const alternatives = guesses.filter((g) => g.id !== dest?.id)
+  const retarget = async (to: { id: string } | { newName: string }) => { await retargetInboxPlan(item.id, to); setChanging(false); setOff([]) }
   return (
     <div className="mt-3">
       {plan.say && <p className="mb-2 text-[14px] leading-snug text-ink-2">{plan.say}</p>}
+      {(dest || (fileable && alternatives.length > 0)) && (
+        <div className="mb-2 rounded-xl bg-bg-2 px-2.5 py-2 text-[13px]">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 text-ink-2">Projet : <b className="text-ink-1">{destName ?? 'aucun'}</b>{!dest && alternatives.length > 0 && <span className="text-ink-3"> · Jarvis hésite</span>}</span>
+            <button className="tap shrink-0 font-semibold text-accent" onClick={() => setChanging((x) => !x)}>{changing ? 'Fermer' : dest ? 'Changer' : 'Choisir'}</button>
+          </div>
+          {changing && (
+            <div className="mt-2">
+              <ProjectChoices choices={alternatives} projects={projects} suggestedName={dest?.newName ?? ''} onPick={(id) => void retarget({ id })} />
+            </div>
+          )}
+        </div>
+      )}
       <ul className="space-y-2" aria-label="Jarvis propose">
         {changes.map((c, i) => (
           <li key={i}>
@@ -192,7 +218,7 @@ export function Proposal({ item, onDone, onLater, children }: { item: InboxItem;
   )
 }
 
-/** V0.61 : une action en clair. */
+/** V0.63 : une action en clair. */
 function ChangeText({ c, withSubject }: { c: Change; withSubject: boolean }) {
   return (
     <span className="min-w-0 flex-1 text-[14.5px] leading-snug [overflow-wrap:anywhere]">
@@ -208,7 +234,7 @@ export function Row({ r }: { r: ChangeRow }) {
   return <>{r.label} {r.from && <><s className="num text-ink-3"><span className="sr-only">avant </span>{r.from}</s> </>}<b className="num font-semibold text-[color:var(--c-lv1)]">{r.to}</b></>
 }
 
-/** V0.61 : ce qu'il faut savoir avant d'accepter, à part des actions. */
+/** V0.63 : ce qu'il faut savoir avant d'accepter, à part des actions. */
 export function ToKnow({ notes }: { notes: string[] }) {
   if (!notes.length) return null
   return (

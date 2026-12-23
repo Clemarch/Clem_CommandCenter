@@ -1,4 +1,4 @@
-/** V0.61 : la proposition annoncée par le bandeau (la dernière ; les précédentes attendent dans l'Inbox). */
+/** V0.63 : la proposition annoncée par le bandeau (la dernière ; les précédentes attendent dans l'Inbox). */
 let current: string | null = null
 const subs = new Set<() => void>()
 const set = (id: string | null) => { current = id; subs.forEach((f) => f()) }

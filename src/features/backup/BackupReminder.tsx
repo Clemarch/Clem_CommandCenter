@@ -12,6 +12,6 @@ export function BackupReminder({ className = '' }: { className?: string }) {
     ? s.error ? `${files} seulement sur cet iPhone (${s.error.toLowerCase()})` : `Copie en cours : ${files} encore à envoyer`
     : 'Pense à une sauvegarde : tes données ne sont que sur cet iPhone'
   return (
-    <button onClick={() => push({ kind: 'settings' })} className={`card w-full px-4 py-3 text-left text-[13.5px] text-ink-2 ${className}`}>{text} →</button>
+    <button onClick={() => push({ kind: 'settings', page: 'donnees' })} className={`card w-full px-4 py-3 text-left text-[13.5px] text-ink-2 ${className}`}>{text} →</button>
   )
 }

@@ -266,7 +266,7 @@ export async function logThreadSession(taskId: string, note?: string, at: Date =
   await DB.threadSessions.add({ id, taskId, at: at.toISOString(), note: note?.trim() || undefined, resolutionEntryId })
   log.created(DB.threadSessions, id)
   const latest = t.lastSessionAt && t.lastSessionAt > at.toISOString() ? t.lastSessionAt : at.toISOString()
-  await DB.tasks.update(taskId, { lastSessionAt: latest, dueAt: undefined, snoozeCount: 0, updatedAt: nowIso() })
+  await DB.tasks.update(taskId, { lastSessionAt: latest, dueAt: undefined, snoozeCount: 0, threadRun: (t.threadRun ?? 0) + 1, updatedAt: nowIso() })
   await logEvent('thread.session', 'task', taskId)
   return () => log.undo()
 }

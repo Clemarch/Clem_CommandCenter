@@ -15,6 +15,7 @@ import { currentDb, createTask, updateProject, updateTask } from '../actions'
 import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
 import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
+import { threadDays, threadGauges } from '../rules/matrix'
 import { agendaEvents } from '../calendar'
 import { aiBlocked, eventsForAi } from '../docLock'
 import { findSlot, planDay, weekReview, type DayPlan } from '../rules/plan'
@@ -204,12 +205,14 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
         .sort((a, b) => b.importance - a.importance || (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
       const drift = d.tasks.filter((t) => t.status === 'drift')
       const r = radar({ tasks: d.tasks, projects: d.projects, resolutions: d.resolutions, entries: d.entries, sessions: d.sessions, now })
-      const text = late.length || drift.length
-        ? `${late.length ? `${plural(late.length, 'tâche')} en retard ou qui glisse${late.length > 1 ? 'nt' : ''}` : 'Pas de retard'}${drift.length ? `, ${drift.length} à la dérive` : ''}.${r[0] ? ` Le plus sensible : ${r[0].label} (${r[0].detail}).` : ''}`
+      // Un fil en attente est en retard, lui aussi
+      const fils = threadGauges(d.tasks, now).filter((g) => g.late)
+      const text = late.length || drift.length || fils.length
+        ? `${late.length ? `${plural(late.length, 'tâche')} en retard ou qui glisse${late.length > 1 ? 'nt' : ''}` : 'Pas de retard'}${fils.length ? `, ${plural(fils.length, 'fil')} en retard` : ''}${drift.length ? `, ${drift.length} à la dérive` : ''}.${r[0] ? ` Le plus sensible : ${r[0].label} (${r[0].detail}).` : ''}`
         : 'Rien en retard. Bien joué.'
       const ids = late.map((t) => t.id)
       return {
-        intent: 'late', text, items: [...late, ...drift].slice(0, 10).map((t) => taskItem(t, t.status === 'drift' ? 'à la dérive' : t.snoozeCount >= 5 ? `reportée ${t.snoozeCount} fois` : 'en retard')),
+        intent: 'late', text, items: [...late, ...fils.map((g) => g.task), ...drift].slice(0, 10).map((t) => taskItem(t, t.kind === 'thread' ? `${threadDays(t, now)} j sans séance` : t.status === 'drift' ? 'à la dérive' : t.snoozeCount >= 5 ? `reportée ${t.snoozeCount} fois` : 'en retard')),
         actions: ids.length ? [{ label: `Tout reporter à demain (${ids.length})`, run: async () => { const { snoozeMany } = await import('../actions'); const x = await snoozeMany(ids, 'tomorrow'); return { ok: true, message: `${plural(x.count, 'tâche')} reportée${x.count > 1 ? 's' : ''} à demain`, undo: x.undo } } }] : [],
       }
     }

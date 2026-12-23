@@ -2,12 +2,29 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.61 : des notifications qui se lisent d'un coup d'œil
+## V0.63 : des notifications qui se lisent d'un coup d'œil
 
 - **Une proposition tient en deux lignes** : le sujet (« Bus Chiang Mai → Chiang Rai »), puis ce qui change (« Départ ~~08h00~~ 09h45 · 1 doublon à retirer »). « Appliquer » agit, « Voir » ouvre la fiche. Le bandeau reste jusqu'à ta décision ; fermé, la proposition attend dans l'Inbox.
 - **La fiche** : une case par action, avant → après, et les remarques de l'IA à part, sous « À savoir ». La page Jarvis et l'Inbox montrent la même chose.
 - **Plus de codes internes** (E27, T3) : l'IA ne doit plus les écrire, et ceux qui passent sont retirés ou remplacés par le nom de l'objet (`src/domain/jarvis/proposal.ts`).
 - **Les autres messages** suivent un seul modèle : ce qui s'est passé, sur quoi, un bouton. Quand un écran est à ouvrir en plus d'« Annuler », on touche le texte. Un long message se déplie d'un toucher. Les bandeaux ne recouvrent plus les boutons Jarvis et crayon.
+
+## V0.62 : des Réglages courts
+
+- **Un sommaire au lieu d'une longue page** (7 085 px et 105 boutons ou champs avant, moins de 1 000 px après). Chaque ligne dit son état et ouvre une page courte : Jarvis, Ce que Jarvis sait de toi, Journée et tâches, Calendrier, Notifications, E-mails, Données, État et coûts, Raccourcis et guides.
+- **« Tout fonctionne »** en tête, ou seulement ce qui cloche (IA en pause, boîte refusée, synchro en erreur, Google Drive), avec un accès direct à la page concernée.
+- **Le banc d'essai et « Tester l'IA »** sont dans État et coûts ; la copie des photos et fichiers dans Données.
+- **Retirés** : la carte E-mails (elle doublait la page E-mails), « Sauvegarder sans médias », « Relire maintenant » (la fiche est relue à l'enregistrement et chaque jour), les compteurs de captures, l'interrupteur de la carte « Maintenant » s'il est éteint, et Rappels à la main une fois la synchro branchée.
+
+## V0.61 : un accueil lisible
+
+- **L'introduction du Cockpit tient en lignes courtes** : quand à gauche, quoi à droite (le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste). Toucher une tâche l'ouvre. Elle est écrite sur l'iPhone, sans appel à l'IA.
+- **Le haut des pages n'est plus flou.** iOS 26 et 27 floutent le haut des apps installées ; une bande opaque fixée au bord (`.top-edge`, `src/index.css`) les en empêche.
+
+## V0.59.1 : des boutons clairs sur les documents
+
+- Deux boutons par document, sur sa carte et sur sa fiche : **Ouvrir le PDF** et **Demander à Jarvis** (la conversation s'ouvre avec le document déjà cité). « Tout le programme › » ou « Dates et détails › » ouvre la fiche.
+- Sur la fiche, **Ajouter ses dates à l'agenda** (ou trajets et réservations) n'apparaît que s'il reste une date à venir.
 
 ## V0.59 : la page « Jarvis »
 
@@ -53,7 +70,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 ## V0.52 : la page Documents, et corriger un PDF en répondant
 
 - **Notes | Documents** : l'onglet Notes a deux faces. Documents réunit tous les PDF (voyage, billet, réservation, facture, devis, contrat, santé, papier officiel, notice, planning), rangés par projet, avec une recherche dans leur texte. En tête, « Utile maintenant » : le voyage en cours, et ce qui tombe dans les 7 jours. Une note vide qui ne portait qu'un PDF n'encombre plus la liste des notes.
-- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Agenda** propose ses dates à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
+- **Une fiche par PDF**, lue sur l'iPhone, hors ligne et sans IA : type, dates (échéance ou rendez-vous), montant, référence. **Ajouter ses dates à l'agenda** les propose à cocher : une échéance devient une tâche avec date limite, le reste un événement, sans doublon. « Résumer » demande l'IA.
 - **Itinéraires de tout pays** : la mise en page de ton carnet, mais aussi « Jour 1 - Samedi 6 mars : … », « 08:30 … », « Hôtel : … », en français ou en anglais. Un planning de chantier n'est pas pris pour un voyage.
 - **Répondre pour corriger**, sans IA pour les phrases simples :
   - programme : « le bus est à 9h », « décale le massage à 20h », « enlève la visite du temple », « ajoute un dîner à 21h au programme de mercredi ». Le PDF ne change pas ; l'agenda du Cockpit suit, et l'événement du Calendrier aussi s'il y est ;
@@ -106,7 +123,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 - **Un carnet par projet** au lieu de dix notes éparses. Dans Notes, un projet qui a 3 notes séparées ou plus affiche « Réunir en carnet ». En un geste, le carnet (« 📓 Carnet · Thaïlande », épinglé) réunit les notes du projet, et celles sans projet dont le texte parle du projet (« libraire à chiang mai »). Il les range par rubrique : Itinéraire, Où dormir, Où manger, À voir et à faire, Transports, Réservations, Pratique, Achats, Contacts, Lectures et liens, Divers. Chaque passage garde son titre et sa date. Annuler défait tout.
 - **Ensuite, tout seul** : une note du projet (ou reconnue au texte) entre dans le carnet quand tu la quittes, avec un bandeau « ajoutée au carnet Thaïlande › Où manger » et Annuler. Une note arrivée d'ailleurs (Jarvis, Inbox, partage) y entre quand elle n'a pas bougé depuis 10 minutes.
 - **Rien ne se perd** : les notes d'origine sont dans « Sources », en bas du carnet. « Ressortir » en refait une note à part, qui n'y revient plus d'elle-même. Supprimer le carnet rend toutes ses notes. Les notes épinglées et celles d'un carnet de voyage (PDF d'itinéraire) restent à part.
-- **Coût IA** : 0 € pour reconnaître le projet, choisir la rubrique et ajouter. L'IA sert seulement à « ✨ Mettre au propre », à la demande : un appel Haiku par rubrique qui a du nouveau et au moins deux passages. Une version qui perdrait un chiffre, un lien ou des mots est refusée, et la rubrique reste telle quelle. Le coût est suivi dans Réglages › IA, ligne « Carnets mis au propre ».
+- **Coût IA** : 0 € pour reconnaître le projet, choisir la rubrique et ajouter. L'IA sert seulement à « ✨ Mettre au propre », à la demande : un appel Haiku par rubrique qui a du nouveau et au moins deux passages. Une version qui perdrait un chiffre, un lien ou des mots est refusée, et la rubrique reste telle quelle. Le coût est suivi dans Réglages › État et coûts, ligne « Carnets mis au propre ».
 - **Projet reconnu** (V0.47.2) : les noms de lieux d'un projet (« Chiang Mai », « Koh Lipe ») comptent même écrits en minuscules, et un mot qui revient dans 3 éléments du projet suffit.
 
 ## V0.46 : santé des données en continu, notes toutes titrées, e-mails sans note d'office
@@ -127,14 +144,14 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 - **Plus jamais « Tâche : … » dans un titre.** L'étiquette en tête (« Tâche : », « Tâche appeler… », « Nouvelle tâche - », « Rappel : », « To-do : ») est retirée partout : réponse de l'IA, Inbox, e-mails, modification d'un titre. Les tâches déjà créées ainsi sont corrigées une fois à l'ouverture. « Tâches administratives » ou « Rappel vaccin » (des sujets) restent tels quels.
 - **Tu choisis où ça va.** Dans la capture, « Vers : Auto · Tâche · Agenda · Note ». Auto laisse Jarvis ranger comme avant. Agenda crée un événement du Calendrier (date lue dans la phrase, sinon Haiku la cherche ; sans date, rien n'est créé et Jarvis demande quand). Dans l'Inbox, chaque capture a maintenant **Tâche · Agenda · Note · Liste · Suivi · Jeter**.
 - **Haiku d'abord, pour coûter moins.** Haiku 5.5 traite les tâches, captures, e-mails, rangements (« range », « toutes les… », « cale »), la mise en forme des notes, les synthèses, la cohérence et la veille. Sonnet 5.5 n'intervient que pour planifier ou replanifier, découper, arbitrer, un long document joint (plus de 3 000 signes ou un itinéraire), trois demandes ou plus dans une phrase, ou si Haiku ne trouve rien ou devine (confiance sous 0,5 au lieu de 0,75). Entre 0,5 et 0,75, Jarvis propose au lieu d'agir.
-- **Mon contexte** (Réglages › Mon contexte) : un petit fichier texte sur ta vie (proches, anniversaires, papiers, logement, santé, préférences), importable et exportable en .txt. Il est relu tout seul :
+- **Mon contexte** (Réglages › Ce que Jarvis sait de toi › Mon contexte) : un petit fichier texte sur ta vie (proches, anniversaires, papiers, logement, santé, préférences), importable et exportable en .txt. Il est relu tout seul :
   - **chaque jour, sans IA** : chaque date devient une échéance de vie ou un anniversaire. Un événement journée entière part au Calendrier (anniversaire 45 jours avant, échéance dans l'année) et, quand il est temps, une tâche de rappel datée avec la date limite : « Renouveler le passeport » 4 mois avant, « Prendre rendez-vous pour le contrôle technique » 1 mois avant, « Revoir ou résilier : Assurance » 2 mois avant, « Préparer l'anniversaire de Maman (60 ans) » 7 jours avant avec les idées déjà notées dans la liste Cadeaux. « (rappel 3 semaines avant) » dans la ligne change l'avance. Jamais deux fois la même occurrence.
   - **chaque semaine, par Haiku** (moins d'un centime) : jusqu'à 3 points d'attention que rien d'autre ne couvre, affichés dans « À l'horizon » sur l'accueil avec un bouton Tâche.
   - **à chaque demande** : Jarvis en reçoit un résumé (1 500 signes au plus) pour te connaître. Interrupteur « Jarvis peut lire ma fiche ».
 - **Météo sur tes sorties** (n°27) : pluie (50 % et plus), orage, neige, forte chaleur (32 °C), vent fort (50 km/h) ou gel sur un événement en extérieur des 7 prochains jours, avec une alternative (« Prévois un plan B à l'abri, ou décale »). Gratuit et sans compte (Open-Meteo) ; seul le lieu part (la ville pour une adresse), jamais le titre. Visible dans « À l'horizon », annoncé une fois, et en tête des alertes du widget dans les 48 h.
 - **Rappels par lieu** (n°28) : « quand je serai au supermarché, acheter des piles » donne une tâche taguée « courses ». En arrivant au magasin, une automatisation Raccourcis lance le script Scriptable **Cockpit Ici**, qui affiche la liste Courses et ces tâches dans une notification. Voir [Capturer partout § Rappels par lieu](CAPTURER_PARTOUT.md#6-bis-rappels-par-lieu-v044).
 - **Écran verrouillé** (n°53) : le widget Scriptable « Cockpit Widget » montre le prochain rendez-vous avec un compte à rebours tenu à jour par iOS (« dans 25 min »). Trois formats : rectangulaire, rond (minutes restantes), en ligne au-dessus de l'heure. Mets à jour le script avec `scriptable/Cockpit Widget.js` (V0.44).
-- **Carte « Maintenant »** masquée par défaut (la fonction n°33 est écartée) ; Réglages › Jarvis › Autopilote pour la remettre.
+- **Carte « Maintenant »** masquée par défaut (la fonction n°33 est écartée) ; l'interrupteur a disparu des Réglages en V0.62.
 
 ## V0.42.1 : « Annuler » survit à la fermeture
 
@@ -143,7 +160,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 
 ## V0.42 : autopilote, l'agenda qui se planifie seul
 
-- **Plan du jour chaque matin** : à ta première ouverture entre 6 h et 14 h, Jarvis prépare le plan de la journée et te le propose dans sa conversation (« Caler » ou « Laisser »). En Autonome, il le pose directement, avec Annuler. Réglages › Jarvis IA › Autopilote pour l'arrêter.
+- **Plan du jour chaque matin** : à ta première ouverture entre 6 h et 14 h, Jarvis prépare le plan de la journée et te le propose dans sa conversation (« Caler » ou « Laisser »). En Autonome, il le pose directement, avec Annuler. Réglages › Journée et tâches pour l'arrêter.
 - **Marge autour des rendez-vous** : 10 minutes par défaut (0, 5, 10 ou 15 au choix) avant et après chaque rendez-vous. Le plan du jour, « trouve-moi 1 h » et le recalage après un imprévu la respectent ; l'agenda affiché ne change pas.
 - **Durées apprises** : le temps passé en focus sur chaque tâche finie est comparé à son estimation. Dès 3 tâches mesurées, les estimations sont corrigées (« +30 % par rapport à tes estimations »). Une durée donnée à la main n'est jamais modifiée.
 - **Tes meilleures heures** : à partir des tâches importantes cochées et des séances de focus, Jarvis repère tes 3 heures d'affilée les plus productives ; le travail important y va d'abord (« tes meilleures heures » dans le plan).
@@ -194,7 +211,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 ## V0.37.2 : l'écran des dossiers s'ouvre vraiment, et un guide e-mails + widget
 
 - **Correctif :** l'écran « Dossiers de la boîte » affichait « Boîte aux lettres pas encore à jour (redéploie le Worker) » pour chaque boîte. Sa demande arrivait sur l'ancienne liste « Ranger dans… », qui porte le même chemin. Chaque méthode a maintenant sa route, et un test passe par le vrai routeur du Worker.
-- **Guide** [E-mails et widget Claude](MAIL_ET_WIDGET.md), aussi dans Réglages › Raccourcis iPhone et guides. Il explique ce que chaque action change dans ta vraie boîte, quoi choisir pour chaque fournisseur, et pas à pas : Google Cloud, Cockpit, Claude, widget.
+- **Guide** [E-mails et widget Claude](MAIL_ET_WIDGET.md), aussi dans Réglages › Raccourcis et guides. Il explique ce que chaque action change dans ta vraie boîte, quoi choisir pour chaque fournisseur, et pas à pas : Google Cloud, Cockpit, Claude, widget.
 
 ## V0.37.1 : dossiers de chaque boîte (Spam, Corbeille, Archiver)
 
@@ -206,7 +223,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 ## V0.37 : le résumé du Cockpit dans Google Drive, pour le widget Claude de l'iPhone
 
 - **Pourquoi** : un widget fait par Claude ne peut pas garder la clé du Cockpit. Il lit donc un fichier de ton Google Drive avec le connecteur Google Drive de ton compte Claude, qui s'identifie à ta place.
-- **Connecter** : Réglages › État du Cockpit › « Widget Claude : connecter Google Drive ». Connexion « Drive seul » (droit `drive.file` : le Cockpit ne voit que le fichier qu'il crée), séparée des boîtes e-mail (rien n'est relevé). Prends le même compte Google que ton Drive dans Claude.
+- **Connecter** : Réglages › Raccourcis et guides › « Google Drive (widget Claude) ». Connexion « Drive seul » (droit `drive.file` : le Cockpit ne voit que le fichier qu'il crée), séparée des boîtes e-mail (rien n'est relevé). Prends le même compte Google que ton Drive dans Claude.
 - **Le fichier** « Cockpit widget.json » est réécrit à chaque résumé (synchro, quand quelque chose change, au plus une fois par heure sinon) : focus du jour, prochains rendez-vous (6), retards, Inbox, alertes, séries, et maintenant **tâches en attente** (jours d'attente), **fils continus** (jours depuis la dernière séance, à reprendre d'abord), **projets qui finissent dans les 14 jours**, et les **e-mails** comptés par le Worker (à traiter, relances, en attente, 3 derniers).
 - **Déconnecter** : toucher la ligne Drive dans État du Cockpit.
 
@@ -280,7 +297,7 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 
 ## V0.31.1 : statut des boîtes en direct, connexion Google réparée, pièces jointes rangées
 
-- **Statut en direct** : à l'ouverture d'E-mails (puis chaque minute), `POST /mail/probe` teste la connexion de chaque boîte (identifiants seulement). Pastille 🟢 connectée, 🔴 accès refusé (de ton côté : mot de passe changé ou révoqué, autorisation Google retirée), 🟠 service indisponible (fournisseur ou réseau, nouvel essai seul), ⚪️ réglage manquant ; depuis quand, et dernière connexion réussie. Réglages › E-mails › Vérifier les connexions maintenant.
+- **Statut en direct** : à l'ouverture d'E-mails (puis chaque minute), `POST /mail/probe` teste la connexion de chaque boîte (identifiants seulement). Pastille 🟢 connectée, 🔴 accès refusé (de ton côté : mot de passe changé ou révoqué, autorisation Google retirée), 🟠 service indisponible (fournisseur ou réseau, nouvel essai seul), ⚪️ réglage manquant ; depuis quand, et dernière connexion réussie. Réglages › E-mails.
 - **Connexion Google** : Safari bloquait sans rien dire la page Google ouverte après l'attente réseau. L'onglet s'ouvre au toucher (ou la page s'ouvre par-dessus l'app installée), avec un lien de secours.
 - **Pièces jointes** : listées à la lecture d'un message ; « Ranger… » les met dans une note « 📎 objet » du projet suggéré (PDF lisible et cherchable). Jarvis sait quels fichiers accompagnent un message analysé.
 
@@ -296,9 +313,9 @@ Rien n'est enregistré en plus : la page relit l'historique, l'Inbox et les év�
 
 - **Rechercher cherche partout** : tâches, projets, listes (le nom, et dans chaque élément son résumé, son adresse, ses horaires, son prix), notes, **texte des PDF** rangés (ouverts là où ils sont : note, tâche ou liste), et l'Inbox à ranger. Tous les mots tapés doivent apparaître, dans n'importe quel ordre, sans tenir compte des accents ; un extrait montre où. « #tag » et « Chercher avec Jarvis » restent là.
 - **Partager une liste en lecture seule** : en bas d'une liste › **Créer le lien**. Un lien de 24 caractères aléatoires, que tout le monde peut ouvrir sans compte et sans rien pouvoir changer (page simple, claire ou sombre). Texte, résumés, adresses (avec Plans) et liens seulement : ni photos, ni documents, ni vocaux, ni notes. Le lien suit tes modifications (mise à jour quelques secondes après un changement, quand la liste est ouverte). **Arrêter** coupe le lien pour de bon.
-- **Clé des raccourcis** (facultative) : Réglages › Synchro › Partager vers le Cockpit › Créer la clé, puis secret `SHORTCUT_TOKEN` dans Cloudflare. Elle ne sait que déposer dans le Cockpit : si un raccourci fuit, tu la changes sans toucher à la synchro. Voir [CAPTURER_PARTOUT.md](CAPTURER_PARTOUT.md#clé-des-raccourcis-recommandé-v030).
+- **Clé des raccourcis** (facultative) : Réglages › Raccourcis et guides › Raccourci « Vers Cockpit » › Créer la clé, puis secret `SHORTCUT_TOKEN` dans Cloudflare. Elle ne sait que déposer dans le Cockpit : si un raccourci fuit, tu la changes sans toucher à la synchro. Voir [CAPTURER_PARTOUT.md](CAPTURER_PARTOUT.md#clé-des-raccourcis-recommandé-v030).
 - **Le Worker ne répond qu'à l'app** depuis un navigateur (github.io et le développement local). Les raccourcis et Scriptable ne sont pas concernés. Autre domaine : variable `ALLOWED_ORIGINS`.
-- **E-mails** : l'écran devient « Tri des e-mails » (Réglages › Jarvis › E-mails › Règles de tri) : l'état des boîtes, ce que Jarvis a tiré des derniers messages, tes règles, et les messages mis de côté. Plus d'écran de lecture : ton app Mail s'en charge.
+- **E-mails** : l'écran devient « Tri des e-mails » (Réglages › E-mails › Règles de tri) : l'état des boîtes, ce que Jarvis a tiré des derniers messages, tes règles, et les messages mis de côté. Plus d'écran de lecture : ton app Mail s'en charge.
 
 ## Listes thématiques (V0.28, V0.29)
 
@@ -330,15 +347,15 @@ Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend 
 - **Relève** (IMAP, `BODY.PEEK`) tous les quarts d'heure ; depuis la V0.31 tout est indexé et visible dans le centre E-mails, et **rien ne bouge dans la boîte sans ton geste** (archiver, ranger, corbeille, lu).
 - **Tri en trois, sans IA (0 €)** :
   - **Pour Jarvis** : colis, billets, réservations, rendez-vous, factures, échéances, et les messages de vraies personnes. Un appel Haiku chacun (environ 0,1 centime).
-  - **De côté** : newsletters, notifications (no-reply), pubs. Gardés (objet et extrait, sans IA) dans Réglages › Jarvis › E-mails › Règles de tri › Mis de côté. « Analyser avec Jarvis » si l'un d'eux compte quand même.
+  - **De côté** : newsletters, notifications (no-reply), pubs. Gardés (objet et extrait, sans IA) dans Réglages › E-mails › Règles de tri › Mis de côté. « Analyser avec Jarvis » si l'un d'eux compte quand même.
   - **Ignoré** : les expéditeurs que tu as choisi d'ignorer.
-- **Tes règles** passent avant tout : Réglages › Jarvis › E-mails › **Règles de tri** (écran « Tri des e-mails »). Sur un message, « Toujours pour Jarvis », « Toujours de côté » ou « Ignorer » crée la règle pour l'expéditeur (son adresse, ou le domaine d'un envoi automatique). Tu peux aussi ajouter un domaine (`amazon.fr`) ou un mot de l'objet.
+- **Tes règles** passent avant tout : Réglages › E-mails › **Règles de tri** (écran « Tri des e-mails »). Sur un message, « Toujours pour Jarvis », « Toujours de côté » ou « Ignorer » crée la règle pour l'expéditeur (son adresse, ou le domaine d'un envoi automatique). Tu peux aussi ajouter un domaine (`amazon.fr`) ou un mot de l'objet.
 - **Activer** : deux **secrets** par boîte dans Cloudflare › Workers › `cockpit-mailbox` › Settings › Variables and Secrets. Le serveur est trouvé d'après l'adresse (Gmail, La Poste, iCloud, Outlook, Yahoo, Orange, Free, SFR).
   - 1re boîte : `IMAP_USER` (ton adresse), `IMAP_PASS` (mot de passe d'application) ;
   - 2e boîte : `IMAP_USER_2`, `IMAP_PASS_2` ; 3e : `IMAP_USER_3`, `IMAP_PASS_3` ; 4e : `IMAP_USER_4`, `IMAP_PASS_4`.
   - Autre fournisseur : ajoute `IMAP_HOST` (ou `IMAP_HOST_2`…). `IMAP_PORT` est facultatif (993).
   - Gmail perso : active la validation en deux étapes, puis crée un mot de passe d'application (myaccount.google.com › Sécurité › Mots de passe des applications). Gmail d'école ou d'entreprise avec connexion unique (SSO, comme @essec.edu) : connexion Google (V0.31, voir plus haut), ou transfert vers une boîte déjà branchée si l'école bloque. iCloud : account.apple.com › Connexion et sécurité › Mots de passe pour app. La Poste : active l'accès « logiciels de messagerie » (IMAP) dans les paramètres du webmail, puis ton mot de passe habituel.
-- **Suivi** : Réglages › Jarvis › E-mails montre chaque boîte, sa dernière relève et sa dernière erreur (identifiants refusés, serveur muet). Le bouton **Relever maintenant** n'apparaît qu'une fois une boîte branchée (secrets posés et Worker redéployé) ; avant, il n'y a rien à relever. L'écran « Tri des e-mails » montre aussi ce que Jarvis a tiré des derniers messages.
+- **Suivi** : Réglages › E-mails montre chaque boîte, sa dernière relève et sa dernière erreur (identifiants refusés, serveur muet). Le bouton **Relever maintenant** n'apparaît qu'une fois une boîte branchée (secrets posés et Worker redéployé) ; avant, il n'y a rien à relever. L'écran « Tri des e-mails » montre aussi ce que Jarvis a tiré des derniers messages.
 - Pour arrêter une boîte : supprime son secret `IMAP_PASS…`.
 
 ## 0. V0.26 : suivi des longs PDF, Calendrier de l'iPhone, Reels, tri de l'Inbox, captures, mémoire longue
@@ -350,7 +367,7 @@ Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend 
 - **Liens « analyse et range ».** Jarvis dit toujours ce que c'est, écrit une note résumée (quoi, où, prix, horaires, source) au titre parlant, la range dans le projet qui correspond ou crée le projet s'il en faut un, ou demande lequel. Instagram fermant souvent sa page aux serveurs, une publication illisible est cherchée et lue par Claude avec ses outils web (Haiku, environ 2 centimes, seulement dans ce cas). Si rien n'est lisible, Jarvis le dit et demande de quoi il s'agit au lieu de créer une note vide.
 - **Tri de l'Inbox.** Jarvis comprend la situation d'un message (qui, quoi, où, quand c'est possible, ce que ça change) avant d'agir : passage dans un lieu à horaires, événement daté, échéance, changement d'un élément connu, simple info. Exemple : un colis à retirer (point relais, consigne, poste, magasin) devient une tâche « Retirer … » calée sur un créneau où le point est ouvert et ton agenda libre (17 h 30 en semaine, 10 h le week-end, sinon au plus près), avant la date limite, avec adresse, horaires et code de retrait. Horaires absents ou plus de créneau avant la limite = doute signalé. Billets de concert ou de spectacle = événement à l'heure, plus « Télécharger les billets » si besoin. Dès que l'IA relève une incohérence ou un doute (adresse inconnue, date passée, possible hameçonnage), rien n'est appliqué en silence : l'élément reste dans l'Inbox avec ⚠️ et les points à vérifier, et un toucher applique.
 - **Captures d'écran.** 📎 accepte aussi une image dans la discussion : elle est lue (textes, dates, heures, lieux, références, montants) puis exploitée comme un PDF (« crée la tâche », « ajoute au calendrier », ou sans consigne). Les photos ajoutées à l'Inbox (Capture › Photo) sont lues aussi, puis rangées comme un partage ; la légende sert de consigne.
-- **Mémoire longue.** Les échanges qui sortent du fil (40 derniers) restent sur l'iPhone, une ligne chacun (600 au plus). À chaque demande, les 4 plus proches reviennent dans le contexte (« Échanges passés liés »), pour rester cohérent avec ce qui a déjà été dit. « Effacer l'historique » vide la conversation affichée ; **Réglages › Jarvis › Ce que Jarvis sait de toi › Tout oublier** efface la mémoire longue.
+- **Mémoire longue.** Les échanges qui sortent du fil (40 derniers) restent sur l'iPhone, une ligne chacun (600 au plus). À chaque demande, les 4 plus proches reviennent dans le contexte (« Échanges passés liés »), pour rester cohérent avec ce qui a déjà été dit. « Effacer l'historique » vide la conversation affichée ; **Réglages › Ce que Jarvis sait de toi › Ce qu'il a retenu › Tout oublier** efface la mémoire longue.
 - **Recherche hybride.** En plus du réseau pondéré (mots exacts + liens), un vecteur local par objet (racines des mots + trigrammes) retrouve une note malgré une faute de frappe ou une autre forme du mot (« massajes à Chang Mai » → « Massages Chiang Mai »). Tout est calculé sur l'iPhone, 0 €. Ce n'est pas un modèle d'embeddings neuronal : les synonymes purs (« vol » ↔ « avion ») restent à la charge de l'IA, qui voit les titres.
 - **Coût.** Rien de neuf par demande, hors une ligne de mémoire et le document relu quand tu commentes une proposition (Haiku, quelques dixièmes de centime). Transcription des Reels gratuite (Groq) ; lecture d'une capture ou description d'une image : environ 0,1 centime.
 
@@ -369,7 +386,7 @@ Depuis la V0.27, la boîte aux lettres relève ta messagerie et Jarvis comprend 
 
 ## 0. V0.24 : titres propres, mots-règles, lots, conversation stable
 
-- **Mots-règles** (Réglages › Jarvis › Mots-règles) : des mots qui ne vont jamais dans un titre mais règlent quelque chose. Par défaut : hyper, très, méga, super… devant important/urgent = niveau max ; assez, plutôt = 2 ; un peu = 1 ; pas = 0 ; « continue », « en continu » = fil continu ; « parfois », « de temps en temps » = fil relancé chaque semaine ; « souvent » = tous les 2 jours ; « vite fait » = 15 min ; « gros morceau » = 2 h. Touche un mot pour le changer, ajoute les tiens (ex. « boulot » = tag #travail), ou remets ceux par défaut. Jarvis local et Claude les appliquent tous les deux.
+- **Mots-règles** (Réglages › Ce que Jarvis sait de toi › Mots-règles) : des mots qui ne vont jamais dans un titre mais règlent quelque chose. Par défaut : hyper, très, méga, super… devant important/urgent = niveau max ; assez, plutôt = 2 ; un peu = 1 ; pas = 0 ; « continue », « en continu » = fil continu ; « parfois », « de temps en temps » = fil relancé chaque semaine ; « souvent » = tous les 2 jours ; « vite fait » = 15 min ; « gros morceau » = 2 h. Touche un mot pour le changer, ajoute les tiens (ex. « boulot » = tag #travail), ou remets ceux par défaut. Jarvis local et Claude les appliquent tous les deux.
 - **Renommer selon une consigne** : « @fil renomme-le, il doit être court, clair et efficace » → Claude réécrit le titre actuel au lieu de recopier la consigne.
 - **Réunir des notes** : « fusionne toutes mes notes sur la Thaïlande » → une note, une section par note, PDF et photos inclus, originales à l'archive. Marche sans IA. Annulable.
 - **Lots** : « range chaque tâche sans projet dans son projet », « toutes les tâches du projet X à lundi » : Claude fait une action par objet, et pose une question si la cible est floue.
@@ -392,7 +409,7 @@ Jarvis local (sans réseau, 0 €) essaie toujours en premier : une phrase « ca
 - **Dictée** : Groq Whisper reste là, uniquement pour transcrire ta voix (gratuit). Il ne comprend rien, il écrit.
 - **Pas de traitement différé** (Batch API) : les digests et le rangement automatique sont calculés sur l'iPhone, sans IA, donc à 0 €. Il n'y a rien à envoyer en lot.
 
-**Suivi par fonction** (Réglages › Jarvis › Tester l'IA › Usage de l'IA) : pour chaque fonction (commandes, questions, notes, photos, recherche web…) le nombre d'appels, la part passée à Sonnet, les passages de Haiku à Sonnet (↑), les échecs, le temps moyen et le coût sur 30 jours, plus la part des actions de l'IA que tu as annulées ensuite. Le Worker garde ce journal 30 jours (jamais tes phrases, seulement des compteurs).
+**Suivi par fonction** (Réglages › État et coûts › Tester l'IA › Usage de l'IA) : pour chaque fonction (commandes, questions, notes, photos, recherche web…) le nombre d'appels, la part passée à Sonnet, les passages de Haiku à Sonnet (↑), les échecs, le temps moyen et le coût sur 30 jours, plus la part des actions de l'IA que tu as annulées ensuite. Le Worker garde ce journal 30 jours (jamais tes phrases, seulement des compteurs).
 
 **L'abonnement Claude Pro ne couvre pas l'app** : Pro sert à claude.ai, l'API se paie à part, à l'usage, sur la console Anthropic.
 
@@ -403,7 +420,7 @@ Jarvis local (sans réseau, 0 €) essaie toujours en premier : une phrase « ca
 3. Tableau de bord Cloudflare › **Workers & Pages** › `cockpit-mailbox` › **Settings › Variables and Secrets › + Add** : Type **Secret**, nom `ANTHROPIC_KEY`, valeur = la clé. **Deploy**.
 4. Garde le secret `GROQ_KEY` s'il existe : il sert maintenant **uniquement à la dictée**. S'il n'existe pas et que tu veux dicter : clé gratuite sur [console.groq.com/keys](https://console.groq.com/keys), puis même chemin, nom `GROQ_KEY`.
 5. Vérifie que le Worker a la version V0.23 : Cloudflare › `cockpit-mailbox` › **Deployments**, le dernier déploiement doit venir de GitHub après la fusion de la V0.23 (Workers Builds). Copier-coller `mailbox.js` à la main ne suffit plus, il utilise le SDK officiel d'Anthropic.
-6. Dans le Cockpit : **Réglages › Jarvis › Tester l'IA**. Attendu : « IA prête (Claude Haiku 5.5 et Sonnet 5.5) ». « Clé Claude absente » : l'étape 3 n'est pas enregistrée. « Dictée non configurée » : étape 4.
+6. Dans le Cockpit : **Réglages › État et coûts › Tester l'IA**. Attendu : « IA prête (Claude Haiku 5.5 et Sonnet 5.5) ». « Clé Claude absente » : l'étape 3 n'est pas enregistrée. « Dictée non configurée » : étape 4.
 
 Les clés restent dans Cloudflare : jamais dans l'app ni sur l'iPhone.
 
@@ -420,8 +437,8 @@ Les clés restent dans Cloudflare : jamais dans l'app ni sur l'iPhone.
 - **Écran de revue** : dès 2 actions proposées, une case par action. Décoche ce que tu ne veux pas, puis **Appliquer 2** (ou **Tout appliquer**, ou **Rien**). « ok » applique tout.
 - **Annuler une seule action d'un lot** : sous un lot appliqué, chaque action a son **Annuler** ; le **Annuler** général défait le reste.
 - **Réponses rapides** sous le dernier message qui a créé ou touché une tâche : **Fait**, **Demain**, **Plus tard**.
-- **Mémoire** (Réglages › Jarvis › Ce que Jarvis sait de toi) : « Jarvis, retiens que mes voyages commencent par un drapeau ». Tout est lisible, modifiable, effaçable, et envoyé à l'IA avec chaque demande.
-- **Banc d'essai** (Réglages › Jarvis) : 20 phrases types, plus tes phrases réussies (bouton **Ajouter mes phrases réussies**), rejouées à blanc avec le modèle de ton choix. Tu vois le score et les phrases ratées. Rien n'est créé. Coût affiché avant de lancer.
+- **Mémoire** (Réglages › Ce que Jarvis sait de toi) : « Jarvis, retiens que mes voyages commencent par un drapeau ». Tout est lisible, modifiable, effaçable, et envoyé à l'IA avec chaque demande.
+- **Banc d'essai** (Réglages › État et coûts) : 20 phrases types, plus tes phrases réussies (bouton **Ajouter mes phrases réussies**), rejouées à blanc avec le modèle de ton choix. Tu vois le score et les phrases ratées. Rien n'est créé. Coût affiché avant de lancer.
 
 ### Les PDF
 
@@ -429,7 +446,7 @@ V0.25 : Jarvis lit le texte des PDF (voir plus haut). Capture › **PDF** : un c
 
 ### Les notifications iPhone
 
-Réglages › Jarvis › **Notifications iPhone › Activer**, depuis le Cockpit ouvert **depuis l'écran d'accueil** (iOS 16.4 ou plus ; Safari seul ne peut pas). iOS demande la permission, une notification d'essai arrive.
+Réglages › **Notifications › Activer les notifications**, depuis le Cockpit ouvert **depuis l'écran d'accueil** (iOS 16.4 ou plus ; Safari seul ne peut pas). iOS demande la permission, une notification d'essai arrive.
 
 - **Briefing** 1 h avant chaque rendez-vous (notes, décisions, points ouverts).
 - **Digest** à 7h30 (priorités, vigilances) et **bilan** à 19h.
@@ -451,7 +468,7 @@ Le Cockpit calcule les notifications des 36 prochaines heures à chaque synchro 
 - **Événements.** « déplace la réunion Dupont à 15h », « supprime le déjeuner de jeudi » : Jarvis modifie aussi les événements de ton Calendrier iPhone (script Scriptable V0.22 requis, voir docs/CALENDRIER.md), avec Annuler. Toucher un événement dans la vue calendrier ouvre sa fiche : briefing et « Dire à Jarvis ».
 - **Organiser la journée.** « organise ma journée » / « organise demain » : les tâches sont calées dans les trous (avec leur durée), le travail de fond dans les plages deep work. Carte **Charge du jour** dans le Cockpit : temps prévu face au temps libre, avec « Organiser ma journée » et « Replanifier ».
 - **Imprévus.** Un rendez-vous qui tombe sur une tâche calée, ou un créneau passé : Jarvis propose de décaler (« Décaler / Laisser ») ou décale tout seul en mode Autonome. Tu peux aussi dire « replanifie » ou « j'ai un imprévu ».
-- **Deep work.** « protège mes matinées de 9h à 11h30 » ou Réglages › Jarvis : plages protégées, jours au choix, option « Bloquer aussi dans le Calendrier ». Le contrôle des données signale les rendez-vous qui empiètent.
+- **Deep work.** « protège mes matinées de 9h à 11h30 » ou Réglages › Journée et tâches : plages protégées, jours au choix, option « Bloquer aussi dans le Calendrier ». Le contrôle des données signale les rendez-vous qui empiètent.
 - **Briefings.** Carte dans le Cockpit dans les 3 h avant un rendez-vous, et message de Jarvis une heure avant : notes liées, ce qui a déjà été décidé, points ouverts. « prépare ma réunion » à tout moment.
 - **Digest.** Le matin : priorités, rendez-vous, vigilances. Le soir : bilan, reports en un geste (« Tout reporter à demain »), aperçu de demain. « mon digest », « fais-moi le bilan ».
 - **Notes.** Sur une note ouverte ou citée : « résume cette note », « synthèse », « extrais les actions » (tâches liées à la note).
@@ -465,7 +482,7 @@ Le Cockpit calcule les notifications des 36 prochaines heures à chaque synchro 
 - **Tous les pouvoirs.** Créer, modifier, supprimer : tâches (avec durée), fils continus, événements, suivis (« crée un suivi Sport, 3 fois par semaine »), notes (« ajoute à la note Voyage … »), projets (« renomme le projet … », « mets le projet … en pause ») ; et relier : « range cette note dans le projet Voyage », « lie la tâche … à la note … ».
 - **Il demande quand il hésite.** Une question avec des réponses à toucher apparaît dans la conversation ; ta réponse repart avec la phrase d'origine.
 - **On voit quand il travaille.** Une pastille « Jarvis s'en occupe… » en haut de l'écran ; la toucher ouvre la conversation.
-- **Autonomie réglable** (Réglages › Jarvis IA) : *Propose* (tu valides tout ce que fait l'IA), *Équilibré* (défaut : agit quand il est sûr, confirme les suppressions multiples), *Autonome* (agit dès qu'il est assez sûr ; Annuler reste toujours possible).
+- **Autonomie réglable** (Réglages › Jarvis) : *Propose* (tu valides tout ce que fait l'IA), *Équilibré* (défaut : agit quand il est sûr, confirme les suppressions multiples), *Autonome* (agit dès qu'il est assez sûr ; Annuler reste toujours possible).
 - **Contrôle quotidien des données.** Une fois par jour (ou « Jarvis, contrôle des données »), 21 contrôles : objets sans projet, tâches sans importance ni urgence choisies, consignes restées dans les titres, titres trop longs, doublons, retards de plus d'une semaine, tâches reportées 3 fois, dates limites dépassées, critiques sans date, projets actifs sans prochaine action, endormis depuis 30 jours, au-delà de leur date cible, terminés avec des tâches ouvertes, fils jamais commencés, notes vides, chevauchements avec tes rendez-vous, journée surchargée, Inbox qui traîne, objectifs en retard. Résultat dans la conversation et dans **Suivi › Santé des données**. Depuis la V0.46, Jarvis corrige seul la forme et te propose le fond (voir plus haut).
 - **Suivi** montre aussi la charge des 7 jours (durées prévues face au temps libre) et les 7 derniers jours ; « ＋ Nouveau suivi » crée un suivi avec objectif.
 - **Calendrier dans les deux sens.** Seules les tâches calées à une heure vont au Calendrier (plus de blocs à 9 h pour « dans la journée »), avec leur vraie durée. Un créneau déplacé ou étiré dans l'app Calendrier déplace la tâche. Voir docs/CALENDRIER.md.
@@ -494,7 +511,7 @@ Le Cockpit calcule les notifications des 36 prochaines heures à chaque synchro 
 - **La page ouverte est citée d'office** (bouton Jarvis flottant sur une tâche, une note ou un projet) : « supprime », « reporte à lundi » s'appliquent à elle ; une autre phrase (« appeler le garage demain ») reste une nouvelle tâche.
 - **Une consigne ne devient plus jamais une tâche** : si Jarvis ne comprend pas quoi faire, la phrase reste dans la barre et il te le dit. Sans @, « le longtail, tu peux le supprimer » retrouve la tâche par ses mots.
 - **IA plus fine** : le grand modèle gratuit de Groq (GPT-OSS 120B) reçoit les objets cités, des exemples, et un garde-fou écarte toute tâche qui recopierait ta consigne.
-- **Il apprend de toi** : touche Annuler puis redemande autrement, ou corrige (« non, je voulais… ») : la leçon est retenue et envoyée à l'IA les fois suivantes. Réglages › Jarvis › **Corrections retenues** (avec Oublier).
+- **Il apprend de toi** : touche Annuler puis redemande autrement, ou corrige (« non, je voulais… ») : la leçon est retenue et envoyée à l'IA les fois suivantes. Réglages › Ce que Jarvis sait de toi › **Ton vocabulaire** (avec Oublier).
 - Dans la discussion, la suite parle des mêmes objets : « supprime-la » s'exécute, une question continue la discussion.
 
 ## 1. Dans l'app
@@ -514,7 +531,7 @@ Les captures claires sont rangées toutes seules, avec **Annuler** qui les remet
 - Si la synchro ajoute l'échéance du rappel, « (le 07/12 à 08:30) », c'est elle qui compte.
 - Les autres captures attendent dans l'**Inbox** : icône en haut du Cockpit, avec le nombre à trier.
 - Dans l'Inbox, « Tâche » lit aussi la date dans la phrase.
-- Réglage : **Réglages › Jarvis › Ranger tout seul les captures claires**.
+- Réglage : **Réglages › Jarvis › Ranger seul les captures claires**.
 
 **Relance et sonnerie :**
 - « avec relance 5 min après » ajoute une relance.
@@ -562,7 +579,7 @@ Dates comprises : aujourd'hui, demain (avant 4 h du matin, « demain » veut dir
 | « non, chaque semaine » | La tâche se répète. |
 | « annule », « non, laisse tomber » | Défait la dernière action. |
 
-**Apprendre** : « retiens que quand je dis bouffe, c'est la liste Courses », « retiens que quand je dis apprendre, c'est un fil tous les 2 jours », « retiens que quand je dis vietnam, c'est le projet Roadtrip ». Après une correction en fil continu, la règle est retenue toute seule. Réglages › Jarvis › **Ce que Jarvis a appris** liste les règles, avec **Oublier**.
+**Apprendre** : « retiens que quand je dis bouffe, c'est la liste Courses », « retiens que quand je dis apprendre, c'est un fil tous les 2 jours », « retiens que quand je dis vietnam, c'est le projet Roadtrip ». Après une correction en fil continu, la règle est retenue toute seule. Réglages › Ce que Jarvis sait de toi › **Ton vocabulaire** liste les règles, avec **Oublier**.
 
 Ce que les règles locales ne comprennent pas part à l'IA (si elle est activée), qui reçoit aussi la dernière action pour pouvoir la corriger.
 
@@ -622,7 +639,7 @@ Sans IA, hors ligne :
 | « dans combien de jours on part ? », « … on rentre ? » | le compte à rebours du voyage |
 | « combien de focus cette semaine ? » | minutes de focus sur 7 jours, par jour, séances menées au bout, sujet principal, focus en cours |
 
-Avec l'IA : toutes les autres questions (« comment je prépare le Vietnam ? », « qu'est-ce que je néglige ? », « regroupe ce qui concerne la maison »). Jarvis reçoit l'agenda, le focus, le radar, la semaine, les jours à venir du voyage en cours et les objets les plus liés à ta question, choisis par le réseau pondéré, avec des extraits de notes si le réglage « l'IA peut lire des extraits de mes notes » est activé (Réglages › Jarvis IA). « Demander à l'IA plutôt » relance une question courante auprès de l'IA.
+Avec l'IA : toutes les autres questions (« comment je prépare le Vietnam ? », « qu'est-ce que je néglige ? », « regroupe ce qui concerne la maison »). Jarvis reçoit l'agenda, le focus, le radar, la semaine, les jours à venir du voyage en cours et les objets les plus liés à ta question, choisis par le réseau pondéré, avec des extraits de notes si le réglage « l'IA peut lire des extraits de mes notes » est activé (Réglages › Jarvis). « Demander à l'IA plutôt » relance une question courante auprès de l'IA.
 
 Durée d'une tâche dans le plan : ajoute un tag `#30min`, `#2h`… sinon Jarvis estime (15 min pour appeler, payer, réserver ; 45 min pour un fil ; 1 h si importante ; 30 min sinon).
 
@@ -657,12 +674,12 @@ Il faut que la synchro automatique (boîte aux lettres) soit déjà installée :
 
 1. **Créer une clé Groq gratuite** : dans Safari, ouvre [console.groq.com/keys](https://console.groq.com/keys) et connecte-toi (compte Google ou e-mail, aucune carte bancaire). Touche **Create API Key**, nomme-la `cockpit`, puis **Copier**. Elle commence par `gsk_`.
 2. **La donner au Worker** : tableau de bord Cloudflare › Worker `cockpit-mailbox` › **Settings** › **Variables and Secrets** › **+ Add**. **Type** : **Secret**. **Variable name** : `GROQ_KEY`. **Value** : appui long › Coller. Touche **Deploy**.
-3. **Tester** : Cockpit › **Réglages** › **Jarvis IA** › **Tester l'IA**. Le message « IA prête » confirme. « Clé Groq absente » veut dire que l'étape 2 n'est pas enregistrée ; « Worker trop ancien » que le Worker n'a pas encore reçu la mise à jour V0.4 (elle se déploie toute seule depuis GitHub, sinon recolle `worker/mailbox.js`).
+3. **Tester** : Cockpit › **Réglages** › **État et coûts** › **Tester l'IA**. Le message « IA prête » confirme. « Clé Groq absente » veut dire que l'étape 2 n'est pas enregistrée ; « Worker trop ancien » que le Worker n'a pas encore reçu la mise à jour V0.4 (elle se déploie toute seule depuis GitHub, sinon recolle `worker/mailbox.js`).
 
 La clé Groq reste dans Cloudflare : elle n'est jamais dans l'app ni sur l'iPhone.
 
 ### Limites gratuites
 
-Groq offre, par jour, environ **1 000 phrases** et **2 000 mémos vocaux** (30 phrases par minute). Réglages › Jarvis IA affiche ton usage du jour. Si une limite est atteinte, l'IA se met en pause une heure et Jarvis local continue seul. Ces chiffres serviront à décider, en V0.5, s'il faut une IA payante (par exemple pour lire tes notes).
+Groq offre, par jour, environ **1 000 phrases** et **2 000 mémos vocaux** (30 phrases par minute). Réglages › État et coûts affiche ton usage du jour. Si une limite est atteinte, l'IA se met en pause une heure et Jarvis local continue seul. Ces chiffres serviront à décider, en V0.5, s'il faut une IA payante (par exemple pour lire tes notes).
 
-On peut couper l'IA à tout moment : Réglages › Jarvis IA › « Utiliser Jarvis IA ».
+On peut couper l'IA à tout moment : Réglages › Jarvis › « Utiliser l'IA ».
