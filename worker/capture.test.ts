@@ -237,7 +237,7 @@ describe('POST /capture (feuille de partage)', () => {
       if (url.includes('anthropic')) {
         const body = JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : '{}')))
         const sys = JSON.stringify(body.system ?? '')
-        if (sys.includes('récap')) recaps.push(JSON.stringify(body.messages))
+        if (sys.includes('récap')) { recaps.push(JSON.stringify(body.messages)); expect(sys).toContain('Appel de l\'auteur') }
         const text = sys.includes('récap') ? '# Portrait au crayon : la méthode\n- Ovale et axe des yeux\n- Ombres au crayon 4B' : 'Un crayon sur une feuille'
         return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } })
       }
