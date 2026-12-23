@@ -18,7 +18,7 @@ import { useToast } from '../../ui/Toast'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
 import { projectColor } from '../projectColor'
-import { DocBadge, DocThumb } from './DocParts'
+import { DocActions, DocBadge, DocThumb } from './DocParts'
 import { ymd } from './ymd'
 
 export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial?: string }) {
@@ -69,7 +69,6 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
       }
     } catch (e) { toast.show(e instanceof Error ? e.message : 'PDF illisible') } finally { setBusy(false) }
   }
-  const ask = (d: DocEntry) => openJarvis({ keyboard: true, ...(d.noteId ? { page: { type: 'note', id: d.noteId } } : d.taskId ? { page: { type: 'task', id: d.taskId } } : {}) })
 
   return (
     <>
@@ -115,17 +114,15 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
                       </span>
                       <DocBadge badge={d.badge} />
                     </button>
+                    {day && <h3 className="mt-2.5 text-[13px] font-semibold text-ink-2">Aujourd’hui</h3>}
                     {day && (moments.length ? (
-                      <ul className="mt-2.5 space-y-0.5 text-[14.5px]" aria-label="À suivre aujourd’hui">
+                      <ul className="mt-0.5 space-y-0.5 text-[14.5px]" aria-label="À suivre aujourd’hui">
                         {moments.slice(0, 2).map((p) => <li key={p.id} className="flex gap-2.5"><span className="num w-12 shrink-0 text-ink-2">{clock(p.start)}</span><span className="line-clamp-2 min-w-0 flex-1">{p.title}</span></li>)}
                       </ul>
-                    ) : <p className="mt-2.5 line-clamp-2 text-[14.5px]">{day.title}</p>)}
+                    ) : <p className="mt-0.5 line-clamp-2 text-[14.5px]">{day.title}</p>)}
                     {!d.trip && d.next && <p className="mt-2 line-clamp-2 text-[14.5px]">{d.next.text}</p>}
-                    <div className="mt-3 flex gap-2">
-                      <Button variant="primary" className="flex-1 !px-2 !py-2 text-[14.5px]" onClick={() => push({ kind: 'doc', id: d.id })}>{d.trip ? 'Aujourd’hui' : 'Fiche'}</Button>
-                      <Button className="flex-1 !px-2 !py-2 text-[14.5px]" onClick={() => setReading(d)}>Lire</Button>
-                      <Button className="flex-1 !px-2 !py-2 text-[14.5px]" onClick={() => ask(d)}>Demander</Button>
-                    </div>
+                    <button className="tap mt-1 text-[14.5px] text-accent" onClick={() => push({ kind: 'doc', id: d.id })}>{d.trip ? 'Tout le programme ›' : 'Dates et détails ›'}</button>
+                    <DocActions doc={d} onOpen={() => setReading(d)} />
                   </div>
                 )
               })}
