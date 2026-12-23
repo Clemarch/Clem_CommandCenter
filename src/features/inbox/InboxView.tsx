@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import type { InboxItem, TriageTarget } from '../../db/types'
@@ -10,6 +10,7 @@ import { useToast } from '../../ui/Toast'
 import { dismissInbox, triageInboxMany } from '../../domain/actions'
 import { importFromReminders } from '../../bridge/bridgeService'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
+import { changesOf, commonSubject, notesOf, type Change, type ChangeRow } from '../../domain/jarvis/proposal'
 import type { Screen } from '../../app/nav'
 import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
@@ -111,10 +112,7 @@ export function InboxView() {
             </div>
             {it.kind === 'audio' && it.attachmentId && <div className="mt-2"><AttachmentView id={it.attachmentId} /></div>}
             <div className="mt-1 text-[12px] text-ink-3">{ago(it.createdAt)}{it.source !== 'app' && ' · via Rappels'}</div>
-            {!nameOnly && it.aiPlan?.warning && <p className="mt-3 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
-            {!nameOnly && !!it.aiPlan?.doubts?.length && (
-              <ul className="mt-2 space-y-0.5 text-[13px] text-ink-2">{it.aiPlan.doubts.map((d) => <li key={d}>– {d}</li>)}</ul>
-            )}
+            {!nameOnly && it.aiPlan && <ToKnow notes={notesOf(it.aiPlan)} />}
             {!nameOnly && it.aiPlan && <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo, action: r.screen ? { label: 'Ouvrir', run: () => push(r.screen!) } : undefined })} />}
             {nameOnly && (
               <p className="mt-2 text-[12px] text-ink-3">Seul le nom de la photo est arrivé, pas la photo : Jarvis ne peut pas la lire. Dans le raccourci « Vers Cockpit », le champ Fichier « image » doit valoir l'image convertie en JPEG. Sinon, joins-la dans Jarvis (📎).</p>
@@ -162,33 +160,61 @@ export function InboxView() {
 }
 
 /** V0.28 : ce que Jarvis a compris + plusieurs actions cochées d'avance, à décocher au besoin. */
-export function Proposal({ item, onDone }: { item: InboxItem; onDone: (r: JarvisResult) => void }) {
+export function Proposal({ item, onDone, onLater, children }: { item: InboxItem; onDone: (r: JarvisResult) => void; /** V0.61 : la fiche ajoute « Plus tard » et ses remarques avant les boutons. */ onLater?: () => void; children?: ReactNode }) {
   const plan = item.aiPlan!
-  const lines = plan.lines && plan.lines.length === plan.commands.length ? plan.lines : null
+  // V0.61 : chaque action en clair : quoi, sur quoi, avant → après
+  const changes = changesOf(plan)
+  const subject = commonSubject(changes)
   const [off, setOff] = useState<number[]>([])
-  const pick = lines ? lines.map((_, i) => i).filter((i) => !off.includes(i)) : undefined
+  const pick = changes.map((_, i) => i).filter((i) => !off.includes(i))
   const apply = async () => onDone(await applyInboxPlan(item.id, pick))
   return (
     <div className="mt-3">
       {plan.say && <p className="mb-2 text-[14px] leading-snug text-ink-2">{plan.say}</p>}
-      {lines ? (
-        <div className="rounded-xl bg-urg/5 p-2">
-          <p className="px-1 pb-1 text-[12px] text-ink-3">Jarvis propose</p>
-          {lines.map((l, i) => (
-            <label key={i} className="flex items-start gap-2 px-1 py-1 text-[14px]">
-              <input type="checkbox" className="mt-1" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />
-              <span className="min-w-0">{l}</span>
+      <ul className="space-y-2" aria-label="Jarvis propose">
+        {changes.map((c, i) => (
+          <li key={i}>
+            <label className="flex items-start gap-3 rounded-2xl bg-bg-3 px-3.5 py-3">
+              {changes.length > 1 && <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--c-accent)]" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />}
+              <ChangeText c={c} withSubject={!onLater || !subject} />
             </label>
-          ))}
-          <Button variant="primary" className="mt-1 w-full" disabled={!pick?.length} onClick={apply}>
-            {pick?.length === lines.length ? 'Tout faire' : `Faire ${pick?.length ?? 0} sur ${lines.length}`}
-          </Button>
-        </div>
-      ) : (
-        <Button variant="primary" className="w-full !justify-start text-left" onClick={apply}>
-          <span className="min-w-0"><span className="block text-[12px] font-normal opacity-80">Jarvis propose</span>{plan.summary}</span>
+          </li>
+        ))}
+      </ul>
+      {children}
+      <div className="mt-3 flex gap-2">
+        {onLater && <Button className="flex-1" onClick={onLater}>Plus tard</Button>}
+        <Button variant="primary" className="flex-[2]" disabled={!pick.length} onClick={apply}>
+          {changes.length === 1 ? 'Appliquer' : pick.length === changes.length ? `Appliquer les ${changes.length}` : `Appliquer ${pick.length} sur ${changes.length}`}
         </Button>
-      )}
+      </div>
+    </div>
+  )
+}
+
+/** V0.61 : une action en clair. */
+function ChangeText({ c, withSubject }: { c: Change; withSubject: boolean }) {
+  return (
+    <span className="min-w-0 flex-1 text-[14.5px] leading-snug [overflow-wrap:anywhere]">
+      <b className="block font-semibold">{c.action}</b>
+      {withSubject && c.subject && <span className="block">{c.subject}</span>}
+      {c.rows ? c.rows.map((r) => <span key={r.label} className="block text-ink-2"><Row r={r} /></span>) : c.detail && <span className="block text-ink-2">{c.detail}</span>}
+    </span>
+  )
+}
+
+/** « Départ 08h00 → 09h45 » : l'ancienne valeur barrée, la nouvelle en vert. */
+export function Row({ r }: { r: ChangeRow }) {
+  return <>{r.label} {r.from && <><s className="num text-ink-3"><span className="sr-only">avant </span>{r.from}</s> </>}<b className="num font-semibold text-[color:var(--c-lv1)]">{r.to}</b></>
+}
+
+/** V0.61 : ce qu'il faut savoir avant d'accepter, à part des actions. */
+export function ToKnow({ notes }: { notes: string[] }) {
+  if (!notes.length) return null
+  return (
+    <div className="mt-3 border-l-[3px] border-[color:var(--c-lv2)] py-0.5 pl-3 text-[14px] leading-snug text-ink-2">
+      <b className="block font-semibold text-[color:var(--c-lv2)]">À savoir</b>
+      {notes.map((n) => <p key={n} className="mt-0.5">{n}</p>)}
     </div>
   )
 }

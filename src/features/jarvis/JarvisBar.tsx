@@ -16,18 +16,24 @@ import { db } from '../../db/schema'
 import { updateTask } from '../../domain/actions'
 import { essentialTitle } from '../../domain/rules/title'
 import { haptic } from '../../lib/haptic'
+import { announceProposal } from './proposalStore'
 
 /** Affiche un résultat Jarvis : message, Annuler, et « Voir » quand il y a un écran utile. */
 export function useJarvisToast() {
   const toast = useToast()
   const { push } = useNav()
-  const show = (r: JarvisResult, prefix = '', later = false): void => toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
+  const show = (r: JarvisResult, prefix = '', later = false): void => {
+    // V0.61 : une proposition gardée dans l'Inbox a son propre bandeau, court, qui reste jusqu'à ta décision
+    if (r.proposal && r.apply && !r.choices) { announceProposal(r.proposal); return }
+    toast.show(`${prefix}${r.chat && r.message.length > 90 ? `${r.message.slice(0, 85).replace(/\s+\S*$/, '')}…` : r.message}`, {
     undo: r.undo,
     choices: r.choices?.map((c) => ({ label: c.label, run: async () => show(await c.apply()) })),
     action: r.choices ? undefined : r.chat ? { label: r.chat, run: () => openJarvis({}) } : r.apply ? { label: 'Appliquer', run: async () => show(await r.apply!()) }
       : !r.undo && r.screen ? { label: 'Voir', run: () => push(r.screen!) } : undefined,
+    tone: r.choices || r.apply ? undefined : r.ok ? 'ok' : 'warn',
     ...(later ? { later } : {}),
-  })
+    })
+  }
   return show
 }
 

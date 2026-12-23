@@ -35,7 +35,7 @@ export interface InboxItem extends Base {
   /** Mémo vocal transcrit, ou photo lue (V0.26) : lecture déjà tentée. */
   transcribeTried?: boolean
   /** Proposition de Jarvis IA quand elle n'était pas assez sûre pour agir seule (commandes Jarvis). */
-  aiPlan?: { commands: unknown[]; summary: string; confidence: number; warning?: string; doubts?: string[]; /** V0.28 : une ligne par action, à cocher. */ lines?: string[]; /** ce que Jarvis en dit (résumé du contenu) */ say?: string }
+  aiPlan?: { commands: unknown[]; summary: string; confidence: number; warning?: string; doubts?: string[]; /** V0.28 : une ligne par action, à cocher. */ lines?: string[]; /** ce que Jarvis en dit (résumé du contenu) */ say?: string; /** V0.61 : chaque action en clair (quoi, sur quoi, avant → après), dans l'ordre de `commands` */ changes?: import('../domain/jarvis/proposal').Change[] }
 }
 
 export type Recurrence =

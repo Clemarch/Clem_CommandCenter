@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.61 : des notifications qui se lisent d'un coup d'œil
+
+- **Une proposition tient en deux lignes** : le sujet (« Bus Chiang Mai → Chiang Rai »), puis ce qui change (« Départ ~~08h00~~ 09h45 · 1 doublon à retirer »). « Appliquer » agit, « Voir » ouvre la fiche. Le bandeau reste jusqu'à ta décision ; fermé, la proposition attend dans l'Inbox.
+- **La fiche** : une case par action, avant → après, et les remarques de l'IA à part, sous « À savoir ». La page Jarvis et l'Inbox montrent la même chose.
+- **Plus de codes internes** (E27, T3) : l'IA ne doit plus les écrire, et ceux qui passent sont retirés ou remplacés par le nom de l'objet (`src/domain/jarvis/proposal.ts`).
+- **Les autres messages** suivent un seul modèle : ce qui s'est passé, sur quoi, un bouton. Quand un écran est à ouvrir en plus d'« Annuler », on touche le texte. Un long message se déplie d'un toucher. Les bandeaux ne recouvrent plus les boutons Jarvis et crayon.
+
 ## V0.59 : la page « Jarvis »
 
 Une seule page dit où en est Jarvis. On l'ouvre par « N à décider › » sur l'accueil, par « Activité de Jarvis » en bas de l'accueil, ou par « Activité » en haut de la conversation.

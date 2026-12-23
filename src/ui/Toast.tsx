@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import { ABOVE_FLOATING } from '../lib/chrome'
+import { splitMessage, toneOf, type Tone } from './message'
 
-interface ToastData { id: number; top?: boolean; message: string; undo?: () => Promise<void> | void; action?: { label: string; run: () => void }; choices?: Array<{ label: string; run: () => void }> }
+interface ToastData { id: number; top?: boolean; message: string; tone?: Tone; undo?: () => Promise<void> | void; action?: { label: string; run: () => void }; choices?: Array<{ label: string; run: () => void }> }
 /** `later` (V0.42) : une annonce de fond qui attend qu'un bandeau avec Annuler ou un choix ait disparu, au lieu de le remplacer. */
-type ToastOpts = { undo?: ToastData['undo']; action?: ToastData['action']; choices?: ToastData['choices']; later?: boolean }
-interface ToastApi { show: (message: string, opts?: ToastOpts) => void }
+type ToastOpts = { /** V0.61 : ✓ ou !, déduit du message s'il manque */ tone?: Tone; undo?: ToastData['undo']; action?: ToastData['action']; choices?: ToastData['choices']; later?: boolean }
+interface ToastApi { show: (message: string, opts?: ToastOpts) => void; /** V0.61 : un message est affiché (le bandeau de proposition lui laisse la place) */ visible: boolean }
 
-const Ctx = createContext<ToastApi>({ show: () => {} })
+const Ctx = createContext<ToastApi>({ show: () => {}, visible: false })
 export const useToast = () => useContext(Ctx)
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -50,24 +52,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const showRef = useRef(show)
   showRef.current = show
   return (
-    <Ctx.Provider value={{ show }}>
+    <Ctx.Provider value={{ show, visible: Boolean(toast) }}>
       {children}
       {toast && (
-        <div className="toast fixed inset-x-3 z-50 anim-fade" style={toast.top ? { top: 'calc(var(--sat, 0px) + 10px)' } : { bottom: 'calc(var(--nav-h) + var(--sab) + 22px)' }} role="status">
-          <div className="glass flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: 'var(--c-bg-2)' }}>
-            <span className="flex-1 text-[15px] text-ink-1">{toast.message}</span>
-            {toast.action && (
-              <button className="tap -my-2 px-2 font-semibold text-accent" onClick={() => { toast.action!.run(); close() }}>{toast.action.label}</button>
-            )}
-            {toast.undo && (
-              <button className="tap -my-2 px-2 font-semibold text-accent" onClick={async () => { await toast.undo!(); close() }}>Annuler</button>
-            )}
-          </div>
+        <div className={`toast fixed inset-x-3 z-50 anim-fade ${toast.top ? '' : 'vv-fix'}`} style={toast.top ? { top: 'calc(var(--sat, 0px) + 10px)' } : { bottom: ABOVE_FLOATING }} role="status">
+          <Bubble key={toast.id} toast={toast} close={close} />
           {/* Jarvis hésite entre deux lectures : un bouton par lecture (V0.19) */}
           {toast.choices && (
             <div className="mt-1.5 flex flex-col gap-1.5">
               {toast.choices.map((c, i) => (
-                <button key={i} className="glass rounded-xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-accent" style={{ background: 'var(--c-bg-2)' }} onClick={() => { c.run(); close() }}>{c.label}</button>
+                <button key={i} className="glass rounded-xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-accent" style={{ background: 'var(--c-toast)' }} onClick={() => { c.run(); close() }}>{c.label}</button>
               ))}
               <button className="px-4 py-1 text-left text-[13px] text-ink-3" onClick={close}>Ni l’un ni l’autre</button>
             </div>
@@ -75,5 +69,31 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         </div>
       )}
     </Ctx.Provider>
+  )
+}
+
+/**
+ * V0.61 : un seul modèle : ce qui s'est passé, sur quoi, et un bouton. Avec « Annuler » et un écran à ouvrir,
+ * le texte ouvre l'écran ; sinon, toucher un long message le déplie.
+ */
+function Bubble({ toast, close }: { toast: ToastData; close: () => void }) {
+  const [full, setFull] = useState(false)
+  const { title, detail } = splitMessage(toast.message)
+  const tone = toast.choices?.length ? undefined : toast.tone ?? toneOf(toast.message, Boolean(toast.undo))
+  const opens = toast.undo ? toast.action : undefined
+  const run = () => { toast.action!.run(); close() }
+  return (
+    <div className="glass flex items-center gap-3 rounded-[20px] px-3.5 py-3" style={{ background: 'var(--c-toast)' }}>
+      {tone && (
+        <span aria-hidden className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[15px] font-bold ${tone === 'ok' ? 'bg-ok/20 text-ok' : 'bg-[color:var(--c-lv2)]/20 text-[color:var(--c-lv2)]'}`}>{tone === 'ok' ? '✓' : '!'}</span>
+      )}
+      <button type="button" className="min-w-0 flex-1 text-left [overflow-wrap:anywhere]" aria-label={opens ? `${title}${detail ? ` : ${detail}` : ''}. ${opens.label}` : undefined} onClick={opens ? run : () => setFull((x) => !x)}>
+        <span className={`block text-[15px] leading-snug text-ink-1 ${detail ? 'font-semibold' : ''} ${full ? '' : 'line-clamp-3'}`}>{title}{opens && !detail && <span className="text-ink-3"> ›</span>}</span>
+        {detail && <span className={`mt-0.5 block text-[13.5px] leading-snug text-ink-2 ${full ? 'max-h-[40dvh] overflow-y-auto whitespace-pre-line' : 'line-clamp-2'}`}>{detail}{opens && <span className="text-ink-3"> ›</span>}</span>}
+      </button>
+      {toast.undo
+        ? <button className="tap -my-2 shrink-0 px-2 font-semibold text-accent" onClick={async () => { await toast.undo!(); close() }}>Annuler</button>
+        : toast.action && <button className="tap -my-2 shrink-0 px-2 font-semibold text-accent" onClick={run}>{toast.action.label}</button>}
+    </div>
   )
 }
