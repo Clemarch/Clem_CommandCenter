@@ -86,7 +86,7 @@ describe('radar', () => {
     })
     expect(r[0]).toMatchObject({ key: 'dl:imp', tone: 'alert' })
     expect(r.map((x) => x.key)).toEqual(expect.arrayContaining(['thr:photos', 'stk:r1', 'inbox']))
-    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('6 j sans séance')
+    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('en retard, 6 j sans séance')
     expect(r.some((x) => x.key === 'prj:p1')).toBe(false) // une tâche touchée il y a 6 jours
   })
   it('projet figé depuis 14 jours', () => {

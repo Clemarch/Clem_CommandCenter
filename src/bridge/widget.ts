@@ -10,7 +10,7 @@ import type { Task } from '../db/types'
 import { differenceInCalendarDays } from 'date-fns'
 import { withProgram, type ProgramTrip } from '../domain/program'
 import { agendaOfDay, focusOfDay, radar, streakCards, type CalEvent } from '../domain/rules/dashboard'
-import { threadIsDue } from '../domain/rules/matrix'
+import { threadGauges } from '../domain/rules/matrix'
 import { isWaitingTask } from '../domain/situation'
 import { currentDb, getMeta, setMeta } from '../domain/actions'
 import { shortHash } from './remindersBridge'
@@ -62,8 +62,6 @@ export function taskPressure(t: Task, now: Date): Pressure {
 }
 /** Attendre quelqu'un : une semaine (ou 3 jours si c'est important) commence à peser. */
 const waitPressure = (d: number, important: boolean): Pressure => (d >= 7 ? (important ? 2 : 1) : d >= 3 && important ? 1 : 0)
-/** Un fil continu à reprendre : orange ; laissé deux fois trop longtemps : rouge. */
-const threadPressure = (t: Task, d: number, due: boolean): Pressure => (d >= 2 * (t.nudgeEveryDays ?? 7) ? 2 : due ? 1 : 0)
 /** Un projet qui finit : rouge à 2 jours avec du travail ouvert, orange à 7 jours avec plus de 3 tâches. */
 const endPressure = (d: number, open: number): Pressure => (d <= 2 && open > 0 ? 2 : d <= 7 && open > 3 ? 1 : 0)
 
@@ -78,14 +76,16 @@ export function widgetSnapshot(input: { tasks: Task[]; events: CalEvent[]; inbox
   const shown = a.items.filter((i) => i.end > now).slice(0, 6)
   for (const i of shown) if (i.kind !== 'event') inFocus.add(i.id)
   const next = shown.map((i) => { const task = i.kind === 'event' ? undefined : byId.get(i.id); return { h: hm(i.kind === 'deadline' ? i.end : i.start), t: i.title.slice(0, 60), ...(i.kind === 'event' ? { ev: 1 as const } : {}), p: task ? taskPressure(task, now) : 0 as Pressure, at: (i.kind === 'deadline' ? i.end : i.start).toISOString() } })
-  const late = input.tasks.filter((t) => t.status === 'active' && ((t.hardDeadline && new Date(t.hardDeadline) < now) || (t.dueAt && new Date(t.dueAt) < new Date(now.getFullYear(), now.getMonth(), now.getDate())))).length
+  const late = input.tasks.filter((t) => t.kind === 'task' && t.status === 'active' && ((t.hardDeadline && new Date(t.hardDeadline) < now) || (t.dueAt && new Date(t.dueAt) < new Date(now.getFullYear(), now.getMonth(), now.getDate())))).length + threadGauges(input.tasks, now).filter((g) => g.late).length
   // V0.44 : une alerte météo sur une sortie passe en tête des alertes
   const r = [...(input.weather ?? []), ...radar({ tasks: input.tasks, projects: input.projects, resolutions: input.resolutions, entries: input.entries, now }).filter((x) => x.tone === 'alert').map((x) => `${x.label} · ${x.detail}`)].slice(0, 2).map((x) => x.slice(0, 70))
   const streaks = streakCards(input.resolutions, input.entries, now).filter((c) => c.state).slice(0, 3).map((c) => ({ n: c.resolution.name.slice(0, 20), c: c.state!.current, ok: (c.state!.doneThisPeriod ? 1 : 0) as 0 | 1 }))
   const open = input.tasks.filter((t) => !t.deletedAt && t.status === 'active')
   const wait = open.filter((t) => t.kind === 'task' && isWaitingTask(t)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).slice(0, 6)
     .map((t) => { const d = Math.max(0, differenceInCalendarDays(now, new Date(t.updatedAt))); return { t: t.title.slice(0, 60), d, p: waitPressure(d, Math.max(t.importance, t.urgency) >= 2) } })
-  const threads = open.filter((t) => t.kind === 'thread' && !inFocus.has(t.id)).map((t) => { const d = Math.max(0, differenceInCalendarDays(now, new Date(t.lastSessionAt ?? t.createdAt))), due = threadIsDue(t, now); return { n: t.title.slice(0, 40), d, due: (due ? 1 : 0) as 0 | 1, p: threadPressure(t, d, due) } })
+  // Un fil en attente est en retard, sans degré : rouge
+  const threads = threadGauges(input.tasks, now).filter((g) => !inFocus.has(g.task.id))
+    .map((g) => ({ n: g.task.title.slice(0, 40), d: g.days, due: (g.late ? 1 : 0) as 0 | 1, p: (g.late ? 2 : 0) as Pressure }))
     .sort((a, b) => b.due - a.due || b.d - a.d).slice(0, 6)
   const ends = input.projects.filter((p) => !p.deletedAt && p.status === 'active' && p.targetDate).map((p) => { const d = differenceInCalendarDays(new Date(p.targetDate!), now), n = open.filter((t) => t.projectId === p.id).length; return { n: `${p.emoji ? `${p.emoji} ` : ''}${p.name}`.slice(0, 40), d, open: n, p: endPressure(d, n) } })
     .filter((p) => p.d >= 0 && p.d <= 14).sort((a, b) => a.d - b.d).slice(0, 3)

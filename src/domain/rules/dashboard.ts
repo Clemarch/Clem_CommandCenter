@@ -5,7 +5,7 @@
 import { addDays, differenceInCalendarDays, differenceInMinutes, endOfDay, format, isSameDay, startOfDay } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type { Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
-import { isCritical, pressure, sectionOf, threadIsDue } from './matrix'
+import { isCritical, pressure, sectionOf, threadDays, threadIsDue } from './matrix'
 import { taskHasClock } from './clock'
 import { computeStreak, type StreakState } from './streak'
 import { findDuplicates } from './duplicates'
@@ -172,10 +172,8 @@ export function radar(input: RadarInput): RadarItem[] {
     if (t.kind === 'task' && t.snoozeCount >= 5 && t.importance >= 2) {
       out.push({ key: `snz:${t.id}`, label: t.title, detail: `reportée ${t.snoozeCount} fois`, tone: 'calm', target: { kind: 'task', id: t.id } })
     }
-    if (t.kind === 'thread' && threadIsDue(t, now)) {
-      const last = new Date(t.lastSessionAt ?? t.createdAt)
-      const days = differenceInCalendarDays(now, last)
-      if (days >= (t.nudgeEveryDays ?? 7) + 2) out.push({ key: `thr:${t.id}`, label: t.title, detail: t.lastSessionAt ? `${days} j sans séance` : 'jamais commencé', tone: 'calm', target: { kind: 'task', id: t.id } })
+    if (t.kind === 'thread' && threadIsDue(t, now) && !(t.dueAt && new Date(t.dueAt) > now)) {
+      out.push({ key: `thr:${t.id}`, label: t.title, detail: `en retard, ${threadDays(t, now)} j sans séance`, tone: 'warn', target: { kind: 'task', id: t.id } })
     }
   }
   // Projets actifs figés : rien de touché depuis 14 jours

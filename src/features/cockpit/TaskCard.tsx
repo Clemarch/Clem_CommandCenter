@@ -5,11 +5,13 @@ import type { Level, Task } from '../../db/types'
 import { LevelChip } from '../../ui/primitives'
 import { IconCheck, IconClock, IconRepeat, IconThread, IconPlus } from '../../ui/icons'
 import { relDay } from '../../lib/format'
-import { quietUntil } from '../../domain/rules/matrix'
+import { quietUntil, sectionOf, threadDays } from '../../domain/rules/matrix'
 import { describeRecurrence } from '../../domain/rules/recurrence'
 
 export function contextLine(t: Task, now: Date): string | undefined {
   if (t.kind === 'thread') {
+    if (sectionOf(t, now) === 'threads') return `En retard · ${threadDays(t, now)} j sans séance`
+    if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
     return t.lastSessionAt ? `Dernière séance ${formatDistanceToNowStrict(new Date(t.lastSessionAt), { locale: fr, addSuffix: true })}` : 'Pas encore de séance'
   }
   if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
@@ -87,7 +89,7 @@ export function TaskCard({ task, now, projectName, onOpen, onComplete, onSnooze,
             {isThread && <IconThread width={18} height={18} className="mt-[3px] shrink-0 text-accent" aria-label="Fil continu" />}
             <span>{task.title}</span>
           </div>
-          {ctx && <div className="mt-0.5 truncate text-[13.5px] text-ink-3">{ctx}</div>}
+          {ctx && <div className={`mt-0.5 truncate text-[13.5px] ${isThread && sectionOf(task, now) === 'threads' ? 'text-[color:var(--c-lv3)]' : 'text-ink-3'}`}>{ctx}</div>}
           {!isThread && (
             <div className="mt-2 flex items-center gap-2">
               <LevelChip axis="importance" level={task.importance} onChange={(l) => onLevel('importance', l)} />

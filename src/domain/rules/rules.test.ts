@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../db/types'
-import { applyMatrixRules, quietUntil, sectionOf, setImportance, urgencyFromDates, nudgeProfile, threadIsDue, compareTasks } from './matrix'
+import { applyMatrixRules, quietUntil, threadGauges, threadOfDay, sectionOf, setImportance, urgencyFromDates, nudgeProfile, threadIsDue, compareTasks } from './matrix'
 import { applySnooze, shouldGhost, snoozeTarget } from './snooze'
 import { nextOccurrence, buildNextOccurrence } from './recurrence'
 import { computeLinks } from './linking'
@@ -55,6 +55,16 @@ describe('matrice Important × Urgent', () => {
     const old = { ...th, lastSessionAt: new Date(2026, 10, 20).toISOString() }
     expect(sectionOf(old, NOW)).toBe('threads')
     expect(applyMatrixRules({ ...old, hardDeadline: new Date(2026, 11, 6, 12).toISOString() }, NOW).urgency).toBe(0)
+  })
+  it('fils : jauges triées par retard, et un fil du jour différent chaque jour', () => {
+    const th = (id: string, day: number, every: number, p: Partial<Task> = {}) => task({ id, kind: 'thread', nudgeEveryDays: every, lastSessionAt: new Date(2026, 11, day, 18).toISOString(), ...p })
+    const g = threadGauges([th('ok', 5, 10), th('a', 3, 3), th('b', 1, 1), th('snz', 1, 1, { dueAt: new Date(2026, 11, 9, 9).toISOString() }), th('fini', 1, 1, { status: 'done' })], NOW)
+    expect(g.map((x) => [x.task.id, x.late, x.days])).toEqual([['b', true, 5], ['a', true, 3], ['ok', false, 1], ['snz', false, 5]])
+    expect(g[2].fill).toBeCloseTo(0.1)
+    const days = [0, 1, 2, 3].map((i) => threadOfDay(g, new Date(2026, 11, 6 + i, 10))!.task.id)
+    expect(new Set(days.slice(0, 2)).size).toBe(2)
+    expect(days.slice(2)).toEqual(days.slice(0, 2))
+    expect(threadOfDay(g.filter((x) => !x.late), NOW)).toBeUndefined()
   })
   it('une échéance lointaine n’est pas « aujourd’hui » : elle remonte 3, 7 ou 14 jours avant selon l’importance', () => {
     const jan31 = new Date(2027, 0, 31, 12).toISOString()

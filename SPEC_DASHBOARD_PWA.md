@@ -327,6 +327,8 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 | **Ni l'un ni l'autre** | *Bientôt*, puis *À la dérive* | Pas d'alarme (liste Rappels sans heure) | Après 3 reports : passe en `drift` (section repliée) ; proposition « → liste » | — |
 
 - **Échéance lointaine** (`quietUntil`) : sans date de retour choisie et sous le niveau « Urgent », une tâche datée attend dans *Prévu plus tard* (ou *Bientôt*, la dernière semaine) et remonte dans *Aujourd'hui* 3 jours avant sa date (mineure, utile), 7 jours (importante) ou 14 jours (critique). « Organiser ma journée » suit la même règle ; dans Rappels, l'alarme quotidienne des importantes commence ce jour-là, à 9 h.
+- **Fils continus** : un fil sans séance depuis son délai est **en retard** partout (accueil, liste, widget, Jarvis). L'accueil a une carte à part sous les tâches : le *fil du jour* (un autre chaque jour parmi ceux qui attendent) et une jauge par fil. Les fils ne prennent plus de place dans la liste du jour.
+- **Fils dans Rappels** : chaque fil a un rappel daté du jour où il passe en attente (10 h, 13 h, 16 h ou 19 h selon le fil), qui resonne chaque jour tant qu'il attend. Identifiant `ccid:<fil>.s<tour>` : cocher le rappel note une séance, et le tour suivant est un nouveau rappel.
 - **Drift** (à la dérive) = tâche toujours vivante, hors du champ de vision principal, revue en 1 geste.
 - **Ghost** = archivée en douceur, invisible sauf filtre « Fantômes », restaurable à tout moment.
 

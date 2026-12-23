@@ -83,6 +83,8 @@ export interface Task extends Base {
   /** Fil continu : relancer doucement après N jours sans séance. */
   nudgeEveryDays?: number
   lastSessionAt?: ISO
+  /** Fil continu : numéro du tour en cours (+1 à chaque séance). Chaque tour a son propre rappel dans l'app Rappels. */
+  threadRun?: number
   attachmentIds?: ID[]
   completedAt?: ISO
   remindersHash?: string

@@ -162,6 +162,25 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(await (await box('/box/to-cockpit')).text()).toContain('Tâches|1|ccid:t1|Déclarer les impôts')
   })
 
+  it('fil continu : resonne chaque jour tant qu’il attend ; coché, il repart avec un nouveau rappel', async () => {
+    const day = (n: number, h: number) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d }
+    const p = (n: number) => String(n).padStart(2, '0')
+    const f = (d: Date) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:00`
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS f\nccid:f1.s0|Tâches|Moyenne|${f(day(-2, 16))}|0|Trier les photos\nccid:t1|Tâches|Haute|${f(day(-2, 9))}|0|Impôts` })
+    await run()
+    const s0 = byCc('ccid:f1.s0')!
+    expect(s0.dueDate!.getTime()).toBe(day(0, 16).getTime())
+    expect(byCc('ccid:t1')!.dueDate!.getTime()).toBe(day(-2, 9).getTime()) // une tâche garde sa date
+    s0.isCompleted = true
+    s0.completionDate = new Date()
+    await box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS g\nccid:f1.s1|Tâches|Moyenne|${f(day(3, 16))}|0|Trier les photos\nccid:f1.s0|Tâches|Moyenne||1|Trier les photos` })
+    await run()
+    expect(await (await box('/box/to-cockpit')).text()).toContain('Tâches|1|ccid:f1.s0|')
+    expect(byCc('ccid:f1.s1')!.isCompleted).toBeFalsy()
+    expect(byCc('ccid:f1.s1')!.dueDate!.getTime()).toBe(day(3, 16).getTime())
+    expect(s0.isCompleted).toBe(true)
+  })
+
   it('accepte l’ancien préfixe « Cockpit · » et apprend les nouvelles listes (#lists:)', async () => {
     const brico = { title: 'Bricolage' }
     cals.push(brico)
@@ -246,7 +265,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.22')
+    expect(out).toContain('Script V0.23')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
@@ -317,7 +336,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(ev.startDate.getTime()).toBe(s1.getTime())
     const back = (await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }).entries
     const cals = back.filter((e) => e.text.startsWith('COCKPIT-CALS/1')).at(-1)!
-    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.22')
+    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.23')
   })
 
   it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {
