@@ -949,7 +949,7 @@ export async function aiStatus(ep: AiEndpoint, fetchImpl: typeof fetch = fetch):
 export async function aiBriefing(ep: AiEndpoint, facts: string, part: 'morning' | 'day' | 'evening', fetchImpl: typeof fetch = fetch): Promise<string> {
   const moment = part === 'morning' ? 'le matin, pour lancer la journée' : part === 'day' ? 'en journée, pour recentrer' : 'le soir, pour faire le bilan sans culpabiliser'
   const messages = [
-    { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Réponds avec le texte seul.` },
+    { role: 'system', content: `Tu es Jarvis, l'assistant personnel de l'utilisateur. Écris son briefing ${moment}. En français, tutoiement, 1 ou 2 phrases, 35 mots maximum, ton calme et concret, sans emoji, sans liste, sans inventer de faits. Cite au plus 2 tâches. Un retard ou une date limite dépassée est celui de la tâche à faire, jamais de ce dont elle parle : pour « Réserver le bus du 24 », écris « il reste à réserver le bus du 24, c'était à faire hier », jamais « le bus est en retard ». Réponds avec le texte seul.` },
     { role: 'user', content: facts.slice(0, 3000) },
   ]
   const res = await post(ep, '/ai/chat', JSON.stringify({ messages, ...engineOf(ep, 'fast', 'briefing') }), 'application/json', fetchImpl, aiTimeout(ep, 'fast'))

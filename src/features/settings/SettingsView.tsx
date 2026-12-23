@@ -9,8 +9,9 @@ import { useNav } from '../../app/nav'
 import { useToast } from '../../ui/Toast'
 import { usePwa } from '../../app/pwa'
 import { versionLabel, hardReload, isStandalone } from '../../lib/version'
-import { exportBackup, importBackup, parseBackup, summarizeBackup, type BackupFile } from '../../lib/backup'
+import { exportBackup, importBackup, markManualBackup, parseBackup, summarizeBackup, type BackupFile } from '../../lib/backup'
 import { copyAsync, shareOrDownload } from '../../lib/clipboard'
+import { backupStatus, restoreMedia, sendMedia } from '../../bridge/mediaBackup'
 import { bytes } from '../../lib/format'
 import { exportForReminders, importFromReminders } from '../../bridge/bridgeService'
 import { badgeSupported, enableBadge } from '../../lib/badge'
@@ -44,6 +45,10 @@ export function SettingsView() {
   }), [], { ok: 0, missed: 0 })
   const [storage, setStorage] = useState<{ usage?: number; quota?: number; persisted?: boolean }>({})
   const [pending, setPending] = useState<BackupFile | null>(null)
+  /** La sauvegarde à restaurer vient de la boîte aux lettres : ses photos et PDF aussi. */
+  const [fromCloud, setFromCloud] = useState(false)
+  const [mediaBusy, setMediaBusy] = useState(false)
+  const media = useLiveQuery(() => backupStatus(), [])
   const [paste, setPaste] = useState('')
   const [checking, setChecking] = useState(false)
   const [theme, setTheme] = useState<ThemePref>(getThemePref())
@@ -60,12 +65,14 @@ export function SettingsView() {
   const doBackup = async (withAttachments: boolean) => {
     const blob = await exportBackup(withAttachments)
     const r = await shareOrDownload(blob, `cockpit-sauvegarde-${format(new Date(), 'yyyy-MM-dd')}.json`)
-    if (r !== 'cancelled') toast.show(`Sauvegarde prête (${bytes(blob.size)})`)
+    if (r === 'cancelled') return
+    await markManualBackup(withAttachments)
+    toast.show(`Sauvegarde prête (${bytes(blob.size)})`)
   }
 
   const onFile = async (f?: File) => {
     if (!f) return
-    try { setPending(parseBackup(await f.text())) } catch (e) { toast.show(e instanceof Error ? e.message : 'Fichier illisible') }
+    try { setPending(parseBackup(await f.text())); setFromCloud(false) } catch (e) { toast.show(e instanceof Error ? e.message : 'Fichier illisible') }
     if (fileRef.current) fileRef.current.value = ''
   }
 
@@ -159,11 +166,19 @@ export function SettingsView() {
             <Button onClick={() => doBackup(false)}>Sans médias</Button>
           </div>
           <Button variant="ghost" className="w-full" onClick={() => fileRef.current?.click()}>Restaurer une sauvegarde…</Button>
-          {meta.syncUrl ? <Button variant="ghost" className="w-full" onClick={async () => { try { const { fetchCloudBackup } = await import('../../bridge/backup'); setPending(await fetchCloudBackup()) } catch (e) { toast.show(e instanceof Error ? e.message : 'Copie illisible') } }}>Restaurer la copie automatique…</Button> : null}
+          {meta.syncUrl ? <Button variant="ghost" className="w-full" onClick={async () => { try { const { fetchCloudBackup } = await import('../../bridge/backup'); setPending(await fetchCloudBackup()); setFromCloud(true) } catch (e) { toast.show(e instanceof Error ? e.message : 'Copie illisible') } }}>Restaurer la copie automatique…</Button> : null}
+          {media?.auto && media.missing > 0 && (
+            <Button className="w-full" disabled={mediaBusy} onClick={async () => {
+              setMediaBusy(true)
+              try { const n = await sendMedia({ all: true }); toast.show(`${n} photo${n > 1 ? 's' : ''} ou fichier${n > 1 ? 's' : ''} copié${n > 1 ? 's' : ''}`) }
+              catch (e) { toast.show(e instanceof Error ? e.message : 'Copie interrompue') } finally { setMediaBusy(false) }
+            }}>{mediaBusy ? `Copie… encore ${media.missing}` : `Copier les ${media.missing} photos et fichiers maintenant`}</Button>
+          )}
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => onFile(e.target.files?.[0])} />
           <p className="num text-[12px] text-ink-3">
             Dernière sauvegarde : {when(meta.lastBackupAt as string)} · à ranger dans Fichiers › iCloud Drive.{' '}
-            {meta.cloudBackupAt ? `Copie automatique hebdomadaire (sans médias) dans ta boîte aux lettres : ${when(meta.cloudBackupAt as string)}. ` : meta.syncUrl ? 'Copie automatique chaque semaine dans ta boîte aux lettres (sans médias). ' : ''}
+            {meta.cloudBackupAt ? `Copie automatique chaque semaine dans ta boîte aux lettres : ${when(meta.cloudBackupAt as string)}. ` : meta.syncUrl ? 'Copie automatique chaque semaine dans ta boîte aux lettres. ' : ''}
+            {media?.auto && media.total ? (media.missing ? `Photos et PDF : ${media.total - media.missing} copiés sur ${media.total}, 40 Mo par jour au plus${media.error ? ` (${media.error})` : ''}. ` : `Photos et PDF : tous copiés (${media.total}). `) : ''}
             {storage.usage !== undefined ? `${bytes(storage.usage)} utilisés` : ''}{storage.persisted ? ', stockage persistant ✓' : ''}
           </p>
         </Block>
@@ -203,7 +218,16 @@ export function SettingsView() {
           <div className="space-y-3 pb-2">
             <p className="text-[14.5px] text-ink-2">Sauvegarde du {when(pending.exportedAt)} : {summarizeBackup(pending)}.</p>
             <p className="text-[12.5px] text-ink-3">Fusion : pour chaque élément, la version la plus récente est gardée. Rien n’est supprimé.</p>
-            <Button variant="primary" className="w-full" onClick={async () => { const n = await importBackup(pending); setPending(null); toast.show(`${n} éléments restaurés`) }}>Restaurer</Button>
+            <Button variant="primary" className="w-full" onClick={async () => {
+              const n = await importBackup(pending)
+              // La copie suivante partira de ces données, pas d'une app vide
+              if (fromCloud) await db.meta.put({ key: 'cloudBackupAt', value: pending.exportedAt })
+              setPending(null)
+              toast.show(`${n} éléments restaurés${fromCloud ? ', photos et PDF en cours…' : ''}`)
+              if (!fromCloud) return
+              const r = await restoreMedia(pending).catch(() => null)
+              toast.show(!r ? 'Photos et PDF non repris : relance la restauration avec du réseau' : r.failed ? `Photos et PDF repris : ${r.restored}, encore ${r.failed} : relance la restauration` : `Photos et PDF repris : ${r.restored}`)
+            }}>Restaurer</Button>
           </div>
         )}
       </Sheet>

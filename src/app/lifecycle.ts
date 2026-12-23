@@ -37,7 +37,7 @@ export function useBoot(): { ready: boolean; error?: string } {
       })
       // Tâches de fond légères, espacées
       // V0.31 : copie hebdomadaire hors de l'iPhone (boîte aux lettres)
-      void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).catch(() => {})
+      void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).then(() => import('../bridge/mediaBackup')).then((m) => m.sendMedia()).catch(() => {})
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
         await purgeTrash()

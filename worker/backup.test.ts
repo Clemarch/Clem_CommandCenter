@@ -24,4 +24,26 @@ describe('V0.31 : sauvegarde automatique dans la boîte aux lettres', () => {
     expect((await call('/backup', { method: 'POST', body: gzipSync('x') }, 'cle-raccourcis')).status).toBe(403)
     expect((await call('/backup', {}, 'mauvaise')).status).toBe(401)
   })
+
+  it('V0.58 : médias en morceaux, seulement les fichiers complets, un iPhone vide n’efface rien', async () => {
+    const env2 = { TOKEN: 'cle-principale', SHORTCUT_TOKEN: 'cle-raccourcis', DB: fakeD1() }
+    const go = (path: string, init: RequestInit = {}, key = 'cle-principale') => handle(new Request(`https://box.example${path}`, { ...init, headers: { Authorization: `Bearer ${key}` } }), env2) as Promise<Response>
+    const put = (q: string, n = 10) => go(`/backup/media?${q}`, { method: 'POST', body: new Uint8Array(n).fill(7) })
+    expect((await put('id=a&part=0&parts=2')).status).toBe(200)
+    expect(await (await go('/backup/media')).json()).toEqual([])
+    expect((await put('id=a&part=1&parts=2', 5)).status).toBe(200)
+    expect(await (await go('/backup/media')).json()).toEqual([{ id: 'a', size: 15 }])
+    const part = await go('/backup/media?id=a&part=1')
+    expect(part.headers.get('X-Parts')).toBe('2')
+    expect((await part.arrayBuffer()).byteLength).toBe(5)
+    expect((await put('id=a&part=2&parts=2')).status).toBe(400)
+    expect((await put('id=b&part=0&parts=1', 1_900_001)).status).toBe(413)
+    expect((await go('/backup/media', {}, 'cle-raccourcis')).status).toBe(403)
+    const keep = async (ids: string[]) => (await go('/backup/media/keep', { method: 'POST', body: JSON.stringify({ ids }) })).json()
+    await env2.DB.prepare('UPDATE media SET seen = ?').bind('2026-01-01T00:00:00.000Z').run()
+    expect(await keep([])).toEqual({ removed: 0 })
+    expect(await keep(['a'])).toEqual({ removed: 0 })
+    await env2.DB.prepare('UPDATE media SET seen = ?').bind('2026-01-01T00:00:00.000Z').run()
+    expect(await keep(['autre'])).toEqual({ removed: 2 })
+  })
 })

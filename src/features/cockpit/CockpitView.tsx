@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { format, differenceInCalendarDays } from 'date-fns'
+import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
 import type { Task } from '../../db/types'
 import { compareTasks, sectionOf, type Section } from '../../domain/rules/matrix'
 import { useNow } from '../../app/lifecycle'
 import { useNav } from '../../app/nav'
+import { BackupReminder } from '../backup/BackupReminder'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
 import { TaskCard } from './TaskCard'
 import { SnoozeSheet } from './SnoozeSheet'
@@ -39,7 +40,6 @@ export function TaskSections({ now }: { now: Date }) {
   const a = useTaskActions()
   const tasks = useLiveQuery(() => db.tasks.where('status').anyOf('active', 'drift').filter((t) => !t.deletedAt).toArray(), [], [] as Task[])
   const projects = useLiveQuery(async () => new Map((await db.projects.toArray()).filter((p) => !p.deletedAt).map((p) => [p.id, `${p.emoji ? p.emoji + ' ' : ''}${p.name}`])), [], new Map<string, string>())
-  const lastBackup = useLiveQuery(async () => ({ at: (await db.meta.get('lastBackupAt'))?.value as string | undefined, since: (await db.meta.get('installedAt'))?.value as string | undefined }), [])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [filter, setFilter] = useState<string | null>(null)
   const [q, setQ] = useState('')
@@ -54,16 +54,10 @@ export function TaskSections({ now }: { now: Date }) {
   for (const list of grouped.values()) list.sort(compareTasks)
   const usedProjects = [...new Set(tasks.map((t) => t.projectId).filter(Boolean) as string[])].filter((id) => projects.has(id))
 
-  const ref = lastBackup?.at ?? lastBackup?.since
-  const needBackup = ref && tasks.length > 0 && differenceInCalendarDays(now, new Date(ref)) >= 14
 
   return (
     <>
-        {needBackup && (
-          <button onClick={() => push({ kind: 'settings' })} className="card mb-3 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
-            Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
-          </button>
-        )}
+        <BackupReminder className="mb-3" />
         {tasks.length > 6 && (
           <>
             <input className="field mt-1" placeholder={`Filtrer ${tasks.length} tâches (mot, #tag)…`} value={q} onChange={(e) => setQ(e.target.value)} />
