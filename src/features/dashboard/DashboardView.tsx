@@ -17,6 +17,7 @@ import { DupeCard } from './DupeCard'
 import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
+import { BackupReminder } from '../backup/BackupReminder'
 import { setPane } from '../../app/pane'
 import { useToast } from '../../ui/Toast'
 import { IconCheck, IconChevron, IconFilter, IconGear, IconInbox, IconMail, IconSearch } from '../../ui/icons'
@@ -102,21 +103,21 @@ export function DashboardView() {
   const toast = useToast()
   const a = useTaskActions()
   const data = useLiveQuery(async () => {
-    const [tasks, projects, resolutions, entries, inbox, backup] = await Promise.all([
+    const [tasks, projects, resolutions, entries, inbox, meta] = await Promise.all([
       db.tasks.filter((t) => !t.deletedAt).toArray(),
       db.projects.filter((p) => !p.deletedAt).toArray(),
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
       db.resolutionEntries.toArray(),
       db.inbox.where('status').equals('new').toArray(),
-      db.meta.bulkGet(['lastBackupAt', 'installedAt', 'calendar', 'calOut', 'nowCard', 'trips']),
+      db.meta.bulkGet(['calendar', 'calOut', 'nowCard', 'trips']),
     ])
     // Les événements capturés pas encore dans le Calendrier comptent déjà dans l'agenda du jour
-    const drafts = (backup[3]?.value as CalDraft[] | undefined) ?? []
+    const drafts = (meta[1]?.value as CalDraft[] | undefined) ?? []
     // Les créneaux des tâches (V0.15) reviennent du Calendrier : la tâche est déjà dans l'agenda
     const mine = taskEventIds(drafts)
-    const events = withProgram([...((backup[2]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)], Object.values((backup[5]?.value ?? {}) as Record<string, TripRecord>))
-    return { tasks, projects, resolutions, entries, inbox, backupRef: (backup[0]?.value ?? backup[1]?.value) as string | undefined, events, nowCard: backup[4]?.value === true }
-  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], backupRef: undefined as string | undefined, events: [] as CalEvent[], nowCard: false })
+    const events = withProgram([...((meta[0]?.value as { events?: CalEvent[] } | undefined)?.events ?? []).filter((e) => !mine.has(e.id)), ...draftsAsEvents(drafts)], Object.values((meta[3]?.value ?? {}) as Record<string, TripRecord>))
+    return { tasks, projects, resolutions, entries, inbox, events, nowCard: meta[2]?.value === true }
+  }, [], { tasks: [] as Task[], projects: [] as Project[], resolutions: [] as Resolution[], entries: [] as ResolutionEntry[], inbox: [] as InboxItem[], events: [] as CalEvent[], nowCard: false })
 
   const cal = useAgendaData()
   // V0.42 : ton rythme appris (durées réelles) corrige ce qui tient avant le prochain rendez-vous
@@ -264,11 +265,7 @@ export function DashboardView() {
         {seg === 'calendar' && <Suspense fallback={null}><CalendarView tasks={cal.tasks} events={cal.events} now={now} /></Suspense>}
         {seg === 'tasks' && <TaskSections now={now} />}
         <EventSheet open={newEvent} onClose={() => setNewEvent(false)} />
-        {data.backupRef && data.tasks.length > 0 && differenceInCalendarDays(now, new Date(data.backupRef)) >= 14 && (
-          <button onClick={() => push({ kind: 'settings' })} className="card mt-6 w-full px-4 py-3 text-left text-[13.5px] text-ink-2">
-            Pense à une sauvegarde (rien n’est copié sur iCloud automatiquement) →
-          </button>
-        )}
+        <BackupReminder className="mt-6" />
         <div className="card mt-6 divide-y divide-line">
           <button onClick={() => { setSeg('tasks'); window.scrollTo(0, 0) }} className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:opacity-70">
             <span className="flex-1 text-[15px]">Toutes les tâches</span>
@@ -295,16 +292,18 @@ export function DashboardView() {
 }
 
 /** Faits envoyés à l'IA pour écrire le briefing : titres et horaires seulement. */
-function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarItem[], review: ReturnType<typeof dayReview>, tomorrow: number, now: Date): string {
+export function briefingFacts(part: DayPart, focus: Task[], agenda: Agenda, r: RadarItem[], review: ReturnType<typeof dayReview>, tomorrow: number, now: Date): string {
   const lines = [`Moment : ${part === 'morning' ? 'matin' : part === 'day' ? 'journée' : 'soir'}, ${format(now, "EEEE d MMMM, HH'h'mm", { locale: fr })}`]
-  if (focus.length) lines.push('Focus : ' + focus.map((t) => t.title).join(' ; '))
+  if (focus.length) lines.push('Tâches à faire en priorité : ' + focus.map((t) => `« ${t.title} »`).join(' ; '))
   const events = agenda.items.filter((i) => !i.program)
   // V0.51 : en voyage, le moment en cours et le suivant (le programme entier est dans l'agenda)
   const trip = programLine(agenda, now)
   if (trip) lines.push(`Programme du voyage : ${trip}`)
   if (events.length) lines.push('Agenda : ' + events.map((i) => `${hm(i.start)} ${i.title}`).join(' ; '))
   if (agenda.free[0]) lines.push(`Prochain créneau libre : ${hm(agenda.free[0].start)}–${hm(agenda.free[0].end)}`)
-  if (r.length) lines.push('Radar : ' + r.slice(0, 4).map((x) => `${x.label} (${x.detail})`).join(' ; '))
+  // V0.58 : « Réserver le bus (en retard) » devenait « le bus est en retard » : le retard est dit de la tâche, pas de son sujet
+  const kind = (x: RadarItem) => (x.target.kind === 'task' ? 'la tâche' : x.target.kind === 'project' ? 'le projet' : x.target.kind === 'resolution' ? 'le suivi' : '')
+  if (r.length) lines.push('À surveiller : ' + r.slice(0, 4).map((x) => (kind(x) ? `${kind(x)} « ${x.label} » n’est pas terminé${x.target.kind === 'task' ? 'e' : ''} : ${x.detail}` : `${x.label} : ${x.detail}`)).join(' ; '))
   if (part === 'evening') {
     lines.push(`Fait aujourd'hui : ${review.done.length} tâche(s)${review.done.length ? ' : ' + review.done.slice(0, 3).map((t) => t.title).join(' ; ') : ''}`)
     if (review.progressed.length) lines.push(`Suivis avancés : ${review.progressed.join(', ')}`)

@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.58 : une sauvegarde complète, et qui se restaure
+
+- **Photos, PDF et vocaux dans la copie automatique.** Avant, seuls les textes partaient. Chaque fichier part une fois vers la boîte aux lettres, les PDF d'abord, 40 Mo par jour au plus. Réglages › Données montre l'avancement et propose de tout envoyer d'un coup (en Wi-Fi). 400 Mo au total ; un fichier disparu de l'iPhone est gardé 60 jours.
+- **La restauration sur un iPhone neuf marche.** Elle s'arrêtait à la première liste d'office (Courses), avant les notes. Et la copie vide de l'app neuve pouvait remplacer la bonne : elle attend maintenant.
+- **Le rappel dit vrai.** Il ne se tait que si tout est copié depuis moins de 14 jours. La copie automatique incomplète et un partage annulé ne l'éteignent plus.
+- **Accueil** : un retard est celui de la tâche (« il reste à réserver le bus »), plus celui de son sujet (« le bus est en retard »).
+
 ## V0.56 : Jarvis lit toute la phrase et va voir avant de répondre
 
 - **Les règles n'ont plus le dernier mot.** Avant, une règle qui reconnaissait un bout de phrase répondait pour toute la phrase (« … en lien avec la v12 ? » donnait « Je ne trouve rien sur « v12 » », sans que l'IA soit consultée). Quand l'IA est là, une règle ne répond que si elle explique toute la phrase : « j'ai quoi demain ? », « ajoute du lait aux courses » restent instantanés. Une condition, une raison, une exception ou une vérification va à l'IA. Hors ligne, rien ne change. Le tri est dans `gate.ts`.

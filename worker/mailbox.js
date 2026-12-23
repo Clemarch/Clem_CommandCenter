@@ -709,7 +709,7 @@ async function route(request, env, fetchImpl, connectImpl) {
   if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
   const del = path.match(/^\/files\/([^/]+)\/delete$/)
   if (del && request.method === 'POST') return reply((await deleteFile(env, del[1])) ? 'ok' : 'Introuvable', 200)
-  if (path === '/backup' || path === '/backup/latest') return handleBackup(request, env, path, reply)
+  if (path === '/backup' || path.startsWith('/backup/')) return handleBackup(request, env, path, reply)
   if (url.pathname.startsWith('/ai/')) return handleAi(request, env, url.pathname.replace(/\/$/, ''), fetchImpl)
   if (url.pathname.replace(/\/$/, '') === '/read') {
     if (request.method !== 'POST') return reply('Méthode refusée', 405)

@@ -32,10 +32,28 @@ export async function cloudBackupNow(): Promise<string> {
   return at
 }
 
+/**
+ * V0.58 : une app neuve, pas encore restaurée, envoyait sa copie vide, qui devenait « la plus récente » juste avant
+ * la restauration. Tant qu'elle a moins d'une semaine et que d'autres copies existent, elle attend.
+ */
+async function wouldHideBackup(now = Date.now()): Promise<boolean> {
+  if (await getMeta<string>('cloudBackupAt')) return false
+  const born = await getMeta<string>('installedAt')
+  if (born && now - Date.parse(born) >= WEEK) return false
+  const cfg = await getSyncConfig()
+  if (!cfg) return false
+  const res = await fetch(`${cfg.url}/backup`, { cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}` } })
+  if (!res.ok) throw new Error(`Copies : erreur ${res.status}`)
+  return ((await res.json()) as unknown[]).length > 0
+}
+
 /** Lancée à l'ouverture : silencieuse, une fois par semaine. */
 export async function cloudBackupIfDue(): Promise<void> {
   if (!(await cloudBackupDue())) return
-  try { await cloudBackupNow() } catch { /* réessayée à la prochaine ouverture */ }
+  try {
+    if (await wouldHideBackup()) return
+    await cloudBackupNow()
+  } catch { /* réessayée à la prochaine ouverture */ }
 }
 
 /** La copie la plus récente, prête pour l'écran de restauration. */
