@@ -103,7 +103,7 @@ export function groupByDay(messages: MailMsg[], now = new Date()): Array<{ day: 
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const cfg = await getSyncConfig()
-  if (!cfg) throw new Error('Boîte aux lettres non configurée (Réglages › Synchro)')
+  if (!cfg) throw new Error('Boîte aux lettres non configurée (Réglages › Données)')
   const res = await fetch(`${cfg.url}${path}`, { ...init, cache: 'no-store', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' } })
   if (!res.ok) {
     const text = res.status === 422 || res.status === 404 ? await res.text().catch(() => '') : ''

@@ -21,9 +21,9 @@ export function LifeCard() {
   const fileRef = useRef<HTMLInputElement>(null)
   useEffect(() => { void getLife().then((t) => setText(t)) }, [])
   const conf = useLiveQuery(async () => {
-    const rows = await db.meta.bulkGet(['lifeCalendar', 'weatherOn', 'lifeForAi', 'lifeWatch', 'lifeUpdatedAt'])
-    return { calendar: rows[0]?.value !== false, weather: rows[1]?.value !== false, ai: rows[2]?.value !== false, watch: rows[3]?.value as { at: string; points: WatchPoint[] } | undefined, updated: rows[4]?.value as string | undefined }
-  }, [], { calendar: true, weather: true, ai: true, watch: undefined as { at: string; points: WatchPoint[] } | undefined, updated: undefined as string | undefined })
+    const rows = await db.meta.bulkGet(['lifeWatch'])
+    return { watch: rows[0]?.value as { at: string; points: WatchPoint[] } | undefined }
+  }, [], { watch: undefined as { at: string; points: WatchPoint[] } | undefined })
 
   const value = text ?? ''
   const dates = parseLifeDates(value).slice(0, 6)
@@ -35,15 +35,6 @@ export function LifeCard() {
       const { runLifeDaily } = await import('../../domain/life/daily')
       const r = await runLifeDaily()
       toast.show(r ? r.message : 'Enregistré : rien de nouveau à rappeler')
-    } finally { setBusy(false) }
-  }
-  const reread = async () => {
-    setBusy(true)
-    try {
-      await db.meta.bulkPut([{ key: 'lifeDailyDay', value: null }, { key: 'lifeWatch', value: null }, { key: 'weatherAlerts', value: null }])
-      const { runLifeDaily } = await import('../../domain/life/daily')
-      const r = await runLifeDaily()
-      toast.show(r ? r.message : 'Relu : rien de nouveau')
     } finally { setBusy(false) }
   }
   const exportTxt = async () => {
@@ -65,25 +56,21 @@ export function LifeCard() {
   }
 
   return (
-    <div className="card space-y-3 p-4">
-      <div>
-        <div className="text-[14px] font-semibold">Mon contexte</div>
-        <p className="mt-0.5 text-[12.5px] text-ink-3">Un petit fichier texte sur ta vie : proches, anniversaires, papiers, logement, santé. Il reste sur l’iPhone. Le Cockpit le relit chaque jour (les dates deviennent des rappels et des événements), Jarvis chaque semaine (ce qu’il ne faut pas oublier).</p>
-      </div>
+    <div className="space-y-3">
+      <p className="text-[12.5px] text-ink-3">Proches, anniversaires, papiers, logement, santé. Les dates deviennent des rappels. Le fichier reste sur l’iPhone ; Jarvis en lit un extrait si tu l’autorises.</p>
       <textarea
         aria-label="Mon contexte"
-        className="field min-h-[220px] font-mono text-[13px] leading-snug"
+        className="field min-h-[200px] font-mono text-[13px] leading-snug"
         value={value}
         placeholder="Touche « Modèle » pour partir d’une trame."
         maxLength={LIFE_MAX}
         onChange={(e) => { setText(e.target.value); setDirty(true) }}
       />
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>{busy ? '…' : 'Enregistrer'}</Button>
-        <Button disabled={busy || !value.trim()} onClick={() => void reread()}>Relire maintenant</Button>
+        <Button variant="primary" className={value.trim() ? 'col-span-2' : ''} disabled={!dirty || busy} onClick={() => void save()}>{busy ? '…' : 'Enregistrer'}</Button>
         {!value.trim() && <Button onClick={() => { setText(LIFE_TEMPLATE); setDirty(true) }}>Modèle</Button>}
-        <Button variant="ghost" disabled={!value.trim()} onClick={() => void exportTxt()}>Exporter (.txt)</Button>
-        <Button variant="ghost" onClick={() => fileRef.current?.click()}>Importer (.txt)</Button>
+        <Button variant="ghost" disabled={!value.trim()} onClick={() => void exportTxt()}>Exporter</Button>
+        <Button variant="ghost" onClick={() => fileRef.current?.click()}>Importer</Button>
       </div>
       <input ref={fileRef} type="file" accept="text/plain,.txt,.md,application/json,.json" hidden onChange={(e) => void importTxt(e.target.files?.[0])} />
       {dates.length > 0 && (
@@ -102,15 +89,6 @@ export function LifeCard() {
           <ul className="mt-1 space-y-0.5 text-[13px] text-ink-3">{conf.watch.points.map((p) => <li key={p.text}>– {p.text}</li>)}</ul>
         </div>
       ) : null}
-      <div className="space-y-2 border-t border-line pt-3">
-        {([['lifeCalendar', 'Anniversaires et échéances au Calendrier', conf.calendar], ['weatherOn', 'Météo sur mes sorties en extérieur', conf.weather], ['lifeForAi', 'Jarvis peut lire ma fiche', conf.ai]] as const).map(([k, l, v]) => (
-          <label key={k} className="flex items-center justify-between gap-3">
-            <span className="text-[14px] text-ink-2">{l}</span>
-            <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={v} onChange={(e) => void db.meta.put({ key: k, value: e.target.checked })} />
-          </label>
-        ))}
-        <p className="text-[12px] text-ink-3">Météo : Open-Meteo, gratuit, sans compte ; seul le lieu part (la ville pour une adresse), jamais le titre de l’événement. Jarvis reçoit au plus 1 500 signes de la fiche avec chaque demande, et une relecture par semaine (Haiku, moins d’un centime).</p>
-      </div>
     </div>
   )
 }

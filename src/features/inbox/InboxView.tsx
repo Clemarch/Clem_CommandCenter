@@ -83,7 +83,7 @@ export function InboxView() {
           try {
             const r = await importFromReminders(await navigator.clipboard.readText())
             toast.show(`Depuis Rappels : ${r.captured} captures, ${r.added} éléments, ${r.skipped} déjà connus`)
-          } catch { toast.show('Lecture du presse-papier refusée : passe par Réglages') }
+          } catch { toast.show('Lecture du presse-papier refusée : touche « Coller » quand iOS le demande') }
         }}>Depuis Rappels</Button>}
       />
       <div className="space-y-3 px-4">

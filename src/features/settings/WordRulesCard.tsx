@@ -40,8 +40,7 @@ export function WordRulesCard() {
   const put = (i: number, r: WordRule) => void save(rules.map((x, j) => (j === i ? r : x)))
   return (
     <div>
-      <div className="text-[14px] font-semibold">Mots-règles</div>
-      <p className="mt-0.5 text-[12.5px] text-ink-3">Ces mots ne vont jamais dans un titre : ils règlent l’importance, l’urgence, le type (fil continu), la durée ou un tag. Ex. « hyper important » → importance max ; « tâche continue » → fil continu. Jarvis et Claude les appliquent à chaque demande.</p>
+      <p className="text-[12.5px] text-ink-3">Ces mots règlent une tâche au lieu d’aller dans son titre. Ex. « hyper important » met l’importance au maximum.</p>
       <ul className="mt-2 divide-y divide-line">
         {rules.map((r, i) => (
           <li key={`${r.word}-${i}`} className="py-1.5">
@@ -59,15 +58,16 @@ export function WordRulesCard() {
               </div>
             ) : (
               <button className="flex w-full items-baseline justify-between gap-3 py-1 text-left" onClick={() => setEdit(i)}>
-                <span className="text-[15px] font-semibold">« {r.word} »</span>
+                <span className="shrink-0 text-[15px] font-semibold">« {r.word} »</span>
                 <span className="text-right text-[13px] text-ink-3">{describe(r)}</span>
               </button>
             )}
           </li>
         ))}
       </ul>
-      <div className="mt-2 space-y-2 rounded-xl bg-bg-3 p-3">
-        <div className="text-[13px] font-semibold text-ink-2">Ajouter un mot</div>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-[14px] font-semibold text-accent">Ajouter un mot</summary>
+        <div className="mt-2 space-y-2 rounded-xl bg-bg-3 p-3">
         <input className="field w-full !py-2 text-[15px]" placeholder="Mot ou expression (ex. « pour hier »)" value={draft.word} onChange={(e) => setDraft({ ...draft, word: e.target.value })} aria-label="Nouveau mot" />
         <select className="field w-full !py-2 text-[15px]" value={draft.effect} onChange={(e) => setDraft({ ...draft, effect: e.target.value as WordEffect, value: e.target.value === 'tag' ? '' : e.target.value === 'duration' ? 15 : e.target.value === 'thread' ? 0 : 3 })} aria-label="Effet du nouveau mot">
           {EFFECTS.map((k) => <option key={k} value={k}>{EFFECT_LABEL[k]}</option>)}
@@ -75,6 +75,7 @@ export function WordRulesCard() {
         <ValuePicker rule={draft} onChange={(v) => setDraft({ ...draft, value: v })} />
         <button className="h-11 w-full rounded-xl bg-accent text-[15px] font-semibold text-accent-ink disabled:opacity-40" disabled={!draft.word.trim() || (draft.effect === 'tag' && !String(draft.value ?? '').trim())} onClick={() => { void save([...rules, { ...draft, word: draft.word.trim() }]); setDraft({ word: '', effect: draft.effect, value: draft.value }) }}>Ajouter</button>
       </div>
+      </details>
       {custom && <button className="mt-2 h-11 w-full rounded-xl text-[14px] font-semibold text-ink-3" onClick={() => void setWordRules(null)}>Remettre les mots par défaut</button>}
     </div>
   )

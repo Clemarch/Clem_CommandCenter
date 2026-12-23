@@ -191,7 +191,7 @@ export function DashboardView() {
   const blocks: Record<string, ReactNode> = {
     trip: <TripCard key="trip" now={now} onNote={(id) => push({ kind: 'note', id })} onProject={(id) => push({ kind: 'project', id })} />,
     review: part === 'evening' && <ReviewCard key="review" review={view.review} tomorrow={view.tomorrow} onPostpone={postponeAll} />,
-    // V0.44 : masquée par défaut (Réglages › Jarvis › Autopilote pour la remettre)
+    // V0.44 : masquée par défaut (fonction écartée)
     now: data.nowCard && part === 'day' && (view.pick ?? view.focus[0]) && <NowCard key="now" task={view.pick?.task ?? view.focus[0]} pick={view.pick} next={view.agenda.free[0]} onDone={() => a.complete(view.pick?.task ?? view.focus[0])} onSnooze={() => a.setSnoozing(view.pick?.task ?? view.focus[0])} onOpen={() => a.open(view.pick?.task ?? view.focus[0])} onFocus={() => { const t = view.pick?.task ?? view.focus[0]; openFocus({ taskId: t.id, title: t.title }) }} />,
     calout: <CalendarOutCard key="calout" now={now} />,
     mail: <MailOfTheDay key="mail" />,

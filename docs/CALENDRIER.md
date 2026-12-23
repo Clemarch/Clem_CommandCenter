@@ -38,7 +38,7 @@ Le bouton **＋ Événement** de l'accueil crée un événement à la main.
 
 ## Tes tâches à heure fixe dans le Calendrier (V0.15)
 
-Chaque tâche qui a une heure (« appeler le notaire demain 9h ») devient un **vrai événement** d'1 h dans ton calendrier **ESSEC** (repéré par son nom), qui s'ouvre comme les autres. Réglages › Calendrier › **Mettre mes tâches à heure fixe dans le Calendrier** : choisis un autre calendrier, 30 min, 1 h ou 1 h 30, ou coupe-le.
+Chaque tâche qui a une heure (« appeler le notaire demain 9h ») devient un **vrai événement** d'1 h dans ton calendrier **ESSEC** (repéré par son nom), qui s'ouvre comme les autres. Réglages › Calendrier › **Mes tâches à heure fixe aussi** : choisis un autre calendrier, 30 min, 1 h ou 1 h 30, ou coupe-le.
 
 - L'événement suit la tâche : reportée, il bouge ; renommée, il change ; supprimée ou cochée avant l'heure, il part. Cochée pendant ou après, il reste (trace de ta journée).
 - L'heure retenue : « Me la remontrer le », sinon la deadline si elle tombe en journée. Une tâche datée sans heure (minuit) ou une deadline de fin de journée n'en crée pas.

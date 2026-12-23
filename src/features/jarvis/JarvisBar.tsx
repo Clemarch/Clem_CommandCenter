@@ -444,7 +444,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
               </div>
             </div>
           ))}
-          <p className="px-1 pt-1 text-[12.5px] text-ink-3">Hors de l’app : « Dis Siri, Jarvis » (voir Réglages › Jarvis) dépose la phrase dans Rappels ; elle est exécutée à la prochaine ouverture du Cockpit.</p>
+          <p className="px-1 pt-1 text-[12.5px] text-ink-3">Hors de l’app : « Dis Siri, Jarvis » (voir Réglages › Raccourcis et guides) dépose la phrase dans Rappels ; elle est exécutée à la prochaine ouverture du Cockpit.</p>
         </div>
       </Sheet>
     </>
