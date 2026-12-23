@@ -1,3 +1,4 @@
+import { ProposalBanner } from '../features/jarvis/ProposalBanner'
 import { NavProvider, useNav } from './nav'
 import { ToastProvider } from '../ui/Toast'
 import { BottomNav } from './BottomNav'
@@ -122,6 +123,7 @@ function Shell() {
       <Guard name="Jarvis au travail"><JarvisWorking /></Guard>
       <Guard name="capture"><CaptureSheet /></Guard>
       <Guard name="annonces Jarvis"><JarvisAnnouncer /></Guard>
+      <Guard name="proposition de Jarvis"><ProposalBanner /></Guard>
       <Guard name="conversation Jarvis"><JarvisChat /></Guard>
       <Guard name="palette"><CommandPalette /></Guard>
       <Guard name="focus"><FocusHost /></Guard>

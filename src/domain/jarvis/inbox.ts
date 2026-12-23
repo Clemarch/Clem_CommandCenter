@@ -2,6 +2,7 @@
  * Inbox de Jarvis (découpé de run.ts) : rangement automatique des captures, partages, photos, liens seuls,
  * mémos vocaux, e-mails et carnets de voyage, et propositions à cocher.
  */
+import { describeChanges } from './proposal'
 import { nowIso } from '../../lib/ids'
 import { working } from '../../lib/busy'
 import { currentDb, getMeta, setMeta } from '../actions'
@@ -75,7 +76,8 @@ export async function retargetInboxPlan(itemId: string, to: { id: string } | { n
   if (!item?.aiPlan) return
   const commands = retargetCommands(item.aiPlan.commands as Command[], to)
   const ctx = await buildCtx()
-  await db.inbox.update(itemId, { aiPlan: { ...item.aiPlan, commands, lines: commands.map((x) => summarize([x], ctx)), summary: summarize(commands, ctx) }, updatedAt: nowIso() })
+  const said = { commands, lines: commands.map((x) => summarize([x], ctx)), summary: summarize(commands, ctx) }
+  await db.inbox.update(itemId, { aiPlan: { ...item.aiPlan, ...said, changes: describeChanges(said, ctx) }, updatedAt: nowIso() })
 }
 
 /** V0.28 : actions cochées + ce dont elles dépendent (liste ou projet « à créer » décochés par erreur). */
@@ -261,8 +263,8 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
         }
         if (plan?.commands.length && !held(plan) && plan.confidence >= sureFor(await getAutonomy()) && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
         else if (plan?.commands.length && (!cmd || held(plan))) {
-          await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: inboxPlan(plan), updatedAt: nowIso() })
-          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}À valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(item.id) }
+          await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: inboxPlan(plan, ctx), updatedAt: nowIso() })
+          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}À valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, proposal: item.id, apply: () => applyInboxPlan(item.id) }
           await logJarvis(clean, 'inbox', p)
           out.push(p)
           continue
@@ -381,8 +383,8 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
         const mailNote = c.consigne === MAIL_CONSIGNE && commands.some(writesNote)
         if (!mailNote && !(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
         else {
-          await db.inbox.update(itemId, { autoTried: true, aiPlan: inboxPlan(plan), updatedAt: nowIso() })
-          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}${label} · à valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, apply: () => applyInboxPlan(itemId) }
+          await db.inbox.update(itemId, { autoTried: true, aiPlan: inboxPlan(plan, ctx), updatedAt: nowIso() })
+          const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}${label} · à valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, proposal: itemId, apply: () => applyInboxPlan(itemId) }
           await logJarvis(c.consigne, 'share', p)
           return p
         }

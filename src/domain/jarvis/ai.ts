@@ -10,6 +10,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { plainRefs } from './proposal'
 import { passages, wantsWhole, WHOLE_DOC } from './passages'
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
 import { daysOf, parseEvery, stripTaskLabel, type Command, type Ctx, type RichItem, type TaskPatch } from './parse'
@@ -127,6 +128,7 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
 
 const SYSTEM = `Tu es Jarvis, l'assistant d'une app de tâches en français. Tu transformes la phrase de l'utilisateur en actions JSON.
 Réponds UNIQUEMENT avec un objet JSON : {"actions":[...],"confidence":0.0-1.0,"warning":"…"?,"doubts":["…"]?,"say":"…"?}
+"warning", "doubts" et "say" sont lus tels quels par l'utilisateur : phrases courtes, et jamais les codes E1, T3, P2… (il ne les connaît pas) : nomme l'objet.
 Types d'action (champs optionnels entre crochets) :
 - {"type":"task","title":"Verbe à l'infinitif + objet, court et sans la date (jamais « Tâche : », « rappelle-moi », « il faut », « penser à »)","details":"texte"?,"due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":["mot"]?,"followUpMin":5?,"alarm":true?,"thread":true?,"nudgeEveryDays":1?,"durationMin":30?,"waitingOn":"Paul"?,"delegated":true?}  (thread = fil continu ; nudgeEveryDays = fréquence de relance du fil dite par l'utilisateur : « tous les jours » = 1, « tous les 3 jours » = 3, « chaque semaine » = 7 ; waitingOn = la personne qui doit faire ou répondre, et non l'utilisateur : « Paul envoie le devis », « j'attends la réponse de Léa » ; delegated = l'utilisateur lui a confié la tâche ; "due" = quand relancer s'il ne s'est rien passé)
 - {"type":"listAdd","list":"L1"|"NEW","items":["lait","œufs"]}  ou, pour une liste thématique, des éléments riches : "items":[{"text":"Yook Samai","kind":"place","summary":"Resto thaï du quartier Baan Kang Wat, petits prix.","address":"…"?,"hours":"10:00–18:00"?,"price":"€"?,"url":"…"?,"author":"@…"?,"when":"…"?}]  (kind : item, link, place, photo, note, idea, product, video, book, event, recipe, contact, document, voice, music ; "NEW" = la liste créée par une action "list" plus haut)
@@ -611,7 +613,7 @@ function pickupDoubts(raw: unknown[], now: Date): string[] {
   return out
 }
 
-export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx): AiPlan {
+export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, said = ''): AiPlan {
   let data: unknown
   try {
     const s = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
@@ -636,9 +638,11 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   let confidence = typeof obj.confidence === 'number' ? Math.max(0, Math.min(1, obj.confidence)) : 0.5
   if (dropped) confidence = Math.min(confidence, 0.5)
   const extra = obj as { warning?: unknown; doubts?: unknown; say?: unknown }
-  const warning = typeof extra.warning === 'string' && extra.warning.trim() ? extra.warning.trim().slice(0, 400) : undefined
-  const doubts = [...(Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => d.trim().slice(0, 200)) : []), ...extraDoubts].slice(0, 8)
-  const say = typeof extra.say === 'string' && extra.say.trim() ? extra.say.trim().slice(0, 1200) : undefined
+  // V0.63 : les codes internes (E3, T12) ne sortent jamais dans une phrase affichée
+  const plain = (x: string) => plainRefs(x.trim(), refs, ctx, said)
+  const warning = typeof extra.warning === 'string' && extra.warning.trim() ? plain(extra.warning).slice(0, 400) : undefined
+  const doubts = [...(Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => plain(d).slice(0, 200)) : []), ...extraDoubts].slice(0, 8)
+  const say = typeof extra.say === 'string' && extra.say.trim() ? plain(extra.say).slice(0, 1200) : undefined
   if (warning) confidence = Math.min(confidence, 0.6)
   const plan: AiPlan = {
     commands, confidence, summary: summarize(commands, ctx), dropped, lines: commands.map((c) => summarize([c], ctx)),
@@ -647,7 +651,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx):
   // L'IA hésite : sa seconde lecture, proposée à côté de la première
   const alt = (obj as { alt?: unknown }).alt
   if ((confidence < SURE || warning) && alt && typeof alt === 'object' && !('alt' in (alt as object) && (alt as { alt?: unknown }).alt)) {
-    const a = parseAiReply(JSON.stringify(alt), refs, now, ctx)
+    const a = parseAiReply(JSON.stringify(alt), refs, now, ctx, said)
     if (a.commands.length) plan.alt = a
   }
   return plan
@@ -826,7 +830,7 @@ export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = 
     const { converse, LookSession, LOOK_RULES } = await import('./lookup')
     content = (await converse([{ ...messages[0], content: messages[0].content + LOOK_RULES }, ...messages.slice(1)], new LookSession(refs, now), send)).content
   } else content = await send(messages)
-  const plan = sanitizePlan(parseAiReply(content, refs, now, ctx), text, ctx)
+  const plan = sanitizePlan(parseAiReply(content, refs, now, ctx, `${text}\n${attached ?? ''}`), text, ctx)
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
   // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
   const settled = plan.warning || (plan.say && !plan.commands.length)

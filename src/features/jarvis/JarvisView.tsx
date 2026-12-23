@@ -13,7 +13,8 @@ import { firstLine } from '../../lib/markdown'
 import { Button, Empty, Header, SectionTitle } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
 import { sendNow } from '../calendar/sendNow'
-import { Proposal } from '../inbox/InboxView'
+import { Proposal, ToKnow } from '../inbox/InboxView'
+import { notesOf } from '../../domain/jarvis/proposal'
 import { HygieneReview } from './HygieneReview'
 import { answerClarify, openJarvis, Review, touchedScreen, useAiStatus } from './JarvisChat'
 import { useActivity } from './useActivity'
@@ -52,7 +53,7 @@ export function JarvisView() {
           {todo.proposals.map((it) => (
             <article key={it.id} className="card p-4">
               <p className="line-clamp-2 text-[15px] font-medium [overflow-wrap:anywhere]">{itemName(it)}</p>
-              {it.aiPlan?.warning && <p className="mt-2 rounded-lg bg-urg/10 px-3 py-2 text-[13px] text-urg">⚠️ {it.aiPlan.warning}</p>}
+              {it.aiPlan && <ToKnow notes={notesOf(it.aiPlan)} />}
               <Proposal item={it} onDone={(r) => toast.show(r.message, { undo: r.undo })} />
               <button className="mt-2 min-h-[36px] text-[13.5px] text-ink-3" onClick={() => push({ kind: 'inbox' })}>Ranger autrement dans l’Inbox ›</button>
             </article>

@@ -2,6 +2,7 @@
  * Exécution des commandes Jarvis : uniquement via la couche d'actions, toujours annulable.
  * Ce qui n'est pas compris part dans l'Inbox : rien n'est perdu.
  */
+import { describeChanges } from './proposal'
 import { asksToCheck, plainCommand } from './gate'
 import { abroad, countriesIn, projectCountries, projectOfCountry } from '../countries'
 import type { Screen } from '../../app/nav'
@@ -40,6 +41,8 @@ export interface JarvisResult {
   command?: Command
   /** Proposition de l'IA (pas assez sûre pour agir seule) : un bouton « Appliquer ». */
   apply?: () => Promise<JarvisResult>
+  /** V0.63 : l'élément de l'Inbox qui garde cette proposition : le bandeau court et sa fiche le relisent. */
+  proposal?: string
   /** Vrai si l'IA a servi. */
   ai?: boolean
   /** Question (Siri, Rappels) : l'interface ouvre la discussion avec Jarvis pour y répondre. */
@@ -1259,9 +1262,9 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       else if (plan && !rule && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !rule) {
         const id = opts.inboxId ?? await captureInbox({ kind: 'text', text: clean })
-        await currentDb().inbox.update(id, { autoTried: true, aiPlan: inboxPlan(plan) })
+        await currentDb().inbox.update(id, { autoTried: true, aiPlan: inboxPlan(plan, ctx) })
         result = {
-          ok: false, ai: true, message: `${proposalText(plan, 'Pas sûr, je propose')}\n(gardé dans l’Inbox en attendant)`, screen: { kind: 'inbox' },
+          ok: false, ai: true, message: `${proposalText(plan, 'Pas sûr, je propose')}\n(gardé dans l’Inbox en attendant)`, screen: { kind: 'inbox' }, proposal: id,
           apply: () => applyInboxPlan(id), clarify: { question: 'J’applique ?', options: [OPT_YES, OPT_NO], ...reviewOf(plan) }, pending: [{ summary: plan.summary, commands: plan.commands, inboxId: id }],
         }
       }
@@ -1374,10 +1377,11 @@ async function planBlock(b: BlockRequest, cited: Target[]): Promise<JarvisResult
 /** V0.26 : un doute ou une incohérence relevés par l'IA = jamais appliqué en silence, gardé dans l'Inbox avec l'alerte. */
 export const held = (plan: AiPlan): boolean => !!plan.warning || !!plan.doubts?.length
 export const heldText = (plan: AiPlan): string => [plan.warning ? `\n⚠️ ${plan.warning}` : '', ...(plan.doubts ?? []).map((d) => `\n– ${d}`)].join('')
-export const inboxPlan = (plan: AiPlan): NonNullable<InboxItem['aiPlan']> => ({
+export const inboxPlan = (plan: AiPlan, ctx?: Ctx): NonNullable<InboxItem['aiPlan']> => ({
   commands: plan.commands, summary: plan.summary, confidence: plan.confidence,
   ...(plan.lines && plan.lines.length > 1 ? { lines: plan.lines } : {}), ...(plan.say ? { say: plan.say } : {}),
   ...(plan.warning ? { warning: plan.warning } : {}), ...(plan.doubts?.length ? { doubts: plan.doubts } : {}),
+  changes: describeChanges(plan, ctx),
 })
 
 /**

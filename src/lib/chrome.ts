@@ -22,3 +22,5 @@ export function useBottomBar(on: boolean): void {
 
 /** Hauteur où poser une barre ou un bouton juste au-dessus de la barre d'onglets. */
 export const ABOVE_NAV = 'calc(var(--nav-h) + var(--sab) + 18px)'
+/** V0.63 : au-dessus des boutons Jarvis et crayon (52 px), pour les bandeaux : ils ne les recouvrent plus. */
+export const ABOVE_FLOATING = 'calc(var(--nav-h) + var(--sab) + 80px)'
