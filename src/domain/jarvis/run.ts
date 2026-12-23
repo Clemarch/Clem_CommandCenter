@@ -443,9 +443,13 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const note = cmd.a.type === 'note' ? cmd.a : cmd.b.type === 'note' ? cmd.b : null
       const other = note === cmd.a ? cmd.b : cmd.a
       if (!note || note.id === other.id) break
-      const id = uid()
-      await db.noteLinks.add({ id, fromId: note.id, toType: other.type as 'task' | 'note', toId: other.id, score: 1, reason: 'lié par Jarvis' })
-      log.created(db.noteLinks, id)
+      // V0.57 : un lien qui existe déjà n'est pas recréé (plus de doublons en validant deux fois)
+      const exists = await db.noteLinks.filter((l) => (l.fromId === note.id && l.toId === other.id) || (l.fromId === other.id && l.toId === note.id)).count()
+      if (!exists) {
+        const id = uid()
+        await db.noteLinks.add({ id, fromId: note.id, toType: other.type as 'task' | 'note', toId: other.id, score: 1, reason: 'lié par Jarvis' })
+        log.created(db.noteLinks, id)
+      }
       const [n, o] = await Promise.all([db.notes.get(note.id), other.type === 'task' ? db.tasks.get(other.id) : db.notes.get(other.id)])
       return { ok: true, message: `Lié : « ${n?.title ?? 'note'} » ↔ « ${(o as { title?: string } | undefined)?.title ?? ''} »`, undo, command: cmd }
     }
@@ -1042,6 +1046,17 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
     // V0.46 : hygiène des données : ce qui est décoché ou refusé n'est plus reproposé avant 14 jours
     if (e.source === 'hygiene' && plans?.[0]) await import('./hygiene').then((H) => H.onReviewAnswered(plans[0].commands, pick, option === OPT_YES && pick?.length !== 0, now))
     if (!plan || /^(?:non|aucune?)/i.test(option) || pick?.length === 0) return journaled(said, opts, async () => ({ ok: true, message: 'D’accord, je ne change rien' }))
+    // V0.57 : une proposition d'hygiène n'applique que ce qui n'est pas déjà fait (aucun doublon, même validée tard)
+    if (e.source === 'hygiene') {
+      const todo = await import('./hygiene').then((H) => H.stillToDo(plan.commands))
+      const keep = (pick ?? plan.commands.map((_, i) => i)).filter((i) => todo.includes(i))
+      if (!keep.length) return journaled(said, opts, async () => ({ ok: true, message: 'Déjà fait : rien à changer' }))
+      const skipped = (pick ?? plan.commands.map((_, i) => i)).length - keep.length
+      return journaled(said, opts, async () => {
+        const r = await executePlan({ commands: validated(plan.commands.filter((_, i) => keep.includes(i))) })
+        return skipped && r.ok ? { ...r, message: `${r.message} (${skipped} déjà fait${skipped > 1 ? 's' : ''}, laissé${skipped > 1 ? 's' : ''} tel${skipped > 1 ? 's' : ''} quel${skipped > 1 ? 's' : ''})` } : r
+      })
+    }
     const shown = pick ? `${pick.length} sur ${plan.commands.length}` : said
     return journaled(shown === said ? said : `Seulement ${shown}`, opts, async () => {
       if (plan.inboxId) return applyInboxPlan(plan.inboxId, pick)
