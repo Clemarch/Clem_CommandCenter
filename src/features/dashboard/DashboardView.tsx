@@ -430,7 +430,8 @@ function AgendaBlock({ agenda, now, onOpen, onCalendar }: { agenda: Agenda; now:
           {agenda.free.map((f) => (
             <div key={f.start.toISOString()} className="absolute inset-y-1 rounded-md border border-dashed" style={{ left: pos(f.start), width: width(f.start, f.end), borderColor: 'var(--c-lv1)' }} />
           ))}
-          {agenda.items.map((it) => (
+          {/* V0.57 : la frise va de 8 h au soir, ce qui est en dehors reste dans la liste dessous */}
+          {agenda.items.filter((it) => it.end > agenda.dayStart && it.start < agenda.dayEnd).map((it) => (
             <button key={it.id + it.start.toISOString()} onClick={() => it.kind !== 'event' && onOpen(it.id)} aria-label={`${hm(it.start)} ${it.title}`} className="absolute inset-y-1 rounded-md" style={{ left: pos(it.start), width: width(it.start, it.end), background: it.kind === 'deadline' ? 'var(--c-lv3)' : it.kind === 'event' ? 'var(--c-ok)' : 'var(--c-accent)', opacity: it.program === 'soft' ? 0.45 : 0.85 }} />
           ))}
           {inDay && <div className="absolute inset-y-0 w-[2px] rounded bg-[#ff3b30]" style={{ left: pos(now) }} />}
