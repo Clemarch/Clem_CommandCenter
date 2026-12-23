@@ -39,10 +39,30 @@ export function placeNames(text: string): string[] {
 }
 
 export function guessProject(text: string, data: ProjectData): ProjectGuess | undefined {
+  const r = rankProjects(text, data)
+  return r.sure ? r.scored[0] : undefined
+}
+
+/**
+ * V0.60 : plusieurs projets possibles, du plus probable au moins probable (3 au plus). Quand le meilleur n'est pas
+ * sûr, on propose quand même les candidats sérieux au lieu de rien (ou d'un seul, faux) : à toi de choisir,
+ * ou de créer un projet. `sure` : le premier est assez sûr pour être proposé seul en premier.
+ */
+export function projectChoices(text: string, data: ProjectData, max = 3): { choices: ProjectGuess[]; sure: boolean } {
+  const { scored, sure } = rankProjects(text, data)
+  const best = scored[0]
+  if (!best) return { choices: [], sure: false }
+  // Un candidat sérieux : au moins un mot propre au projet, ou le tiers du meilleur
+  const choices = scored.filter((x, i) => i === 0 ? sure || x.score >= 0.75 : x.score >= 0.75 && x.score >= best.score * 0.3).slice(0, max)
+  return { choices, sure }
+}
+
+function rankProjects(text: string, data: ProjectData): { scored: ProjectGuess[]; sure: boolean } {
+  const none = { scored: [] as ProjectGuess[], sure: false }
   const projects = data.projects.filter((p) => !p.deletedAt && p.status !== 'done' && fitsProject(text, p))
-  if (!projects.length) return undefined
+  if (!projects.length) return none
   const asked = keywords(text)
-  if (!asked.length) return undefined
+  if (!asked.length) return none
   const strong = new Map<string, Set<string>>()
   const vocab = new Map<string, Set<string>>()
   const names = new Map<string, Set<string>>(), signature = new Map<string, Set<string>>()
@@ -91,11 +111,11 @@ export function guessProject(text: string, data: ProjectData): ProjectGuess | un
     return { project: p, score, words: hit }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score)
   const best = scored[0]
-  if (!best) return undefined
+  if (!best) return none
   // Assez sûr : le nom du projet (ou d'une étape), ou deux mots propres à ce projet ; et nettement devant le suivant
   // Un nom propre rare (« Rajadamnern ») suffit à lui seul : capitalisé dans le texte (hors premier mot), propre à ce projet
   const proper = new Set(keywords(text.split(/\s+/).slice(1).filter((w) => /^\p{Lu}/u.test(w)).join(' ')))
   const sure = best.score >= 2 || best.words.some((w) => proper.has(w) && w.length >= 7 && spread(w) === 1)
   const clear = !scored[1] || best.score >= scored[1].score * 2
-  return sure && clear ? best : undefined
+  return { scored, sure: sure && clear }
 }
