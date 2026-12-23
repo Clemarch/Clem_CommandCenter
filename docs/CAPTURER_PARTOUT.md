@@ -328,6 +328,7 @@ Il faut aussi redéployer le Worker de la boîte aux lettres (`worker/mailbox.js
 - L'**image de couverture**, décrite par Claude Haiku (environ 0,2 centime) dès que l'audio manque ou que la légende est courte : texte affiché à l'écran, plat, lieu, produit.
 - Instagram ferme la page au serveur : Claude cherche la publication sur le web (environ 2 centimes).
 - **Le récap (V0.55)** : Claude Haiku en tire un titre parlant et 3 à 8 puces utiles (sujet, lieu, prix, étapes, à retenir). C'est lui qui fait la note, avec la source (@compte et lien) : plus de légende recopiée ni de hashtags. Environ 0,1 centime.
+- **Format des notes (V0.57)** : titre lisible (« 3 réglages Safari d'iOS 27.3 », jamais « Reel de @compte »), « En bref » en une phrase, « À retenir », « Étapes » pour un tutoriel, « Pratique » pour un lieu. Les « abonne-toi, commente SAFARI » tiennent en une ligne « Appel de l'auteur ». La source (@compte, lien) s'affiche en fiche en haut de la note. Les anciennes notes restées brutes sont remises au propre toutes seules à l'ouverture des Notes, avec **Annuler**.
 
 ### Comment il range, sans consigne
 
@@ -350,6 +351,8 @@ Tu n'as rien à toucher pour que ce soit rangé. À l'ouverture du Cockpit (et t
 - **Avec une consigne claire** (« note ça pour la Thaïlande », « crée les tâches ») : c'est fait tout de suite, avec **Annuler**.
 - **Sans consigne, ou avec un mot** (« dessin ») : Jarvis prépare une proposition dans l'**Inbox** (« Jarvis propose » : projet, note, liste, tâche cochés d'avance). Un toucher sur **Tout faire**, ou décoche ce qui ne va pas.
 - **Les boutons Tâche, Note, Liste, Suivi** en dessous servent seulement si tu veux ranger toi-même, sans l'IA. Ils gardent le récap et la source, pas l'en-tête technique.
+
+Chaque carte de l'Inbox dit où en est Jarvis (V0.57) : **⏳ Jarvis analyse** (il rangera seul ce qui est clair), **⏸ En attente du réseau**, ou **✋ À toi** (il a fini : valide sa proposition, ou choisis toi-même).
 
 Une note déjà mal lue (l'écran « Voir cette publication dans l'appli », ou une note qui commence par « Jarvis --- [Reel Instagram… ») a un bouton **🔄 Relire la publication** : le lien est relu et la note devient le récap, dans le même projet. Annuler remet l'ancienne.
 

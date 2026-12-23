@@ -10,7 +10,7 @@ import { levelColor } from '../../ui/primitives'
 import { updateTask } from '../../domain/actions'
 import { estimateMinutes, fmtDuration } from '../../domain/rules/plan'
 import { isCritical } from '../../domain/rules/matrix'
-import { blocksOfDay, dropAt, firstFree, monthGrid, moveToDay, tasksOnDay, toSchedule, weekDays, type CalBlock } from '../../domain/rules/calendarView'
+import { blockBox, blocksOfDay, dropAt, eventOnDay, firstFree, GRID_END_H as END_H, gridStartHour, monthGrid, moveToDay, tasksOnDay, toSchedule, weekDays, type CalBlock } from '../../domain/rules/calendarView'
 import type { CalEvent } from '../../domain/rules/dashboard'
 import { isProgram, projectOfProgram } from '../../domain/program'
 import { useDrag, type DragItem, type DropTarget } from './useDrag'
@@ -20,8 +20,6 @@ export type CalMode = 'day' | '3days' | 'week' | 'month'
 const MODE_LABEL: Record<CalMode, string> = { day: 'Jour', '3days': '3 jours', week: 'Semaine', month: 'Mois' }
 const threeDays = (d: Date) => [0, 1, 2].map((i) => addDays(d, i))
 const KEY = 'cockpit.calMode'
-const START_H = 6
-const END_H = 24
 const ymd = (d: Date) => format(d, 'yyyy-MM-dd')
 const hm = (d: Date) => format(d, 'HH:mm')
 
@@ -126,8 +124,9 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
   const tiny = days.length > 3
   const gridCols = { gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }
   const PPM = week ? 0.75 : 1 // pixels par minute
-  const height = (END_H - START_H) * 60 * PPM
   const cols = days.map((d) => ({ day: d, ...blocksOfDay(tasks, events, d) }))
+  const START_H = gridStartHour(cols.flatMap((c) => c.blocks))
+  const height = (END_H - START_H) * 60 * PPM
   const top = (d: Date) => (d.getHours() * 60 + d.getMinutes() - START_H * 60) * PPM
   return (
     <div className="mt-2">
@@ -159,7 +158,7 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
         {/* Heures */}
         <div className="relative w-9 shrink-0" style={{ height }}>
           {Array.from({ length: END_H - START_H }, (_, i) => (
-            <span key={i} className="num absolute -translate-y-1/2 text-[10.5px] text-ink-3" style={{ top: i * 60 * PPM }}>{i ? `${START_H + i}h` : ''}</span>
+            <span key={i} className="num absolute -translate-y-1/2 text-[10.5px] text-ink-3" style={{ top: i * 60 * PPM }}>{START_H + i}h</span>
           ))}
         </div>
         <div className="relative grid flex-1 gap-px" style={gridCols}>
@@ -176,7 +175,7 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
                   onSlot(dropAt(c.day, START_H * 60 + (e.clientY - r.top) / PPM - 15))
                 }}>
                 {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} className="pointer-events-none absolute inset-x-0 border-t border-line" style={{ top: i * 60 * PPM }} />)}
-                {c.blocks.map((b) => <Block key={b.key} b={b} top={top(b.start)} h={Math.max(week ? 16 : 22, (b.end.getTime() - b.start.getTime()) / 60_000 * PPM)} compact={week} tiny={tiny} ppm={PPM} bind={bind} dragging={dragId === b.id} onOpen={onOpen} onResize={onResize} onEvent={onEvent} />)}
+                {c.blocks.map((b) => <Block key={b.key} b={b} {...blockBox(b, START_H, PPM, week ? 16 : 22)} compact={week} tiny={tiny} ppm={PPM} bind={bind} dragging={dragId === b.id} onOpen={onOpen} onResize={onResize} onEvent={onEvent} />)}
                 {hoverHere && (
                   <div className="pointer-events-none absolute inset-x-0.5 rounded-md border-2 border-dashed" style={{ top: (hoverTop - START_H * 60) * PPM, height: (dragged ? estimateMinutes(dragged) : 30) * PPM, borderColor: 'var(--c-accent)', background: 'color-mix(in srgb, var(--c-accent) 12%, transparent)' }}>
                     <span className="num ml-1 text-[11px] font-semibold text-accent">{String(Math.floor(hoverTop / 60)).padStart(2, '0')}:{String(hoverTop % 60).padStart(2, '0')}</span>
@@ -195,8 +194,8 @@ function DayGrid({ days, tasks, events, now, bind, dragId, hover, onOpen, onSlot
   )
 }
 
-function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize, onEvent }: {
-  b: CalBlock; top: number; h: number; compact: boolean; tiny?: boolean; ppm: number; bind: Bind; dragging: boolean
+function Block({ b, top, height, compact, tiny, ppm, bind, dragging, onOpen, onResize, onEvent }: {
+  b: CalBlock; top: number; height: number; compact: boolean; tiny?: boolean; ppm: number; bind: Bind; dragging: boolean
   onOpen: (id: string) => void; onResize?: (id: string, minutes: number) => void; onEvent?: (id: string) => void
 }) {
   // Étirer le bloc par sa poignée du bas : la durée change par quarts d'heure (V0.19)
@@ -204,7 +203,7 @@ function Block({ b, top, h, compact, tiny, ppm, bind, dragging, onOpen, onResize
   const rs = useRef<{ y0: number; base: number } | null>(null)
   const baseMin = Math.round((b.end.getTime() - b.start.getTime()) / 60_000)
   const snap = (dy: number) => Math.max(15, Math.round((baseMin + dy / ppm) / 15) * 15) - baseMin
-  if (extra) h = Math.max(16, (baseMin + extra) * ppm)
+  const h = extra ? Math.max(16, (baseMin + extra) * ppm) : height
   const color = b.kind === 'event' ? 'var(--c-ok)' : b.kind === 'deadline' ? 'var(--c-lv3)' : taskColor(b.task)
   const width = `calc(${100 / b.lanes}% - 2px)`
   const left = `calc(${(100 / b.lanes) * b.lane}% + 1px)`
@@ -252,7 +251,7 @@ function MonthGrid({ month, tasks, events, now, bind, dragId, hover, onDay }: { 
       <div className="mt-1 grid grid-cols-7 gap-px overflow-hidden rounded-xl bg-line">
         {weeks.flat().map((d) => {
           const list = tasksOnDay(tasks, d)
-          const evs = events.filter((e) => isSameDay(new Date(e.start), d) || (e.allDay && new Date(e.start) <= d && new Date(e.end) > d))
+          const evs = events.filter((e) => eventOnDay(e, d))
           const isHover = hover?.day === ymd(d) && dragId
           return (
             <div key={ymd(d)} data-drop-day={ymd(d)} onClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; onDay(d) }}

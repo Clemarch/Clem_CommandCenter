@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../db/types'
-import { blocksOfDay, dropAt, firstFree, layoutLanes, monthGrid, moveToDay, taskHasClock, toSchedule, weekDays } from './calendarView'
+import { blockBox, blocksOfDay, dropAt, eventOnDay, firstFree, gridStartHour, layoutLanes, monthGrid, moveToDay, taskHasClock, toSchedule, weekDays } from './calendarView'
 
 const NOW = new Date(2026, 11, 8, 10, 0) // mardi 8 déc. 2026
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -35,6 +35,27 @@ describe('vue calendrier', () => {
     const b = (h: number, e: number) => ({ key: `${h}`, id: `${h}`, kind: 'event' as const, title: '', start: new Date(2026, 11, 8, h), end: new Date(2026, 11, 8, e) })
     const out = layoutLanes([b(9, 11), b(10, 12), b(13, 14)])
     expect(out.map((x) => [x.lane, x.lanes])).toEqual([[0, 2], [1, 2], [0, 1]])
+  })
+  it('grille : elle s’ouvre à 6 h, ou plus tôt si un événement commence la nuit', () => {
+    const start = (...ev: Array<[string, string]>) => gridStartHour(blocksOfDay([], ev.map(([start, end], i) => ({ id: `n${i}`, title: 'x', start, end })), NOW).blocks)
+    expect(start()).toBe(6)
+    expect(start([at(8, 10), at(8, 11)])).toBe(6)
+    expect(start([at(8, 1, 30), at(8, 2, 30)], [at(8, 2), at(8, 3)])).toBe(1)
+    // Commencé la veille : montré depuis minuit s'il finit dans la nuit, coupé en haut de grille s'il finit le matin
+    expect(start([at(7, 22), at(8, 2)])).toBe(0)
+    expect(start([at(7, 22), at(8, 9)])).toBe(6)
+  })
+  it('un bloc ne sort jamais de la grille', () => {
+    const box = (s: string, e: string, from = 6) => blockBox({ start: new Date(s), end: new Date(e) }, from, 1, 22)
+    expect(box(at(8, 1, 30), at(8, 2, 30), 1)).toEqual({ top: 30, height: 60 })
+    expect(box(at(8, 0), at(8, 9))).toEqual({ top: 0, height: 180 })
+    expect(box(at(8, 23, 30), at(9, 0, 30))).toEqual({ top: 1050, height: 30 })
+    expect(box(at(8, 23, 50), at(9, 0, 20))).toEqual({ top: 1058, height: 22 })
+  })
+  it('mois : un événement qui passe minuit compte sur ses deux jours', () => {
+    const e = { start: at(8, 22), end: at(9, 2) }
+    expect([7, 8, 9, 10].map((d) => eventOnDay(e, new Date(2026, 11, d)))).toEqual([false, true, true, false])
+    expect(eventOnDay({ start: at(8, 22), end: at(9, 0) }, new Date(2026, 11, 9))).toBe(false)
   })
   it('semaine et mois', () => {
     expect(weekDays(NOW)[0].getDay()).toBe(1)

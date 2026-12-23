@@ -29,6 +29,8 @@ export interface CalBlock {
   task?: Task
   where?: string
   calendar?: string
+  /** Événement commencé la veille : son début affiché (minuit) n'est pas son vrai début. */
+  sinceBefore?: boolean
 }
 
 const live = (t: Task) => !t.deletedAt && (t.status === 'active' || t.status === 'drift')
@@ -59,7 +61,7 @@ export function blocksOfDay(tasks: Task[], events: CalEvent[], day: Date): { blo
     const end = new Date(e.end)
     if (end <= d0 || start > d1) continue
     if (e.allDay) { allDay.push(e); continue }
-    raw.push({ key: `e:${e.id}:${e.start}`, id: e.id, kind: 'event', title: e.title, start: start < d0 ? d0 : start, end: end > d1 ? d1 : end, where: e.location || undefined, calendar: e.calendar })
+    raw.push({ key: `e:${e.id}:${e.start}`, id: e.id, kind: 'event', title: e.title, start: start < d0 ? d0 : start, end: end > d1 ? d1 : end, where: e.location || undefined, calendar: e.calendar, ...(start < d0 ? { sinceBefore: true } : {}) })
   }
   return { blocks: layoutLanes(raw), allDay, dated: dated.sort((a, b) => focusScore(b, day) - focusScore(a, day)) }
 }
@@ -86,6 +88,36 @@ export function layoutLanes(raw: Omit<CalBlock, 'lane' | 'lanes'>[]): CalBlock[]
   }
   if (group.length) flush()
   return out
+}
+
+/** La grille s'ouvre à 6 h quand rien ne se passe la nuit. */
+export const GRID_START_H = 6
+export const GRID_END_H = 24
+
+/**
+ * Première heure de la grille : 6 h, ou plus tôt si un bloc commence avant (V0.57).
+ * Un événement de la veille qui déborde sur la matinée (vol de nuit) est coupé en haut de la grille au lieu de l'allonger.
+ */
+export function gridStartHour(blocks: CalBlock[]): number {
+  return Math.min(GRID_START_H, ...blocks
+    .filter((b) => !(b.sinceBefore && b.end.getTime() > dropAt(b.start, GRID_START_H * 60).getTime()))
+    .map((b) => b.start.getHours()))
+}
+
+/** Place d'un bloc dans la grille, en pixels : il ne sort jamais ni par le haut ni par le bas (V0.57). */
+export function blockBox(b: Pick<CalBlock, 'start' | 'end'>, startHour: number, ppm: number, minHeight: number): { top: number; height: number } {
+  const full = (GRID_END_H - startHour) * 60 * ppm
+  const from = (b.start.getHours() * 60 + b.start.getMinutes() - startHour * 60) * ppm
+  const to = Math.min(full, from + (b.end.getTime() - b.start.getTime()) / 60_000 * ppm)
+  const top = Math.max(0, Math.min(from, full - minHeight))
+  return { top, height: Math.max(minHeight, to - top) }
+}
+
+/** Un événement touche ce jour : il y commence, ou il a commencé avant et n'est pas fini. */
+export function eventOnDay(e: Pick<CalEvent, 'start' | 'end'>, day: Date): boolean {
+  const start = new Date(e.start)
+  const d0 = startOfDay(day)
+  return isSameDay(start, day) || (start < d0 && new Date(e.end) > d0)
 }
 
 /** Les 7 jours de la semaine (lundi d'abord). */

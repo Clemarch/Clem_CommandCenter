@@ -24,6 +24,7 @@ import { canRecord, recordVoice, type VoiceTake } from '../../lib/voice'
 import { triageNote, type NoteTriage } from '../../domain/notes/triage'
 import { tidyable } from '../../domain/notes/notebook'
 import { rereadLink } from '../../domain/notes/reread'
+import { needsRepair, noteSource } from '../../domain/notes/recap'
 import { haptic } from '../../lib/haptic'
 import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
@@ -65,6 +66,21 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
   useEffect(() => {
     if (note && !counted.current) { counted.current = true; void noteOpened(note.id) }
     if (note && !loaded.current) { setTitle(note.title); setBody(note.body); if (!note.body.trim()) setEditing(true); loaded.current = true }
+  }, [note])
+
+  // V0.57 : une note de Reel restée brute (ou réduite à l'écran de connexion d'Instagram) est remise au propre à l'ouverture
+  const repairing = useRef(false)
+  useEffect(() => {
+    if (!note || repairing.current || !needsRepair(note)) return
+    repairing.current = true
+    void (async () => {
+      const [{ repairSharedNote }, { aiEndpoint }] = await Promise.all([import('../../domain/notes/recap'), import('../../domain/jarvis/run')])
+      const r = await repairSharedNote(note.id, await aiEndpoint()).catch(() => null)
+      if (!r) return
+      const fresh = await db.notes.get(note.id)
+      if (fresh) { setTitle(fresh.title); setBody(fresh.body) }
+      toast.show(`Note remise au propre : ${r.title}`, { undo: async () => { await r.undo(); const n = await db.notes.get(note.id); if (n) { setTitle(n.title); setBody(n.body) } } })
+    })()
   }, [note])
 
   // Sauvegarde automatique (débounce 600 ms) + recalcul des liens
@@ -305,7 +321,23 @@ export function NoteEditor({ id: initialId, projectId }: { id?: string; projectI
           />
         ) : (
           <div className={`mt-2 text-[16.5px] leading-relaxed ${filesFirst && note?.attachmentIds.length ? 'min-h-16' : 'min-h-[30dvh]'}`} onClick={(e) => { if (e.target === e.currentTarget) editAt() }}>
-            {body.trim() ? <RichText text={body} onCheck={(l) => setBody((b) => toggleCheckAt(b, l))} onEdit={editAt} /> : <p className="text-ink-3" onClick={() => editAt()}>Touche pour écrire…</p>}
+            {(() => {
+              // V0.57 : note tirée d'un Reel, d'une publication ou d'une page : la source en fiche, en tête
+              const src = body.trim() ? noteSource(body) : null
+              if (!src) return null
+              const label = src.kind === 'reel' ? 'Reel Instagram' : src.kind === 'post' ? 'Publication Instagram' : (() => { try { return new URL(src.url).hostname.replace(/^www\./, '') } catch { return 'Page web' } })()
+              return (
+                <a href={src.url} target="_blank" rel="noreferrer" className="mb-3 flex items-center gap-3 rounded-2xl bg-bg-2 px-3.5 py-2.5 active:opacity-70" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-[22px]" aria-hidden>{src.kind === 'web' ? '🔗' : src.kind === 'reel' ? '🎬' : '🖼️'}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[12px] font-semibold uppercase tracking-wide text-ink-3">{label}</span>
+                    <span className="block truncate text-[15px] font-semibold text-ink-1">{src.author ?? 'Voir la source'}</span>
+                  </span>
+                  <span className="text-[14px] font-semibold text-accent">Ouvrir ↗</span>
+                </a>
+              )
+            })()}
+            {body.trim() ? <RichText text={noteSource(body)?.rest ?? body} onCheck={(l) => setBody((b) => toggleCheckAt(b, l))} onEdit={editAt} /> : <p className="text-ink-3" onClick={() => editAt()}>Touche pour écrire…</p>}
           </div>
         )}
         {editing && focused && <FormatBar target={ta} onApply={apply} onDone={() => { ta.current?.blur(); setEditing(false) }} />}
