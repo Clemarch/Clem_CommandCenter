@@ -74,6 +74,7 @@ Si un jour ça manque vraiment, la bonne solution sera une **adresse de transfer
 Accueil › **Calendrier** (à côté de « Aujourd'hui » et « Tâches ») :
 
 - **Jour, Semaine, Mois**, flèches ‹ › et « Revenir à aujourd'hui ». Les tâches à heure précise, les deadlines (⚑) et les événements de l'iPhone (en vert) sont au même endroit ; une ligne rouge marque l'heure.
+- **La nuit** : la grille s'ouvre à 6 h, et plus tôt les jours où un événement commence avant. Les heures sont celles du fuseau de l'iPhone : un concert à 20h à Paris s'affiche à 2h à Bangkok.
 - **Glisser une tâche** : appui long (un tiers de seconde) sur une tâche, puis glisse-la vers un créneau. Elle est calée au quart d'heure près, avec Annuler. En vue Mois, glisse-la vers un autre jour (elle garde son heure). La page défile toute seule près des bords.
 - **À caler** : la barre collée en haut liste les tâches sans heure qui comptent (en retard, du jour, importantes, critiques). Glisse-les dans la grille, ou relâche une tâche sur cette barre pour lui retirer son heure.
 - **Toucher un créneau vide** : choisis la tâche à y caler. Sous la journée, « Prochain créneau libre d'1 h » en un toucher. « Jarvis, organise » propose un plan.
