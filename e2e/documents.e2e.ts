@@ -24,13 +24,18 @@ test('V0.52 : un planning et une facture vivent dans Documents, pas en notes vid
   await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Utile maintenant' })).toContainText('Planning cuisine')
   await expect(page.getByRole('region', { name: 'Sans projet' })).toContainText('à payer')
+  // Chaque bouton dit ce qu'il fait, et Jarvis s'ouvre avec le document cité
+  await expect(page.getByRole('region', { name: 'Utile maintenant' }).getByRole('button', { name: 'Ouvrir le PDF' })).toBeVisible()
+  await page.getByRole('region', { name: 'Utile maintenant' }).getByRole('button', { name: 'Demander à Jarvis' }).click()
+  await expect(page.getByRole('dialog', { name: 'Jarvis' })).toContainText('Planning cuisine')
+  await page.getByRole('button', { name: 'Fermer' }).click()
   // Recherche dans le texte du PDF
   await page.getByPlaceholder('Rechercher dans les documents').fill('plomberie')
   await expect(page.getByText('Facture EDF')).toBeHidden()
   await page.getByRole('region', { name: 'Cuisine' }).getByRole('button').click()
   // La fiche : dates, puis proposition à cocher dans la conversation
   await expect(page.getByRole('list', { name: 'Dates du document' })).toContainText('Plomberie')
-  await page.getByRole('button', { name: 'Agenda', exact: true }).click()
+  await page.getByRole('button', { name: 'Ajouter ses dates à l’agenda' }).click()
   await page.getByRole('button', { name: 'Tout appliquer' }).click()
   await expect(page.getByText(/Plomberie/).last()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Tout appliquer' })).toBeHidden()

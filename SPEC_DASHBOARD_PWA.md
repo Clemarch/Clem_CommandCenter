@@ -107,7 +107,7 @@ Les ajouts de la v7 sont signalés par **[v7]**.
 ## [v11] V0.5 : Voir (accueil tableau de bord)
 
 - **L'onglet Cockpit devient un tableau de bord** (`src/features/dashboard/DashboardView.tsx`), règles pures et testées dans `src/domain/rules/dashboard.ts`. L'ancienne liste par sections reste à un tap : « Toutes les tâches ».
-- **Introduction** en lignes courtes (V0.60) : quand à gauche, quoi à droite : le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste. Écrite sur l'iPhone, sans appel à l'IA ; toucher une tâche l'ouvre.
+- **Introduction** en lignes courtes (V0.61) : quand à gauche, quoi à droite : le moment en cours, le suivant, les deux tâches qui comptent ; le soir, ce qui est fait et ce qui reste. Écrite sur l'iPhone, sans appel à l'IA ; toucher une tâche l'ouvre.
 - **Agenda du jour** : frise 8 h–20 h, tâches à heure précise (30 min par défaut), deadlines du jour, créneaux libres d'au moins 1 h, trait rouge « maintenant ». Les événements iOS arrivent en V0.6.
 - **Focus du jour** : 3 tâches au plus (dont un seul fil continu), choisies par la pression de la matrice, l'échéance et le retard.
 - **Radar** : deadlines à moins de 72 h, retards importants, reports en série, fils oubliés, projets figés depuis 14 jours ou proches de leur fin, séries en danger, Inbox qui traîne, tâches à la dérive.
@@ -326,6 +326,9 @@ Affichage : total + « cette semaine » + « ce mois » (simples compteurs). Obj
 | **Urg. seul** | *Aujourd'hui* pendant la fenêtre | 1 alarme au début de la fenêtre | — | Archivage doux en `ghost` (restaurable), toast d'information |
 | **Ni l'un ni l'autre** | *Bientôt*, puis *À la dérive* | Pas d'alarme (liste Rappels sans heure) | Après 3 reports : passe en `drift` (section repliée) ; proposition « → liste » | — |
 
+- **Échéance lointaine** (`quietUntil`) : sans date de retour choisie et sous le niveau « Urgent », une tâche datée attend dans *Prévu plus tard* (ou *Bientôt*, la dernière semaine) et remonte dans *Aujourd'hui* 3 jours avant sa date (mineure, utile), 7 jours (importante) ou 14 jours (critique). « Organiser ma journée » suit la même règle ; dans Rappels, l'alarme quotidienne des importantes commence ce jour-là, à 9 h.
+- **Fils continus** : un fil sans séance depuis son délai est **en retard** partout (accueil, liste, widget, Jarvis). L'accueil a une carte à part sous les tâches : le *fil du jour* (un autre chaque jour parmi ceux qui attendent) et une jauge par fil. Les fils ne prennent plus de place dans la liste du jour.
+- **Fils dans Rappels** : chaque fil a un rappel daté du jour où il passe en attente (10 h, 13 h, 16 h ou 19 h selon le fil), qui resonne chaque jour tant qu'il attend. Identifiant `ccid:<fil>.s<tour>` : cocher le rappel note une séance, et le tour suivant est un nouveau rappel.
 - **Drift** (à la dérive) = tâche toujours vivante, hors du champ de vision principal, revue en 1 geste.
 - **Ghost** = archivée en douceur, invisible sauf filtre « Fantômes », restaurable à tout moment.
 

@@ -14,6 +14,7 @@ import { MeetingCard } from './MeetingCard'
 import { DebriefCard } from './DebriefCard'
 import { SleepCard } from './SleepCard'
 import { DupeCard } from './DupeCard'
+import { ThreadsCard } from './ThreadsCard'
 import { ContextCard } from './ContextCard'
 import { DayLoadCard } from './LoadCard'
 import { useNav } from '../../app/nav'
@@ -128,11 +129,12 @@ export function DashboardView() {
   const view = useMemo(() => {
     const { tasks, projects, resolutions, entries, inbox } = data
     const live = tasks.filter((t) => t.status === 'active' || t.status === 'drift')
-    const today = focusOfDay(live, now, 60)
+    // Les fils ont leur carte (ThreadsCard) : la liste du jour ne garde que les tâches
+    const today = focusOfDay(live.filter((t) => t.kind === 'task'), now, 60)
     const focus = today.slice(0, 3)
     const agenda = agendaOfDay(live, now, { events: data.events })
     const oldest = inbox.map((i) => i.createdAt).sort()[0]
-    const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
+    const r = radar({ tasks, projects, resolutions, entries, inboxOldest: oldest, now }).filter((x) => !x.key.startsWith('thr:') && !focus.some((f) => x.target.id === f.id && x.tone !== 'alert'))
     const review = dayReview(tasks, resolutions, entries, now)
     const tomorrow = live.filter((t) => t.kind === 'task' && t.dueAt && isSameDay(new Date(t.dueAt), addDays(now, 1))).length
     const pick = nowPick(live, data.events, now, pace)
@@ -189,14 +191,15 @@ export function DashboardView() {
     load: part !== 'evening' && <DayLoadCard key="load" tasks={data.tasks} events={data.events} now={now} />,
     agenda: <AgendaBlock key="agenda" agenda={view.agenda} now={now} onOpen={(id) => push({ kind: 'task', id })} onCalendar={() => setSeg('calendar')} />,
     focus: <TodayBlock key="focus" tasks={part === 'day' && data.nowCard ? view.today.filter((t) => t.id !== (view.pick?.task ?? view.focus[0])?.id) : view.today} title={part === 'day' ? (data.nowCard ? 'ENSUITE' : 'AUJOURD’HUI') : part === 'evening' ? 'ENCORE OUVERT' : 'AUJOURD’HUI'} projects={data.projects} now={now} onAll={() => setSeg('tasks')} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
+    threads: <ThreadsCard key="threads" tasks={data.tasks} now={now} onDone={a.complete} onOpen={a.open} onSnooze={a.setSnoozing} />,
     radar: <RadarBlock key="radar" items={view.radar} onGo={goRadar} />,
     projects: <ProjectsBlock key="projects" cards={view.projects} onOpen={(id) => push({ kind: 'project', id })} onAll={() => { setPane('projects'); setTab('lists') }} />,
     streaks: <StreaksBlock key="streaks" cards={view.streaks} onPlus={plus} onAll={() => setTab('suivi')} />,
   }
   // Les tâches d'abord (V0.15) : le voyage, l'agenda et les événements à confirmer viennent juste après
-  const order = part === 'morning' ? ['sleep', 'meeting', 'debrief', 'focus', 'dupes', 'context', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : part === 'day' ? ['debrief', 'meeting', 'sleep', 'now', 'focus', 'dupes', 'load', 'context', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
-    : ['debrief', 'meeting', 'review', 'focus', 'dupes', 'context', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
+  const order = part === 'morning' ? ['sleep', 'meeting', 'debrief', 'focus', 'threads', 'dupes', 'context', 'mail', 'load', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : part === 'day' ? ['debrief', 'meeting', 'sleep', 'now', 'focus', 'threads', 'dupes', 'load', 'context', 'mail', 'trip', 'agenda', 'calout', 'radar', 'projects', 'streaks']
+    : ['debrief', 'meeting', 'review', 'focus', 'threads', 'dupes', 'context', 'mail', 'trip', 'calout', 'streaks', 'radar', 'projects']
 
   return (
     <>
@@ -281,7 +284,7 @@ export function DashboardView() {
   )
 }
 
-/** V0.60 : l'introduction en lignes courtes : quand à gauche, quoi à droite. Une tâche s'ouvre au toucher. */
+/** V0.61 : l'introduction en lignes courtes : quand à gauche, quoi à droite. Une tâche s'ouvre au toucher. */
 function Intro({ lines, waiting, onTask, onDecide }: { lines: IntroLine[]; waiting: number; onTask: (id: string) => void; onDecide: () => void }) {
   const row = 'grid w-full grid-cols-[104px_1fr] items-baseline py-1.5 text-left'
   const when = 'text-[14px]'

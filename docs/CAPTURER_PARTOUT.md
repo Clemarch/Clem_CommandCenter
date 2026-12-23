@@ -354,6 +354,8 @@ Tu n'as rien à toucher pour que ce soit rangé. À l'ouverture du Cockpit (et t
 
 Chaque carte de l'Inbox dit où en est Jarvis (V0.57) : **⏳ Jarvis analyse** (il rangera seul ce qui est clair), **⏸ En attente du réseau**, ou **✋ À toi** (il a fini : valide sa proposition, ou choisis toi-même).
 
+**Le projet n'est jamais imposé (V0.60)** : quand Jarvis hésite, il montre les projets possibles en boutons (le plus probable d'abord), « Autre… » pour tous les voir et « ＋ Nouveau projet ». Dans une proposition de l'Inbox, la ligne « Projet : … · Changer » permet d'en choisir un autre avant de valider.
+
 Une note déjà mal lue (l'écran « Voir cette publication dans l'appli », ou une note qui commence par « Jarvis --- [Reel Instagram… ») a un bouton **🔄 Relire la publication** : le lien est relu et la note devient le récap, dans le même projet. Annuler remet l'ancienne.
 
 ### Ton raccourci actuel (Rappels › Scriptable) affiche « Scriptable could not present this interaction »

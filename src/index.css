@@ -52,7 +52,7 @@
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --nav-h: 64px;
-  /* V0.60 : bas de la bande opaque du haut ; le contenu et les barres collantes commencent dessous */
+  /* V0.61 : bas de la bande opaque du haut ; le contenu et les barres collantes commencent dessous */
   --top: calc(var(--sat) + 12px);
 }
 
@@ -109,7 +109,7 @@
 }
 
 @layer components {
-  /* V0.60 : dans une app installée, iOS 26 et 27 floutent ce qui passe en haut de l'écran, jusque sous la barre d'état.
+  /* V0.61 : dans une app installée, iOS 26 et 27 floutent ce qui passe en haut de l'écran, jusque sous la barre d'état.
      Ils y renoncent si un élément fixé en haut, pleine largeur, de plus de 10 px et de couleur unie, couvre le bord.
      Ne pas lui donner de transparence, de backdrop-filter ni de display: none : le flou reviendrait. */
   .top-edge {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Project, Resolution, ResolutionEntry, Task } from '../../db/types'
 import { activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, introLines, leftForToday, radar, streakCards } from './dashboard'
+import { planDay } from './plan'
 
 const NOW = new Date(2026, 11, 7, 10, 0) // lundi 7 déc. 2026 10:00
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -43,6 +44,15 @@ describe('focus du jour', () => {
   })
 })
 
+describe('échéance lointaine', () => {
+  it('ni dans les tâches du jour, ni dans le plan de la journée', () => {
+    const far = task({ id: 'far', importance: 2, urgency: 1, hardDeadline: new Date(2027, 0, 31, 12).toISOString() })
+    const near = task({ id: 'near', importance: 2, urgency: 1, hardDeadline: new Date(2026, 11, 12, 12).toISOString() })
+    expect(focusOfDay([far, near], NOW, 10).map((t) => t.id)).toEqual(['near'])
+    expect(planDay([far, near], NOW).blocks.map((b) => b.taskId)).toEqual(['near'])
+  })
+})
+
 describe('agenda du jour', () => {
   it('heures précises seulement, créneaux libres d’au moins 1 h jusqu’à 20 h', () => {
     const tasks = [
@@ -76,7 +86,7 @@ describe('radar', () => {
     })
     expect(r[0]).toMatchObject({ key: 'dl:imp', tone: 'alert' })
     expect(r.map((x) => x.key)).toEqual(expect.arrayContaining(['thr:photos', 'stk:r1', 'inbox']))
-    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('6 j sans séance')
+    expect(r.find((x) => x.key === 'thr:photos')!.detail).toBe('en retard, 6 j sans séance')
     expect(r.some((x) => x.key === 'prj:p1')).toBe(false) // une tâche touchée il y a 6 jours
   })
   it('projet figé depuis 14 jours', () => {
@@ -119,7 +129,7 @@ describe('projets, suivis, bilan', () => {
     expect(introLines({ part: 'evening', focus: [], agenda: agendaOfDay([], evening), review, now: evening }).map((l) => `${l.when} : ${l.text}`))
       .toEqual(['Fait : 1 tâche, Sport', 'Reste : 2 tâches'])
   })
-  it('V0.60 introduction : le moment, la suite, puis deux tâches au plus, chacune avec son échéance', () => {
+  it('V0.61 introduction : le moment, la suite, puis deux tâches au plus, chacune avec son échéance', () => {
     const now = new Date(2026, 11, 23, 15, 48)
     const iso = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).toISOString()
     const events = [
@@ -139,7 +149,7 @@ describe('projets, suivis, bilan', () => {
       ['Avant 20h', 'Réserver la voiture', false, 'car'],
     ])
   })
-  it('V0.60 introduction : une tâche déjà à l’agenda n’est pas répétée, une journée vide ne donne rien', () => {
+  it('V0.61 introduction : une tâche déjà à l’agenda n’est pas répétée, une journée vide ne donne rien', () => {
     const t = task({ id: 'a', title: 'Appeler', dueAt: at(7, 15) })
     const review = dayReview([], [], [], NOW)
     expect(introLines({ part: 'morning', focus: [t], agenda: agendaOfDay([t], NOW), review, now: NOW }).map((l) => l.when)).toEqual(['À 15h'])

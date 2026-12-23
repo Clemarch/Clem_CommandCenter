@@ -33,6 +33,51 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   return r
 }
 
+/** V0.60 : le projet de destination d'une proposition (existant, ou créé par elle). */
+export function planProject(cmds: Command[]): { id?: string; newName?: string } | null {
+  const made = cmds.find((c): c is Extract<Command, { kind: 'project' }> => c.kind === 'project')
+  const into = cmds.find((c) => (c.kind === 'note' || c.kind === 'task' || c.kind === 'list') && (c.projectId || c.newProject)) as { projectId?: string; newProject?: boolean } | undefined
+  if (!into) return null
+  return into.projectId ? { id: into.projectId } : made ? { newName: made.name } : null
+}
+
+/**
+ * V0.60 : changer le projet d'une proposition avant de la valider (Jarvis hésitait, ou s'est trompé) :
+ * un projet existant, ou un nouveau à créer. Les éléments rangés dans l'ancien projet suivent.
+ */
+export function retargetCommands(cmds: Command[], to: { id: string } | { newName: string }): Command[] {
+  const from = planProject(cmds)
+  const withoutMade = cmds.filter((c) => c.kind !== 'project' || !from?.newName || c.name !== from.newName)
+  const moved = withoutMade.map((c) => {
+    if (c.kind !== 'note' && c.kind !== 'task' && c.kind !== 'list') return c
+    const inOld = from?.id ? c.projectId === from.id : c.newProject && !c.projectId
+    if (from && !inOld) return c
+    const { newProject: _n, projectId: _p, ...rest } = c
+    return 'id' in to ? { ...rest, projectId: to.id } as Command : { ...rest, newProject: true } as Command
+  })
+  return 'id' in to ? moved : [{ kind: 'project', name: to.newName }, ...moved]
+}
+
+/** V0.60 : les projets possibles pour un élément de l'Inbox (3 au plus), d'après ce que chaque projet contient. */
+export async function inboxProjectChoices(text: string): Promise<Array<{ id: string; name: string; emoji?: string }>> {
+  const db = currentDb()
+  const { projectChoices } = await import('../projectGuess')
+  const [projects, tasks, notes, lists, listItems] = await Promise.all([
+    db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), db.tasks.filter((t) => !t.deletedAt && !!t.projectId).toArray(),
+    db.notes.filter((n) => !n.deletedAt && !!n.projectId).toArray(), db.lists.filter((l) => !l.deletedAt && !!l.projectId).toArray(), db.listItems.toArray(),
+  ])
+  return projectChoices(text, { projects, tasks, notes, lists, listItems }).choices.map((g) => ({ id: g.project.id, name: g.project.name, emoji: g.project.emoji }))
+}
+
+export async function retargetInboxPlan(itemId: string, to: { id: string } | { newName: string }): Promise<void> {
+  const db = currentDb()
+  const item = await db.inbox.get(itemId)
+  if (!item?.aiPlan) return
+  const commands = retargetCommands(item.aiPlan.commands as Command[], to)
+  const ctx = await buildCtx()
+  await db.inbox.update(itemId, { aiPlan: { ...item.aiPlan, commands, lines: commands.map((x) => summarize([x], ctx)), summary: summarize(commands, ctx) }, updatedAt: nowIso() })
+}
+
 /** V0.28 : actions cochées + ce dont elles dépendent (liste ou projet « à créer » décochés par erreur). */
 export function withDeps(all: Command[], pick: number[]): Command[] {
   const keep = new Set(pick)
