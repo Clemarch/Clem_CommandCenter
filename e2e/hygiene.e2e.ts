@@ -15,7 +15,7 @@ test('Suivi : changements préparés par Jarvis, à cocher', async ({ page }) =>
     hygieneReview: 'j1',
   })
   await page.getByRole('navigation').getByRole('button', { name: 'Suivi' }).click()
-  await expect(page.getByText('À valider · 2 changements préparés par Jarvis')).toBeVisible()
+  await expect(page.getByText('À valider · 2 changements proposés par Jarvis')).toBeVisible()
   await page.getByText('À valider').scrollIntoViewIfNeeded()
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
   await page.getByRole('checkbox').first().uncheck()

@@ -13,7 +13,7 @@
 import { currentDb, getMeta, setMeta } from '../actions'
 import { nowIso, uid } from '../../lib/ids'
 import type { Command, Ctx } from './parse'
-import type { Level, Task } from '../../db/types'
+import type { Level, Note, NoteLink, Project, Task } from '../../db/types'
 import type { Finding } from '../rules/checkups'
 import type { Autonomy, JarvisResult, PendingPlan } from './run'
 import type { JournalEntry } from './journal'
@@ -43,6 +43,9 @@ export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'd
   for (const c of commands) {
     // V0.46.2 : la santé des données ne découpe plus jamais une tâche (trop d'étapes, sans intérêt) : seulement à ta demande
     if (c.kind === 'breakdown') continue
+    // V0.57 : relier une note à une tâche ou à une autre note n'est pas de l'hygiène (les liens se calculent seuls) ;
+    // seul « ranger dans un projet » reste
+    if (c.kind === 'link' && c.b.type !== 'project') continue
     if (c.kind === 'edit' && c.patch.urgency !== undefined) {
       const t = byId.get(c.taskId)
       const date = c.patch.dueAt ?? c.patch.hardDeadline ?? t?.dueAt ?? t?.hardDeadline
@@ -55,6 +58,75 @@ export function tameFixes(commands: Command[], tasks: Array<Pick<Task, 'id' | 'd
   }
   return out
 }
+
+/** Ce qu'il faut pour savoir si une proposition est déjà faite. */
+export interface ReviewData { tasks: Task[]; notes: Note[]; projects: Project[]; links: NoteLink[] }
+export type ReviewState = 'todo' | 'done' | 'gone'
+
+const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+
+/**
+ * V0.57 : où en est une proposition aujourd'hui. « done » : c'est déjà le cas (fait à la main, ou par une autre
+ * proposition) ; « gone » : l'objet a été supprimé ou fini. Seules les « todo » se cochent et s'appliquent :
+ * valider deux fois, ou valider ce qui est déjà fait, ne crée jamais de doublon.
+ */
+export function commandState(c: Command, d: ReviewData): ReviewState {
+  const task = (id: string) => d.tasks.find((t) => t.id === id && !t.deletedAt)
+  const note = (id: string) => d.notes.find((n) => n.id === id && !n.deletedAt)
+  const project = (id: string) => d.projects.find((p) => p.id === id && !p.deletedAt)
+  const openTask = (id: string) => { const t = task(id); return t && t.status !== 'done' ? t : undefined }
+  switch (c.kind) {
+    case 'link': {
+      const a = c.a.type === 'task' ? openTask(c.a.id) : note(c.a.id)
+      if (!a) return 'gone'
+      if (c.b.type === 'project') return !project(c.b.id) ? 'gone' : a.projectId === c.b.id ? 'done' : 'todo'
+      const b = c.b.type === 'task' ? task(c.b.id) : note(c.b.id)
+      if (!b) return 'gone'
+      return d.links.some((l) => (l.fromId === c.a.id && l.toId === c.b.id) || (l.fromId === c.b.id && l.toId === c.a.id)) ? 'done' : 'todo'
+    }
+    case 'moveNote': { const n = note(c.noteId); return !n ? 'gone' : (n.projectId ?? null) === c.projectId ? 'done' : 'todo' }
+    case 'noteEdit': {
+      const n = note(c.noteId)
+      if (!n) return 'gone'
+      const same = (c.title === undefined || n.title === c.title) && (c.projectId === undefined || (n.projectId ?? null) === c.projectId) && (c.append === undefined || n.body.includes(c.append.trim()))
+      return same ? 'done' : 'todo'
+    }
+    case 'edit': {
+      const t = openTask(c.taskId)
+      if (!t) return 'gone'
+      const p = c.patch as Record<string, unknown>
+      const cur = t as unknown as Record<string, unknown>
+      const keys = Object.keys(p).filter((k) => k !== 'addDetails')
+      const same = keys.length > 0 && keys.every((k) => (p[k] ?? null) === (cur[k] ?? null)) && (p.addDetails === undefined || (t.details ?? '').includes(String(p.addDetails).trim()))
+      return same ? 'done' : 'todo'
+    }
+    case 'snooze': case 'complete': return openTask(c.taskId) ? 'todo' : 'gone'
+    case 'task': return d.tasks.some((t) => !t.deletedAt && t.status !== 'done' && norm(t.title) === norm(c.title) && (t.projectId ?? null) === (c.projectId ?? null)) ? 'done' : 'todo'
+    case 'project': return d.projects.some((p) => !p.deletedAt && norm(p.name) === norm(c.name)) ? 'done' : 'todo'
+    case 'projectEdit': return project(c.projectId) ? 'todo' : 'gone'
+    default: return 'todo'
+  }
+}
+
+export async function loadReviewData(): Promise<ReviewData> {
+  const db = currentDb()
+  const [tasks, notes, projects, links] = await Promise.all([db.tasks.toArray(), db.notes.toArray(), db.projects.toArray(), db.noteLinks.toArray()])
+  return { tasks, notes, projects, links }
+}
+
+/** Une même action proposée deux fois (même type, mêmes objets) ne compte qu'une fois. */
+export function dedupe(commands: Command[]): Command[] {
+  const seen = new Set<string>()
+  return commands.filter((c) => {
+    const k = JSON.stringify(c)
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
+/** Au plus 10 changements à valider à la fois : au-delà, la liste ne se lit plus (la suite viendra au passage suivant). */
+export const MAX_REVIEW = 10
 
 /**
  * V0.56 : un titre venu d'un carnet garde ses mots, et un titre raccourci laisse l'original dans les détails :
@@ -191,10 +263,13 @@ export async function runHygiene(deps: HygieneDeps = {}): Promise<HygieneOutcome
         if (r.undo) undos.push(r.undo)
       }
     }
-    if (review.length && ctx) {
-      const lines = review.map((c) => summarize([c], ctx!))
-      journalId = await proposeReview(review, lines, now)
-      proposed = review.length
+    // V0.57 : rien de déjà fait, rien en double, et une liste qui se lit (10 au plus)
+    const data = await loadReviewData()
+    const fresh = dedupe(review).filter((c) => commandState(c, data) === 'todo').slice(0, MAX_REVIEW)
+    if (fresh.length && ctx) {
+      const lines = fresh.map((c) => summarize([c], ctx!))
+      journalId = await proposeReview(fresh, lines, now)
+      proposed = fresh.length
     }
   }
 
@@ -229,14 +304,15 @@ async function proposeReview(commands: Command[], lines: string[], now: Date): P
 }
 
 /** La proposition en cours, lue dans la conversation : ses lignes, ou null si elle est répondue. */
-export function reviewFrom(id: string | null | undefined, journal: JournalEntry[]): { journalId: string; lines: string[]; at: string } | null {
+export interface OpenReview { journalId: string; lines: string[]; at: string; commands: Command[] }
+export function reviewFrom(id: string | null | undefined, journal: JournalEntry[]): OpenReview | null {
   if (!id) return null
   const e = journal.find((x) => x.id === id)
   if (!e?.clarify || e.clarify.answered || !e.pending?.length) return null
-  return { journalId: id, lines: e.clarify.review ?? [], at: e.at }
+  return { journalId: id, lines: e.clarify.review ?? [], at: e.at, commands: (e.pending[0]?.commands ?? []) as Command[] }
 }
 
-export async function openReview(): Promise<{ journalId: string; lines: string[]; at: string } | null> {
+export async function openReview(): Promise<OpenReview | null> {
   const { getJournal } = await import('./journal')
   return reviewFrom(await getMeta<string>('hygieneReview'), await getJournal())
 }
@@ -336,4 +412,10 @@ export async function removeHygieneSteps(): Promise<JarvisResult> {
   for (const id of ids) { await rm.track(db.tasks, id); await db.tasks.update(id, { deletedAt: nowIso(), updatedAt: nowIso() }) }
   await setMeta('hygieneSteps', null)
   return { ok: true, message: `${ids.length} étape${ids.length > 1 ? 's' : ''} retirée${ids.length > 1 ? 's' : ''} : les tâches d’origine restent`, undo: () => rm.undo() }
+}
+
+/** V0.57 : les cases encore à faire d'une proposition (indices) ; à l'application, seules elles partent. */
+export async function stillToDo(commands: Command[]): Promise<number[]> {
+  const data = await loadReviewData()
+  return commands.flatMap((c, i) => (commandState(c, data) === 'todo' ? [i] : []))
 }

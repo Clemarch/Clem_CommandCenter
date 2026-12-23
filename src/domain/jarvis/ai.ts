@@ -690,7 +690,10 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'list': return `Créer la liste « ${c.name} »`
       case 'listCheck': return `Cocher : ${name(ctx?.listItems, c.itemId, 'text')}`
       case 'complete': return `Fait : ${name(ctx?.tasks, c.taskId, 'title')}`
-      case 'snooze': return `Reporter : ${name(ctx?.tasks, c.taskId, 'title')}`
+      case 'snooze': {
+        const when = c.to === 'tomorrow' ? 'à demain' : c.to === '+1h' ? 'd’une heure' : c.to === 'later' ? 'de quelques jours' : /^\d{4}-\d{2}-\d{2}/.test(c.to) ? `au ${c.to.slice(8, 10)}/${c.to.slice(5, 7)}` : ''
+        return `Reporter « ${clip(name(ctx?.tasks, c.taskId, 'title'))} »${when ? ` ${when}` : ''}`
+      }
       case 'increment': return `${name(ctx?.resolutions, c.resolutionId, 'name')} +${c.n}`
       case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'note': return `Note : ${c.title}`
@@ -726,7 +729,11 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       }
       case 'mergeNotes': return `Réunir ${c.noteIds.length ? `${c.noteIds.length} notes` : 'les notes'}${c.query ? ` sur « ${c.query} »` : ''}${c.title ? ` dans « ${c.title} »` : ''}`
       case 'projectEdit': return `${c.remove ? 'Supprimer' : 'Modifier'} le projet : ${name(ctx?.projects, c.projectId, 'name')}`
-      case 'link': return 'Lier'
+      case 'link': {
+        // V0.57 : une ligne qui dit quoi et à quoi (« Lier » seul ne voulait rien dire)
+        const label = (o: { type: string; id: string }) => o.type === 'task' ? `la tâche « ${clip(name(ctx?.tasks, o.id, 'title'))} »` : o.type === 'note' ? `la note « ${clip(name(ctx?.notes, o.id, 'title'))} »` : name(ctx?.projects, o.id, 'name')
+        return c.b.type === 'project' ? `Ranger ${label(c.a)} dans ${label(c.b)}` : `Relier ${label(c.a)} à ${label(c.b)}`
+      }
       case 'ask': return `Question : ${c.question}`
       case 'breakdown': return `Découper ${name(ctx?.tasks, c.taskId, 'title')} en ${c.steps.length} étapes`
       case 'depend': return `${name(ctx?.tasks, c.taskId, 'title')} ${c.remove ? 'n’attend plus' : 'attend'} ${name(ctx?.tasks, c.on, 'title')}`
