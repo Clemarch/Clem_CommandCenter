@@ -21,6 +21,8 @@ export interface DocCard extends DocFacts {
   /** Tes corrections. */
   mine?: Partial<Pick<DocFacts, 'type' | 'dates' | 'amount' | 'ref'>>
   summary?: string
+  /** V0.64 : l'e-mail d'où il vient. */
+  mail?: { subject: string; at: string; from?: string }
   /** Payée, traitée. */
   done?: boolean
   /** Le texte n'est jamais envoyé à l'IA. */

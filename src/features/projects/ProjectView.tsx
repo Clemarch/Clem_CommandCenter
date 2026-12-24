@@ -7,7 +7,7 @@ import { format } from 'date-fns'
 import type { ProjectLook, Task } from '../../db/types'
 import { useNav } from '../../app/nav'
 import { useNow } from '../../app/lifecycle'
-import { createList, deleteProject, setNoteMeta, updateProject, updateTask } from '../../domain/actions'
+import { createList, deleteProject, updateProject, updateTask } from '../../domain/actions'
 import { abroadSoon, blocksOf, emptyAdds, lookName, lookOf, type AddKind, type PageData } from '../../domain/projectPage'
 import { situationOf } from '../../domain/situation'
 import { afterNudge, nudgeMessage } from '../../domain/waiting'
@@ -111,8 +111,7 @@ function Page({ d }: { d: PageData }) {
       const { pdfToText } = await import('../../lib/pdf')
       const text = await pdfToText(f).catch(() => '')
       const { importDocPdf } = await import('../../domain/docPdf')
-      const r = await importDocPdf(f, f.name, text)
-      if (r.noteId) await setNoteMeta(r.noteId, { projectId: p.id })
+      const r = await importDocPdf(f, f.name, text, { projectId: p.id })
       toast.show('Document ajouté au projet', { undo: r.undo })
     } catch (e) { toast.show(e instanceof Error ? e.message : 'PDF illisible') } finally { if (file.current) file.current.value = '' }
   }

@@ -88,7 +88,7 @@ describe('V0.31 : notes pensées pour remplacer l’app Notes', () => {
 })
 
 describe('V0.31.1 : pièces jointes d’e-mails rangées dans un projet', () => {
-  it('crée une note « 📎 objet » dans le projet, avec le fichier', async () => {
+  it('une image : une note « 📎 objet » dans le projet, avec le fichier', async () => {
     const db = new CockpitDB(`att-${Math.random()}`)
     A.useDb(db)
     await seed(db)
