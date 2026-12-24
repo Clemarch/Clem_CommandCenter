@@ -13,6 +13,8 @@ import { agendaEvents, knownEvents } from '../calendar'
 import { aiBlocked, eventsForAi } from '../docLock'
 import { programEvents, sameMoment } from '../program'
 import { getTrips } from '../tripImport'
+import { tripDiff } from '../tripDiff'
+import type { Command } from './parse'
 import { localIso, type Refs } from './ai'
 import { getJournal } from './journal'
 import { noteContent } from './noteText'
@@ -38,10 +40,10 @@ CHERCHER AVANT DE RÉPONDRE. Les données reçues ne sont qu'un extrait choisi d
 - read : lit en entier une note, une tâche, un projet ou une liste (T, N, P, L).
 - agenda : tout ce qui est daté entre deux jours.
 - log : ce que TU as fait et dit, même tout seul (imports, tâches créées, titres changés). "" = les plus récents.
-- trip : le voyage : version du carnet, date d'import, jours, et ce qui est déjà ou pas encore dans le Calendrier.
+- trip : le voyage : version du carnet, date d'import, jours, et ce qui manque, a changé ou est périmé dans le Calendrier.
 Tu reçois les résultats, puis tu réponds dans le format demandé plus haut (ou tu cherches encore, 3 fois au plus). Les identifiants reçus dans les résultats sont utilisables comme les autres.
 Quand chercher :
-- « tu as bien fait… ? », « pourquoi tu as… ? » : on te demande de VÉRIFIER ton travail, pas de le refaire. Regarde "log" (et "trip" pour un voyage), puis dis ce qui est fait et ce qui ne l'est pas, avec les chiffres.
+- « tu as bien fait… ? », « pourquoi tu as… ? » : on te demande de VÉRIFIER ton travail, pas de le refaire. Regarde "log" (et "trip" pour un voyage), puis dis ce qui est fait et ce qui ne l'est pas, avec les chiffres, et mets dans "actions" ce qui corrige le reste.
 - « la v12 », « le PDF », « ce qu'on avait dit » : find, puis read.
 - Ne dis jamais « je ne trouve rien » sans avoir cherché avec au moins deux formulations.
 Quand ne pas chercher : la demande est simple et tout est déjà là (« ajoute du lait », « reporte T3 à lundi »).
@@ -250,9 +252,10 @@ export class LookSession {
     const trips = Object.values(await getTrips()).filter((t) => !blocked.has(t.key)).sort((a, b) => b.importedAt.localeCompare(a.importedAt)).slice(0, 3)
     if (!trips.length) return 'Aucun carnet de voyage rangé.'
     const known = await knownEvents()
-    return trips.map((t) => {
+    return (await Promise.all(trips.map(async (t) => {
+      const late = await tripDiff(t, this.now)
+      const refOf = (c: Command) => ('eventId' in c ? `${this.ref('E', c.eventId)} ` : '')
       const fixed = programEvents([t]).filter((e) => e.program === 'fixed')
-      const missing = fixed.filter((e) => new Date(e.end) > this.now && !known.some((k) => sameMoment(k, e)))
       const inCal = fixed.filter((e) => known.some((k) => sameMoment(k, e))).length
       const all = programEvents([t]).length
       return [
@@ -260,11 +263,13 @@ export class LookSession {
         t.old?.length ? `Versions d'avant : ${t.old.map((o) => `v${o.version ?? '?'}`).join(', ')}.` : '',
         t.diff?.lines.length ? `Changé depuis ${t.diff.from ? `la v${t.diff.from}` : 'la version d’avant'} :\n${t.diff.lines.slice(0, 20).map((l) => `- ${l}`).join('\n')}` : '',
         `Programme : ${t.days?.length ?? 0} jours, ${all} moments, tous affichés dans l'agenda du Cockpit.`,
-        `Calendrier de l'iPhone : ${inCal} trajet(s) ou réservation(s) déjà dedans, ${missing.length} à venir pas encore dedans${missing.length ? ` :\n${missing.slice(0, 25).map((e) => `- ${day(e.start)} ${e.title}`).join('\n')}` : '.'}`,
+        `Calendrier de l'iPhone : ${inCal} trajet(s) ou réservation(s) déjà dedans.${late.sure.length ? ` En retard sur ce carnet, à corriger d'un coup avec {"type":"tripSync"} :\n${late.sure.slice(0, 30).map((x) => `- ${refOf(x.command)}${x.line}`).join('\n')}` : ' À jour avec ce carnet.'}`,
+        late.doubt.length ? `Semble venir d'une ancienne version ("tripSync" demandera) :\n${late.doubt.slice(0, 20).map((x) => `- ${refOf(x.command)}${x.line}`).join('\n')}` : '',
+        late.others.length ? `Autres événements du Calendrier pendant le voyage, absents du carnet (eventDelete seulement s'ils sont clairement périmés) :\n${late.others.slice(0, 25).map((e) => `- ${this.ref('E', e.id)} ${day(e.start)} ${e.title}`).join('\n')}` : '',
         `Tâches créées depuis le carnet : ${Object.keys(t.tasks ?? {}).length}.`,
         `Jours :\n${(t.days ?? []).map((d) => `${d.date} ${d.place ?? ''} : ${d.title}${d.sleep ? ` · nuit : ${d.sleep}` : ''}`).join('\n')}`,
       ].filter(Boolean).join('\n')
-    }).join('\n\n')
+    }))).join('\n\n')
   }
 }
 

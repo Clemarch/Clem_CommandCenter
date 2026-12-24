@@ -46,6 +46,14 @@ export interface Snapshot {
   part?: number
 }
 
+/**
+ * V0.68 : une modification du Calendrier se défait par l'opération inverse (le script a pu passer entre-temps) : c'est
+ * elle qui est gardée, pour que « Annuler » marche encore plus tard dans la discussion.
+ */
+export function recordCalendar(id: string, inverse: unknown): void {
+  UndoLog.recorder?.push({ table: 'calendar', id: `${id}#${UndoLog.recorder.length}`, before: JSON.parse(JSON.stringify(inverse)) })
+}
+
 function record(table: string, id: string, before: unknown) {
   const r = UndoLog.recorder
   if (!r || r.some((x) => x.table === table && x.id === id)) return
