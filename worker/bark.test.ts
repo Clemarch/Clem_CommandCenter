@@ -42,7 +42,7 @@ const due = () => ({ id: 'task:a@x', at: new Date(Date.now() - 1000).toISOString
 describe('V0.66 : relances par Bark', () => {
   it('chiffre le titre, garde en clair de quoi sonner, et n’envoie qu’une fois', async () => {
     const { env, call } = await setup({ BARK_KEY: 'https://api.day.app/CLE123/Essai', BARK_SECRET: SECRET })
-    expect(await call('/push/bark')).toEqual({ ready: true, cipher: 'ok' })
+    expect(await call('/push/bark')).toMatchObject({ ready: true, cipher: 'ok', waiting: 0, last: null })
     expect(await call('/push/schedule', { items: [due()] })).toMatchObject({ scheduled: 1, bark: true })
     const f = vi.fn(async (_u: string, _i: RequestInit) => Response.json({ code: 200 }))
     expect(await runDuePushes(env, new Date(), f)).toEqual({ sent: 1 })
@@ -72,6 +72,31 @@ describe('V0.66 : relances par Bark', () => {
     const urls: string[] = []
     expect(await runDuePushes(env, new Date(), async (u: string) => { urls.push(u); return new Response('', { status: u.includes('day.app') ? 500 : 201 }) })).toEqual({ sent: 1 })
     expect(urls).toEqual(['https://api.day.app/push', 'https://web.push.apple.com/a'])
+  })
+
+  it('V0.67 : toutes les relances traversent les modes Concentration', () => {
+    for (const k of Object.values(BARK_KINDS) as Array<{ level: string }>) expect(['timeSensitive', 'critical']).toContain(k.level)
+  })
+
+  it('V0.67 : refusée partout, la relance repart à la minute suivante', async () => {
+    const { env, call } = await setup({ BARK_KEY: 'CLE123' })
+    await call('/push/schedule', { items: [due()] })
+    expect(await runDuePushes(env, new Date(), async () => new Response('', { status: 500 }))).toEqual({ sent: 0 })
+    expect(await call('/push/bark')).toMatchObject({ last: { ok: false, kind: 'critique' } })
+    expect(await runDuePushes(env, new Date(), async () => Response.json({ code: 200 }))).toEqual({ sent: 1 })
+    expect(await call('/push/bark')).toMatchObject({ last: { ok: true }, waiting: 0, cronAt: expect.any(String) })
+  })
+
+  it('V0.67 : l’essai différé passe par la file et survit à une synchro ; un appareil sans Bark n’efface pas les relances', async () => {
+    const { env, call } = await setup({ BARK_KEY: 'CLE123' })
+    const soon = { ...due(), at: new Date(Date.now() + 600_000).toISOString() }
+    expect(await call('/push/bark', { kind: 'urgente', later: true })).toMatchObject({ ok: true })
+    await call('/push/schedule', { items: [soon] })
+    await call('/push/schedule', { items: [], keepBark: true })
+    expect(await call('/push/bark')).toMatchObject({ waiting: 2 })
+    await call('/push/schedule', { items: [] })
+    expect(await call('/push/bark')).toMatchObject({ waiting: 1 })
+    expect(await runDuePushes(env, new Date(Date.now() + 61_000), async () => Response.json({ code: 200 }))).toEqual({ sent: 1 })
   })
 
   it('clé absente ou mal collée', () => {

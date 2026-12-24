@@ -39,11 +39,14 @@ Touche **Done**, puis efface la note provisoire. Si ta version demande aussi un 
 
 Si l'écran principal de Bark signale **Critical Alerts Disabled**, touche la carte et autorise les alertes critiques dans les réglages iOS. Sans elles, les critiques et les alarmes ne sonnent pas en silencieux.
 
+Dans les réglages iOS › Notifications › **Bark**, laisse **Time Sensitive Notifications** activé. Dans chaque mode Concentration que tu utilises (Focus › Apps), autorise aussi les notifications Time Sensitive.
+
 ## 5. Activer et essayer
 
 1. Cockpit › **Réglages › Notifications › Relances urgentes (Bark) › Activer**.
 2. Touche **Essayer** à côté de chaque genre.
-3. Si Bark affiche « Decryption Failed », la clé ou un réglage de l'étape 4 diffère de Cloudflare.
+3. Touche **Essayer une vraie relance (1 min)**, puis verrouille l'iPhone. Elle suit le même chemin qu'une vraie relance. Les lignes au-dessus disent la prochaine relance, le dernier envoi et si le serveur vérifie l'heure.
+4. Si Bark affiche « Decryption Failed », la clé ou un réglage de l'étape 4 diffère de Cloudflare.
 
 ## 6. Éviter les doublons avec Rappels
 
@@ -55,13 +58,17 @@ Recolle **Cockpit Sync V0.24** dans Scriptable (`scriptable/Cockpit Sync.js`). R
 | --- | --- | --- | --- |
 | Rouge, « ! » | Critique | importance et urgence au maximum, ou « Immédiat » choisi à la main | sonne même en silencieux |
 | Violet, réveil | Alarme | « avec alarme » | sonne 30 secondes, même en silencieux |
-| Orange, éclair | Urgente | urgence « Urgent » ou « Immédiat » | traverse les modes Concentration |
-| Jaune, étoile | Importante | importance « Importante » ou « Critique » | normale |
-| Turquoise, sablier | En attente | quelqu'un à relancer | normale |
-| Bleu, cloche | Rappel | tâche datée, sans enjeu | normale |
-| Vert, boucle | Fil continu | un fil à reprendre | normale |
+| Orange, éclair | Urgente | urgence « Urgent » ou « Immédiat » | traverse les modes Concentration, son appuyé |
+| Jaune, étoile | Importante | importance « Importante » ou « Critique » | traverse les modes Concentration |
+| Turquoise, sablier | En attente | quelqu'un à relancer | traverse les modes Concentration |
+| Bleu, cloche | Rappel | tâche datée, sans enjeu | traverse les modes Concentration |
+| Vert, boucle | Fil continu | un fil à reprendre | traverse les modes Concentration |
 
 Pour changer un son ou une insistance : `BARK_KINDS` dans `worker/bark.js`. iOS ne permet pas de colorer le fond d'une notification : la couleur vient de l'icône.
+
+## Tâche en retard ou critique sans date
+
+Elle resonne jusqu'à ce qu'elle soit faite : 9 h, 14 h et 19 h pour une critique ou une alarme, 9 h pour les autres. Ces rappels traversent les modes Concentration, mais ne sonnent pas en silencieux. Ils sont prévus trois jours à l'avance ; ouvrir le Cockpit les prolonge.
 
 ## À savoir
 

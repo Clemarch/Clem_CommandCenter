@@ -186,8 +186,12 @@ export function syncNow(): Promise<SyncSummary | null> {
 /** Dernier dépôt quand l'app passe en arrière-plan. */
 export async function flushOnHide(): Promise<void> {
   const cfg = await getSyncConfig()
-  if (!cfg || !navigator.onLine || running) return
-  await pushOutbox(cfg, { keepalive: true }).catch(() => undefined)
+  if (!cfg || !navigator.onLine) return
+  // V0.67 : les relances partent aussi. Sinon Rappels recevait la tâche muette, et Bark ne la connaissait pas encore.
+  await Promise.all([
+    import('../domain/push').then((p) => p.schedulePushesNow(true)).catch(() => undefined),
+    running ? undefined : pushOutbox(cfg, { keepalive: true }).catch(() => undefined),
+  ])
 }
 
 export function describe(s: SyncSummary): string {

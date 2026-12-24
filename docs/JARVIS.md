@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.67 : aucune relance perdue
+
+- **Une tâche créée ou modifiée part au serveur en une seconde**, et aussi quand tu quittes l'app. Avant, le serveur l'apprenait à la synchro suivante (5 min, app ouverte), alors que Rappels était déjà muet : une relance proche pouvait ne sonner nulle part.
+- **Critique sans date ou tâche en retard** : elle resonne jusqu'à ce qu'elle soit faite, à 9 h, 14 h et 19 h pour une critique ou une alarme, à 9 h pour les autres. L'heure prévue d'une critique sonne en silencieux, ces rappels non.
+- **Toutes les relances sont « time sensitive »** et traversent les modes Concentration ; critiques et alarmes sonnent en plus en silencieux.
+- **Refusée par Bark**, une relance repart à la minute suivante au lieu d'être perdue.
+- **Réglages › Notifications › Relances urgentes** montre la prochaine relance, le dernier envoi et le dernier passage du serveur. « Essayer une vraie relance » suit le même chemin qu'une vraie.
+
 ## V0.66 : des relances qui sonnent vraiment, par Bark
 
 - **Les relances des tâches et des fils passent par l'app gratuite Bark** (facultatif, [mode d'emploi](BARK.md)). Une critique sonne même en silencieux, une urgente traverse les modes Concentration. Sept genres, chacun avec son icône, sa couleur et son son. Trois relances calmes ou plus à la même heure n'en font qu'une.

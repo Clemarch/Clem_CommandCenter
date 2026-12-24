@@ -108,14 +108,18 @@ export function useBoot(): { ready: boolean; error?: string } {
     // (le script la pose à sa prochaine exécution), plus seulement toutes les 5 minutes
     let calTimer = 0
     const calSoon = () => { window.clearTimeout(calTimer); calTimer = window.setTimeout(() => void import('../domain/calendar').then((c) => c.pushCalendarSoon()), 2500) }
-    const onCreate = () => { calSoon() }
-    const onUpdate = (mods: object) => { if (['dueAt', 'timed', 'durationMin', 'title', 'status', 'deletedAt', 'hardDeadline'].some((k) => k in mods)) calSoon() }
+    // V0.67 : les relances aussi, sans attendre la synchro de 5 minutes
+    let pushTimer = 0
+    const pushSoon = () => { window.clearTimeout(pushTimer); pushTimer = window.setTimeout(() => void import('../domain/push').then((p) => p.schedulePushesNow()).catch(() => {}), 1000) }
+    const RING = ['dueAt', 'title', 'status', 'deletedAt', 'importance', 'urgency', 'urgencySource', 'alarm', 'followUpMin', 'hardDeadline', 'windowStart', 'kind', 'waitingOn', 'lastSessionAt', 'threadRun', 'projectId']
+    const onCreate = () => { calSoon(); pushSoon() }
+    const onUpdate = (mods: object) => { if (['dueAt', 'timed', 'durationMin', 'title', 'status', 'deletedAt', 'hardDeadline'].some((k) => k in mods)) calSoon(); if (RING.some((k) => k in mods)) pushSoon() }
     db.tasks.hook('creating', onCreate)
     db.tasks.hook('updating', onUpdate)
     const onOnline = () => { void flushJarvisQueue().then((r) => { if (r.length) announce(r) }).catch(() => {}); flushMail() }
     window.addEventListener('online', onOnline)
     const iv = window.setInterval(tick, 5 * 60 * 1000)
-    return () => { alive = false; db.tasks.hook('creating').unsubscribe(onCreate); db.tasks.hook('updating').unsubscribe(onUpdate); window.clearTimeout(calTimer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }
+    return () => { alive = false; db.tasks.hook('creating').unsubscribe(onCreate); db.tasks.hook('updating').unsubscribe(onUpdate); window.clearTimeout(calTimer); window.clearTimeout(pushTimer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); window.clearInterval(iv) }
   }, [])
   return state
 }

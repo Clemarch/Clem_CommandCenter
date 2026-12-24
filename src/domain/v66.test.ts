@@ -5,6 +5,7 @@ import { prepareExport } from '../bridge/bridgeService'
 import { barkKind, newBarkSecret, planBark, setBarkPrefs, getBarkPrefs } from './bark'
 import { schedulePushes } from './push'
 import * as A from './actions'
+import { flushOnHide } from '../bridge/mailbox'
 
 const NOW = new Date(2026, 11, 24, 12, 0)
 const iso = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
@@ -67,5 +68,35 @@ describe('V0.66 : envoi au serveur', () => {
     await schedulePushes(cfg, NOW, (async () => Response.json({ ok: true, bark: false })) as never)
     expect((await getBarkPrefs()).on).toBe(false)
     expect((await prepareExport(NOW)).text).not.toContain('muet')
+  })
+})
+
+describe('V0.67 : aucune relance perdue', () => {
+  const cfg = { url: 'https://box.example', token: 'k' }
+  const at = (t: Task, now = NOW) => planBark([t], [], now).map((i) => `${i.at}|${i.bark}`)
+
+  it('critique sans date, ou en retard : resonne à 9 h, 14 h et 19 h ; urgente : à 9 h', () => {
+    const crit = task({ importance: 3, urgency: 3 })
+    expect(at(crit).slice(0, 3)).toEqual([`${iso(24, 14)}|urgente`, `${iso(24, 19)}|urgente`, `${iso(25, 9)}|urgente`])
+    expect(planBark([{ ...crit, dueAt: iso(24, 8) }], [], NOW)[0].body).toMatch(/^En retard · /)
+    expect(at(task({ urgency: 2 }))).toEqual([25, 26, 27].map((d) => `${iso(d, 9)}|urgente`))
+    expect(at(task({ dueAt: iso(23, 9) }))[0]).toBe(`${iso(25, 9)}|rappel`)
+  })
+
+  it('les retards de même heure tiennent en une notification', () => {
+    const late = ['a', 'b', 'c'].map((id) => task({ id, title: id, urgency: 2 }))
+    expect(planBark(late, [], NOW)[0]).toMatchObject({ at: iso(25, 9), title: '3 tâches urgentes en attente', bark: 'urgente' })
+  })
+
+  it('en quittant l’app, la relance part avec le paquet de Rappels', async () => {
+    const db = A.currentDb(); await db.tasks.clear(); await db.meta.clear()
+    await A.setMeta('syncUrl', cfg.url); await A.setMeta('syncToken', cfg.token); await setBarkPrefs({ on: true })
+    await db.tasks.add(task({ id: 'x', title: 'Appeler', urgency: 2, dueAt: new Date(Date.now() + 600_000).toISOString() }))
+    const f = vi.fn(async (_u: unknown, _i?: RequestInit) => Response.json({ ok: true, bark: true }))
+    vi.stubGlobal('fetch', f); vi.stubGlobal('navigator', { onLine: true })
+    try { await flushOnHide() } finally { vi.unstubAllGlobals() }
+    const urls = f.mock.calls.map((c) => String(c[0]))
+    expect(urls.some((u) => u.includes('/push/schedule'))).toBe(true)
+    expect(urls.some((u) => u.includes('/box/to-reminders'))).toBe(true)
   })
 })
