@@ -21,6 +21,8 @@ export interface SearchData {
   inbox: InboxItem[]
   /** Seulement les champs utiles des pièces jointes (jamais le blob). */
   docs: Array<Pick<Attachment, 'id' | 'name' | 'text' | 'mime'>>
+  /** V0.65 : les images qui sont des documents (billets) ; les autres photos s'ouvrent dans leur note. */
+  imageDocs?: Set<string>
   aliases: Record<string, string>
 }
 
@@ -106,7 +108,7 @@ export function searchAll(data: SearchData, query: string): SearchGroups | null 
     for (const d of data.docs) {
       const o = owner.get(d.id)
       if (!o || !(d.name || d.text) || !match(d.name, d.text)) continue
-      docs.push({ key: `doc:${d.id}`, label: d.name || 'Document', sub: o.where, snippet: snip(d.name ?? '', d.text), screen: /pdf/i.test(d.mime) ? { kind: 'doc', id: d.id } : o.screen })
+      docs.push({ key: `doc:${d.id}`, label: d.name || 'Document', sub: o.where, snippet: snip(d.name ?? '', d.text), screen: /pdf/i.test(d.mime) || data.imageDocs?.has(d.id) ? { kind: 'doc', id: d.id } : o.screen })
       if (docs.length >= MAX) break
     }
   }

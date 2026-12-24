@@ -27,7 +27,7 @@ export function DocActions({ doc, onOpen }: { doc: DocEntry; onOpen: () => void 
   const ask = () => openJarvis({ keyboard: true, ...(doc.noteId ? { page: { type: 'note', id: doc.noteId } } : doc.taskId ? { page: { type: 'task', id: doc.taskId } } : {}) })
   return (
     <div className="mt-3 flex gap-2">
-      <Button className="flex-auto !gap-1.5 !px-2 text-[14.5px] whitespace-nowrap" onClick={onOpen}><IconNote width={17} height={17} />Ouvrir le PDF</Button>
+      <Button className="flex-auto !gap-1.5 !px-2 text-[14.5px] whitespace-nowrap" onClick={onOpen}><IconNote width={17} height={17} />{doc.card.image ? 'Ouvrir l’image' : 'Ouvrir le PDF'}</Button>
       <Button variant="tinted" className="flex-auto !gap-1.5 !px-2 text-[14.5px] whitespace-nowrap" onClick={ask}><IconSpark width={17} height={17} />Demander à Jarvis</Button>
     </div>
   )

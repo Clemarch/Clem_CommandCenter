@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.65 : tes billets travaillent pour toi
+
+- **Le billet corrige le programme.** Le carnet dit bus à 8h, ton billet 9h45 : l'accueil et la fiche du billet montrent la suite de la journée aux nouvelles heures, avec **Décaler la journée** (annulable) ou **Laisser**. Les écarts du carnet sont gardés, une réservation ne bouge jamais, et ce qui ne tient plus est écrit. Corriger toi-même l'heure d'un trajet propose la même chose. Tout se calcule sur l'iPhone (`src/domain/tickets.ts`).
+- **Le billet au bon moment.** De deux heures avant le départ jusqu'à l'arrivée, il est en tête de l'accueil avec sa référence et **Voir le billet** en plein écran. **Masquer** le retire pour ce départ.
+- **Les billets en image** (capture d'écran, photo reçue par e-mail) sont des documents comme les PDF. Leur texte n'est lu par l'IA que si tu touches **✨ Lire cette image**.
+- **Plus de mini-note depuis un e-mail.** Une information courte complète l'événement ou la tâche concernée ; sinon Jarvis la dit simplement. Une donnée de référence (code d'accès, wifi) s'ajoute à une note du même sujet, ou attend ton accord.
+
 ## V0.64 : un PDF reçu par e-mail est un document, pas une note
 
 - Le PDF d'un e-mail (billet, réservation, facture) va seulement dans **Documents**. Plus de note « Pièce jointe … de l'e-mail de … » : l'e-mail d'origine est écrit sur la fiche. Une image reçue par e-mail reste une note avec sa photo.

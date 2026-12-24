@@ -17,7 +17,9 @@ export function SearchView({ initial }: { initial?: string }) {
     ])
     const aliases = ((await db.meta.get('tagAliases'))?.value ?? {}) as Record<string, string>
     const docs = attachments.map(({ id, name, text, mime }) => ({ id, name, text, mime }))
-    return { aliases, tasks, items, lists, notes, projects, inbox, docs }
+    const cards = ((await db.meta.get('docs'))?.value ?? {}) as Record<string, { image?: boolean }>
+    const imageDocs = new Set(Object.keys(cards).filter((id) => cards[id].image))
+    return { aliases, tasks, items, lists, notes, projects, inbox, docs, imageDocs }
   }, [])
   // V0.41 : la saisie d'abord, la recherche juste après (pas de lettre qui traîne sur une grosse base)
   const dq = useDeferredValue(q)

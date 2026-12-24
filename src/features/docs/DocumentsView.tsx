@@ -1,5 +1,5 @@
 /**
- * Documents (V0.52), à côté des notes : tous les PDF, de tout sujet, avec leur fiche.
+ * Documents (V0.52), à côté des notes : tous les PDF (et les billets en image, V0.65), de tout sujet, avec leur fiche.
  * En tête, ce qui sert maintenant (voyage en cours, échéance ou billet dans les 7 jours) ; ensuite, rangés par projet.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react'
@@ -67,13 +67,13 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
         show(r)
         if (r.ok && r.screen) push(r.screen)
       }
-    } catch (e) { toast.show(e instanceof Error ? e.message : 'PDF illisible') } finally { setBusy(false) }
+    } catch (e) { toast.show(e instanceof Error ? e.message : 'Fichier illisible') } finally { setBusy(false) }
   }
 
   return (
     <>
-      <Header title="Documents" kicker={docs ? `${docs.length} document${docs.length > 1 ? 's' : ''}` : ' '} right={<button className="tap flex items-center gap-1 px-2 text-[15px] font-semibold text-accent disabled:opacity-40" disabled={busy} onClick={() => input.current?.click()} aria-label="Ajouter un PDF"><IconPlus width={18} height={18} />{busy ? 'Lecture…' : 'PDF'}</button>} />
-      <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => void add(e.target.files?.[0])} />
+      <Header title="Documents" kicker={docs ? `${docs.length} document${docs.length > 1 ? 's' : ''}` : ' '} right={<button className="tap flex items-center gap-1 px-2 text-[15px] font-semibold text-accent disabled:opacity-40" disabled={busy} onClick={() => input.current?.click()} aria-label="Ajouter un document"><IconPlus width={18} height={18} />{busy ? 'Lecture…' : 'Ajouter'}</button>} />
+      <input ref={input} type="file" accept="application/pdf,.pdf,image/*" hidden onChange={(e) => void add(e.target.files?.[0])} />
       <div className="px-4 pb-28">
         {tabs}
         {(docs?.length ?? 0) > 0 && (
@@ -91,8 +91,8 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
         )}
         {docs?.length === 0 && (
           <div className="card mt-3 p-4">
-            <p className="text-[15px]">Tes PDF se rangent ici : itinéraires, billets, factures, contrats, notices, plannings. Le Cockpit en lit les dates et les montants sur l’iPhone.</p>
-            <Button variant="primary" className="mt-3 w-full" disabled={busy} onClick={() => input.current?.click()}>Ajouter un PDF</Button>
+            <p className="text-[15px]">Tes PDF et tes billets en image se rangent ici : itinéraires, billets, factures, contrats, notices, plannings. Le Cockpit lit les dates et les montants des PDF sur l’iPhone.</p>
+            <Button variant="primary" className="mt-3 w-full" disabled={busy} onClick={() => input.current?.click()}>Ajouter un document</Button>
           </div>
         )}
         {(docs?.length ?? 0) > 0 && shown.length === 0 && <Empty>Aucun document ne correspond.</Empty>}

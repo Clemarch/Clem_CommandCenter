@@ -25,6 +25,7 @@ import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
 import { clock } from './DocumentsView'
 import { DocActions, DocBadge, DocThumb } from './DocParts'
+import { ShiftCards } from './TicketCards'
 import { ymd } from './ymd'
 
 export function DocView({ id }: { id: string }) {
@@ -74,6 +75,10 @@ export function DocView({ id }: { id: string }) {
     setBusy(true)
     try { show(await (await import('../../domain/jarvis/docCommands')).summarizeDoc(id)) } finally { setBusy(false) }
   }
+  const readImage = async () => {
+    setBusy(true)
+    try { show(await (await import('../../domain/jarvis/docCommands')).readImageDoc(id)) } finally { setBusy(false) }
+  }
   const rename = async () => {
     const t = name.trim()
     if (!t || t === doc.title) { setName(doc.title); return }
@@ -109,9 +114,16 @@ export function DocView({ id }: { id: string }) {
           </div>
         )}
         <DocActions doc={doc} onOpen={() => setReading({ id })} />
+        <ShiftCards docId={trip ? undefined : id} tripKey={trip?.key} now={now} />
         {(trip ? days.some((d) => d.date >= today) : upcoming.length > 0) && <Button className="mt-2 w-full text-[14.5px]" disabled={busy} onClick={() => void agenda()}>{trip ? 'Ajouter trajets et réservations à l’agenda' : 'Ajouter ses dates à l’agenda'}</Button>}
 
-        {doc.card.scan && <p className="card mt-3 p-3.5 text-[14.5px] text-ink-2">Ce PDF est un scan, sans texte lisible. Dis ce qu’il contient à Jarvis (« l’échéance est le 12 janvier ») et sa fiche se complète.</p>}
+        {doc.card.image && doc.card.scan && !doc.card.locked && (
+          <div className="card mt-3 p-3.5">
+            <p className="text-[14.5px] text-ink-2">C’est une image. Jarvis peut la lire pour remplir sa fiche (dates, heures, référence) et la rendre trouvable par la recherche.</p>
+            <Button variant="tinted" className="mt-2.5 w-full text-[14.5px]" disabled={busy} onClick={() => void readImage()}>{busy ? 'Lecture…' : '✨ Lire cette image'}</Button>
+          </div>
+        )}
+        {doc.card.scan && !doc.card.image && <p className="card mt-3 p-3.5 text-[14.5px] text-ink-2">Ce PDF est un scan, sans texte lisible. Dis ce qu’il contient à Jarvis (« l’échéance est le 12 janvier ») et sa fiche se complète.</p>}
 
         {!trip && (doc.amount || doc.ref || doc.dates.length > 0) && (
           <div className="card mt-3 p-3.5">
