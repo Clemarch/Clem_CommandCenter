@@ -108,10 +108,10 @@ function Page({ d }: { d: PageData }) {
   const addPdf = async (f?: File) => {
     if (!f) return
     try {
-      const { pdfToText } = await import('../../lib/pdf')
-      const text = await pdfToText(f).catch(() => '')
-      const { importDocPdf } = await import('../../domain/docPdf')
-      const r = await importDocPdf(f, f.name, text, { projectId: p.id })
+      const { importDocPdf, isImageFile } = await import('../../domain/docPdf')
+      const r = isImageFile(f, f.name)
+        ? await (await import('../../domain/jarvis/docCommands')).addPdf(f, f.name, new Date(), undefined, p.id)
+        : await importDocPdf(f, f.name, await (await import('../../lib/pdf')).pdfToText(f).catch(() => ''), { projectId: p.id })
       toast.show('Document ajouté au projet', { undo: r.undo })
     } catch (e) { toast.show(e instanceof Error ? e.message : 'PDF illisible') } finally { if (file.current) file.current.value = '' }
   }
@@ -137,7 +137,7 @@ function Page({ d }: { d: PageData }) {
         <Related type="project" id={p.id} own={new Set([...d.tasks, ...d.notes, ...d.lists, ...(d.elsewhere ?? []).flatMap((x) => [...x.tasks, ...x.notes, ...x.lists])].map((x) => x.id))} />
       </div>
 
-      <input ref={file} type="file" accept="application/pdf" className="hidden" aria-label="Choisir un PDF" onChange={(e) => void addPdf(e.target.files?.[0])} />
+      <input ref={file} type="file" accept="application/pdf,.pdf,image/*" className="hidden" aria-label="Choisir un document" onChange={(e) => void addPdf(e.target.files?.[0])} />
       {pdf && <PdfViewer attachmentId={pdf.id} title={pdf.title} onClose={() => setPdf(null)} />}
       <SettingsSheet project={p} look={p.look ? lookName(p.look) : `Automatique (${lookName(look)})`} open={panel === 'settings'} onClose={() => setPanel(null)} onLook={() => setPanel('look')} onCover={() => setPanel('cover')}
         onAttach={(k) => { setPanel(null); setAttach(k) }} onStages={() => { setPanel(null); setStages(true) }} onDelete={() => void remove()} />

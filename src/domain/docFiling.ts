@@ -7,6 +7,7 @@ import type { ID, Project } from '../db/types'
 import { currentDb, getMeta, saveNote, setMeta, setNoteMeta } from './actions'
 import { getDrafts } from './calendar'
 import { countriesIn, fitsProject, projectOfCountry } from './countries'
+import { VERSION, type DocCard } from './docs'
 import { docType, readDoc, type DocDate, type DocType } from './docRead'
 import { projectChoices } from './projectGuess'
 import { getTrips } from './tripImport'
@@ -75,13 +76,14 @@ export async function tidyMailNotes(now: Date = new Date()): Promise<number> {
   for (const n of notes) {
     const id = n.attachmentIds[0]
     const a = await db.attachments.get(id)
-    if (!a || !/pdf/i.test(a.mime)) continue
+    const image = Boolean(a && /^image\//i.test(a.mime))
+    if (!a || (!image && !/pdf/i.test(a.mime))) continue
     const [, file, from] = OLD.exec(n.body.trim())!
     const subject = n.title.replace(/^📎\s*/, '')
-    const facts = a.text ? readDoc(a.text, a.name ?? file, now) : { type: 'other' as const, dates: [] }
+    const facts = a.text ? readDoc(a.text, a.name ?? file, now) : { type: image ? readDoc('', `${subject} ${file}`, now).type : 'other' as const, dates: [] }
     const made = events.find((e) => e.notes?.includes(`📎 ${file}`))?.title
     const title = n.title.startsWith('📎') ? docTitle({ subject, file, ...facts, ...(a.text ? { text: a.text } : {}), ...(made ? { made } : {}) }) : n.title
-    await noteMail(id, { subject, at: n.createdAt, ...(isForward(subject) ? {} : { from }) })
+    await addToCard(id, { mail: { subject, at: n.createdAt, ...(isForward(subject) ? {} : { from }) }, ...(image ? { v: VERSION, type: facts.type, image: true, scan: true } : {}) })
     const saved = await saveNote({ id: n.id, title, body: '' })
     if (!saved.projectId) {
       const { project } = await projectForDoc({ title, ...facts, ...(a.text ? { text: a.text } : {}) })
@@ -93,8 +95,8 @@ export async function tidyMailNotes(now: Date = new Date()): Promise<number> {
 }
 
 export interface DocMail { subject: string; at: string; from?: string }
-/** D'où vient le document : sur sa fiche, pas dans une note. */
-export async function noteMail(id: ID, mail: DocMail): Promise<void> {
-  const cards = (await getMeta<Record<ID, object>>('docs')) ?? {}
-  await setMeta('docs', { ...cards, [id]: { v: 0, type: 'other', dates: [], ...cards[id], mail } })
+/** Complète la fiche d'un document (e-mail d'origine, trajet tiré de l'e-mail, image). */
+export async function addToCard(id: ID, patch: Partial<DocCard>): Promise<void> {
+  const cards = (await getMeta<Record<ID, DocCard>>('docs')) ?? {}
+  await setMeta('docs', { ...cards, [id]: { ...(cards[id] ?? { v: 0, type: 'other', dates: [] }), ...patch } })
 }

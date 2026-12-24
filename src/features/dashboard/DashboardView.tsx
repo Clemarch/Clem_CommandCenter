@@ -52,6 +52,7 @@ type Seg = 'today' | 'calendar' | 'tasks'
 const SEGS: Array<[Seg, string]> = [['today', 'Aujourd’hui'], ['calendar', 'Calendrier'], ['tasks', 'Tâches']]
 
 // V0.40 : le calendrier (gros composant) n'est chargé que si on choisit cette vue
+const TicketCards = lazy(() => import('../docs/TicketCards').then((m) => ({ default: m.HomeTickets })))
 const CalendarView = lazy(() => import('../calendar/CalendarView').then((m) => ({ default: m.CalendarView })))
 
 const GREETING: Record<DayPart, string> = { morning: 'Bonjour', day: 'Bon après-midi', evening: 'Bonsoir' }
@@ -247,6 +248,8 @@ export function DashboardView() {
         </div>
         {seg === 'today' && (
           <>
+            {/* V0.65 : le billet du moment et la journée à décaler passent avant tout */}
+            <Suspense fallback={null}><TicketCards now={now} /></Suspense>
             {order.map((k) => blocks[k])}
           </>
         )}

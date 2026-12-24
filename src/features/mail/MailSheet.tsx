@@ -104,7 +104,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {suggested && <button className="rounded-full bg-accent px-3 py-1.5 text-[13px] font-semibold text-accent-ink" disabled={saving} onClick={() => file(a, suggested.id)}>{suggested.emoji ?? '📁'} {suggested.name}</button>}
                       {projects.filter((p) => p.id !== suggested?.id).slice(0, 12).map((p) => <button key={p.id} className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a, p.id)}>{p.emoji ?? '📁'} {p.name}</button>)}
-                      <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a)}>{/pdf/i.test(`${a.type} ${a.name}`) ? 'Jarvis choisit' : 'Dans les notes, sans projet'}</button>
+                      <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a)}>{/pdf|^image|\.(?:png|jpe?g|heic)\b/i.test(`${a.type} ${a.name}`) ? 'Jarvis choisit' : 'Dans les notes, sans projet'}</button>
                       {saving && <span className="px-1 py-1.5 text-[13px] text-ink-3">Je range…</span>}
                     </div>
                   )}

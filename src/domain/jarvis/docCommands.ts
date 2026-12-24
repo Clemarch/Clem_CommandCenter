@@ -8,8 +8,9 @@ import { stripAccents } from '../../lib/text'
 import { currentDb } from '../actions'
 import { aiBlocked } from '../docLock'
 import { knownEvents } from '../calendar'
-import { docType, typeInWords } from '../docRead'
-import { docInWords, listDocs, patchDoc, readMissing, renameDoc, type DocEntry } from '../docs'
+import { UndoLog } from '../actions/undo'
+import { docType, readDoc, typeInWords } from '../docRead'
+import { docInWords, getCards, VERSION, listDocs, patchDoc, readMissing, renameDoc, type DocEntry } from '../docs'
 import { sameMoment } from '../program'
 import { programPhrase } from '../programEdit'
 import { findDate } from './dates'
@@ -64,7 +65,7 @@ export async function docProposal(id: string, now: Date = new Date()): Promise<J
   }
   const screen = { kind: 'doc' as const, id }
   const base = { screen, command: { kind: 'docDates' as const, docId: id }, ...(d.noteId ? { touched: { type: 'note' as const, id: d.noteId, created: false, title: d.title } } : {}) }
-  if (d.card.scan) return { ...base, ok: true, message: `« ${d.title} » est un scan sans texte lisible : je ne peux pas en tirer de dates. Dis-moi ce qu’il contient (« l’échéance est le 12 janvier »).` }
+  if (d.card.scan && !d.dates.length) return { ...base, ok: true, message: `« ${d.title} » est ${d.card.image ? 'une image' : 'un scan'} sans texte lisible : je ne peux pas en tirer de dates. Dis-moi ce qu’il contient (« l’échéance est le 12 janvier »).` }
   const today = format(now, 'yyyy-MM-dd')
   const [events, tasks] = await Promise.all([knownEvents(), currentDb().tasks.filter((t) => !t.deletedAt).toArray()])
   const list = d.dates.filter((x) => x.day >= today && !(d.card.done && x.deadline)).map((x) => ({ x, c: commandOf(d, x) })).filter(({ c }) => (c.kind === 'task'
@@ -90,9 +91,16 @@ export async function proposalForNote(noteId: string, now: Date): Promise<Jarvis
   return r.pending?.length ? r : null
 }
 
-/** Un PDF choisi (capture, page Documents) : un itinéraire devient un voyage, tout autre PDF un document avec sa fiche. */
-export async function addPdf(file: Blob, name: string, now: Date = new Date(), toText?: (b: Blob) => Promise<string>): Promise<JarvisResult> {
-  const { PDF_MAX, importDocPdf } = await import('../docPdf')
+/** Un PDF ou une image choisis (capture, page Documents) : un itinéraire devient un voyage, le reste un document avec sa fiche. */
+export async function addPdf(file: Blob, name: string, now: Date = new Date(), toText?: (b: Blob) => Promise<string>, projectId?: string): Promise<JarvisResult> {
+  const { PDF_MAX, importDocPdf, isImageFile } = await import('../docPdf')
+  if (isImageFile(file, name)) {
+    // Assez fine pour qu'un code-barres reste lisible au contrôle
+    const light = file.size > 2_000_000 || !/^image\/(?:png|jpe?g|webp)$/i.test(file.type)
+    const blob = light ? await import('../../lib/image').then((m) => m.compressImage(file, 2600, 0.88)).then((r) => r.blob).catch(() => file) : file
+    const r = await importDocPdf(blob, name, undefined, projectId ? { projectId } : {})
+    return { ok: true, message: r.message, undo: r.undo, screen: { kind: 'doc', id: r.docId! } }
+  }
   if (file.size > PDF_MAX) throw new Error('PDF trop lourd (30 Mo au plus)')
   const text = await (toText ?? (await import('../../lib/pdf')).pdfToText)(file).catch(() => '')
   const { parseTrip } = await import('../trip')
@@ -103,6 +111,28 @@ export async function addPdf(file: Blob, name: string, now: Date = new Date(), t
   }
   const r = await importDocPdf(file, name, text)
   return { ok: true, message: r.message, undo: r.undo, screen: { kind: 'doc', id: r.docId! } }
+}
+
+/** V0.65 : lit un billet en image avec l'IA, à ta demande : son texte est gardé et sa fiche se remplit. */
+export async function readImageDoc(id: string, now: Date = new Date()): Promise<JarvisResult> {
+  const { aiEndpoint, bumpAiCount } = await import('./run')
+  if ((await aiBlocked()).files.has(id)) return { ok: false, message: 'Ce document est verrouillé : l’IA n’a pas le droit de le lire' }
+  const db = currentDb()
+  const a = await db.attachments.get(id)
+  if (!a) return { ok: false, message: 'Je ne retrouve plus cette image' }
+  const ep = await aiEndpoint()
+  if (!ep) return { ok: false, message: 'Il me faut l’IA pour lire une image (hors ligne, ou coupée dans Réglages › Jarvis)' }
+  const text = await (await import('./ai')).readImage(ep, a.blob).catch(() => '')
+  await bumpAiCount()
+  if (!text) return { ok: false, message: 'Je n’ai pas réussi à lire cette image. Dis-moi ce qu’elle contient et je complète sa fiche.' }
+  const log = new UndoLog()
+  await log.track(db.meta as never, 'docs')
+  const before = (await getCards())[id]
+  const facts = readDoc(text, a.name ?? '', now)
+  await db.attachments.update(id, { text })
+  const { addToCard } = await import('../docFiling')
+  await addToCard(id, { v: VERSION, ...facts, type: facts.type === 'other' && before ? before.type : facts.type, scan: false, image: true })
+  return { ok: true, ai: true, message: facts.dates.length ? 'Image lue : sa fiche est à jour' : 'Image lue, sans date trouvée dedans', undo: async () => { await log.undo(); await db.attachments.update(id, { text: a.text }) } }
 }
 
 /** Résumé d'un document par l'IA, gardé sur sa fiche (pas dans la note). */

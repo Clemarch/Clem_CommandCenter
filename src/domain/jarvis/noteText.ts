@@ -19,10 +19,11 @@ let reader: PdfReader | null = null
 export function setPdfReader(r: PdfReader | null): void { reader = r }
 const readPdf: PdfReader = async (blob) => (reader ?? (await import('../../lib/pdf')).pdfToText)(blob)
 
-/** Texte d'une pièce jointe PDF, extrait au besoin et gardé pour la prochaine fois. '' si illisible. */
+/** Texte d'une pièce jointe PDF, extrait au besoin et gardé pour la prochaine fois. '' si illisible. V0.65 : celui d'une image déjà lue aussi. */
 export async function attachmentText(id: string): Promise<{ name: string; text: string } | null> {
   const db = currentDb()
   const a = await db.attachments.get(id)
+  if (a && /^image\//i.test(a.mime) && a.text) return { name: a.name ?? 'image', text: a.text }
   if (!a || !/pdf/i.test(a.mime)) return null
   const name = a.name ?? 'document.pdf'
   if (typeof a.text === 'string') return { name, text: a.text }

@@ -7,12 +7,15 @@ import { currentDb, saveNote } from './actions'
 import { nowIso, uid } from '../lib/ids'
 import { UndoLog, type Undo } from './actions/undo'
 import type { DocMail } from './docFiling'
+import { isTransport } from './program'
+import type { DocDate, DocFacts } from './docRead'
 
 export interface DocImport { ok: boolean; message: string; noteId?: string; docId?: string; title?: string; /** V0.64 : le projet où il est rangé. */ project?: { id: string; name: string }; undo?: Undo }
-export interface DocOptions { projectId?: string; /** Reçu par e-mail : l'objet, et le titre de ce que Jarvis en a tiré. */ mail?: DocMail & { made?: string } }
+export interface DocOptions { projectId?: string; /** Reçu par e-mail : l'objet, et le titre de ce que Jarvis en a tiré. */ mail?: DocMail & { made?: string }; /** V0.65 : le trajet ou rendez-vous que Jarvis en a tiré. */ about?: DocDate }
 export const PDF_MAX = 30 * 1024 * 1024
 
-const nameOf = (name: string) => name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Document PDF'
+export const isImageFile = (f: { type: string }, name = '') => /^image\//i.test(f.type) || /\.(?:png|jpe?g|heic|webp)$/i.test(name)
+const nameOf = (name: string) => name.replace(/\.(?:pdf|png|jpe?g|heic|webp)$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Document PDF'
 
 async function store(file: Blob, name: string, log: UndoLog, text?: string): Promise<string> {
   if (file.size > PDF_MAX) throw new Error('PDF trop lourd (30 Mo au plus)')
@@ -25,32 +28,42 @@ async function store(file: Blob, name: string, log: UndoLog, text?: string): Pro
 
 /**
  * Nouveau document : le PDF, porté par une note sans texte (elle n'apparaît que dans Documents).
+ * V0.65 : un billet en image est un document aussi.
  * V0.64 : il est rangé dans son projet quand il est évident, et un même PDF reçu deux fois n'est gardé qu'une fois.
  */
 export async function importDocPdf(file: Blob, name: string, text?: string, opts: DocOptions = {}): Promise<DocImport> {
   const db = currentDb()
   const filing = await import('./docFiling')
-  const twin = opts.mail && text ? await sameDoc(file, text) : undefined
+  const twin = opts.mail && (text || isImageFile(file, name)) ? await sameDoc(file, name, text ?? '') : undefined
   if (twin) {
     const p = twin.projectId ? await db.projects.get(twin.projectId) : undefined
     return { ok: true, noteId: twin.id, docId: twin.docId, title: twin.title, ...(p ? { project: { id: p.id, name: p.name } } : {}), message: `« ${twin.title} » est déjà dans tes documents` }
   }
   const log = new UndoLog()
-  const facts = text ? (await import('./docRead')).readDoc(text, name, new Date()) : { type: 'other' as const, dates: [] }
-  const title = opts.mail ? filing.docTitle({ subject: opts.mail.subject, file: name, ...facts, ...(text ? { text } : {}), ...(opts.mail.made ? { made: opts.mail.made } : {}) }) : nameOf(name)
+  const image = isImageFile(file, name)
+  const { readDoc } = await import('./docRead')
+  const facts: DocFacts = text ? readDoc(text, name, new Date()) : { type: image ? readDoc('', `${opts.mail?.subject ?? ''} ${name}`, new Date()).type : 'other', dates: [] }
+  if (opts.about) {
+    if (facts.type === 'other') facts.type = isTransport(opts.about.text) ? 'ticket' : 'booking'
+    facts.dates = [...facts.dates, opts.about]
+  }
+  const title = opts.mail ? filing.docTitle({ subject: opts.mail.subject, file: name, ...facts, ...(text ? { text } : {}), ...(opts.mail.made ? { made: opts.mail.made } : {}) }) : image && /^(?:IMG|DSC|PXL|image|photo|FullSizeRender)[\s_-]?\d*\b/i.test(name) ? `Image du ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : nameOf(name)
   const project = opts.projectId ? await db.projects.get(opts.projectId) : (await filing.projectForDoc({ title, ...facts, ...(text ? { text } : {}) })).project
   const id = await store(file, name, log, text)
   const note = await saveNote({ title, body: '', attachmentIds: [id], ...(project ? { projectId: project.id } : {}) }, log)
-  if (opts.mail) { const { subject, at, from } = opts.mail; await filing.noteMail(id, { subject, at, ...(from ? { from } : {}) }) }
+  if (opts.mail) { const { subject, at, from } = opts.mail; await filing.addToCard(id, { mail: { subject, at, ...(from ? { from } : {}) } }) }
+  if (opts.about) await filing.addToCard(id, { about: opts.about })
+  // Une image n'a pas de texte à lire : sa fiche est faite d'après son nom et ce que Jarvis en a tiré
+  if (image) await filing.addToCard(id, { v: (await import('./docs')).VERSION, type: facts.type, image: true, scan: true })
   // V0.52 : sa fiche (type, dates, montant) est lue tout de suite ; sans texte fourni, à l'ouverture des documents
-  if (text !== undefined) await import('./docs').then((d) => d.readMissing(new Date(), [id])).catch(() => {})
+  if (text !== undefined && !image) await import('./docs').then((d) => d.readMissing(new Date(), [id])).catch(() => {})
   return { ok: true, noteId: note.id, docId: id, title, ...(project ? { project: { id: project.id, name: project.name } } : {}), message: `« ${title} » est dans tes documents${project ? `, projet ${project.name}` : ''}`, undo: () => log.undo() }
 }
 
 /** Le même PDF (taille et texte identiques), déjà porté par un document. */
-async function sameDoc(file: Blob, text: string) {
+async function sameDoc(file: Blob, name: string, text: string) {
   const db = currentDb()
-  const same = await db.attachments.filter((a) => a.bytes === file.size && a.text === text).toArray()
+  const same = await db.attachments.filter((a) => a.bytes === file.size && (text ? a.text === text : a.mime === file.type && a.name === name)).toArray()
   if (!same.length) return undefined
   const n = await db.notes.filter((x) => !x.deletedAt && !x.body.trim() && x.attachmentIds?.length === 1 && same.some((a) => a.id === x.attachmentIds[0])).first()
   return n && { ...n, docId: n.attachmentIds[0] }

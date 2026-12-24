@@ -88,7 +88,7 @@ describe('V0.31 : notes pensées pour remplacer l’app Notes', () => {
 })
 
 describe('V0.31.1 : pièces jointes d’e-mails rangées dans un projet', () => {
-  it('une image : une note « 📎 objet » dans le projet, avec le fichier', async () => {
+  it('une image devient un document du projet, au nom de l’objet (V0.65)', async () => {
     const db = new CockpitDB(`att-${Math.random()}`)
     A.useDb(db)
     await seed(db)
@@ -100,7 +100,7 @@ describe('V0.31.1 : pièces jointes d’e-mails rangées dans un projet', () => 
     const { fileMailAttachment } = await import('../mail')
     const r = await fileMailAttachment({ id: 'm1', subject: 'Vos billets', from: 'SNCF <b@sncf.example>', at: '2026-12-12T08:00:00Z' }, { index: 0, name: 'billet.png', type: 'image/png', size: 7 }, pid)
     const note = await db.notes.get(r.noteId)
-    expect(note).toMatchObject({ title: '📎 Vos billets', projectId: pid })
+    expect(note).toMatchObject({ title: 'Vos billets', body: '', projectId: pid })
     expect(note?.attachmentIds).toHaveLength(1)
     const att = await db.attachments.get(note!.attachmentIds[0])
     expect(att?.mime).toBe('image/png')

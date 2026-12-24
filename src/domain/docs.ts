@@ -13,7 +13,7 @@ import { docType, readDoc, type DocDate, type DocFacts, type DocType } from './d
 import { attachmentText } from './jarvis/noteText'
 import { getTrips, type TripRecord } from './tripImport'
 
-const VERSION = 1
+export const VERSION = 1
 export interface DocCard extends DocFacts {
   v: number
   /** Le PDF n'a pas de texte (scan) : seul le fichier est là. */
@@ -23,6 +23,10 @@ export interface DocCard extends DocFacts {
   summary?: string
   /** V0.64 : l'e-mail d'où il vient. */
   mail?: { subject: string; at: string; from?: string }
+  /** V0.65 : le trajet ou rendez-vous que Jarvis en a tiré : l'heure est sûre même si le document se lit mal. */
+  about?: DocDate
+  /** V0.65 : billet ou reçu en image, pas en PDF. */
+  image?: boolean
   /** Payée, traitée. */
   done?: boolean
   /** Le texte n'est jamais envoyé à l'IA. */
@@ -52,8 +56,15 @@ export interface DocEntry {
 }
 
 const ymd = (d: Date) => format(d, 'yyyy-MM-dd')
-const cleanName = (n?: string) => (n ?? '').replace(/\.pdf$/i, '').replace(/_+/g, ' ').trim()
+const cleanName = (n?: string) => (n ?? '').replace(/\.(?:pdf|png|jpe?g|heic|webp)$/i, '').replace(/_+/g, ' ').trim()
 export const getCards = async (): Promise<DocCards> => (await getMeta<DocCards>('docs')) ?? {}
+
+/** Les dates lues, complétées par le trajet que Jarvis en a tiré. */
+function withAbout(c: DocCard): DocDate[] {
+  const a = c.about
+  if (!a || c.dates.some((d) => d.day === a.day && d.time === a.time)) return c.dates
+  return [...c.dates.filter((d) => d.day !== a.day || d.time), a].sort((x, y) => x.day.localeCompare(y.day) || (x.time ?? '').localeCompare(y.time ?? ''))
+}
 
 /** Une note sans texte qui ne porte que des PDF : c'est un document, pas une note à relire. */
 export const isJustDoc = (n: { body: string; pinned?: boolean; attachmentIds: ID[] }, cards: Set<ID>): boolean =>
@@ -67,9 +78,11 @@ export async function readMissing(now: Date = new Date(), only?: ID[]): Promise<
   let n = 0
   for (const id of keys) {
     const a = await db.attachments.get(id)
-    if (!a || !/pdf/i.test(a.mime)) continue
+    if (!a || (!/pdf/i.test(a.mime) && !cards[id]?.image)) continue
     const t = await attachmentText(id)
     const facts = t?.text ? readDoc(t.text, a.name ?? '', now) : { type: 'other' as const, dates: [] }
+    // Une image pas encore lue : sa fiche tient à son nom et à ce que Jarvis en a tiré, rien à relire
+    if (cards[id]?.image && !t?.text) continue
     // Relu juste avant d'écrire : une correction faite entre-temps est gardée
     const cur = await getCards()
     await setMeta('docs', { ...cur, [id]: { ...cur[id], v: VERSION, ...facts, ...(t?.text ? {} : { scan: true }) } })
@@ -115,10 +128,10 @@ export async function listDocs(now: Date = new Date()): Promise<DocEntry[]> {
   const today = ymd(now)
   const out = files.flatMap((f, i): DocEntry[] => {
     const a = atts[i]
-    if (!a || !/pdf/i.test(a.mime)) return []
+    if (!a || (!/pdf/i.test(a.mime) && !cards[f.id]?.image)) return []
     const card: DocCard = cards[f.id] ?? { v: 0, type: 'other', dates: [] }
     const type = f.trip ? 'trip' : card.mine?.type ?? card.type
-    const dates = card.mine?.dates ?? card.dates
+    const dates = card.mine?.dates ?? withAbout(card)
     const upcoming = dates.filter((d) => d.day >= today)
     const lateBill = type === 'invoice' && !card.done ? dates.filter((d) => d.deadline && d.day < today).at(-1) : undefined
     const next = card.done ? undefined : upcoming.find((d) => d.deadline && type === 'invoice') ?? upcoming[0] ?? lateBill
@@ -126,7 +139,7 @@ export async function listDocs(now: Date = new Date()): Promise<DocEntry[]> {
     const badge = f.trip ? (live ? { text: 'en cours', tone: 'ok' as const } : f.trip.start && f.trip.start > today ? { text: inDays(differenceInCalendarDays(new Date(`${f.trip.start}T12:00`), now)), tone: 'info' as const } : undefined) : badgeOf(type, { ...card, dates }, next, now)
     const amount = card.mine?.amount ?? card.amount
     const ref = card.mine?.ref ?? card.ref
-    return [{ id: f.id, title: f.title || cleanName(a.name) || 'Document PDF', card, type, dates, bytes: a.bytes, addedAt: a.createdAt, ...(amount ? { amount } : {}), ...(ref ? { ref } : {}), ...(f.projectId ? { projectId: f.projectId } : {}), ...(f.noteId ? { noteId: f.noteId } : {}), ...(f.own ? { own: true } : {}), ...(f.taskId ? { taskId: f.taskId } : {}), ...(f.trip ? { trip: f.trip } : {}), ...(next ? { next } : {}), ...(badge ? { badge } : {}) }]
+    return [{ id: f.id, title: f.title || cleanName(a.name) || 'Document', card, type, dates, bytes: a.bytes, addedAt: a.createdAt, ...(amount ? { amount } : {}), ...(ref ? { ref } : {}), ...(f.projectId ? { projectId: f.projectId } : {}), ...(f.noteId ? { noteId: f.noteId } : {}), ...(f.own ? { own: true } : {}), ...(f.taskId ? { taskId: f.taskId } : {}), ...(f.trip ? { trip: f.trip } : {}), ...(next ? { next } : {}), ...(badge ? { badge } : {}) }]
   })
   return out.sort((a, b) => b.addedAt.localeCompare(a.addedAt))
 }
@@ -143,7 +156,7 @@ export function usefulNow(d: DocEntry, now: Date): boolean {
 export function docLine(d: DocEntry): string {
   if (d.trip) return `${d.trip.version ? `v${d.trip.version} · ` : ''}${d.trip.days?.length ?? 0} jours`
   const date = d.next ? `${d.next.deadline ? 'Avant le ' : ''}${format(new Date(`${d.next.day}T12:00`), 'EEE d MMM', { locale: fr })}${d.next.time ? `, ${d.next.time.replace(':', 'h').replace(/^0/, '').replace(/h00$/, 'h')}` : ''}` : ''
-  return [date, d.amount].filter(Boolean).join(' · ') || (d.card.scan ? 'Scan, sans texte lisible' : `Ajouté le ${format(new Date(d.addedAt), 'd MMM', { locale: fr })}`)
+  return [date, d.amount].filter(Boolean).join(' · ') || (d.card.scan && !d.card.image ? 'Scan, sans texte lisible' : `Ajouté le ${format(new Date(d.addedAt), 'd MMM', { locale: fr })}`)
 }
 
 export interface DocPatch { type?: DocType; amount?: string; done?: boolean; locked?: boolean; summary?: string; /** Remplace la date utile (ou celle nommée par `from`). */ date?: { from?: string; day: string; time?: string } }
@@ -158,7 +171,7 @@ export async function patchDoc(id: ID, patch: DocPatch, now: Date = new Date()):
   if (patch.type) mine.type = patch.type
   if (patch.amount) mine.amount = patch.amount
   if (patch.date) {
-    const dates = [...(mine.dates ?? c.dates)]
+    const dates = [...(mine.dates ?? withAbout(c))]
     const today = ymd(now)
     const { from, day, time } = patch.date
     const i = from ? dates.findIndex((d) => d.day === from) : Math.max(dates.findIndex((d) => d.deadline && d.day >= today), dates.findIndex((d) => d.deadline))
