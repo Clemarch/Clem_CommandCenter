@@ -182,7 +182,7 @@ export async function answerLocally(text: string, now: Date = new Date()): Promi
       const ref = isSameDay(day, now) ? now : startOfDay(day)
       const a = agendaOfDay(d.tasks, ref, { events: d.events })
       const allDay = open.filter((t) => t.dueAt && isSameDay(new Date(t.dueAt), day) && !a.items.some((i) => i.id === t.id))
-      const items = [...a.items.filter((i) => i.kind !== 'event').map((i) => taskItem(d.tasks.find((t) => t.id === i.id)!, i.kind === 'deadline' ? `deadline ${hm(i.end)}` : hm(i.start))), ...allDay.map((t) => taskItem(t, 'dans la journée'))]
+      const items = [...a.items.filter((i) => i.kind !== 'event').map((i) => taskItem(d.tasks.find((t) => t.id === i.id)!, i.kind === 'deadline' ? `limite ${hm(i.end)}` : hm(i.start))), ...allDay.map((t) => taskItem(t, 'dans la journée'))]
       const evs = a.items.filter((i) => i.kind === 'event')
       const evText = evs.length || a.allDay.length ? `\nAgenda : ${[...a.allDay.map((e) => `${e.title} (journée)`), ...evs.map((e) => `${hm(e.start)}–${hm(e.end)} ${e.title}${e.where ? ` (${e.where})` : ''}`)].join(' ; ')}.` : ''
       const free = a.free.reduce((x, f) => x + f.minutes, 0)

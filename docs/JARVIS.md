@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.68 : une seule date, limite en option
+
+- **La fiche d'une tâche montre une date**, celle où elle revient et sonne. « + Ajouter une date limite » n'apparaît qu'en petit dessous ; « avant vendredi » dit à Jarvis la remplit toujours. La fenêtre ne se règle plus dans la fiche ; une tâche qui en a déjà une la garde, et peut la perdre d'un ✕.
+- **La date limite sonne avant l'heure** : à 9 h les deux jours d'avant et le jour même, 2 h avant, puis à l'heure dite. Un report choisi est respecté : rien ne sonne avant lui (`src/domain/rules/limit.ts`).
+- **Un report ne cache plus la limite** : la carte dit « Revient dimanche 09:00 · limite mardi 18:00 ».
+- **Reporter après la limite prévient**, dans la feuille de report, le bandeau et la réponse de Jarvis, sans bloquer.
+
 ## V0.67 : aucune relance perdue
 
 - **Une tâche créée ou modifiée part au serveur en une seconde**, et aussi quand tu quittes l'app. Avant, le serveur l'apprenait à la synchro suivante (5 min, app ouverte), alors que Rappels était déjà muet : une relance proche pouvait ne sonner nulle part.

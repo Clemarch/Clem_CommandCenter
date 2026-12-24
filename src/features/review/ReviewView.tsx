@@ -48,7 +48,7 @@ export function ReviewView() {
           </>
         )}
         <SectionTitle count={w.next.length}>À venir (7 jours)</SectionTitle>
-        {w.next.length === 0 ? <Empty>Pas de deadline ni de tâche importante datée.</Empty> : (
+        {w.next.length === 0 ? <Empty>Pas de date limite ni de tâche importante datée.</Empty> : (
           <div className="space-y-1.5">{w.next.map((t) => <ItemChip key={t.id} it={{ type: 'task', id: t.id, label: t.title, detail: format(new Date(t.hardDeadline ?? t.dueAt!), t.hardDeadline ? "'avant' EEE d" : 'EEE d HH:mm', { locale: fr }) }} onGo={() => {}} />)}</div>
         )}
         <SectionTitle count={w.done.length}>Fait</SectionTitle>

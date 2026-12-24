@@ -162,7 +162,7 @@ export function radar(input: RadarInput): RadarItem[] {
     if (t.hardDeadline) {
       const dl = new Date(t.hardDeadline)
       const mins = differenceInMinutes(dl, now)
-      if (mins < 72 * 60) out.push({ key: `dl:${t.id}`, label: t.title, detail: mins < 0 ? `deadline passée ${relLabel(dl, now)}` : `deadline ${relLabel(dl, now)}`, tone: mins < 24 * 60 ? 'alert' : 'warn', target: { kind: 'task', id: t.id } })
+      if (mins < 72 * 60) out.push({ key: `dl:${t.id}`, label: t.title, detail: mins < 0 ? `date limite passée ${relLabel(dl, now)}` : `date limite ${relLabel(dl, now)}`, tone: mins < 24 * 60 ? 'alert' : 'warn', target: { kind: 'task', id: t.id } })
       continue
     }
     if (t.kind === 'task' && t.dueAt && t.importance >= 2) {

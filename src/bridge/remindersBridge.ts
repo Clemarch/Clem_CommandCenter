@@ -19,6 +19,7 @@
  *   ccin:<id>    capture née dans Rappels (écrite par le Raccourci « Vers Cockpit »)
  */
 import type { List, ListItem, Task } from '../db/types'
+import { limitAlertsAhead } from '../domain/rules/limit'
 import { quadrant, quietUntil, threadDueDay } from '../domain/rules/matrix'
 import { atHour } from '../domain/rules/time'
 import { addDays, format, startOfDay } from 'date-fns'
@@ -77,18 +78,25 @@ const clean = (s: string) => {
   return t.length > 300 ? `${t.slice(0, 297).replace(/\s+\S*$/, '')}…` : t
 }
 
+const nextMorning = (now: Date) => (atHour(now) > now ? atHour(now) : atHour(addDays(now, 1)))
+
 function taskReminder(t: Task, now: Date): OutgoingReminder {
   const q = quadrant(t)
   const priority: ReminderPriority = q === 'IU' ? 'Haute' : q === 'I' ? 'Moyenne' : q === 'U' ? 'Basse' : 'Aucune'
   let due: string | undefined
   // V0.44.1 : sans date, l'échéance est la création de la tâche (stable). Avec « maintenant », le paquet changeait
   // à chaque minute : Rappels recevait un nouveau dépôt à chaque synchro, et un test échouait à cheval sur une minute.
-  if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? t.createdAt ?? now.toISOString()
+  // V0.68 : la date limite approche et rien d'autre n'est prévu avant : la prochaine relance avant elle, pas l'heure même de la limite
+  const chosen = t.dueAt && new Date(t.dueAt) > now
+  const beforeLimit = chosen ? undefined : limitAlertsAhead(t, now)[0]
+  if (beforeLimit && beforeLimit <= addDays(now, 1)) due = beforeLimit.toISOString()
+  // Limite encore loin, sans « Quand » : chaque matin, comme une tâche importante
+  else if (q === 'IU' && !t.dueAt && beforeLimit) due = nextMorning(now).toISOString()
+  else if (q === 'IU') due = t.dueAt ?? t.hardDeadline ?? t.windowStart ?? t.createdAt ?? now.toISOString()
   else if (q === 'I') {
-    const next9 = atHour(now) > now ? atHour(now) : atHour(addDays(now, 1))
     // Échéance lointaine : premier rappel quand la tâche remonte dans le Cockpit, pas chaque matin d'ici là
     const quiet = quietUntil(t, now)
-    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : (quiet ? atHour(quiet) : next9).toISOString()
+    due = t.dueAt && new Date(t.dueAt) > now ? t.dueAt : (quiet ? atHour(quiet) : nextMorning(now)).toISOString()
   } else if (q === 'U') due = t.windowStart ?? t.dueAt
   else due = t.dueAt
   // Champs ajoutés par la V0.3 (relance et sonnerie) : lus sans dépendre de leur déclaration.

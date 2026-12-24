@@ -3,6 +3,8 @@
  * ce qu'une app web ne peut pas faire. Le Cockpit calcule les relances, le Worker les confie à Bark à l'heure dite.
  * Rappels garde la liste ; seules les tâches critiques et les alarmes y sonnent encore, en secours (sans réseau, par exemple).
  */
+import { relDay } from '../lib/format'
+import { limitAlertsAhead } from './rules/limit'
 import { addDays, addMinutes, startOfDay } from 'date-fns'
 import type { Project, Task } from '../db/types'
 import { selectForExport } from '../bridge/remindersBridge'
@@ -63,8 +65,11 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
     if (r.done || !t) continue
     const kind = barkKind(t)
     const levels = kind === 'fil' ? 'Fil continu' : `${IMPORTANCE_LABELS[t.importance]} · ${URGENCY_LABELS[t.urgency]}`
-    const body = [t.waitingOn ? `En attente de ${t.waitingOn.who}` : '', levels, t.projectId ? names.get(t.projectId) ?? '' : ''].filter(Boolean).join(' · ')
-    const add = (at: Date, title: string) => { if (at > now && at <= until) all.push({ id: `task:${r.ccid}@${at.toISOString()}`, at, kind, title, body }) }
+    const body = [t.waitingOn ? `En attente de ${t.waitingOn.who}` : '', levels, t.hardDeadline ? `Limite ${relDay(t.hardDeadline, now)}` : '', t.projectId ? names.get(t.projectId) ?? '' : ''].filter(Boolean).join(' · ')
+    const add = (at: Date, title: string) => {
+      const id = `task:${r.ccid}@${at.toISOString()}`
+      if (at > now && at <= until && !all.some((x) => x.id === id || x.id === id.replace('task:', 'late:'))) all.push({ id, at, kind, title, body })
+    }
     if (kind !== 'fil' && (!r.dueAt || new Date(r.dueAt) <= now)) {
       // Seule l'heure prévue sonne en silencieux : les rappels d'une tâche en retard restent « time sensitive »
       const loud = LOUD.includes(kind)
@@ -75,6 +80,7 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
       }
       // La relance « x min après » d'une heure à peine passée reste due
       if (r.dueAt && t.followUpMin && t.followUpMin > 0) add(addMinutes(new Date(r.dueAt), Math.round(t.followUpMin)), `Relance : ${r.title}`)
+      for (const d of limitAlertsAhead(t, now)) add(d, r.title)
       continue
     }
     if (!r.dueAt) continue
@@ -83,6 +89,8 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
     if (t.followUpMin && t.followUpMin > 0) add(addMinutes(at, Math.round(t.followUpMin)), `Relance : ${r.title}`)
     // Fils et tâches importantes sans heure : la relance revient les deux jours suivants, même sans ouvrir le Cockpit
     if (kind === 'fil' || (!t.dueAt && isImportant(t) && !isUrgent(t))) for (const d of [1, 2]) add(addDays(at, d), r.title)
+    // V0.68 : une date limite sonne aussi avant l'heure, même sans rouvrir le Cockpit
+    if (kind !== 'fil') for (const d of limitAlertsAhead(t, now)) add(d, r.title)
   }
   const groups = new Map<string, typeof all>()
   for (const a of all) {

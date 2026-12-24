@@ -13,7 +13,8 @@ import { nudgeProfile, urgencyFromDates } from '../../domain/rules/matrix'
 import { describeRecurrence } from '../../domain/rules/recurrence'
 import { estimateMinutes, fmtDuration } from '../../domain/rules/plan'
 import { TagInput } from '../../ui/TagInput'
-import { fromLocalInput, toLocalInput } from '../../lib/format'
+import { isPastLimit } from '../../domain/rules/limit'
+import { fromLocalInput, relDay, toLocalInput } from '../../lib/format'
 import { AttachmentView } from '../../ui/Attachment'
 import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
@@ -111,6 +112,7 @@ export function TaskEditor({ id }: { id: string }) {
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
   const [sessionNote, setSessionNote] = useState('')
+  const [addingLimit, setAddingLimit] = useState(false)
 
   useEffect(() => {
     if (task) { setTitle(task.title); setDetails(task.details ?? '') }
@@ -136,6 +138,7 @@ export function TaskEditor({ id }: { id: string }) {
   const statusLabel = task.status === 'done' ? (isThread ? 'Fil terminé' : 'Faite') : task.status === 'drift' ? 'À la dérive' : task.status === 'ghost' ? 'Fantôme' : isThread ? 'Fil continu' : 'Tâche'
 
   const live = task.status === 'active' || task.status === 'drift'
+  const overLimit = isPastLimit(task, task.dueAt, new Date())
   const hasWindow = Boolean(task.windowStart || task.windowEnd)
 
   return (
@@ -202,7 +205,7 @@ export function TaskEditor({ id }: { id: string }) {
               <LevelPicker axis="urgency" level={task.urgency} onChange={(l) => setTaskLevel(id, 'urgency', l)} />
             </div>
             <p className="text-[12px] text-ink-3">
-              <span className="font-semibold text-ink-2">{profile.label}.</span> Urgence {task.urgencySource === 'user' ? 'choisie' : 'calculée depuis l’échéance'}.
+              <span className="font-semibold text-ink-2">{profile.label}.</span> Urgence {task.urgencySource === 'user' ? 'choisie' : 'calculée depuis la date limite'}.
               {task.urgencySource === 'user' && <button className="ml-1 text-accent" onClick={() => resetTaskUrgency(id)}>Calcul auto{autoUrgency !== task.urgency ? ` (niveau ${autoUrgency})` : ''}</button>}
             </p>
           </Group>
@@ -217,8 +220,10 @@ export function TaskEditor({ id }: { id: string }) {
         {!isThread && (
           <Group>
             <div className="kicker">Quand</div>
-            <DateField label="Deadline obligatoire" value={task.hardDeadline} onChange={(v) => save({ hardDeadline: v })} />
-            <DateField label="Me la remontrer" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+            <DateField label="Date" value={task.dueAt} onChange={(v) => save({ dueAt: v })} />
+            {task.hardDeadline || addingLimit
+              ? <DateField label="Date limite" value={task.hardDeadline} onChange={(v) => { save({ hardDeadline: v }); setAddingLimit(false) }} hint={overLimit ? 'La date choisie tombe après la date limite.' : 'Ne bouge pas quand tu reportes.'} />
+              : <button type="button" className="tap -my-1 block text-left text-[13.5px] text-accent" onClick={() => setAddingLimit(true)}>+ Ajouter une date limite</button>}
             <label className="flex items-center gap-3 text-[14px] text-ink-2">
               <span className="shrink-0">Durée</span>
               <select className="field flex-1" aria-label="Durée" value={task.durationMin ?? 0} onChange={(e) => save({ durationMin: Number(e.target.value) || undefined })}>
@@ -239,13 +244,13 @@ export function TaskEditor({ id }: { id: string }) {
                 </label>
               </div>
             )}
-            <details open={hasWindow}>
-              <summary className="cursor-pointer text-[13.5px] text-ink-2">Fenêtre (à faire entre deux dates){hasWindow ? '' : ' ›'}</summary>
-              <div className="mt-2 space-y-3">
-                <DateField label="Début" value={task.windowStart} onChange={(v) => save({ windowStart: v })} />
-                <DateField label="Fin" value={task.windowEnd} onChange={(v) => save({ windowEnd: v })} hint="Une tâche peu importante dont la fenêtre passe est archivée en douceur." />
+            {/* V0.68 : la fenêtre ne se règle plus ici ; une tâche qui en a déjà une (carnet de voyage, ancienne tâche) la montre et peut la perdre */}
+            {hasWindow && (
+              <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+                <span className="min-w-0 flex-1">Fenêtre : {[task.windowStart && `dès ${relDay(task.windowStart)}`, task.windowEnd && `jusqu’à ${relDay(task.windowEnd)}`].filter(Boolean).join(', ')}</span>
+                <button type="button" className="tap -my-2 shrink-0 px-1 text-[15px]" aria-label="Retirer la fenêtre" onClick={async () => toast.show('Fenêtre retirée', { undo: await save({ windowStart: undefined, windowEnd: undefined }) })}>✕</button>
               </div>
-            </details>
+            )}
             <details open={Boolean(task.recurrence)}>
               <summary className="cursor-pointer text-[13.5px] text-ink-2">Récurrence{task.recurrence ? ` · ${describeRecurrence(task.recurrence)}` : ' ›'}</summary>
               <div className="mt-2 space-y-3">
