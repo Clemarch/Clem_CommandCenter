@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.23 (23/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.24 (24/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -61,7 +61,7 @@ const EV_FILE = 'cockpit-events.json'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.23'
+const VERSION = 'V0.24'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -123,16 +123,18 @@ function inboxText(r) {
   return all.length <= 400 || all.indexOf('\n') < 0 ? clean(all) : all.split('\n').map((l) => l.trim()).join(PARA)
 }
 
-/** « Haute;r5;alarme » → niveau Rappels, relance en minutes, sonnerie. */
+/** « Haute;r5;alarme » → niveau Rappels, relance en minutes, sonnerie. « muet » (V0.24) : Bark s'en charge, pas d'heure. */
 function parsePrio(p) {
   const [name, ...opts] = String(p || '').split(';')
   let follow = 0
   let alarm = false
+  let mute = false
   for (const o of opts) {
     if (/^r\d+$/.test(o)) follow = Number(o.slice(1))
     if (o === 'alarme') alarm = true
+    if (o === 'muet') mute = true
   }
-  return { level: PRIORITY[name] || 0, follow, alarm }
+  return { level: PRIORITY[name] || 0, follow, alarm, mute }
 }
 
 /** « 2026-12-07 09:00 » (heure locale) → Date */
@@ -325,7 +327,9 @@ async function pull(cfg, lists) {
     const title = rest.join('|').trim()
     const done = doneFlag === '1'
     const prio = parsePrio(prioRaw)
-    planned.push({ id, title, done, due: parseDue(due), follow: prio.follow, alarm: prio.alarm })
+    // V0.24 : relance confiée à Bark. Le rappel reste dans la liste, sans heure, pour ne pas sonner deux fois.
+    const when = prio.mute ? null : parseDue(due)
+    planned.push({ id, title, done, due: when, follow: prio.follow, alarm: prio.alarm })
     let r = byId[id]
     let adopted = false
     if (!r) {
@@ -343,7 +347,7 @@ async function pull(cfg, lists) {
       r.title = title
       r.calendar = await listNamed(lists, list)
       r.priority = prio.level
-      const d = parseDue(due)
+      const d = when
       if (d) {
         r.dueDate = d
         r.dueDateIncludesTime = true
@@ -362,8 +366,9 @@ async function pull(cfg, lists) {
     const p = prio.level
     if (r.priority !== p) { r.priority = p; dirty = true }
     if (lists.canonOf(r.calendar) !== list) { r.calendar = await listNamed(lists, list); dirty = true }
-    const d = parseDue(due)
+    const d = when
     const before = r.dueDate ? r.dueDate.getTime() : 0
+    if (prio.mute && r.dueDate) { r.dueDate = null; dirty = true }
     if (d && d.getTime() !== before) {
       r.dueDate = d
       r.dueDateIncludesTime = true

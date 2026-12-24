@@ -6,6 +6,7 @@ Dashboard personnel en PWA pour iPhone, **hors ligne d'abord** et **à 0 €** :
 - **Spécification** : [`SPEC_DASHBOARD_PWA.md`](SPEC_DASHBOARD_PWA.md)
 - **Tester sur iPhone** : [`docs/TESTER_SUR_IPHONE.md`](docs/TESTER_SUR_IPHONE.md)
 - **Pont Rappels & Raccourcis** : [`docs/IOS_REMINDERS_BRIDGE.md`](docs/IOS_REMINDERS_BRIDGE.md)
+- **Relances urgentes par Bark** : [`docs/BARK.md`](docs/BARK.md)
 
 ## Stack
 React 19 · Vite · TypeScript · Dexie (IndexedDB) · Tailwind CSS 4 · vite-plugin-pwa · date-fns · Vitest.

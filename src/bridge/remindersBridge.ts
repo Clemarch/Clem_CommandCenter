@@ -8,7 +8,7 @@
  *
  * Paquet Cockpit → Rappels :
  *   COCKPIT/1 TO_REMINDERS 2026-12-06T09:00:00.000Z
- *   ccid:<uuid>|<liste Rappels>|<priorité Haute/Moyenne/Basse/Aucune, suivie d'options « ;r5 » (relance 5 min après) et « ;alarme » (sonnerie)>|<échéance « 2026-12-07 09:00 » heure locale, ou vide>|<fait 1/0>|<titre>
+ *   ccid:<uuid>|<liste Rappels>|<priorité Haute/Moyenne/Basse/Aucune, suivie d'options « ;r5 » (relance 5 min après), « ;alarme » (sonnerie) et « ;muet » (Bark s'en charge : Rappels ne sonne pas)>|<échéance « 2026-12-07 09:00 » heure locale, ou vide>|<fait 1/0>|<titre>
  *
  * Paquet Rappels → Cockpit :
  *   COCKPIT/1 TO_COCKPIT
@@ -141,6 +141,15 @@ export interface ExportInput {
   tasks: Task[]
   lists: List[]
   listItems: ListItem[]
+  /** V0.66 : tâches et fils dont Bark se charge. Leur rappel reste dans la liste, sans sonner (Cockpit Sync V0.24). */
+  silent?: (t: Task) => boolean
+}
+
+/** Le même rappel, muet : ni heure qui sonne, ni relance. */
+function muted(r: OutgoingReminder): OutgoingReminder {
+  const { hash: _, ...rest } = r
+  const base = { ...rest, options: 'muet' }
+  return { ...base, hash: shortHash(JSON.stringify(base)) }
 }
 
 /**
@@ -159,6 +168,13 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
     else if (exported) out.push({ ...taskReminder({ ...t, status: 'done' }, now) })
   }
   out.push(...threadReminders(input.tasks.filter((t) => t.kind === 'thread'), now))
+  if (input.silent) {
+    const byId = new Map(input.tasks.map((t) => [t.id, t]))
+    out.forEach((r, i) => {
+      const t = byId.get(r.ccid.replace(/\.s\d+$/, ''))
+      if (!r.done && r.dueAt && t && input.silent!(t)) out[i] = muted(r)
+    })
+  }
   const lists = new Map(input.lists.filter((l) => l.mirrorToReminders && !l.deletedAt).map((l) => [l.id, l]))
   for (const it of input.listItems) {
     const l = lists.get(it.listId)

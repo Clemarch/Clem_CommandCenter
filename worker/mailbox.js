@@ -825,12 +825,12 @@ export default {
       return reply(`Erreur : ${e && e.message ? e.message : e}`, 500)
     }
   },
-  // V0.23 : toutes les 5 minutes, les notifications dues partent vers l'iPhone
-  async scheduled(_event, env, ctx) {
+  // V0.23 : les notifications dues partent vers l'iPhone (chaque minute depuis la V0.66, pour sonner à l'heure)
+  async scheduled(event, env, ctx) {
     ctx.waitUntil(runDuePushes(env).catch(() => null))
     // V0.27 : les e-mails, tous les quarts d'heure
     // V0.43 : relevés depuis la boîte aux lettres e-mails (Europe), jamais depuis le centre où tombe le déclencheur
-    if (new Date().getUTCMinutes() % 15 < 5) {
+    if (new Date(event.scheduledTime ?? Date.now()).getUTCMinutes() % 15 === 0) {
       const g = mailGate(env)
       ctx.waitUntil((g ? g.fetch('https://boites-mail/gate/poll', { method: 'POST' }) : pollMail(env, undefined, new Date(), fetch, true)).catch(() => null))
     }

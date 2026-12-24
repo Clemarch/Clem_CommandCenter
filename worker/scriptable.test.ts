@@ -222,6 +222,17 @@ describe('Scriptable « Cockpit Sync »', () => {
     const item = parseImportPacket(text.split('\n').filter((l) => !l.startsWith('#cursor')).join('\n')).items.find((i) => i.title.startsWith('ASIE'))!
     expect(item.title.split('\n').slice(0, 3)).toEqual(['ASIE — LA SUITE', 'Malaisie · Thaïlande', 'LUNDI 7 DÉCEMBRE — Longtail ¦ snorkeling'])
   })
+  it('V0.24 : une relance confiée à Bark reste dans la liste, sans heure ; elle la retrouve si Bark est coupé', async () => {
+    const send = (prio: string) => box('/box/to-reminders?replace=1', { method: 'POST', body: `COCKPIT/1 TO_REMINDERS a\nccid:b1|Tâches|${prio}|2099-12-07 09:00|0|Visa` })
+    await send('Basse'); await run()
+    expect(byCc('ccid:b1')!.dueDate).toBeTruthy()
+    await send('Basse;muet'); await run()
+    expect(byCc('ccid:b1')).toMatchObject({ title: 'Visa', dueDate: null, isCompleted: false })
+    expect(pending).toHaveLength(0)
+    await send('Basse'); await run()
+    expect(byCc('ccid:b1')!.dueDate).toBeTruthy()
+  })
+
   it('programme notification, relance et sonnerie ; renvoie les alarmes Horloge des 24 h', async () => {
     const soon = new Date(Date.now() + 3 * 3600e3)
     const p = (n: number) => String(n).padStart(2, '0')
@@ -265,7 +276,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.23')
+    expect(out).toContain('Script V0.24')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
@@ -336,7 +347,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(ev.startDate.getTime()).toBe(s1.getTime())
     const back = (await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }).entries
     const cals = back.filter((e) => e.text.startsWith('COCKPIT-CALS/1')).at(-1)!
-    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.23')
+    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.24')
   })
 
   it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {

@@ -31,3 +31,28 @@ test('Réglages : un problème remonte dans le sommaire et mène à sa page', as
   await page.getByRole('button', { name: 'Tester l’IA', exact: true }).click()
   await expect(page.getByText('IA en pause')).toBeHidden()
 })
+
+test('Réglages : activer les relances par Bark et en essayer une', async ({ page }) => {
+  await mockMailbox(page)
+  const sent: string[] = []
+  await page.route(`${BOX}/push/**`, async (r) => {
+    const path = new URL(r.request().url()).pathname, method = r.request().method()
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }
+    if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: cors })
+    if (path === '/push/bark' && method === 'POST') { sent.push(r.request().postDataJSON().kind); return r.fulfill({ json: { ok: true }, headers: cors }) }
+    return r.fulfill({ json: path === '/push/bark' ? { ready: true, cipher: 'ok' } : { ok: true, bark: true }, headers: cors })
+  })
+  await openApp(page)
+  await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
+  await page.reload()
+  await page.getByRole('button', { name: 'Réglages' }).first().click()
+  await page.locator('main nav').getByRole('button', { name: /^Notifications/ }).click()
+  await page.getByText('Relances urgentes (Bark)').click()
+  await page.getByRole('button', { name: 'Activer les relances par Bark' }).click()
+  await expect(page.getByRole('status')).toHaveText('Relances confiées à Bark, chiffrées.')
+  await expect(page.getByRole('checkbox', { name: /Rappels ne sonne plus/ })).toBeChecked()
+  await page.getByRole('button', { name: 'Essayer : Critique' }).click()
+  await expect(page.getByRole('status')).toHaveText('Essai « Critique » envoyé')
+  expect(sent).toEqual(['critique'])
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true })
+})

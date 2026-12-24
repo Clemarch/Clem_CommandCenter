@@ -14,9 +14,9 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 
-# V0.23 : notifications iPhone, envoyées par le Worker toutes les 5 minutes
+# V0.23 : notifications iPhone, envoyées par le Worker (V0.66 : chaque minute, pour sonner à l'heure)
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 # V0.43 : boîte aux lettres e-mails. Toutes les connexions IMAP partent d'un seul objet durable, créé en
 # Europe de l'Ouest : La Poste voit toujours le même endroit (et jamais deux connexions à la fois).

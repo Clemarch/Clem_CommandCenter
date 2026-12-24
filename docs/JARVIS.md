@@ -2,6 +2,13 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.66 : des relances qui sonnent vraiment, par Bark
+
+- **Les relances des tâches et des fils passent par l'app gratuite Bark** (facultatif, [mode d'emploi](BARK.md)). Une critique sonne même en silencieux, une urgente traverse les modes Concentration. Sept genres, chacun avec son icône, sa couleur et son son. Trois relances calmes ou plus à la même heure n'en font qu'une.
+- **Titres chiffrés** entre le serveur du Cockpit et l'iPhone (AES-256-GCM). Sans clé de chiffrement, la notification reste neutre.
+- **Pas de doublon** : Rappels garde la tâche sans la faire sonner, sauf les critiques et les alarmes, en secours (Cockpit Sync V0.24).
+- **Notifications du Cockpit plus sûres** : à la minute près au lieu de 5, livraison immédiate, affichées par iOS même si le code de l'app échoue. Deux rendez-vous du même calendrier ne s'écrasent plus, et une synchro au mauvais moment n'efface plus une notification sur le point de partir.
+
 ## V0.65 : tes billets travaillent pour toi
 
 - **Le billet corrige le programme.** Le carnet dit bus à 8h, ton billet 9h45 : l'accueil et la fiche du billet montrent la suite de la journée aux nouvelles heures, avec **Décaler la journée** (annulable) ou **Laisser**. Les écarts du carnet sont gardés, une réservation ne bouge jamais, et ce qui ne tient plus est écrit. Corriger toi-même l'heure d'un trajet propose la même chose. Tout se calcule sur l'iPhone (`src/domain/tickets.ts`).

@@ -10,9 +10,10 @@ import { getMeta, setMeta, currentDb } from './actions'
 import type { CalEvent } from './rules/dashboard'
 import { differenceInCalendarDays } from 'date-fns'
 import type { Project, Task } from '../db/types'
+import type { BarkKind } from './bark'
 import { debriefPrefix, isMeetingLike } from './debrief'
 
-export interface PushItem { id: string; at: string; title: string; body: string; url?: string }
+export interface PushItem { id: string; at: string; title: string; body: string; url?: string; /** V0.66 : genre de relance, confiée à Bark */ bark?: BarkKind }
 export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean; /** V0.49 : compte rendu 5 min après une réunion */ debrief: boolean }
 export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true, debrief: true }
 /** Fin de projet : prévenir 3 jours avant (9h), puis le bilan le lendemain de la fin (10h). */
@@ -106,7 +107,12 @@ export function projectPushes(projects: Project[], tasks: Task[], now: Date, unt
 /** Calcule et dépose les notifications au Worker si elles ont changé. Sans effet si elles sont coupées. */
 export async function schedulePushes(cfg: { url: string; token: string }, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<number | null> {
   const prefs = await getPushPrefs()
-  if (!prefs.on) return null
+  const B0 = await import('./bark')
+  const bark = await B0.getBarkPrefs()
+  if (!prefs.on && !bark.on) return null
+  // V0.66 : ce qui vient de tomber reste dans l'envoi 10 min. Sinon, une synchro entre l'heure dite et le passage du
+  // serveur effaçait la notification avant son départ. Le serveur ignore celles déjà parties.
+  const from = addMinutes(now, -10)
   const db = currentDb()
   const { knownEvents } = await import('./calendar')
   const B = await import('./jarvis/briefing')
@@ -114,16 +120,20 @@ export async function schedulePushes(cfg: { url: string; token: string }, now: D
   const { replanConflicts } = await import('./rules/plan')
   const { loadGraph } = await import('./network')
   const [events, tasks, notes, resolutions, entries, g, projects] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), loadGraph(now), db.projects.toArray()])
-  const items = planPushes({
+  const web = !prefs.on ? [] : planPushes({
     events, tasks, projects,
     briefing: (ev, at) => B.buildBriefing(ev, g, { tasks, notes }, at).text,
     digest: (kind, at) => (kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, at) : D.eveningDigest({ tasks, events, resolutions, entries }, at)).text.replace(/^(Bonjour|Bilan du jour)\.\s*/, ''),
     conflicts: (at) => replanConflicts(tasks, events.filter((e) => !e.id.startsWith('deep:')), at).map((m) => ({ taskId: m.taskId, title: m.title, from: m.from, why: m.why })),
-  }, prefs, now)
+  }, prefs, from)
+  const items = [...web, ...(bark.on ? B0.planBark(tasks, projects, from) : [])]
   const hash = JSON.stringify(items)
   if (hash === (await getMeta<string>('pushHash'))) return items.length
   const res = await fetchImpl(`${cfg.url}/push/schedule`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })
   if (!res.ok) throw new Error(`Notifications : erreur ${res.status}`)
+  // Clé Bark retirée de Cloudflare : Rappels se remet à sonner
+  const ack = (await res.json().catch(() => null)) as { bark?: boolean } | null
+  if (bark.on && ack?.bark === false) { await B0.setBarkPrefs({ on: false }); return items.length }
   await setMeta('pushHash', hash)
   return items.length
 }
@@ -159,4 +169,5 @@ export async function disablePush(cfg: { url: string; token: string } | null): P
     await sub.unsubscribe().catch(() => false)
   }
   await fetch(`${cfg.url}/push/schedule`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [] }) }).catch(() => null)
+  await schedulePushes(cfg).catch(() => null) // les relances de Bark restent
 }

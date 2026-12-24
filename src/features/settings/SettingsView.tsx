@@ -25,6 +25,7 @@ import { JarvisRules } from './JarvisRules'
 import { LifeCard } from './LifeCard'
 import { MemoryCard } from './MemoryCard'
 import { NotifCard } from './NotifCard'
+import { BarkCard } from './BarkCard'
 import { Card, LinkRow, SettingsPageFrame } from './SettingsUi'
 import { WordRulesCard } from './WordRulesCard'
 
@@ -34,7 +35,7 @@ export function SettingsView({ page }: { page?: SettingsPage }) {
     case 'memoire': return <SettingsPageFrame title="Ce que Jarvis sait de toi"><KnowledgePage /></SettingsPageFrame>
     case 'journee': return <SettingsPageFrame title="Journée et tâches"><DayPage /></SettingsPageFrame>
     case 'calendrier': return <SettingsPageFrame title="Calendrier"><CalendarSection /></SettingsPageFrame>
-    case 'notifications': return <SettingsPageFrame title="Notifications"><Card><NotifCard /></Card><BadgeCard /></SettingsPageFrame>
+    case 'notifications': return <SettingsPageFrame title="Notifications"><Card><NotifCard /></Card><Fold title="Relances urgentes (Bark)" hint="Tâches et fils, avec une icône et un son par genre"><BarkCard /></Fold><BadgeCard /></SettingsPageFrame>
     case 'donnees': return <SettingsPageFrame title="Données"><DataPage /></SettingsPageFrame>
     case 'guides': return <SettingsPageFrame title="Raccourcis et guides"><GuidesPage /></SettingsPageFrame>
     case 'etat': return <SettingsPageFrame title="État et coûts"><HealthCard /><AiUsageSection /><Fold title="Banc d’essai" hint="Vérifier que Jarvis comprend bien"><BenchCard /></Fold></SettingsPageFrame>
@@ -47,11 +48,11 @@ const AUTONOMY: Record<string, string> = { suggest: 'Propose', balanced: 'Équil
 function SettingsHome() {
   const { pop, push } = useNav()
   const s = useLiveQuery(async () => {
-    const r = await db.meta.bulkGet(['aiEnabled', 'jarvisAutonomy', 'autoplan', 'pushPrefs', 'syncUrl'])
+    const r = await db.meta.bulkGet(['aiEnabled', 'jarvisAutonomy', 'autoplan', 'pushPrefs', 'syncUrl', 'barkPrefs'])
     return {
       jarvis: r[0]?.value === false ? 'IA coupée' : AUTONOMY[(r[1]?.value as string | undefined) ?? 'balanced'],
       day: r[2]?.value === false ? '' : 'Plan chaque matin',
-      push: Boolean((r[3]?.value as { on?: boolean } | undefined)?.on),
+      push: [r[3], r[5]].some((x) => (x?.value as { on?: boolean } | undefined)?.on),
       synced: Boolean(r[4]?.value),
     }
   }, [])

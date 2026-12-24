@@ -6,7 +6,8 @@ import { buildExportPacket, parseImportPacket, planImport, selectForExport, type
 export async function prepareExport(now = new Date()): Promise<{ text: string; items: OutgoingReminder[]; taskIds: Set<string> }> {
   const db = currentDb()
   const [tasks, lists, listItems] = await Promise.all([db.tasks.toArray(), db.lists.toArray(), db.listItems.toArray()])
-  const items = selectForExport({ tasks, lists, listItems }, now)
+  const { silentInReminders } = await import('../domain/bark')
+  const items = selectForExport({ tasks, lists, listItems, silent: await silentInReminders() }, now)
   const mirrored = lists.filter((l) => l.mirrorToReminders && !l.deletedAt).map((l) => l.name)
   return { text: buildExportPacket(items, now, mirrored), items, taskIds: new Set(tasks.map((t) => t.id)) }
 }
