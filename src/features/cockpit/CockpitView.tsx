@@ -12,6 +12,8 @@ import { Header, SectionTitle, Empty } from '../../ui/primitives'
 import { TaskCard } from './TaskCard'
 import { SnoozeSheet } from './SnoozeSheet'
 import { useTaskActions } from './useTaskActions'
+import { useStay } from './useStay'
+import { useToast } from '../../ui/Toast'
 
 const SECTIONS: Array<{ key: Section; label: string; collapsible?: boolean }> = [
   { key: 'now', label: 'Maintenant' },
@@ -44,14 +46,27 @@ export function TaskSections({ now }: { now: Date }) {
   const [filter, setFilter] = useState<string | null>(null)
   const [q, setQ] = useState('')
 
+  const toast = useToast()
+  // La tâche reste sous le doigt pendant qu'on règle ses niveaux, puis va à sa place ; si elle change de section, on dit laquelle
+  const stay = useStay((before) => {
+    const moved = before.flatMap(({ id, levels }) => {
+      const t = tasks.find((x) => x.id === id)
+      const to = t && sectionOf(t, now)
+      return t && to !== sectionOf({ ...t, ...levels }, now) ? [{ t, section: SECTIONS.find((s) => s.key === to) }] : []
+    })
+    const { t, section } = moved[0] ?? {}
+    if (moved.length > 1) toast.show(`${moved.length} tâches ont changé de section`)
+    else if (t && section) toast.show(`${t.title} · va dans « ${section.label} »`, { action: { label: 'Voir', run: () => { setOpen((o) => ({ ...o, [section.key]: true })); window.setTimeout(() => document.getElementById(`task-${t.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80) } } })
+  })
+
   const nq = q.trim().toLowerCase()
   const shown = tasks.filter((t) => (!filter || (filter === 'none' ? !t.projectId : t.projectId === filter)) && (!nq || t.title.toLowerCase().includes(nq) || t.tags.some((g) => g.includes(nq))))
   const grouped = new Map<Section, Task[]>()
   for (const t of shown) {
-    const s = sectionOf(t, now)
+    const s = sectionOf(stay.place(t), now)
     grouped.set(s, [...(grouped.get(s) ?? []), t])
   }
-  for (const list of grouped.values()) list.sort(compareTasks)
+  for (const list of grouped.values()) list.sort((x, y) => compareTasks(stay.place(x), stay.place(y)))
   const usedProjects = [...new Set(tasks.map((t) => t.projectId).filter(Boolean) as string[])].filter((id) => projects.has(id))
 
 
@@ -83,7 +98,9 @@ export function TaskSections({ now }: { now: Date }) {
               {isOpen && (
                 <div className="space-y-2">
                   {list.map((t) => (
-                    <TaskCard key={t.id} task={t} now={now} projectName={t.projectId ? projects.get(t.projectId) : undefined} onOpen={() => a.open(t)} onComplete={() => a.complete(t)} onSnooze={() => a.setSnoozing(t)} onLevel={(ax, l) => a.level(t, ax, l)} />
+                    <div key={t.id} id={`task-${t.id}`}>
+                      <TaskCard task={t} now={now} projectName={t.projectId ? projects.get(t.projectId) : undefined} onOpen={() => a.open(t)} onComplete={() => a.complete(t)} onSnooze={() => a.setSnoozing(t)} onLevel={(ax, l) => { stay.hold(t); void a.level(t, ax, l) }} />
+                    </div>
                   ))}
                 </div>
               )}

@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.67.1 : une tâche reste sous le doigt quand tu la règles
+
+- **Toucher Imp ou Urg ne déplace plus la tâche tout de suite.** Elle garde sa place tant que tu règles, puis rejoint la bonne section 4 s après le dernier toucher. Avant, elle partait à chaque toucher, parfois dans « Prévu plus tard », qui est replié.
+- **Si elle change de section, un bandeau dit laquelle**, avec **Voir**. Même chose pour la place dans la liste complète d'un projet, sans bandeau : elle n'y change pas de section.
+
 ## V0.67 : aucune relance perdue
 
 - **Une tâche créée ou modifiée part au serveur en une seconde**, et aussi quand tu quittes l'app. Avant, le serveur l'apprenait à la synchro suivante (5 min, app ouverte), alors que Rappels était déjà muet : une relance proche pouvait ne sonner nulle part.
