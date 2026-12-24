@@ -190,7 +190,7 @@ describe('V0.51 : Jarvis et l’itinéraire', () => {
   it('un PDF joint dans la conversation devient un voyage et propose les seuls moments fixes', async () => {
     const r = await receiveTrip(pdf(), 'portugal', carnet(), 'voici mon itinéraire', NOW)
     expect(r.ok).toBe(true)
-    expect(r.clarify?.review?.map((l) => l.split(' : ')[1])).toEqual(['Train Lisbonne → Porto', 'Bateau depuis Ribeira'])
+    expect(r.clarify?.review?.map((l) => l.split(' : ')[1].split(',')[0])).toEqual(['Train Lisbonne → Porto', 'Bateau depuis Ribeira'])
     expect((await currentTrip(NOW))?.pdfId).toBeTruthy()
     // Rien dans le Calendrier avant le « ok » ; le programme est déjà dans l'agenda du Cockpit
     expect(await knownEvents()).toHaveLength(0)

@@ -2,6 +2,15 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.68 : Jarvis tient le Calendrier au niveau du guide
+
+- **Une nouvelle version du guide arrive** (v15 puis v16) : les trajets et réservations nouveaux s'ajoutent au Calendrier, ceux qui ont changé d'heure sont déplacés, et ceux qui venaient d'une ancienne version sont retirés. Jarvis dit ce qu'il a fait, avec **Annuler**. Un événement que tu as créé ou déplacé toi-même n'est pas touché ; une ressemblance sans certitude est demandée.
+- **« Mets à jour le calendrier avec la v16 »** fait la même chose tout de suite, sans IA.
+- **« Tu as bien mis à jour le calendrier ? »** : la réponse porte toujours un bouton qui corrige. Jarvis peut proposer de créer, déplacer ou supprimer n'importe quel événement, et ne renvoie plus au travail à la main.
+- **Annuler** marche aussi plus tard dans la discussion pour tout ce qui touche au Calendrier, même après le passage de Cockpit Sync : un événement effacé est recréé.
+- Réglage « L'IA propose toujours » ou « Demander avant d'ajouter » : rien ne part sans ton accord, tout est à cocher.
+- Les changements arrivent dans l'app Calendrier au prochain passage de Cockpit Sync, ou avec **Envoyer au Calendrier de l'iPhone maintenant**.
+
 ## V0.67 : aucune relance perdue
 
 - **Une tâche créée ou modifiée part au serveur en une seconde**, et aussi quand tu quittes l'app. Avant, le serveur l'apprenait à la synchro suivante (5 min, app ouverte), alors que Rappels était déjà muet : une relance proche pouvait ne sonner nulle part.

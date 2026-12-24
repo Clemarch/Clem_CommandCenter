@@ -73,7 +73,7 @@ describe('V0.56 : Jarvis comprend toute la phrase et va voir', () => {
     expect(a.ai).toBe(true)
     expect(a.text).toContain('Le programme v12 est posé')
     expect(sent).toHaveLength(2)
-    expect(last(sent[1])).toMatch(/carnet v12.*3 jours.*1 à venir pas encore dedans[\s\S]*Green Bus/s)
+    expect(last(sent[1])).toMatch(/carnet v12.*3 jours.*En retard sur ce carnet.*Ajouter : /s)
   })
 
   it('sans « ? », la même demande ne relance pas la création', async () => {

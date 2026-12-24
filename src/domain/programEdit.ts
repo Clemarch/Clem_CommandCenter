@@ -89,8 +89,12 @@ export async function addMoment(title: string, start: Date, end?: Date): Promise
 /** Un événement du Calendrier retiré ou renommé : le moment du programme qu'il représentait suit, sinon il réapparaîtrait. */
 export async function followCalendar(e: Pick<CalEvent, 'id' | 'title' | 'start' | 'allDay'>, patch: MomentPatch): Promise<Undo | null> {
   if (isProgram(e.id)) return null
-  const twin = programEvents(Object.values(await getTrips())).find((p) => sameMoment(p, e))
+  // V0.68 : retirer un ancien événement ne doit pas emporter le nouveau moment qui lui ressemble (« slow boat » 10h30, puis 9h30)
+  const near = (p: CalEvent) => Math.abs(Date.parse(p.start) - Date.parse(e.start)) <= 10 * 60_000
+  const twin = programEvents(Object.values(await getTrips())).find((p) => sameMoment(p, e) && (!patch.remove || near(p)))
   if (!twin) return null
+  // Le programme dit déjà la même chose : c'est le Calendrier qui le rejoint, pas une retouche
+  if (!patch.remove && (!patch.start || Date.parse(patch.start) === Date.parse(twin.start)) && (!patch.end || Date.parse(patch.end) === Date.parse(twin.end)) && (!patch.title || patch.title === twin.title)) return null
   const r = await editProgram(twin.id, patch, { calendar: false })
   return r.ok ? r.undo : null
 }
