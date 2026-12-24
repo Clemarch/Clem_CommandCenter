@@ -7,6 +7,8 @@ test('Réglages : un sommaire court, chaque page s’ouvre et revient', async ({
   await mockMailbox(page)
   await openApp(page)
   await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
+  // Le sommaire signale aussi un démarrage lent : sans ces lancements rapides, une machine de test lente ferait échouer le parcours
+  await page.evaluate(() => localStorage.setItem('cockpit.launches', JSON.stringify(Array.from({ length: 20 }, () => ({ at: new Date().toISOString(), ms: 500, v: 'test' })))))
   await page.reload()
   await page.getByRole('button', { name: 'Réglages' }).first().click()
   await expect(page.getByText('Tout fonctionne')).toBeVisible()
