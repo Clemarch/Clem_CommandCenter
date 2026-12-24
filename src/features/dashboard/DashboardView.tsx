@@ -471,7 +471,7 @@ function TodayBlock({ tasks, title, projects, now, onAll, onDone, onOpen, onSnoo
           const due = t.hardDeadline ?? t.dueAt
           const crit = isCritical(t)
           const late = due && new Date(due) < now
-          const when = due ? (late ? (t.hardDeadline ? 'deadline passée' : 'en retard') : isSameDay(new Date(due), now) ? (format(new Date(due), 'HH:mm') === '09:00' && !t.timed ? 'aujourd’hui' : `à ${format(new Date(due), 'HH:mm')}`) : t.hardDeadline ? `avant ${format(new Date(due), 'EEE d', { locale: fr })}` : `revient ${format(new Date(due), 'EEE d', { locale: fr })}`) : ''
+          const when = due ? (late ? (t.hardDeadline ? 'limite passée' : 'en retard') : isSameDay(new Date(due), now) ? (format(new Date(due), 'HH:mm') === '09:00' && !t.timed ? 'aujourd’hui' : `à ${format(new Date(due), 'HH:mm')}`) : t.hardDeadline ? `avant ${format(new Date(due), 'EEE d', { locale: fr })}` : `revient ${format(new Date(due), 'EEE d', { locale: fr })}`) : ''
           const meta = [t.kind === 'thread' ? 'fil continu' : '', pname(t.projectId), when, t.snoozeCount >= 3 ? `reportée ${t.snoozeCount}×` : '', t.status === 'drift' ? 'à la dérive' : ''].filter(Boolean).join(' · ')
           const big = i < 3
           return (

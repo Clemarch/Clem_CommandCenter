@@ -25,7 +25,8 @@ export function useTaskActions() {
       const t = snoozing
       setSnoozing(null)
       const r = await snoozeTask(t.id, k)
-      if (r.drifted) toast.show('Reportée · elle part à la dérive, sans pression', { undo: r.undo })
+      if (r.warning) toast.show(`Reportée ${r.warning}`, { undo: r.undo })
+      else if (r.drifted) toast.show('Reportée · elle part à la dérive, sans pression', { undo: r.undo })
       else if (r.askSplit) toast.show('5e report : la découper en plus petit ?', { action: { label: 'Ouvrir', run: () => push({ kind: 'task', id: t.id }) } })
       else toast.show('Reportée', { undo: r.undo })
     },

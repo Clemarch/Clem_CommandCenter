@@ -14,6 +14,7 @@ import { nowIso, uid } from '../../lib/ids'
 import { domainOf, extractUrl } from '../../lib/text'
 import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
+import { limitWarning } from '../rules/limit'
 import { applySnooze, shouldGhost, type SnoozeKind } from '../rules/snooze'
 import { findDuplicates } from '../rules/duplicates'
 import { cleanTaskTitle, extractReminderOptions, stripTaskLabel } from '../jarvis/parse'
@@ -383,7 +384,7 @@ export async function setDependency(taskId: string, onId: string, remove = false
   return () => log.undo()
 }
 
-export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifted: boolean; askSplit: boolean; undo: Undo }> {
+export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifted: boolean; askSplit: boolean; warning?: string; undo: Undo }> {
   const log = new UndoLog()
   await log.track(DB.tasks, id)
   const t = await DB.tasks.get(id)
@@ -393,7 +394,7 @@ export async function snoozeTask(id: string, kind: SnoozeKind): Promise<{ drifte
   const r = applySnooze(t, kind, new Date(), laterDays, driftAfter)
   await DB.tasks.put({ ...r.task, updatedAt: nowIso() })
   await logEvent('task.snoozed', 'task', id, { kind, count: r.task.snoozeCount, drifted: r.drifted })
-  return { drifted: r.drifted, askSplit: r.askSplit, undo: () => log.undo() }
+  return { drifted: r.drifted, askSplit: r.askSplit, warning: limitWarning(t, r.task.dueAt, new Date()), undo: () => log.undo() }
 }
 
 /** Raccourcit les titres des tâches actives (formules d'amorce retirées). Un seul Annuler. */

@@ -14,10 +14,14 @@ export function contextLine(t: Task, now: Date): string | undefined {
     if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
     return t.lastSessionAt ? `Dernière séance ${formatDistanceToNowStrict(new Date(t.lastSessionAt), { locale: fr, addSuffix: true })}` : 'Pas encore de séance'
   }
-  if (t.dueAt && new Date(t.dueAt) > now) return `Revient ${relDay(t.dueAt, now)}`
+  if (t.dueAt && new Date(t.dueAt) > now && t.dueAt !== t.hardDeadline) {
+    // V0.69 : un report ne cache plus la date limite
+    const limit = t.hardDeadline ? ` · ${new Date(t.hardDeadline) < now ? 'limite passée' : 'limite'} ${relDay(t.hardDeadline, now)}` : ''
+    return `Revient ${relDay(t.dueAt, now)}${limit}`
+  }
   if (t.hardDeadline) {
     const quiet = quietUntil(t, now)
-    return `${new Date(t.hardDeadline) < now ? 'Échéance passée' : 'Échéance'} ${relDay(t.hardDeadline, now)}${quiet ? ` · remonte le ${format(quiet, 'd MMM', { locale: fr })}` : ''}`
+    return `${new Date(t.hardDeadline) < now ? 'Limite passée' : 'Limite'} ${relDay(t.hardDeadline, now)}${quiet ? ` · remonte le ${format(quiet, 'd MMM', { locale: fr })}` : ''}`
   }
   if (t.windowStart && new Date(t.windowStart) > now) return `Fenêtre dès ${relDay(t.windowStart, now)}`
   if (t.windowEnd) return `Fenêtre jusqu’à ${relDay(t.windowEnd, now)}`
@@ -89,7 +93,7 @@ export function TaskCard({ task, now, projectName, onOpen, onComplete, onSnooze,
             {isThread && <IconThread width={18} height={18} className="mt-[3px] shrink-0 text-accent" aria-label="Fil continu" />}
             <span>{task.title}</span>
           </div>
-          {ctx && <div className={`mt-0.5 truncate text-[13.5px] ${isThread && sectionOf(task, now) === 'threads' ? 'text-[color:var(--c-lv3)]' : 'text-ink-3'}`}>{ctx}</div>}
+          {ctx && <div className={`mt-0.5 line-clamp-2 text-[13.5px] ${isThread && sectionOf(task, now) === 'threads' ? 'text-[color:var(--c-lv3)]' : 'text-ink-3'}`}>{ctx}</div>}
           {!isThread && (
             <div className="mt-2 flex items-center gap-2">
               <LevelChip axis="importance" level={task.importance} onChange={(l) => onLevel('importance', l)} />

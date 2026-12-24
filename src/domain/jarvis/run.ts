@@ -2,6 +2,7 @@
  * Exécution des commandes Jarvis : uniquement via la couche d'actions, toujours annulable.
  * Ce qui n'est pas compris part dans l'Inbox : rien n'est perdu.
  */
+import { limitWarning } from '../rules/limit'
 import { describeChanges } from './proposal'
 import { asksToCheck, plainCommand } from './gate'
 import { abroad, countriesIn, projectCountries, projectOfCountry } from '../countries'
@@ -264,10 +265,11 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const t = await db.tasks.get(cmd.taskId)
       if (['+1h', 'tomorrow', 'later'].includes(cmd.to)) {
         const r = await snoozeTask(cmd.taskId, cmd.to as SnoozeKind)
-        return { ok: true, message: `Reporté ${SNOOZE_LABEL[cmd.to as SnoozeKind].toLowerCase()} : ${t?.title ?? ''}${r.drifted ? ' · passée « à la dérive »' : ''}`, undo: r.undo, command: cmd }
+        return { ok: true, message: `Reporté ${SNOOZE_LABEL[cmd.to as SnoozeKind].toLowerCase()} : ${t?.title ?? ''}${r.warning ? ` · ${r.warning}` : r.drifted ? ' · passée « à la dérive »' : ''}`, undo: r.undo, command: cmd }
       }
+      const late = t && limitWarning(t, cmd.to, new Date())
       const u = await updateTask(cmd.taskId, { dueAt: cmd.to, snoozeCount: (t?.snoozeCount ?? 0) + 1, lastSnoozedAt: nowIso() })
-      return { ok: true, message: `Reporté à ${relDay(cmd.to)} : ${t?.title ?? ''}`, undo: u, command: cmd, touched: { type: 'task', id: cmd.taskId, created: false, title: t?.title } }
+      return { ok: true, message: `Reporté à ${relDay(cmd.to)} : ${t?.title ?? ''}${late ? ` · ${late}` : ''}`, undo: u, command: cmd, touched: { type: 'task', id: cmd.taskId, created: false, title: t?.title } }
     }
     case 'increment': {
       const r = await db.resolutions.get(cmd.resolutionId)
@@ -317,7 +319,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         } else { patch.recurrence = undefined; said.push('ne se répète plus') }
       }
       if (p.dueAt !== undefined && !asThread) { patch.dueAt = p.dueAt ?? undefined; said.push(p.dueAt ? relDay(p.dueAt) : 'sans date') }
-      if (p.hardDeadline !== undefined) { patch.hardDeadline = p.hardDeadline ?? undefined; said.push(p.hardDeadline ? `deadline ${relDay(p.hardDeadline)}` : 'sans deadline') }
+      if (p.hardDeadline !== undefined) { patch.hardDeadline = p.hardDeadline ?? undefined; said.push(p.hardDeadline ? `date limite ${relDay(p.hardDeadline)}` : 'sans date limite') }
       if (p.durationMin !== undefined) { patch.durationMin = p.durationMin ?? undefined; said.push(p.durationMin ? `durée ${fmtDuration(p.durationMin)}` : 'durée estimée') }
       if (p.addDetails) { patch.details = [t.details?.trim(), p.addDetails.trim()].filter(Boolean).join('\n'); said.push('détails complétés') }
       if (p.projectId !== undefined) {

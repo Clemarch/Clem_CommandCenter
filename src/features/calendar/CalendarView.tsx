@@ -211,7 +211,7 @@ function Block({ b, top, height, compact, tiny, ppm, bind, dragging, onOpen, onR
   const body = (
     <>
       <span className={`block font-semibold ${tiny ? 'truncate text-[10.5px]' : compact ? 'line-clamp-2 text-[12px] leading-tight' : 'truncate text-[13px]'}`}>{b.kind === 'deadline' ? '⚑ ' : ''}{b.title}</span>
-      {!compact && h >= 34 && <span className="block truncate text-[11.5px] text-ink-2">{b.kind === 'deadline' ? `deadline ${hm(b.end)}` : `${hm(b.start)}–${hm(b.end)}`}{b.where ? ` · ${b.where}` : ''}{b.calendar ? ` · ${b.calendar}` : ''}</span>}
+      {!compact && h >= 34 && <span className="block truncate text-[11.5px] text-ink-2">{b.kind === 'deadline' ? `limite ${hm(b.end)}` : `${hm(b.start)}–${hm(b.end)}`}{b.where ? ` · ${b.where}` : ''}{b.calendar ? ` · ${b.calendar}` : ''}</span>}
     </>
   )
   if (b.kind === 'event') return <button type="button" onClick={() => onEvent?.(b.id)} className="absolute overflow-hidden rounded-md px-1.5 py-0.5 text-left" style={style} title={b.title}>{body}</button>

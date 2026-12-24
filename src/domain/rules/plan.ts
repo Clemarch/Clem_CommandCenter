@@ -105,7 +105,7 @@ export function planDay(tasks: Task[], now: Date, opts: PlanOpts = {}): DayPlan 
     if (!slot) { if (!extraIds.has(t.id)) left.push({ taskId: t.id, title: t.title }); continue }
     const start = slot.start
     const end = new Date(start.getTime() + minutes * 60_000)
-    const why = slot.deep ? 'deep work' : wantsPrime && opts.prime!(slot.start) ? 'tes meilleures heures' : extraIds.has(t.id) ? 'si tu as le temps' : focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'deadline proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
+    const why = slot.deep ? 'deep work' : wantsPrime && opts.prime!(slot.start) ? 'tes meilleures heures' : extraIds.has(t.id) ? 'si tu as le temps' : focus.includes(t.id) ? 'focus du jour' : t.hardDeadline ? 'date limite proche' : t.kind === 'thread' ? 'fil à faire avancer' : 'à faire aujourd’hui'
     blocks.push({ taskId: t.id, title: t.title, start, end, minutes, why })
     const next = ceil15(new Date(end.getTime() + STEP))
     slot.minutes = Math.round((slot.end.getTime() - next.getTime()) / 60_000)
