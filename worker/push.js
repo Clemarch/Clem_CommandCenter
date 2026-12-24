@@ -2,13 +2,18 @@
  * Notifications iPhone (V0.23) : Web Push standard (RFC 8030, 8291, 8292), sans dépendance.
  * Le Cockpit (installé sur l'écran d'accueil) s'abonne, puis dépose à chaque synchro la liste des
  * notifications à venir (briefing 1 h avant un rendez-vous, digest du matin et du soir, chevauchements).
- * Un déclencheur planifié (cron, toutes les 5 minutes) envoie celles qui sont dues.
+ * Un déclencheur planifié (cron, chaque minute depuis la V0.65) envoie celles qui sont dues.
  *
  *   GET  /push/key        clé publique VAPID (créée au premier appel, gardée dans D1)
  *   POST /push/subscribe  JSON { subscription, origin } : enregistre l'iPhone
  *   POST /push/schedule   JSON { items: [{ id, at, title, body, url? }] } : remplace ce qui n'est pas encore parti
  *   POST /push/test       envoie tout de suite « Notifications activées »
+ *   GET  /push/bark       (V0.65) Bark est-il prêt, et chiffré ? POST { kind } : envoie un essai de ce genre
+ *
+ * V0.65 : un élément avec `bark: <genre>` part par Bark (voir bark.js), ou par ici si Bark ne répond pas.
  */
+
+import { BARK_KINDS, barkCipher, barkTarget, sendBark } from './bark.js'
 
 const enc = new TextEncoder()
 
@@ -88,15 +93,27 @@ export async function vapidKeys(db) {
   return again?.value ? JSON.parse(again.value) : keys
 }
 
+/** Étiquette courte et unique d'une notification (32 caractères au plus) : coupée, deux rendez-vous du même calendrier avaient la même. */
+export async function topicOf(tag) { return b64url(await crypto.subtle.digest('SHA-256', enc.encode(String(tag)))).slice(0, 32) }
+
+/**
+ * V0.65 : format déclaratif pour l'iPhone (iOS 18.4+). iOS affiche la notification lui-même, même si le code de l'app échoue.
+ * Les champs d'origine restent à la racine pour les autres navigateurs (public/push-sw.js).
+ */
+export function payloadOf(sub, message, base) {
+  if (!/^https:\/\/[^/]*\.push\.apple\.com\//.test(sub.endpoint) || !/^https:\/\//.test(base ?? '')) return message
+  return { ...message, web_push: 8030, notification: { title: message.title || 'Cockpit', lang: 'fr', body: message.body ?? '', navigate: new URL(message.url || '', base).href, ...(message.tag ? { tag: message.tag } : {}) } }
+}
+
 /** Envoie une notification à un abonnement ; renvoie le statut HTTP du service de push (Apple, Google…). */
 export async function sendPush(sub, message, keys, contact, fetchImpl = fetch) {
-  const body = await encryptPayload(sub, JSON.stringify(message))
+  const body = await encryptPayload(sub, JSON.stringify(payloadOf(sub, message, contact)))
   const res = await fetchImpl(sub.endpoint, {
     method: 'POST',
     headers: {
       Authorization: await vapidAuth(sub.endpoint, keys, contact),
       'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-      TTL: '3600', Urgency: 'normal', ...(message.tag ? { Topic: String(message.tag).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) } : {}),
+      TTL: '3600', Urgency: 'high', ...(message.tag ? { Topic: await topicOf(message.tag) } : {}),
     },
     body,
   })
@@ -123,6 +140,7 @@ async function sendToAll(env, message, fetchImpl) {
 export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
   await schema(env.DB)
   if (path === '/push/key') return json({ key: (await vapidKeys(env.DB)).publicKey }, 200, cors)
+  if (path === '/push/bark' && request.method === 'GET') return json({ ready: Boolean(barkTarget(env)), cipher: barkCipher(env) }, 200, cors)
   if (request.method !== 'POST') return json({ error: 'Méthode refusée' }, 405, cors)
   let input
   try { input = await request.json() } catch { input = {} }
@@ -137,19 +155,24 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
     return json({ ok: true }, 200, cors)
   }
   if (path === '/push/schedule') {
-    const items = Array.isArray(input?.items) ? input.items.slice(0, 60) : null
+    const items = Array.isArray(input?.items) ? input.items.slice(0, 120) : null
     if (!items) return json({ error: 'items manquant' }, 400, cors)
     await env.DB.prepare('DELETE FROM push_queue WHERE sent = 0 OR due < ?').bind(new Date(Date.now() - 3 * 864e5).toISOString()).run()
     let n = 0
     for (const it of items) {
       const due = new Date(it?.at)
       if (!it?.id || !it?.title || Number.isNaN(due.getTime())) continue
-      const msg = { title: String(it.title).slice(0, 120), body: String(it.body ?? '').slice(0, 600), url: String(it.url ?? '').slice(0, 300), tag: String(it.id).slice(0, 64) }
+      const msg = { title: String(it.title).slice(0, 120), body: String(it.body ?? '').slice(0, 600), url: String(it.url ?? '').slice(0, 300), tag: String(it.id).slice(0, 120), ...(BARK_KINDS[it.bark] ? { bark: it.bark } : {}) }
       // Une notification déjà partie ne repart pas (même id)
       await env.DB.prepare('INSERT OR IGNORE INTO push_queue (id, due, body, sent) VALUES (?, ?, ?, 0)').bind(String(it.id).slice(0, 120), due.toISOString(), JSON.stringify(msg)).run()
       n++
     }
-    return json({ ok: true, scheduled: n }, 200, cors)
+    return json({ ok: true, scheduled: n, bark: Boolean(barkTarget(env)) }, 200, cors)
+  }
+  if (path === '/push/bark') {
+    const kind = BARK_KINDS[input?.kind] ? input.kind : 'rappel'
+    const ok = await sendBark(env, { title: `Essai : ${BARK_KINDS[kind].label.toLowerCase()}`, body: 'Voilà à quoi ressemblera cette relance.' }, kind, fetchImpl)
+    return json({ ok }, 200, cors)
   }
   if (path === '/push/test') {
     const r = await sendToAll(env, { title: 'Cockpit', body: 'Notifications activées : Jarvis te préviendra ici.', tag: 'test' }, fetchImpl)
@@ -165,7 +188,9 @@ export async function runDuePushes(env, now = new Date(), fetchImpl = fetch) {
   const { results = [] } = await env.DB.prepare('SELECT id, body, due FROM push_queue WHERE sent = 0 AND due <= ? ORDER BY due LIMIT 20').bind(now.toISOString()).all()
   let sent = 0
   for (const r of results) {
-    await env.DB.prepare('UPDATE push_queue SET sent = 1 WHERE id = ?').bind(r.id).run()
+    // Un passage par minute : deux passages qui se chevauchent n'envoient pas deux fois
+    const took = await env.DB.prepare('UPDATE push_queue SET sent = 1 WHERE id = ? AND sent = 0').bind(r.id).run()
+    if (!took?.meta?.changes) continue
     if (now.getTime() - new Date(r.due).getTime() > 2 * 3600_000) continue
     const msg = JSON.parse(r.body)
     // V0.36 : le résumé du matin dit aussi où en sont les e-mails (compté au moment d'envoyer)
@@ -174,7 +199,9 @@ export async function runDuePushes(env, now = new Date(), fetchImpl = fetch) {
       const line = await mailDigest(env.DB, now)
       if (line) msg.body = `${msg.body ? `${msg.body}\n` : ''}${line}`.slice(0, 700)
     }
-    const res = await sendToAll(env, msg, fetchImpl)
+    const { bark, ...plain } = msg
+    if (bark && await sendBark(env, plain, bark, fetchImpl)) { sent++; continue }
+    const res = await sendToAll(env, plain, fetchImpl)
     sent += res.ok
   }
   return { sent }
