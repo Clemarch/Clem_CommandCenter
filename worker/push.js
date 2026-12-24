@@ -2,15 +2,15 @@
  * Notifications iPhone (V0.23) : Web Push standard (RFC 8030, 8291, 8292), sans dépendance.
  * Le Cockpit (installé sur l'écran d'accueil) s'abonne, puis dépose à chaque synchro la liste des
  * notifications à venir (briefing 1 h avant un rendez-vous, digest du matin et du soir, chevauchements).
- * Un déclencheur planifié (cron, chaque minute depuis la V0.65) envoie celles qui sont dues.
+ * Un déclencheur planifié (cron, chaque minute depuis la V0.66) envoie celles qui sont dues.
  *
  *   GET  /push/key        clé publique VAPID (créée au premier appel, gardée dans D1)
  *   POST /push/subscribe  JSON { subscription, origin } : enregistre l'iPhone
  *   POST /push/schedule   JSON { items: [{ id, at, title, body, url? }] } : remplace ce qui n'est pas encore parti
  *   POST /push/test       envoie tout de suite « Notifications activées »
- *   GET  /push/bark       (V0.65) Bark est-il prêt, et chiffré ? POST { kind } : envoie un essai de ce genre
+ *   GET  /push/bark       (V0.66) Bark est-il prêt, et chiffré ? POST { kind } : envoie un essai de ce genre
  *
- * V0.65 : un élément avec `bark: <genre>` part par Bark (voir bark.js), ou par ici si Bark ne répond pas.
+ * V0.66 : un élément avec `bark: <genre>` part par Bark (voir bark.js), ou par ici si Bark ne répond pas.
  */
 
 import { BARK_KINDS, barkCipher, barkTarget, sendBark } from './bark.js'
@@ -97,7 +97,7 @@ export async function vapidKeys(db) {
 export async function topicOf(tag) { return b64url(await crypto.subtle.digest('SHA-256', enc.encode(String(tag)))).slice(0, 32) }
 
 /**
- * V0.65 : format déclaratif pour l'iPhone (iOS 18.4+). iOS affiche la notification lui-même, même si le code de l'app échoue.
+ * V0.66 : format déclaratif pour l'iPhone (iOS 18.4+). iOS affiche la notification lui-même, même si le code de l'app échoue.
  * Les champs d'origine restent à la racine pour les autres navigateurs (public/push-sw.js).
  */
 export function payloadOf(sub, message, base) {

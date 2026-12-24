@@ -10,7 +10,7 @@ const NOW = new Date(2026, 11, 24, 12, 0)
 const iso = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString()
 const task = (p: Partial<Task>): Task => ({ id: 't', kind: 'task', title: 'T', status: 'active', importance: 0, importanceSource: 'user', urgency: 0, urgencySource: 'rule', snoozeCount: 0, tags: [], createdAt: iso(1, 9), updatedAt: iso(1, 9), ...p } as Task)
 
-describe('V0.65 : relances confiées à Bark', () => {
+describe('V0.66 : relances confiées à Bark', () => {
   it('le genre suit l’importance, l’urgence et la nature de la tâche', () => {
     expect([
       task({ importance: 3, urgency: 3 }), task({ alarm: true }), task({ urgency: 2 }), task({ importance: 2 }),
@@ -46,7 +46,7 @@ describe('V0.65 : relances confiées à Bark', () => {
   })
 })
 
-describe('V0.65 : envoi au serveur', () => {
+describe('V0.66 : envoi au serveur', () => {
   const cfg = { url: 'https://box.example', token: 'k' }
   beforeEach(async () => { const db = A.currentDb(); await db.tasks.clear(); await db.meta.clear(); vi.useFakeTimers({ now: NOW, toFake: ['Date'] }) })
   afterEach(() => { vi.useRealTimers() })

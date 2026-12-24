@@ -74,7 +74,7 @@ Le Cockpit accepte aussi du **texte simple** : chaque ligne devient une capture 
 
 Les fils continus ne sont pas envoyés vers Rappels.
 
-Avec [Bark](BARK.md) (V0.65), les tâches et les fils que Bark annonce portent l'option `muet` : Rappels les garde sans heure, donc sans sonner.
+Avec [Bark](BARK.md) (V0.66), les tâches et les fils que Bark annonce portent l'option `muet` : Rappels les garde sans heure, donc sans sonner.
 
 Les tâches faites et les éléments cochés déjà envoyés repartent avec `fait = 1`, pour être cochés dans Rappels.
 

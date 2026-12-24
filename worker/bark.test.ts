@@ -39,7 +39,7 @@ const setup = async (extra: Record<string, string>) => {
 }
 const due = () => ({ id: 'task:a@x', at: new Date(Date.now() - 1000).toISOString(), title: 'Payer le visa', body: 'Critique · Immédiat', bark: 'critique' })
 
-describe('V0.65 : relances par Bark', () => {
+describe('V0.66 : relances par Bark', () => {
   it('chiffre le titre, garde en clair de quoi sonner, et n’envoie qu’une fois', async () => {
     const { env, call } = await setup({ BARK_KEY: 'https://api.day.app/CLE123/Essai', BARK_SECRET: SECRET })
     expect(await call('/push/bark')).toEqual({ ready: true, cipher: 'ok' })

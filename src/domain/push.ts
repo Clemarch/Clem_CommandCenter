@@ -13,7 +13,7 @@ import type { Project, Task } from '../db/types'
 import type { BarkKind } from './bark'
 import { debriefPrefix, isMeetingLike } from './debrief'
 
-export interface PushItem { id: string; at: string; title: string; body: string; url?: string; /** V0.65 : genre de relance, confiée à Bark */ bark?: BarkKind }
+export interface PushItem { id: string; at: string; title: string; body: string; url?: string; /** V0.66 : genre de relance, confiée à Bark */ bark?: BarkKind }
 export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean; /** V0.49 : compte rendu 5 min après une réunion */ debrief: boolean }
 export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true, debrief: true }
 /** Fin de projet : prévenir 3 jours avant (9h), puis le bilan le lendemain de la fin (10h). */
@@ -110,7 +110,7 @@ export async function schedulePushes(cfg: { url: string; token: string }, now: D
   const B0 = await import('./bark')
   const bark = await B0.getBarkPrefs()
   if (!prefs.on && !bark.on) return null
-  // V0.65 : ce qui vient de tomber reste dans l'envoi 10 min. Sinon, une synchro entre l'heure dite et le passage du
+  // V0.66 : ce qui vient de tomber reste dans l'envoi 10 min. Sinon, une synchro entre l'heure dite et le passage du
   // serveur effaçait la notification avant son départ. Le serveur ignore celles déjà parties.
   const from = addMinutes(now, -10)
   const db = currentDb()

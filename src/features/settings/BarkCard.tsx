@@ -1,4 +1,4 @@
-/** Réglages › Notifications › Relances urgentes (V0.65) : les relances des tâches et des fils passent par l'app Bark. */
+/** Réglages › Notifications › Relances urgentes (V0.66) : les relances des tâches et des fils passent par l'app Bark. */
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'

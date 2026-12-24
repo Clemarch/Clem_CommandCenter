@@ -1,5 +1,5 @@
 /**
- * Relances par Bark (V0.65). Une app web ne peut pas envoyer de notification urgente sur iPhone ; l'app gratuite Bark, si.
+ * Relances par Bark (V0.66). Une app web ne peut pas envoyer de notification urgente sur iPhone ; l'app gratuite Bark, si.
  * Le Worker lui confie les relances des tâches et des fils : icône, son et insistance suivent le genre de relance.
  *
  * Secrets Cloudflare :

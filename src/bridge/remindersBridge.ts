@@ -141,7 +141,7 @@ export interface ExportInput {
   tasks: Task[]
   lists: List[]
   listItems: ListItem[]
-  /** V0.65 : tâches et fils dont Bark se charge. Leur rappel reste dans la liste, sans sonner (Cockpit Sync V0.24). */
+  /** V0.66 : tâches et fils dont Bark se charge. Leur rappel reste dans la liste, sans sonner (Cockpit Sync V0.24). */
   silent?: (t: Task) => boolean
 }
 

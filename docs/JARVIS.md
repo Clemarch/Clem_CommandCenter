@@ -2,7 +2,7 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.65 : des relances qui sonnent vraiment, par Bark
+## V0.66 : des relances qui sonnent vraiment, par Bark
 
 - **Les relances des tâches et des fils passent par l'app gratuite Bark** (facultatif, [mode d'emploi](BARK.md)). Une critique sonne même en silencieux, une urgente traverse les modes Concentration. Sept genres, chacun avec son icône, sa couleur et son son. Trois relances calmes ou plus à la même heure n'en font qu'une.
 - **Titres chiffrés** entre le serveur du Cockpit et l'iPhone (AES-256-GCM). Sans clé de chiffrement, la notification reste neutre.

@@ -9,7 +9,7 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 
-# V0.23 : notifications iPhone, envoyées par le Worker (V0.65 : chaque minute, pour sonner à l'heure)
+# V0.23 : notifications iPhone, envoyées par le Worker (V0.66 : chaque minute, pour sonner à l'heure)
 [triggers]
 crons = ["* * * * *"]
 

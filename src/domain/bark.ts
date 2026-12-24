@@ -1,5 +1,5 @@
 /**
- * Relances par Bark (V0.65) : l'app gratuite Bark sait sonner en silencieux et traverser les modes Concentration,
+ * Relances par Bark (V0.66) : l'app gratuite Bark sait sonner en silencieux et traverser les modes Concentration,
  * ce qu'une app web ne peut pas faire. Le Cockpit calcule les relances, le Worker les confie à Bark à l'heure dite.
  * Rappels garde la liste ; seules les tâches critiques et les alarmes y sonnent encore, en secours (sans réseau, par exemple).
  */

@@ -825,7 +825,7 @@ export default {
       return reply(`Erreur : ${e && e.message ? e.message : e}`, 500)
     }
   },
-  // V0.23 : les notifications dues partent vers l'iPhone (chaque minute depuis la V0.65, pour sonner à l'heure)
+  // V0.23 : les notifications dues partent vers l'iPhone (chaque minute depuis la V0.66, pour sonner à l'heure)
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDuePushes(env).catch(() => null))
     // V0.27 : les e-mails, tous les quarts d'heure

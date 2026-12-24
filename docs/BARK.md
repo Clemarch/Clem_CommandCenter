@@ -1,4 +1,4 @@
-# Relances urgentes par Bark (V0.65)
+# Relances urgentes par Bark (V0.66)
 
 Une app web ne peut pas envoyer de notification urgente sur iPhone. L'app gratuite **Bark** peut : le Cockpit lui confie les relances de tes tâches et de tes fils. Compte 5 minutes, une seule fois.
 
