@@ -12,6 +12,7 @@ import { parseCommand, stripWake, isJarvisText, type Command } from './parse'
 import { askAi, looksMulti, summarize, transcribeAudio, AiError, type AiPlan } from './ai'
 import { fallbackNote, fillContent, localCapture, MAIL_CONSIGNE, onlyPhotoName, splitCapture, type Capture } from './capture'
 import { noteTitle, quickNote, quickNoteBody } from '../notes/organize'
+import { foldMailNotes } from './mailNotes'
 import { attachMailFiles, stripMailRef } from '../mailFiles'
 import {
   aiEndpoint, buildCtx, bumpAiCount, execute, executePlan, getAutonomy, held, heldText, inboxPlan, journalOutside, logJarvis,
@@ -26,7 +27,7 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   const since = nowIso()
   const r = await executePlan({ commands: validated(pick ? withDeps(all, pick) : all) })
   if (!r.ok) return r
-  await linkMailFiles(item.text ?? '', since, r)
+  await linkMailFiles(item.text ?? '', since, r, pick ? withDeps(all, pick) : all)
   await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
   const u = r.undo
   r.undo = async () => { await u?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
@@ -350,9 +351,18 @@ function withSource(cmds: Command[], src: { attachmentId?: string; url?: string 
 export const writesNote = (c: Command): boolean => c.kind === 'note' || (c.kind === 'noteEdit' && Boolean(c.append)) || (c.kind === 'batch' && c.commands.some(writesNote))
 
 /** V0.31.2 : billet ou confirmation d'un e-mail joints à l'événement et aux tâches que Jarvis vient d'en tirer. */
-async function linkMailFiles(text: string, since: string, r: JarvisResult): Promise<void> {
-  const f = await attachMailFiles(text, since).catch(() => ({ count: 0, project: undefined, undo: undefined }))
+async function linkMailFiles(text: string, since: string, r: JarvisResult, commands: Command[]): Promise<void> {
+  const edited = commands.flatMap((c) => (c.kind === 'eventEdit' ? [c.eventId] : []))
+  const f = await attachMailFiles(text, since, edited).catch(() => ({ count: 0, project: undefined, undo: undefined }))
   if (f.count) r.message += ` · 📎 ${f.count} fichier${f.count > 1 ? 's' : ''} joint${f.count > 1 ? 's' : ''}${f.project ? `, projet ${f.project}` : ''}`
+  // V0.65 : l'e-mail change l'heure d'un trajet du voyage : la suite de la journée est à revoir
+  if (f.count || edited.length) {
+    const [{ findShifts }, { listDocs }] = await Promise.all([import('../tickets'), import('../docs')])
+    const docs = await listDocs()
+    // Seulement ce que cet e-mail change, pas un décalage déjà proposé
+    const s = (await findShifts(docs).catch(() => [])).find((x) => (x.doc ? docs.some((d) => d.id === x.doc!.id && d.addedAt >= since) : edited.length > 0))
+    if (s) r.message += ` · ${new Date(`${s.day}T12:00`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} : ta journée est à décaler, vois l’accueil`
+  }
   if (f.undo) { const before = r.undo; r.undo = async () => { await before?.(); await f.undo?.() } }
 }
 
@@ -364,6 +374,7 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
   const ctx = await buildCtx()
   const label = c.consigne === MAIL_CONSIGNE ? 'E-mail' : c.consigne ? `Partage « ${c.consigne} »` : 'Partage'
   let r: JarvisResult | null = null
+  let done: Command[] = []
   // V0.28 : une proposition (photo, lien seul) passe toujours par l'IA, qui lit et résume le contenu
   const local = opts.propose ? null : localCapture(c, ctx)
   if (local) r = await execute(local)
@@ -376,13 +387,17 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
         await noteAiError(e)
         if (!(e instanceof AiError && e.status)) return null
       }
+      if (plan && c.consigne === MAIL_CONSIGNE) {
+        const f = foldMailNotes(plan.commands, ctx)
+        if (f.commands !== plan.commands) plan = { ...plan, commands: f.commands, lines: undefined, summary: f.commands.length ? summarize(f.commands, ctx) : plan.summary, ...(f.said.length ? { say: [plan.say, ...f.said.filter((x) => !plan!.say?.includes(x))].filter(Boolean).join(' · ') } : {}) }
+      }
       if (plan?.commands.length) {
         const commands = withSource(fillContent(plan.commands, c.contenu), opts)
         plan = { ...plan, commands, lines: commands.map((x) => summarize([x], ctx)) }
         // V0.28 : plusieurs actions tirées d'une photo ou d'un lien : à cocher ; une seule, sûre : faite directement
         // V0.46 : une note tirée d'un e-mail attend toujours ton accord (un résumé de chaque e-mail ne sert à rien)
         const mailNote = c.consigne === MAIL_CONSIGNE && commands.some(writesNote)
-        if (!mailNote && !(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) r = await executePlan({ commands })
+        if (!mailNote && !(opts.propose && commands.length > 1) && !held(plan) && plan.confidence >= sureFor(await getAutonomy())) { r = await executePlan({ commands }); done = commands }
         else {
           await db.inbox.update(itemId, { autoTried: true, aiPlan: inboxPlan(plan, ctx), updatedAt: nowIso() })
           const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}${label} · à valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, proposal: itemId, apply: () => applyInboxPlan(itemId) }
@@ -412,7 +427,7 @@ async function runCapture(itemId: string, capture: Capture, opts: { propose?: bo
   const undoCmd = r.undo
   r.undo = async () => { await undoCmd?.(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) }
   r.message = `${label} · ${r.message.replace('Jarvis IA · ', '')}`
-  if (capture.contenu !== c.contenu) await linkMailFiles(capture.contenu, since, r)
+  if (capture.contenu !== c.contenu) await linkMailFiles(capture.contenu, since, r, done)
   await rememberLast(c.consigne || 'partage', r)
   await journalOutside(c.consigne || `Partage : ${c.contenu.slice(0, 80)}`, 'share', r)
   await logJarvis(c.consigne, 'share', r)

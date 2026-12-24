@@ -55,7 +55,7 @@ test('V0.52 : facture marquée payée, type changé, document verrouillé, puis 
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('button', { name: /Résumer/ })).toBeHidden()
   await page.getByRole('button', { name: 'Supprimer' }).click()
-  await expect(page.getByText('Tes PDF se rangent ici', { exact: false })).toBeVisible()
+  await expect(page.getByText('Tes PDF et tes billets en image', { exact: false })).toBeVisible()
   await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click()
   await expect(page.getByRole('button', { name: /Facture EDF/ })).toBeVisible()
 })
@@ -86,4 +86,39 @@ test('V0.64 : la note d’une phrase née d’un e-mail redevient un document, r
   await page.getByRole('group', { name: 'Choisir le projet' }).getByRole('button', { name: 'Maldives' }).click()
   await expect(page.getByText('Dans quel projet ?')).toBeHidden()
   await expect(page.getByLabel('Projet')).toBeVisible()
+})
+
+test('V0.65 : le billet du moment en tête de l’accueil, la journée décalée en un geste, le billet en image plein écran', async ({ page }) => {
+  // 9h du matin : le bus part à 10h30 alors que le carnet dit 9h30
+  const at = new Date()
+  at.setHours(9, 0, 0, 0)
+  await page.clock.setFixedTime(at)
+  await openApp(page)
+  await page.evaluate(async () => {
+    const [D, A] = (await Promise.all([import(/* @vite-ignore */ '/src/domain/docPdf.ts' as string), import(/* @vite-ignore */ '/src/domain/actions/index.ts' as string)])) as [
+      { importDocPdf: (f: Blob, n: string, t: undefined, o: object) => Promise<unknown> }, { setMeta: (k: string, v: unknown) => Promise<void> }]
+    const d = new Date()
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    await A.setMeta('trips', { vn: { key: 'vn', title: 'Vietnam', projectId: 'x', start: day, end: day, importedAt: d.toISOString(), notes: {}, tasks: {}, days: [{ date: day, label: 'AUJOURD’HUI', title: 'Route vers Hue', todos: [], body: '• 9h30-11h · Bus Hoi An → Hue\n• 12h-13h · Déjeuner au marché' }] } })
+    const c = document.createElement('canvas')
+    c.width = 60
+    c.height = 90
+    c.getContext('2d')!.fillRect(0, 0, 60, 90)
+    const png = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/png'))
+    await D.importDocPdf(png, 'billet.png', undefined, { mail: { subject: 'Billet', at: d.toISOString(), made: 'Bus Hoi An → Hue' }, about: { day, time: '10:30', end: '12:00', text: 'Bus Hoi An → Hue' } })
+  })
+  const ticket = page.getByRole('region', { name: 'Ton billet' })
+  await expect(ticket).toContainText('Dans 1h30')
+  await ticket.getByRole('button', { name: 'Voir le billet' }).click()
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'Bus Hoi An → Hue' })).toBeVisible()
+  await page.getByRole('button', { name: 'Fermer' }).click()
+  const shift = page.getByRole('region', { name: 'Journée à décaler' })
+  await expect(shift).toContainText('Ton billet dit 10h30, ton programme 9h30')
+  await expect(shift.getByRole('list', { name: 'Nouveaux horaires' })).toContainText('13h')
+  await shift.getByRole('button', { name: 'Décaler la journée' }).click()
+  await expect(shift).toBeHidden()
+  await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click()
+  await expect(shift).toBeVisible()
+  await ticket.getByRole('button', { name: 'Masquer' }).click()
+  await expect(ticket).toBeHidden()
 })

@@ -178,12 +178,22 @@ describe('V0.46 : en base', () => {
   })
 
   it('un e-mail ne devient jamais une note sans ton accord', async () => {
-    reply = () => ({ confidence: 0.95, actions: [{ type: 'note', title: 'Résumé : newsletter Decathlon', body: 'Les soldes commencent…' }] })
+    reply = () => ({ confidence: 0.95, actions: [{ type: 'note', title: 'Résumé : newsletter Decathlon', body: 'Les soldes commencent demain dans tous les magasins. '.repeat(6) }] })
     const id = await A.captureInbox({ kind: 'text', text: 'Jarvis trie cet e-mail\n---\nE-mail reçu\nDe : Decathlon\nObjet : Les soldes\n\nLes soldes commencent demain.' })
     const [r] = await runPendingJarvisInbox()
     expect(r.ok).toBe(false)
     expect(r.message).toMatch(/^E-mail · à valider dans l’Inbox/)
     expect(await db.notes.count()).toBe(0)
     expect((await db.inbox.get(id))!.aiPlan).toBeTruthy()
+  })
+
+  it('V0.65 : une information courte d’un e-mail est dite, sans note ni proposition', async () => {
+    reply = () => ({ confidence: 0.95, actions: [{ type: 'note', title: 'Colis', body: 'Expédié ce matin.' }] })
+    const id = await A.captureInbox({ kind: 'text', text: 'Jarvis trie cet e-mail\n---\nE-mail reçu\nDe : Boutique\nObjet : Votre colis\n\nExpédié ce matin.' })
+    const [r] = await runPendingJarvisInbox()
+    expect(r).toMatchObject({ ok: true })
+    expect(r.message).toContain('Expédié ce matin')
+    expect(await db.notes.count()).toBe(0)
+    expect((await db.inbox.get(id))!.status).toBe('triaged')
   })
 })

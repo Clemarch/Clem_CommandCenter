@@ -5,6 +5,7 @@ import { IconBack } from './icons'
 
 /**
  * Lecteur de PDF plein écran, dans le Cockpit et hors ligne (pdf.js dessine chaque page).
+ * V0.65 : un billet en image s'ouvre ici aussi (toucher pour agrandir).
  * `find` : un texte à chercher (« JEUDI 3 DÉCEMBRE ») pour ouvrir directement la bonne page.
  */
 export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId: string; title?: string; find?: string; onClose: () => void }) {
@@ -18,7 +19,20 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
     void (async () => {
       try {
         const att = await db.attachments.get(attachmentId)
-        if (!att) throw new Error('PDF introuvable sur cet iPhone : importe-le à nouveau (Capture → PDF).')
+        if (!att) throw new Error('Fichier introuvable sur cet iPhone : importe-le à nouveau.')
+        if (/^image\//i.test(att.mime)) {
+          const img = new Image()
+          const url = URL.createObjectURL(att.blob)
+          closeDoc = async () => URL.revokeObjectURL(url)
+          img.alt = title ?? 'Image du document'
+          img.className = 'mx-auto max-w-none rounded-lg'
+          img.style.width = '100%'
+          img.onclick = () => { img.style.width = img.style.width === '100%' ? '220%' : '100%' }
+          img.onerror = () => { if (!stop) setState({ pages: 0, done: 0, error: 'Cette image ne peut pas s’afficher ici.' }) }
+          img.src = url
+          if (!stop) el.appendChild(img)
+          return
+        }
         const { openPdf } = await import('../lib/pdf')
         const { doc, close } = await openPdf(att.blob)
         closeDoc = close
@@ -52,6 +66,7 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
       }
     })()
     return () => { stop = true; el.replaceChildren(); void closeDoc?.() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachmentId, find])
 
   // Portail : une carte (flou d'arrière-plan) ne doit pas enfermer le lecteur plein écran
@@ -63,7 +78,7 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
         <div className="w-16 text-right text-[12.5px] text-ink-3 num">{state.pages ? `${state.done}/${state.pages}` : ''}</div>
       </div>
       {state.error && <p className="px-4 py-3 text-[14px] text-ink-2">{state.error}</p>}
-      <div className="flex-1 overflow-y-auto px-2" style={{ paddingBottom: 'calc(var(--sab) + 16px)' }}>
+      <div className="flex-1 overflow-auto px-2" style={{ paddingBottom: 'calc(var(--sab) + 16px)' }}>
         <div ref={box} />
         {!state.error && state.done < state.pages && <p className="py-4 text-center text-[13px] text-ink-3">Chargement des pages…</p>}
       </div>

@@ -29,6 +29,8 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
 const TRANSPORT = /^(?:le |la |l'|un |une )?(?:bus|car|train|tgv|vol|avion|hydravion|ferry|bateau|slow boat|speed ?boat|minivan|minibus|van prive|navette|flight|boat|seaplane)\b/
+/** Un trajet réservé d'une ville à l'autre (bus, train, vol, bateau), pas un taxi. */
+export const isTransport = (title: string) => TRANSPORT.test(plain(title))
 const RIDE = /^(?:grab|uber|taxi|songthaew|tuk|dhoni|transition|a pied|marche|transfert|metro|scooter)\b/
 const MEAL = /\b(?:petit-dejeuner|dejeuner|diner|brunch|reveillon|breakfast|lunch|dinner)\b/
 /** « réservé à l'avance », « billet réservé » ; pas « à réserver », « rien de réservé », « non réservé ». */
