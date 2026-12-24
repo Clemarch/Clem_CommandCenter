@@ -8,7 +8,8 @@
  *   POST /push/subscribe  JSON { subscription, origin } : enregistre l'iPhone
  *   POST /push/schedule   JSON { items: [{ id, at, title, body, url? }] } : remplace ce qui n'est pas encore parti
  *   POST /push/test       envoie tout de suite « Notifications activées »
- *   GET  /push/bark       (V0.66) Bark est-il prêt, et chiffré ? POST { kind } : envoie un essai de ce genre
+ *   GET  /push/bark       (V0.66) Bark est-il prêt, et chiffré ? V0.67 : prochaine relance, dernier envoi, dernier passage du cron
+ *   POST /push/bark       { kind } : envoie un essai de ce genre ; { kind, later: true } : l'essai passe par la file, comme une vraie relance
  *
  * V0.66 : un élément avec `bark: <genre>` part par Bark (voir bark.js), ou par ici si Bark ne répond pas.
  */
@@ -120,6 +121,18 @@ export async function sendPush(sub, message, keys, contact, fetchImpl = fetch) {
   return res.status
 }
 
+const LAST = 'barkLast', CRON = 'cronAt', TRIAL = 'essai:'
+const setKv = (db, key, value) => db.prepare('INSERT OR REPLACE INTO push_kv (key, value) VALUES (?, ?)').bind(key, value).run()
+
+/** V0.67 : où en sont les relances, pour voir dans le Cockpit ce qui bloque. Aucun titre n'est renvoyé. */
+async function barkState(env) {
+  const now = new Date().toISOString()
+  const wait = await env.DB.prepare(`SELECT COUNT(*) AS n, MIN(due) AS at FROM push_queue WHERE sent = 0 AND due > ? AND json_extract(body, '$.bark') IS NOT NULL`).bind(now).first()
+  const { results = [] } = await env.DB.prepare('SELECT key, value FROM push_kv WHERE key IN (?, ?)').bind(LAST, CRON).all()
+  const kv = Object.fromEntries(results.map((r) => [r.key, r.value]))
+  return { ready: Boolean(barkTarget(env)), cipher: barkCipher(env), waiting: wait?.n ?? 0, next: wait?.at ?? null, last: kv[LAST] ? JSON.parse(kv[LAST]) : null, cronAt: kv[CRON] ?? null }
+}
+
 const json = (o, status = 200, cors = {}) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
 const contactOf = (origin) => (/^https:\/\//.test(origin ?? '') ? origin : 'https://github.com/Clemarch/Clem_CommandCenter')
 
@@ -140,7 +153,7 @@ async function sendToAll(env, message, fetchImpl) {
 export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
   await schema(env.DB)
   if (path === '/push/key') return json({ key: (await vapidKeys(env.DB)).publicKey }, 200, cors)
-  if (path === '/push/bark' && request.method === 'GET') return json({ ready: Boolean(barkTarget(env)), cipher: barkCipher(env) }, 200, cors)
+  if (path === '/push/bark' && request.method === 'GET') return json(await barkState(env), 200, cors)
   if (request.method !== 'POST') return json({ error: 'Méthode refusée' }, 405, cors)
   let input
   try { input = await request.json() } catch { input = {} }
@@ -157,7 +170,8 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
   if (path === '/push/schedule') {
     const items = Array.isArray(input?.items) ? input.items.slice(0, 120) : null
     if (!items) return json({ error: 'items manquant' }, 400, cors)
-    await env.DB.prepare('DELETE FROM push_queue WHERE sent = 0 OR due < ?').bind(new Date(Date.now() - 3 * 864e5).toISOString()).run()
+    // Un essai en attente survit à une synchro. `keepBark` : l'appareil n'utilise pas Bark, il ne touche pas aux relances d'un autre.
+    await env.DB.prepare(`DELETE FROM push_queue WHERE (sent = 0 AND id NOT LIKE '${TRIAL}%'${input.keepBark ? " AND json_extract(body, '$.bark') IS NULL" : ''}) OR due < ?`).bind(new Date(Date.now() - 3 * 864e5).toISOString()).run()
     let n = 0
     for (const it of items) {
       const due = new Date(it?.at)
@@ -171,7 +185,15 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
   }
   if (path === '/push/bark') {
     const kind = BARK_KINDS[input?.kind] ? input.kind : 'rappel'
-    const ok = await sendBark(env, { title: `Essai : ${BARK_KINDS[kind].label.toLowerCase()}`, body: 'Voilà à quoi ressemblera cette relance.' }, kind, fetchImpl)
+    const title = `Essai : ${BARK_KINDS[kind].label.toLowerCase()}`
+    if (input?.later) {
+      if (!barkTarget(env)) return json({ ok: false }, 200, cors)
+      const at = new Date(Date.now() + 60_000).toISOString()
+      const msg = { title, body: 'Partie toute seule du serveur, comme une vraie relance.', tag: `${TRIAL}${at}`, bark: kind }
+      await env.DB.prepare('INSERT OR IGNORE INTO push_queue (id, due, body, sent) VALUES (?, ?, ?, 0)').bind(msg.tag, at, JSON.stringify(msg)).run()
+      return json({ ok: true, at }, 200, cors)
+    }
+    const ok = await sendBark(env, { title, body: 'Voilà à quoi ressemblera cette relance.' }, kind, fetchImpl)
     return json({ ok }, 200, cors)
   }
   if (path === '/push/test') {
@@ -185,6 +207,7 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
 export async function runDuePushes(env, now = new Date(), fetchImpl = fetch) {
   if (!env.DB) return { sent: 0 }
   await schema(env.DB)
+  await setKv(env.DB, CRON, now.toISOString())
   const { results = [] } = await env.DB.prepare('SELECT id, body, due FROM push_queue WHERE sent = 0 AND due <= ? ORDER BY due LIMIT 20').bind(now.toISOString()).all()
   let sent = 0
   for (const r of results) {
@@ -200,9 +223,15 @@ export async function runDuePushes(env, now = new Date(), fetchImpl = fetch) {
       if (line) msg.body = `${msg.body ? `${msg.body}\n` : ''}${line}`.slice(0, 700)
     }
     const { bark, ...plain } = msg
-    if (bark && await sendBark(env, plain, bark, fetchImpl)) { sent++; continue }
+    if (bark) {
+      const ok = await sendBark(env, plain, bark, fetchImpl)
+      await setKv(env.DB, LAST, JSON.stringify({ at: now.toISOString(), kind: bark, ok }))
+      if (ok) { sent++; continue }
+    }
     const res = await sendToAll(env, plain, fetchImpl)
     sent += res.ok
+    // V0.67 : ni Bark ni le Cockpit n'ont pris la relance. Elle repart à la minute suivante, au lieu d'être perdue.
+    if (bark && !res.ok) await env.DB.prepare('UPDATE push_queue SET sent = 0 WHERE id = ?').bind(r.id).run()
   }
   return { sent }
 }

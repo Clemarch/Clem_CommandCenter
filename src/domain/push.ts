@@ -104,8 +104,22 @@ export function projectPushes(projects: Project[], tasks: Task[], now: Date, unt
   return out
 }
 
-/** Calcule et dépose les notifications au Worker si elles ont changé. Sans effet si elles sont coupées. */
-export async function schedulePushes(cfg: { url: string; token: string }, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<number | null> {
+let queue: Promise<unknown> = Promise.resolve()
+/** Calcule et dépose les notifications au Worker si elles ont changé. Sans effet si elles sont coupées. Un dépôt à la fois : le plus récent gagne. */
+export function schedulePushes(cfg: { url: string; token: string }, now?: Date, fetchImpl: typeof fetch = fetch, keepalive = false): Promise<number | null> {
+  const run = queue.then(() => depositPushes(cfg, now ?? new Date(), fetchImpl, keepalive))
+  queue = run.catch(() => null)
+  return run
+}
+
+/** V0.67 : tâche créée, datée ou faite → le serveur le sait tout de suite. Avant, il l'apprenait à la synchro suivante, trop tard pour une relance proche. */
+export async function schedulePushesNow(keepalive = false): Promise<void> {
+  const { getSyncConfig } = await import('../bridge/mailbox')
+  const cfg = await getSyncConfig()
+  if (cfg && navigator.onLine) await schedulePushes(cfg, undefined, fetch, keepalive).catch(() => null)
+}
+
+async function depositPushes(cfg: { url: string; token: string }, now: Date, fetchImpl: typeof fetch, keepalive: boolean): Promise<number | null> {
   const prefs = await getPushPrefs()
   const B0 = await import('./bark')
   const bark = await B0.getBarkPrefs()
@@ -129,7 +143,9 @@ export async function schedulePushes(cfg: { url: string; token: string }, now: D
   const items = [...web, ...(bark.on ? B0.planBark(tasks, projects, from) : [])]
   const hash = JSON.stringify(items)
   if (hash === (await getMeta<string>('pushHash'))) return items.length
-  const res = await fetchImpl(`${cfg.url}/push/schedule`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })
+  const body = JSON.stringify({ items, ...(bark.on ? {} : { keepBark: true }) })
+  // `keepalive` (app qui se ferme) : 64 Ko au plus pour tous les envois, partagés avec le paquet de Rappels
+  const res = await fetchImpl(`${cfg.url}/push/schedule`, { method: 'POST', keepalive: keepalive && body.length < 30_000, signal: AbortSignal.timeout(20_000), headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body })
   if (!res.ok) throw new Error(`Notifications : erreur ${res.status}`)
   // Clé Bark retirée de Cloudflare : Rappels se remet à sonner
   const ack = (await res.json().catch(() => null)) as { bark?: boolean } | null

@@ -7,6 +7,8 @@ test('Réglages : un sommaire court, chaque page s’ouvre et revient', async ({
   await mockMailbox(page)
   await openApp(page)
   await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
+  // Le sommaire signale aussi un démarrage lent : sans ces lancements rapides, une machine de test lente ferait échouer le parcours
+  await page.evaluate(() => localStorage.setItem('cockpit.launches', JSON.stringify(Array.from({ length: 20 }, () => ({ at: new Date().toISOString(), ms: 500, v: 'test' })))))
   await page.reload()
   await page.getByRole('button', { name: 'Réglages' }).first().click()
   await expect(page.getByText('Tout fonctionne')).toBeVisible()
@@ -34,13 +36,14 @@ test('Réglages : un problème remonte dans le sommaire et mène à sa page', as
 
 test('Réglages : activer les relances par Bark et en essayer une', async ({ page }) => {
   await mockMailbox(page)
-  const sent: string[] = []
+  const sent: string[] = [], plans: string[] = []
   await page.route(`${BOX}/push/**`, async (r) => {
     const path = new URL(r.request().url()).pathname, method = r.request().method()
     const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }
     if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: cors })
     if (path === '/push/bark' && method === 'POST') { sent.push(r.request().postDataJSON().kind); return r.fulfill({ json: { ok: true }, headers: cors }) }
-    return r.fulfill({ json: path === '/push/bark' ? { ready: true, cipher: 'ok' } : { ok: true, bark: true }, headers: cors })
+    if (path === '/push/schedule') plans.push(r.request().postData() ?? '')
+    return r.fulfill({ json: path === '/push/bark' ? { ready: true, cipher: 'ok', waiting: 4, next: '2026-12-24T19:00:00', last: { at: '2026-12-24T14:00:00', kind: 'urgente', ok: true }, cronAt: new Date().toISOString() } : { ok: true, bark: true }, headers: cors })
   })
   await openApp(page)
   await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
@@ -51,8 +54,18 @@ test('Réglages : activer les relances par Bark et en essayer une', async ({ pag
   await page.getByRole('button', { name: 'Activer les relances par Bark' }).click()
   await expect(page.getByRole('status')).toHaveText('Relances confiées à Bark, chiffrées.')
   await expect(page.getByRole('checkbox', { name: /Rappels ne sonne plus/ })).toBeChecked()
+  await expect(page.getByRole('list', { name: 'État des relances' })).toContainText(/Prochaine relance : .*24.* · 4 prévues/)
   await page.getByRole('button', { name: 'Essayer : Critique' }).click()
   await expect(page.getByRole('status')).toHaveText('Essai « Critique » envoyé')
   expect(sent).toEqual(['critique'])
+  await page.getByRole('button', { name: 'Essayer une vraie relance (1 min)' }).click()
+  await expect(page.getByRole('status')).toContainText('Verrouille l’iPhone')
+  // Une tâche créée part au serveur dans les secondes qui suivent, sans attendre la synchro
+  await page.evaluate(async () => {
+    const path = '/src/domain/actions/index.ts'
+    const A = (await import(/* @vite-ignore */ path)) as { createTask: (t: object) => Promise<unknown> }
+    await A.createTask({ title: 'Appeler la banque', urgency: 2, dueAt: new Date(Date.now() + 10 * 60_000).toISOString() })
+  })
+  await expect.poll(() => plans.some((p) => p.includes('Appeler la banque')), { timeout: 5000 }).toBe(true)
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true })
 })

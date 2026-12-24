@@ -3,7 +3,7 @@
  * ce qu'une app web ne peut pas faire. Le Cockpit calcule les relances, le Worker les confie à Bark à l'heure dite.
  * Rappels garde la liste ; seules les tâches critiques et les alarmes y sonnent encore, en secours (sans réseau, par exemple).
  */
-import { addDays, addMinutes } from 'date-fns'
+import { addDays, addMinutes, startOfDay } from 'date-fns'
 import type { Project, Task } from '../db/types'
 import { selectForExport } from '../bridge/remindersBridge'
 import { getMeta, setMeta } from './actions'
@@ -15,8 +15,8 @@ export type BarkKind = 'critique' | 'alarme' | 'urgente' | 'importante' | 'atten
 export const BARK_LABELS: Record<BarkKind, { label: string; hint: string }> = {
   critique: { label: 'Critique', hint: 'sonne même en silencieux' },
   alarme: { label: 'Alarme', hint: 'sonne 30 secondes, même en silencieux' },
-  urgente: { label: 'Urgente', hint: 'traverse les modes Concentration' },
-  importante: { label: 'Importante', hint: 'notification normale' },
+  urgente: { label: 'Urgente', hint: 'traverse les modes Concentration, son appuyé' },
+  importante: { label: 'Importante', hint: 'traverse les modes Concentration' },
   attente: { label: 'En attente', hint: 'quelqu’un à relancer' },
   rappel: { label: 'Rappel', hint: 'tâche datée, sans enjeu' },
   fil: { label: 'Fil continu', hint: 'un fil à reprendre' },
@@ -45,23 +45,39 @@ export async function silentInReminders(): Promise<((t: Task) => boolean) | unde
 }
 
 const HORIZON_D = 30
+/** V0.67 : heure passée, ou critique/urgente sans date. La tâche resonne à ces heures jusqu'à ce qu'elle soit faite. */
+const LATE_HOURS = { critique: [9, 14, 19], autre: [9] }
+const LATE_DAYS = 3
 const MAX = 60
 /** Trois relances calmes ou plus à la même minute (les tâches importantes de 9 h) n'en font qu'une. */
-const BUNDLE: Partial<Record<BarkKind, string>> = { importante: 'tâches importantes', rappel: 'rappels', attente: 'personnes à relancer', fil: 'fils à reprendre' }
+const BUNDLE: Partial<Record<BarkKind, string>> = { urgente: 'tâches urgentes en attente', importante: 'tâches importantes', rappel: 'rappels', attente: 'personnes à relancer', fil: 'fils à reprendre' }
 
 /** Les relances à venir, aux mêmes heures que dans Rappels (fonction pure, testée). */
 export function planBark(tasks: Task[], projects: Project[], now: Date): PushItem[] {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const names = new Map(projects.map((p) => [p.id, `${p.emoji ? `${p.emoji} ` : ''}${p.name}`]))
   const until = addDays(now, HORIZON_D)
-  const all: Array<{ id: string; at: Date; kind: BarkKind; title: string; body: string }> = []
+  const all: Array<{ id: string; at: Date; kind: BarkKind; title: string; body: string; late?: boolean }> = []
   for (const r of selectForExport({ tasks, lists: [], listItems: [] }, now)) {
     const t = byId.get(r.ccid.replace(/\.s\d+$/, ''))
-    if (r.done || !r.dueAt || !t) continue
+    if (r.done || !t) continue
     const kind = barkKind(t)
     const levels = kind === 'fil' ? 'Fil continu' : `${IMPORTANCE_LABELS[t.importance]} · ${URGENCY_LABELS[t.urgency]}`
     const body = [t.waitingOn ? `En attente de ${t.waitingOn.who}` : '', levels, t.projectId ? names.get(t.projectId) ?? '' : ''].filter(Boolean).join(' · ')
     const add = (at: Date, title: string) => { if (at > now && at <= until) all.push({ id: `task:${r.ccid}@${at.toISOString()}`, at, kind, title, body }) }
+    if (kind !== 'fil' && (!r.dueAt || new Date(r.dueAt) <= now)) {
+      // Seule l'heure prévue sonne en silencieux : les rappels d'une tâche en retard restent « time sensitive »
+      const loud = LOUD.includes(kind)
+      for (let d = 0; d <= LATE_DAYS; d++) for (const h of loud ? LATE_HOURS.critique : LATE_HOURS.autre) {
+        const day = addDays(startOfDay(now), d)
+        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h)
+        if (at > now) all.push({ id: `late:${r.ccid}@${at.toISOString()}`, at, kind: loud ? 'urgente' : kind, title: r.title, body: `${r.dueAt && t.dueAt ? 'En retard' : 'Toujours à faire'} · ${body}`, late: true })
+      }
+      // La relance « x min après » d'une heure à peine passée reste due
+      if (r.dueAt && t.followUpMin && t.followUpMin > 0) add(addMinutes(new Date(r.dueAt), Math.round(t.followUpMin)), `Relance : ${r.title}`)
+      continue
+    }
+    if (!r.dueAt) continue
     const at = new Date(r.dueAt)
     add(at, r.title)
     if (t.followUpMin && t.followUpMin > 0) add(addMinutes(at, Math.round(t.followUpMin)), `Relance : ${r.title}`)
@@ -70,7 +86,7 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
   }
   const groups = new Map<string, typeof all>()
   for (const a of all) {
-    const key = BUNDLE[a.kind] ? `${a.kind}@${a.at.toISOString()}` : a.id
+    const key = BUNDLE[a.kind] && (a.late || a.kind !== 'urgente') ? `${a.kind}@${a.at.toISOString()}` : a.id
     groups.set(key, [...(groups.get(key) ?? []), a])
   }
   const out: PushItem[] = []
@@ -85,15 +101,17 @@ type Cfg = { url: string; token: string }
 const head = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' })
 
 /** `ready` : BARK_KEY est posé ; `cipher` : état de BARK_SECRET. `null` : Worker pas encore à jour. */
-export async function barkStatus(cfg: Cfg): Promise<{ ready: boolean; cipher: 'ok' | 'absent' | 'invalide' } | null> {
+export interface BarkState { ready: boolean; cipher: 'ok' | 'absent' | 'invalide'; /** V0.67 */ waiting?: number; next?: string | null; last?: { at: string; kind: BarkKind; ok: boolean } | null; cronAt?: string | null }
+export async function barkStatus(cfg: Cfg): Promise<BarkState | null> {
   const r = await fetch(`${cfg.url}/push/bark`, { headers: head(cfg) })
   if (r.status === 404 || r.status === 405) return null
   if (!r.ok) throw new Error(`Worker : erreur ${r.status}`)
-  return (await r.json()) as { ready: boolean; cipher: 'ok' | 'absent' | 'invalide' }
+  return (await r.json()) as BarkState
 }
 
-export async function testBark(cfg: Cfg, kind: BarkKind): Promise<boolean> {
-  const r = await fetch(`${cfg.url}/push/bark`, { method: 'POST', headers: head(cfg), body: JSON.stringify({ kind }) })
+/** `later` : l'essai attend une minute dans la file du serveur, comme une vraie relance. */
+export async function testBark(cfg: Cfg, kind: BarkKind, later = false): Promise<boolean> {
+  const r = await fetch(`${cfg.url}/push/bark`, { method: 'POST', headers: head(cfg), body: JSON.stringify({ kind, later }) })
   return r.ok && ((await r.json()) as { ok: boolean }).ok
 }
 

@@ -10,15 +10,18 @@
 const ICONS = 'https://clemarch.github.io/Clem_CommandCenter/notif/'
 const SERVER = 'https://api.day.app'
 
-/** Genre de relance → insistance. `critical` sonne même en silencieux, `timeSensitive` traverse les modes Concentration. */
+/**
+ * Genre de relance → insistance. `critical` sonne même en silencieux, `timeSensitive` traverse les modes Concentration.
+ * V0.67 : aucune relance en dessous de `timeSensitive`, sinon un mode Concentration la cache et elle semble perdue.
+ */
 export const BARK_KINDS = {
   critique: { label: 'Tâche critique', group: 'Critique', level: 'critical', volume: '7', sound: 'alarm' },
   alarme: { label: 'Alarme', group: 'Alarmes', level: 'critical', volume: '8', sound: 'alarm', call: '1' },
   urgente: { label: 'Tâche urgente', group: 'Urgent', level: 'timeSensitive', sound: 'bell' },
-  importante: { label: 'Tâche importante', group: 'Important', level: 'active', sound: 'glass' },
-  attente: { label: 'Quelqu’un à relancer', group: 'En attente', level: 'active', sound: 'chime' },
-  rappel: { label: 'Rappel', group: 'Rappels', level: 'active', sound: 'chime' },
-  fil: { label: 'Fil continu', group: 'Fils', level: 'active', sound: 'birdsong' },
+  importante: { label: 'Tâche importante', group: 'Important', level: 'timeSensitive', sound: 'glass' },
+  attente: { label: 'Quelqu’un à relancer', group: 'En attente', level: 'timeSensitive', sound: 'chime' },
+  rappel: { label: 'Rappel', group: 'Rappels', level: 'timeSensitive', sound: 'chime' },
+  fil: { label: 'Fil continu', group: 'Fils', level: 'timeSensitive', sound: 'birdsong' },
 }
 
 /** Clé seule, ou adresse copiée telle quelle depuis Bark (« https://api.day.app/CLÉ/… »). */
