@@ -11,10 +11,12 @@ import { useNav } from '../../app/nav'
 import { db } from '../../db/schema'
 import { deleteNote, setNoteMeta } from '../../domain/actions'
 import { DOC_TYPES, docType, type DocType } from '../../domain/docRead'
+import { projectForDoc } from '../../domain/docFiling'
 import { listDocs, patchDoc, readMissing, renameDoc } from '../../domain/docs'
 import { tripProgram } from '../../domain/program'
 import { bytes } from '../../lib/format'
 import { PdfViewer } from '../../ui/PdfViewer'
+import { ProjectChoices } from '../../ui/ProjectChoices'
 import { ProjectSelect } from '../../ui/ProjectSelect'
 import { Button, GroupTitle, Header } from '../../ui/primitives'
 import { RichText } from '../../ui/RichText'
@@ -39,6 +41,9 @@ export function DocView({ id }: { id: string }) {
     const ids = new Set([...Object.values(doc.trip?.tasks ?? {}), ...(doc.taskId ? [doc.taskId] : [])])
     return db.tasks.filter((t) => !t.deletedAt && t.status !== 'done' && t.status !== 'ghost' && (ids.has(t.id) || Boolean(!doc.trip && ((doc.noteId && t.sourceNoteId === doc.noteId) || t.details?.includes(`Document : ${doc.title}`))))).toArray()
   }, [doc?.id, doc?.title, doc?.noteId, doc?.trip?.importedAt], [])
+  // V0.64 : sans projet évident, les projets possibles sont à un toucher
+  const homeless = Boolean(doc?.own && !doc.projectId)
+  const choices = useLiveQuery(async () => (doc && homeless ? (await projectForDoc({ title: doc.title, type: doc.type, dates: doc.dates, text: (await db.attachments.get(id))?.text })).choices : []), [id, homeless, doc?.title, doc?.type], [])
   const [reading, setReading] = useState<{ id: string; find?: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [past, setPast] = useState(false)
@@ -96,6 +101,13 @@ export function DocView({ id }: { id: string }) {
           </div>
           <DocBadge badge={doc.badge} />
         </div>
+        {doc.card.mail && <p className="mt-2 px-1 text-[13px] text-ink-3">✉️ Reçu par e-mail le {format(new Date(doc.card.mail.at), 'd MMM', { locale: fr })}{doc.card.mail.from ? `, de ${doc.card.mail.from}` : ''} · {doc.card.mail.subject}</p>}
+        {homeless && choices.length > 0 && (
+          <div className="card mt-3 p-3.5">
+            <p className="mb-2 text-[14.5px] font-semibold">Dans quel projet ?</p>
+            <ProjectChoices choices={choices} projects={projects} onPick={(pid, n) => void setNoteMeta(doc.noteId!, { projectId: pid }).then(() => toast.show(`Rangé dans ${n}`, { action: { label: 'Annuler', run: () => void setNoteMeta(doc.noteId!, { projectId: null }) } }))} />
+          </div>
+        )}
         <DocActions doc={doc} onOpen={() => setReading({ id })} />
         {(trip ? days.some((d) => d.date >= today) : upcoming.length > 0) && <Button className="mt-2 w-full text-[14.5px]" disabled={busy} onClick={() => void agenda()}>{trip ? 'Ajouter trajets et réservations à l’agenda' : 'Ajouter ses dates à l’agenda'}</Button>}
 

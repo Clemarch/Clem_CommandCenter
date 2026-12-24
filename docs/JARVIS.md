@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.64 : un PDF reçu par e-mail est un document, pas une note
+
+- Le PDF d'un e-mail (billet, réservation, facture) va seulement dans **Documents**. Plus de note « Pièce jointe … de l'e-mail de … » : l'e-mail d'origine est écrit sur la fiche. Une image reçue par e-mail reste une note avec sa photo.
+- **Un nom clair** : le titre de l'événement que Jarvis en a tiré, sinon l'objet s'il est parlant (sans « Fwd: » ni numéro), sinon le trajet, sinon le fichier.
+- **Son projet** : celui des tâches créées, sinon le projet du pays du billet, sinon le voyage à ces dates, sinon les mots propres au projet. S'il n'est pas évident, la fiche demande « Dans quel projet ? ». Cela vaut aussi pour un PDF ajouté à la main.
+- Le même PDF reçu deux fois par e-mail n'est gardé qu'une fois. **Annuler** retire aussi le document.
+- Les notes de ce genre déjà créées redeviennent des documents à l'ouverture de l'onglet Notes, sauf si tu y as écrit.
+
 ## V0.63 : des notifications qui se lisent d'un coup d'œil
 
 - **Une proposition tient en deux lignes** : le sujet (« Bus Chiang Mai → Chiang Rai »), puis ce qui change (« Départ ~~08h00~~ 09h45 · 1 doublon à retirer »). « Appliquer » agit, « Voir » ouvre la fiche. Le bandeau reste jusqu'à ta décision ; fermé, la proposition attend dans l'Inbox.

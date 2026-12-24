@@ -58,8 +58,8 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
     try {
       const r = await fileMailAttachment(msg, att, projectId)
       setFiling(null)
-      const where = projects.find((p) => p.id === projectId)?.name
-      toast.show(`${att.name} rangé${where ? ` dans ${where}` : ' dans les notes'}`, { action: { label: 'Ouvrir', run: () => push({ kind: 'note', id: r.noteId }) } })
+      const where = r.project?.name ?? projects.find((p) => p.id === projectId)?.name
+      toast.show(`${att.name} rangé dans ${where ?? (r.doc ? 'les documents' : 'les notes')}`, { action: { label: 'Ouvrir', run: () => push(r.doc ? { kind: 'doc', id: r.attachmentId! } : { kind: 'note', id: r.noteId }) } })
     } catch (e) { setError(e instanceof Error ? e.message : 'Pièce jointe indisponible') } finally { setSaving(false) }
   }
   const close = () => { setText(null); setFiling(null); setError(''); onClose() }
@@ -104,7 +104,7 @@ export function MailSheet({ msg, onClose, onAct, onRule, onUnsubscribe, onSender
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {suggested && <button className="rounded-full bg-accent px-3 py-1.5 text-[13px] font-semibold text-accent-ink" disabled={saving} onClick={() => file(a, suggested.id)}>{suggested.emoji ?? '📁'} {suggested.name}</button>}
                       {projects.filter((p) => p.id !== suggested?.id).slice(0, 12).map((p) => <button key={p.id} className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a, p.id)}>{p.emoji ?? '📁'} {p.name}</button>)}
-                      <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a)}>Dans les notes, sans projet</button>
+                      <button className="rounded-full bg-bg-3 px-3 py-1.5 text-[13px]" disabled={saving} onClick={() => file(a)}>{/pdf/i.test(`${a.type} ${a.name}`) ? 'Jarvis choisit' : 'Dans les notes, sans projet'}</button>
                       {saving && <span className="px-1 py-1.5 text-[13px] text-ink-3">Je range…</span>}
                     </div>
                   )}

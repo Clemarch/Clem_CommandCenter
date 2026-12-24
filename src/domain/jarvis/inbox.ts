@@ -351,8 +351,9 @@ export const writesNote = (c: Command): boolean => c.kind === 'note' || (c.kind 
 
 /** V0.31.2 : billet ou confirmation d'un e-mail joints à l'événement et aux tâches que Jarvis vient d'en tirer. */
 async function linkMailFiles(text: string, since: string, r: JarvisResult): Promise<void> {
-  const n = await attachMailFiles(text, since).catch(() => 0)
-  if (n) r.message += ` · 📎 ${n} fichier${n > 1 ? 's' : ''} joint${n > 1 ? 's' : ''}`
+  const f = await attachMailFiles(text, since).catch(() => ({ count: 0, project: undefined, undo: undefined }))
+  if (f.count) r.message += ` · 📎 ${f.count} fichier${f.count > 1 ? 's' : ''} joint${f.count > 1 ? 's' : ''}${f.project ? `, projet ${f.project}` : ''}`
+  if (f.undo) { const before = r.undo; r.undo = async () => { await before?.(); await f.undo?.() } }
 }
 
 async function runCapture(itemId: string, capture: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string } = {}): Promise<JarvisResult | null> {

@@ -59,3 +59,31 @@ test('V0.52 : facture marquée payée, type changé, document verrouillé, puis 
   await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click()
   await expect(page.getByRole('button', { name: /Facture EDF/ })).toBeVisible()
 })
+
+test('V0.64 : la note d’une phrase née d’un e-mail redevient un document, rangé dans son projet', async ({ page }) => {
+  await openApp(page)
+  await page.evaluate(async () => {
+    const A = (await import(/* @vite-ignore */ '/src/domain/actions/index.ts' as string)) as {
+      createProject: (p: { name: string }) => Promise<string>; saveNote: (n: object) => Promise<unknown>; currentDb: () => { attachments: { add: (a: object) => Promise<unknown> } } }
+    await A.createProject({ name: 'Vietnam' })
+    await A.createProject({ name: 'Maldives' })
+    const add = async (id: string, subject: string, text: string) => {
+      await A.currentDb().attachments.add({ id, blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }), mime: 'application/pdf', bytes: 8, name: `${id}.pdf`, text, createdAt: new Date().toISOString() })
+      await A.saveNote({ title: `📎 ${subject}`, body: `Pièce jointe « ${id}.pdf » de l’e-mail de A. Martin du 23 décembre 2026.`, attachmentIds: [id] })
+    }
+    await add('bus_booking_90817263', 'Fwd: Booking confirmation #ZZTOP42', 'Booking confirmation\nPassenger: A. Martin\nHoi An → Hue\nSeat 12')
+    await add('vol_44556677', 'Fwd: Vol Hanoi vers les Maldives', 'Billet électronique\nPassager : A. Martin\nHanoi → Maldives')
+  })
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  await expect(page.getByText('Fwd:')).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Documents' }).click()
+  await page.getByRole('region', { name: 'Vietnam' }).getByRole('button', { name: /Hoi An → Hue/ }).click()
+  await expect(page.getByText(/Reçu par e-mail/)).toContainText('Booking confirmation')
+  await page.getByRole('button', { name: 'Retour' }).click()
+  // Deux pays, deux projets : la fiche demande
+  await page.getByRole('region', { name: 'Sans projet' }).getByRole('button', { name: /Vol Hanoi/ }).click()
+  await expect(page.getByText('Dans quel projet ?')).toBeVisible()
+  await page.getByRole('group', { name: 'Choisir le projet' }).getByRole('button', { name: 'Maldives' }).click()
+  await expect(page.getByText('Dans quel projet ?')).toBeHidden()
+  await expect(page.getByLabel('Projet')).toBeVisible()
+})
