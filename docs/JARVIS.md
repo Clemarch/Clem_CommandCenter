@@ -2,6 +2,11 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.68.1 : une tâche reste sous le doigt quand tu la règles
+
+- **Toucher Imp ou Urg ne déplace plus la tâche tout de suite.** Elle garde sa place tant que tu règles, puis rejoint la bonne section 4 s après le dernier toucher. Avant, elle partait à chaque toucher, parfois dans « Prévu plus tard », qui est replié.
+- **Si elle change de section, un bandeau dit laquelle**, avec **Voir**. Même chose pour la place dans la liste complète d'un projet, sans bandeau : elle n'y change pas de section.
+
 ## V0.68 : Jarvis tient le Calendrier au niveau du guide
 
 - **Une nouvelle version du guide arrive** (v15 puis v16) : les trajets et réservations nouveaux s'ajoutent au Calendrier, ceux qui ont changé d'heure sont déplacés, et ceux qui venaient d'une ancienne version sont retirés. Jarvis dit ce qu'il a fait, avec **Annuler**. Un événement que tu as créé ou déplacé toi-même n'est pas touché ; une ressemblance sans certitude est demandée.
