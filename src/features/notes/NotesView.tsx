@@ -20,6 +20,7 @@ import { noteRanking } from '../../domain/network'
 import { groupNotes, isUnsorted, noteHasMore, noteTitle } from '../../domain/notes/organize'
 import { projectChoices } from '../../domain/projectGuess'
 import { ProjectChoices } from '../../ui/ProjectChoices'
+import { tidyMailNotes } from '../../domain/docFiling'
 import { getCards, isJustDoc, readMissing } from '../../domain/docs'
 import { DocumentsView } from '../docs/DocumentsView'
 import { projectColor } from '../projectColor'
@@ -38,7 +39,7 @@ export function NotesView() {
   const [asked, setAsked] = useState('')
   const show = (v: boolean) => { setDocs(v); localStorage.setItem('notes:tab', v ? 'docs' : 'notes') }
   // Les PDF arrivés avant la V0.52 reçoivent leur fiche ici, une fois
-  useEffect(() => { void readMissing().catch(() => {}) }, [])
+  useEffect(() => { void tidyMailNotes().catch(() => {}).then(() => readMissing()).catch(() => {}) }, [])
   const tabs = (
     <div className="segmented mb-2" role="tablist" aria-label="Notes ou documents">
       <button role="tab" type="button" aria-selected={!docs} aria-pressed={!docs} onClick={() => { setAsked(''); show(false) }}>Notes</button>
