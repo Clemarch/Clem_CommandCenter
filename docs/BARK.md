@@ -26,7 +26,7 @@ Sans elle, tes notifications disent seulement « Tâche urgente », sans titre. 
 
 ## 4. Donner la clé de chiffrement à Bark
 
-Dans Bark, ouvre les **réglages de chiffrement** (« Encryption » ou « Push Encryption ») :
+Dans Bark, ouvre **Encryption Settings** (icône de clé, sur l'écran principal) :
 
 | Champ | Valeur |
 | --- | --- |
@@ -34,9 +34,10 @@ Dans Bark, ouvre les **réglages de chiffrement** (« Encryption » ou « Push E
 | Mode | `GCM` |
 | Padding | `noPadding` |
 | Key | la clé de l'étape 2 |
-| IV | 12 caractères au choix, par exemple `000000000000` (le Cockpit en envoie un nouveau à chaque fois) |
 
-Enregistre, puis efface la note provisoire.
+Touche **Done**, puis efface la note provisoire. Si ta version demande aussi un **IV**, mets `000000000000` : le Cockpit en envoie un nouveau à chaque fois.
+
+Si l'écran principal de Bark signale **Critical Alerts Disabled**, touche la carte et autorise les alertes critiques dans les réglages iOS. Sans elles, les critiques et les alarmes ne sonnent pas en silencieux.
 
 ## 5. Activer et essayer
 
