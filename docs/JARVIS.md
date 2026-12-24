@@ -2,12 +2,26 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
-## V0.68 : une seule date, limite en option
+## V0.69 : une seule date, limite en option
 
 - **La fiche d'une tâche montre une date**, celle où elle revient et sonne. « + Ajouter une date limite » n'apparaît qu'en petit dessous ; « avant vendredi » dit à Jarvis la remplit toujours. La fenêtre ne se règle plus dans la fiche ; une tâche qui en a déjà une la garde, et peut la perdre d'un ✕.
 - **La date limite sonne avant l'heure** : à 9 h les deux jours d'avant et le jour même, 2 h avant, puis à l'heure dite. Un report choisi est respecté : rien ne sonne avant lui (`src/domain/rules/limit.ts`).
 - **Un report ne cache plus la limite** : la carte dit « Revient dimanche 09:00 · limite mardi 18:00 ».
 - **Reporter après la limite prévient**, dans la feuille de report, le bandeau et la réponse de Jarvis, sans bloquer.
+
+## V0.68.1 : une tâche reste sous le doigt quand tu la règles
+
+- **Toucher Imp ou Urg ne déplace plus la tâche tout de suite.** Elle garde sa place tant que tu règles, puis rejoint la bonne section 4 s après le dernier toucher. Avant, elle partait à chaque toucher, parfois dans « Prévu plus tard », qui est replié.
+- **Si elle change de section, un bandeau dit laquelle**, avec **Voir**. Même chose pour la place dans la liste complète d'un projet, sans bandeau : elle n'y change pas de section.
+
+## V0.68 : Jarvis tient le Calendrier au niveau du guide
+
+- **Une nouvelle version du guide arrive** (v15 puis v16) : les trajets et réservations nouveaux s'ajoutent au Calendrier, ceux qui ont changé d'heure sont déplacés, et ceux qui venaient d'une ancienne version sont retirés. Jarvis dit ce qu'il a fait, avec **Annuler**. Un événement que tu as créé ou déplacé toi-même n'est pas touché ; une ressemblance sans certitude est demandée.
+- **« Mets à jour le calendrier avec la v16 »** fait la même chose tout de suite, sans IA.
+- **« Tu as bien mis à jour le calendrier ? »** : la réponse porte toujours un bouton qui corrige. Jarvis peut proposer de créer, déplacer ou supprimer n'importe quel événement, et ne renvoie plus au travail à la main.
+- **Annuler** marche aussi plus tard dans la discussion pour tout ce qui touche au Calendrier, même après le passage de Cockpit Sync : un événement effacé est recréé.
+- Réglage « L'IA propose toujours » ou « Demander avant d'ajouter » : rien ne part sans ton accord, tout est à cocher.
+- Les changements arrivent dans l'app Calendrier au prochain passage de Cockpit Sync, ou avec **Envoyer au Calendrier de l'iPhone maintenant**.
 
 ## V0.67 : aucune relance perdue
 

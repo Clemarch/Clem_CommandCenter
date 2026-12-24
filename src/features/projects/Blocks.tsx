@@ -12,6 +12,7 @@ import { RichText } from '../../ui/RichText'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { TaskCard } from '../cockpit/TaskCard'
+import { useStay } from '../cockpit/useStay'
 import { setTaskLevel } from '../../domain/actions'
 import { Block, BlockLink, Btn, Card, Row, TaskRow, type PartProps } from './parts'
 import { DocBadge } from '../docs/DocParts'
@@ -69,7 +70,9 @@ function TodoBlock({ d, now, act, look }: PartProps & { look: ProjectLook }) {
   const shown = look === 'ready' ? new Set(missing(d).slice(0, READY_MAX).map((t) => t.id)) : new Set(first ? [first.id] : [])
   const rest = doable(d).filter((t) => !shown.has(t.id))
   const stages = d.project.stages ?? []
-  const full = doable(d).filter((t) => !stage || (stage === 'none' ? !stages.some((s) => s.id === t.stageId) : t.stageId === stage))
+  const stay = useStay()
+  const byId = new Map(d.tasks.map((t) => [t.id, t]))
+  const full = doable({ ...d, tasks: d.tasks.map(stay.place) }).map((t) => byId.get(t.id)!).filter((t) => !stage || (stage === 'none' ? !stages.some((s) => s.id === t.stageId) : t.stageId === stage))
   const finished = d.tasks.filter((t) => t.kind === 'task' && t.status === 'done').sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
   return (
     <Block title={!rest.length && !all ? 'Déjà fait' : look === 'build' || look === 'ready' ? 'À faire ensuite' : 'À faire'} right={rest.length > 4 || all ? <BlockLink onClick={() => setAll((v) => !v)}>{all ? 'Réduire' : `Tout voir (${doable(d).length})`}</BlockLink> : total > 1 && <span className="num pj-sub text-[14px]">{done} sur {total} faites</span>}>
@@ -81,7 +84,7 @@ function TodoBlock({ d, now, act, look }: PartProps & { look: ProjectLook }) {
             </div>
           )}
           {full.length === 0 && <p className="pj-sub px-1 text-[14px]">Rien ici.</p>}
-          {full.map((t) => <TaskCard key={t.id} task={t} now={now} onOpen={() => act.open(t)} onComplete={() => act.complete(t)} onSnooze={() => act.snooze(t)} onLevel={(ax, l) => setTaskLevel(t.id, ax, l)} />)}
+          {full.map((t) => <TaskCard key={t.id} task={t} now={now} onOpen={() => act.open(t)} onComplete={() => act.complete(t)} onSnooze={() => act.snooze(t)} onLevel={(ax, l) => { stay.hold(t); void setTaskLevel(t.id, ax, l) }} />)}
         </div>
       ) : rest.length > 0 ? <Card className="py-1">{rest.slice(0, 4).map((t) => <TaskRow key={t.id} t={t} sub={dueLine(t, now)} act={act} />)}</Card> : null}
       {finished.length > 0 && <div className={rest.length || all ? 'mt-1.5 px-1' : '-mt-1.5'}><BlockLink onClick={() => setDoneOpen((v) => !v)}>{doneOpen ? 'Masquer ce qui est fait' : `Voir ce qui est fait (${finished.length})`}</BlockLink></div>}

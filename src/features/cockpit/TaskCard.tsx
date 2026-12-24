@@ -15,7 +15,7 @@ export function contextLine(t: Task, now: Date): string | undefined {
     return t.lastSessionAt ? `Dernière séance ${formatDistanceToNowStrict(new Date(t.lastSessionAt), { locale: fr, addSuffix: true })}` : 'Pas encore de séance'
   }
   if (t.dueAt && new Date(t.dueAt) > now && t.dueAt !== t.hardDeadline) {
-    // V0.68 : un report ne cache plus la date limite
+    // V0.69 : un report ne cache plus la date limite
     const limit = t.hardDeadline ? ` · ${new Date(t.hardDeadline) < now ? 'limite passée' : 'limite'} ${relDay(t.hardDeadline, now)}` : ''
     return `Revient ${relDay(t.dueAt, now)}${limit}`
   }

@@ -631,6 +631,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       return r.ok ? { ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId } } : { ok: false, message: r.message }
     }
     case 'docEdit': return (await import('./docCommands')).editDoc(cmd)
+    case 'tripSync': return (await import('./tripCalendar')).syncTrip(new Date())
     case 'docDates': return (await import('./docCommands')).docProposal(cmd.docId, new Date())
     case 'planDay': {
       const { planDay } = await import('../rules/plan')
@@ -812,7 +813,7 @@ export async function noteAiError(e: unknown) {
 /** Exécute toutes les actions d'un plan IA, avec un seul Annuler pour l'ensemble. */
 export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
   // V0.52 : les dates d'un document se relisent toujours avant d'être ajoutées
-  if (plan.commands.length === 1 && plan.commands[0].kind === 'docDates') return { ...(await execute(plan.commands[0])), ai: true }
+  if (plan.commands.length === 1 && ['docDates', 'tripSync'].includes(plan.commands[0].kind)) return { ...(await execute(plan.commands[0])), ai: true }
   const results: JarvisResult[] = []
   const rec = UndoLog.recorder
   let created: string | undefined
@@ -837,7 +838,9 @@ export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<Jarvi
   const undo = async () => { for (const r of [...ok].reverse()) await r.undo?.() }
   const message = ok.length === 1 ? ok[0].message : `${ok.length} actions · ${ok.map((r) => r.message).join(' · ')}`
   const touched = [...ok].reverse().find((r) => r.touched)?.touched
-  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched, kinds: ok.map((r) => r.command?.kind).filter((k): k is NonNullable<typeof k> => Boolean(k)), ...(ok.length > 1 ? { parts: ok.map((r) => r.message) } : {}) }
+  // V0.68 : une action du lot peut avoir une question à poser (« je retire aussi ceux-là ? »)
+  const asks = [...ok].reverse().find((r) => r.clarify && r.pending?.length)
+  return { ok: true, message: `Jarvis IA · ${message}`, undo, screen: ok.length === 1 ? ok[0].screen : undefined, command: ok[0].command, ai: true, touched, ...(asks ? { clarify: asks.clarify, pending: asks.pending } : {}), kinds: ok.flatMap((r) => r.kinds ?? r.command?.kind ?? []), ...(ok.length > 1 ? { parts: ok.map((r) => r.message) } : {}) }
 }
 
 /** Libellé d'un lien qu'on n'a pas pu lire. */

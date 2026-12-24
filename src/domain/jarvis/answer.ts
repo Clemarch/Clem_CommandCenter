@@ -31,7 +31,7 @@ import { getJournal, type JournalEntry } from './journal'
 import { findLink, pageAsContent, readLink } from './link'
 import { coversQuestion, unexplained } from './gate'
 import { converse, LOOK_RULES, LookSession, type ChatMessage } from './lookup'
-import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult } from './run'
+import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult, journaled, validated } from './run'
 import { normalizePhrase, stripAccents } from '../../lib/text'
 import { describeSituation, situationOf } from '../situation'
 import { getDrafts } from '../calendar'
@@ -346,6 +346,9 @@ Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"a
   {"type":"snooze","task":"T1","to":"+1h"|"tomorrow"|"later"|"AAAA-MM-JJTHH:MM"} {"type":"increment","resolution":"R1","n":1}
   {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?,"project":"P1"?,"addDetails":"…"?}
   {"type":"event","title":"…","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?,"notes":"…"?} {"type":"noteEdit","note":"N1","append":"…"?,"project":"P1"?}
+  {"type":"eventEdit","event":"E1","title":"…"?,"start":"AAAA-MM-JJTHH:MM"?,"end":"AAAA-MM-JJTHH:MM"?,"location":"…"?} {"type":"eventDelete","event":"E1"} (E : événements vus dans "agenda" ou "trip")
+  {"type":"tripSync"} (met le Calendrier au niveau du carnet de voyage : ajoute, déplace, et retire ce qui vient d'une ancienne version)
+- Tu PEUX créer, déplacer, corriger et supprimer des événements du Calendrier de l'iPhone : le Cockpit les envoie. Ne dis jamais que tu ne peux pas, ni « ajoute-le à la main » : mets l'action dans "actions", et dis qu'il suffit de toucher le bouton. Calendrier en retard sur le carnet : "tripSync", plus un "eventDelete" pour chaque autre événement clairement périmé.
 N'invente jamais d'identifiant. Sans action utile : "actions":[].
 Si, même après avoir cherché, tu n'es pas sûr de ta réponse, ajoute "unsure":true.`
 
@@ -493,6 +496,13 @@ async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx
   return content
 }
 
+/** V0.68 : ce qui touche au Calendrier est noté dans la discussion, avec Annuler et « Envoyer au Calendrier ». */
+const apply = (commands: Command[]): Promise<JarvisResult> => {
+  const run = () => executePlan({ commands: validated(commands) })
+  return commands.some((c) => c.kind === 'tripSync' || c.kind === 'event' || c.kind === 'eventEdit' || c.kind === 'eventDelete') ? journaled('Mets le Calendrier à jour', { source: 'app' }, run) : run()
+}
+const CALENDAR = /calendrier|agenda|[ée]v[ée]nement/i
+const TRIP = /voyage|guide|carnet|itin[ée]raire|programme|\bpdf\b|\bv(?:ersion)?\s?\d{1,3}\b/i
 const unsure = (content: string): boolean => /"unsure"\s*:\s*true/.test(content)
 
 /**
@@ -537,7 +547,13 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
       }
       if (r.text || r.commands.length) {
         const ctx = await buildCtx()
-        const actions: AnswerAction[] = r.commands.length ? [{ label: r.commands.length === 1 ? `Appliquer : ${summarize(r.commands, ctx)}` : `Appliquer les ${r.commands.length} actions`, run: () => executePlan({ commands: r.commands }) }] : []
+        const actions: AnswerAction[] = r.commands.length ? [{ label: r.commands.length === 1 ? `Appliquer : ${summarize(r.commands, ctx)}` : `Appliquer les ${r.commands.length} actions`, run: () => apply(r.commands) }] : []
+        // V0.68 : le Calendrier n'est pas au niveau du carnet : le bouton est là même si l'IA l'a oublié
+        if (!r.commands.some((c) => c.kind === 'tripSync' || c.kind === 'event' || c.kind === 'eventEdit' || c.kind === 'eventDelete') && CALENDAR.test(q) && TRIP.test(q)) {
+          const T = await import('./tripCalendar')
+          const n = await T.tripLate(now).catch(() => 0)
+          if (n) actions.push({ label: `Mettre le Calendrier à jour (${n} changement${n > 1 ? 's' : ''})`, run: () => apply([{ kind: 'tripSync' }]) })
+        }
         return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions, ...(r.warning ? { warning: r.warning } : {}) }
       }
     } catch (e) { await noteAiError(e) }

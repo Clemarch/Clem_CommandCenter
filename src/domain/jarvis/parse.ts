@@ -127,6 +127,8 @@ export type Command =
   | { kind: 'docEdit'; docId: string; title?: string; type?: DocType; amount?: string; done?: boolean; locked?: boolean; date?: { from?: string; day: string; time?: string } }
   /** V0.52 : proposer les dates d'un document pour l'agenda et les tâches */
   | { kind: 'docDates'; docId: string }
+  /** V0.68 : mettre le Calendrier au niveau du carnet : ajouter, déplacer, retirer ce qui vient d'une ancienne version. */
+  | { kind: 'tripSync' }
   | { kind: 'planDay'; day: 'today' | 'tomorrow' }
   | { kind: 'replan' }
   | { kind: 'noteSynth'; noteId: string; mode: 'summary' | 'plan' }

@@ -18,7 +18,7 @@ import { createTask, currentDb, deleteTask, getMeta, setMeta, updateTask } from 
 import type { CalEvent } from './rules/dashboard'
 import type { Task } from '../db/types'
 import { taskHasClock } from './rules/clock'
-import type { Undo } from './actions/undo'
+import { recordCalendar, type Undo } from './actions/undo'
 
 export interface CalInfo { id: string; title: string; color?: string; isDefault?: boolean }
 
@@ -192,6 +192,7 @@ export async function addEvent(input: EventInput, now: Date = new Date()): Promi
   await saveDrafts([...(await getDrafts()), draft])
   void pushCalendarSoon()
   const undo = async () => { await removeEvent(draft.id) }
+  recordCalendar(draft.id, { undo: 'drop', id: draft.id } satisfies CalInverse)
   return { draft, tasks, undo }
 }
 
@@ -210,6 +211,8 @@ export async function updateEvent(id: string, patch: Partial<Pick<CalDraft, 'tit
     delete n.error
     return n
   })
+  // V0.68 : l'ancienne heure ne reste pas affichée à côté de la nouvelle en attendant le script
+  if (next?.iosId && next.status === 'pending') await patchCalendarCache(next.iosId, () => null)
   // L'heure change : les tâches liées (enregistrement, départ) suivent
   if (next && shift && next.taskIds?.length) {
     for (const tid of next.taskIds) {
@@ -237,6 +240,8 @@ export async function removeEvent(id: string): Promise<void> {
   }
   // Jamais parti (brouillon) : on l'oublie. Sinon le script doit peut-être l'effacer.
   await patchDraft(id, (x) => (x.status === 'draft' ? null : { ...x, status: 'remove', taskIds: undefined }))
+  // V0.68 : la copie du Calendrier l'oublie tout de suite, sans attendre le script
+  if (d.iosId) await patchCalendarCache(d.iosId, () => null)
   void pushCalendarSoon()
 }
 
@@ -588,6 +593,7 @@ export async function editAnyEvent(id: string, patch: EventPatch): Promise<{ ok:
     const before = { title: own.title, start: own.start, end: own.end, allDay: own.allDay, location: own.location }
     const next = await updateEvent(id, patch)
     if (!next) return { ok: false, message: 'Événement introuvable' }
+    recordCalendar(id, { undo: 'edit', id, patch: before } satisfies CalInverse)
     return { ok: true, title: next.title, start: next.start, undo: async () => { await updateEvent(id, before) } }
   }
   const ev = (await getMeta<{ events?: CalEvent[] }>('calendar'))?.events?.find((e) => e.id === id)
@@ -606,6 +612,7 @@ export async function editAnyEvent(id: string, patch: EventPatch): Promise<{ ok:
   }
   await saveDrafts([...drafts.filter((d) => d.id !== did), draft])
   const old = await patchCalendarCache(id, (e) => ({ ...e, title: draft.title, start, end, ...(allDay ? { allDay: true } : {}), ...(draft.location ? { location: draft.location } : {}) }))
+  if (old) recordCalendar(id, { undo: 'edit', id, patch: { title: old.title, start: old.start, end: old.end, allDay: Boolean(old.allDay), location: old.location ?? '' } } satisfies CalInverse)
   void pushCalendarSoon()
   return {
     ok: true, title: draft.title, start,
@@ -624,29 +631,47 @@ export async function removeAnyEvent(id: string): Promise<{ ok: true; title: str
   const own = drafts.find((d) => d.id === id && !d.taskId)
   if (own) {
     await removeEvent(id)
-    return { ok: true, title: own.title, undo: async () => { await patchDraft(id, (d) => ({ ...d, status: own.status === 'draft' ? 'draft' : 'pending' })); void pushCalendarSoon() } }
+    const inverse: CalInverse = { undo: 'restore', event: { id, title: own.title, start: own.start, end: own.end, ...(own.allDay ? { allDay: true } : {}), ...(own.location ? { location: own.location } : {}), ...(own.calendarTitle ? { calendar: own.calendarTitle } : {}) }, ...(own.notes ? { notes: own.notes } : {}), ...(own.status === 'draft' ? { draft: true } : {}) }
+    recordCalendar(id, inverse)
+    return { ok: true, title: own.title, undo: () => undoCalendar(inverse) }
   }
   const ev = (await getMeta<{ events?: CalEvent[] }>('calendar'))?.events?.find((e) => e.id === id)
   if (!ev) return { ok: false, message: 'Événement introuvable dans ton Calendrier' }
   const did = `ccext:${id.slice(0, 40)}`
-  await saveDrafts([...drafts.filter((d) => d.id !== did), {
+  // Créé par le Cockpit : sa trace part avec lui
+  await saveDrafts([...drafts.filter((d) => d.id !== did && !(d.iosId === id && !d.taskId)), {
     id: did, iosId: id, external: true, title: ev.title, start: ev.start, end: ev.end, ...(ev.allDay ? { allDay: true } : {}),
     ...(ev.calendar ? { calendarTitle: ev.calendar } : {}), status: 'remove', createdAt: nowIso(), updatedAt: nowIso(),
   }])
   await patchCalendarCache(id, () => null)
   void pushCalendarSoon()
-  // Une fois effacé par le script, l'événement ne peut pas revenir tel quel (Annuler seulement avant)
-  return {
-    ok: true, title: ev.title,
-    undo: async () => {
-      const left = await getDrafts()
-      const d = left.find((x) => x.id === did)
-      if (d?.status !== 'remove') return
-      await saveDrafts(left.filter((x) => x.id !== did))
-      const cal = await getMeta<{ at: string; events?: CalEvent[] }>('calendar')
-      if (cal?.events) await setMeta('calendar', { ...cal, events: [...cal.events, ev] })
-    },
+  const inverse: CalInverse = { undo: 'restore', event: ev }
+  recordCalendar(id, inverse)
+  return { ok: true, title: ev.title, undo: () => undoCalendar(inverse) }
+}
+
+/** V0.68 : l'opération qui défait une modification du Calendrier, gardée dans l'historique de Jarvis. */
+export type CalInverse = { undo: 'drop'; id: string } | { undo: 'edit'; id: string; patch: EventPatch } | { undo: 'restore'; event: CalEvent; notes?: string; draft?: boolean }
+
+export async function undoCalendar(x: CalInverse): Promise<void> {
+  if (x.undo === 'drop') return removeEvent(x.id)
+  if (x.undo === 'edit') { await editAnyEvent(x.id, x.patch); return }
+  const ev = x.event
+  const list = await getDrafts()
+  const own = list.find((d) => d.id === ev.id)
+  if (own) { await patchDraft(ev.id, (d) => ({ ...d, status: x.draft ? 'draft' : 'pending' })); void pushCalendarSoon(); return }
+  const did = `ccext:${ev.id.slice(0, 40)}`
+  if (list.find((d) => d.id === did)?.status === 'remove') {
+    // Le script n'est pas encore passé : il suffit de ne plus demander le retrait
+    await saveDrafts(list.filter((d) => d.id !== did))
+    const cal = await getMeta<{ at: string; events?: CalEvent[] }>('calendar')
+    if (cal?.events && !cal.events.some((e) => e.id === ev.id)) await setMeta('calendar', { ...cal, events: [...cal.events, ev] })
+    void pushCalendarSoon()
+    return
   }
+  // Déjà effacé par le script : il est recréé à l'identique, dans le même calendrier
+  const cal = (await getCalendars()).find((c) => c.title === ev.calendar)
+  await addEvent({ title: ev.title, start: ev.start, end: ev.end, ...(ev.allDay ? { allDay: true } : {}), ...(ev.location ? { location: ev.location } : {}), ...(x.notes ? { notes: x.notes } : {}), ...(cal ? { calendarId: cal.id } : {}), noAutoTasks: true, confirm: Boolean(x.draft) })
 }
 
 /**

@@ -4,7 +4,7 @@ import { relDay } from '../../lib/format'
 import { atHour } from './time'
 
 /**
- * V0.68 : la date limite (`hardDeadline`) est facultative et ne bouge jamais avec un report ;
+ * V0.69 : la date limite (`hardDeadline`) est facultative et ne bouge jamais avec un report ;
  * la date visible de la tâche, « Quand », est `dueAt`.
  */
 

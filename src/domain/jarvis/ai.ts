@@ -163,6 +163,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"eventEdit","event":"E1","title":"…"?,"start":"AAAA-MM-JJTHH:MM"?,"end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?}  (modifier ou déplacer un événement listé)
 - {"type":"eventDelete","event":"E1"}  (retirer un événement listé du Calendrier)
 - {"type":"docEdit","document":"D1","title":"nouveau nom"?,"docType":"trip"|"ticket"|"booking"|"invoice"|"quote"|"contract"|"health"|"admin"|"manual"|"planning"|"other"?,"date":"AAAA-MM-JJ"|"AAAA-MM-JJTHH:MM"?,"replaces":"AAAA-MM-JJ"?,"amount":"84,20 €"?,"done":true?}  (corriger la fiche d'un document listé : son type, sa date utile (replaces = l'ancienne), son montant, « c'est payé »)
+- {"type":"tripSync"}  (« mets le calendrier à jour avec la v16 », « enlève les anciens trajets du guide » : le Cockpit compare le carnet au Calendrier, ajoute ce qui manque, déplace ce qui a changé et retire ce qui vient d'une ancienne version)
 - {"type":"docDates","document":"D1"}  (« mets les dates de ce document dans mon agenda » : le Cockpit relit le PDF et propose tout)
 - {"type":"planDay","day":"today"|"tomorrow"}  (caler les tâches du jour dans les créneaux libres : « organise ma journée », « time-block »)
 - {"type":"deepWork","on":true|false?,"days":[1,2,3,4,5]?,"start":"09:00"?,"end":"11:30"?,"toCalendar":true?}  (plages de concentration protégées ; days 1 = lundi … 7 = dimanche)
@@ -565,6 +566,7 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
       const eventId = ref(refs, 'E', a.event)
       return eventId ? { kind: 'eventDelete', eventId } : null
     }
+    case 'tripSync': return { kind: 'tripSync' }
     case 'docDates': { const docId = ref(refs, 'D', a.document); return docId ? { kind: 'docDates', docId } : null }
     case 'docEdit': {
       const docId = ref(refs, 'D', a.document)
@@ -746,6 +748,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'eventDelete': return `Retirer l’événement : ${name(ctx?.events, c.eventId, 'title')}`
       case 'programAdd': return `Programme du voyage : ${c.title}${fmt(c.start)}`
       case 'docEdit': return `Document « ${clip(name(ctx?.docs, c.docId, 'title'))} » : ${[c.title ? `renommé « ${c.title} »` : '', c.type ? docType(c.type).label.toLowerCase() : '', c.date ? `date du ${c.date.day.split('-').reverse().join('/')}` : '', c.amount ?? '', c.done ? 'traité' : c.done === false ? 'à traiter' : '', c.locked ? 'verrouillé' : c.locked === false ? 'déverrouillé' : ''].filter(Boolean).join(', ')}`
+      case 'tripSync': return 'Mettre le Calendrier au niveau du carnet de voyage'
       case 'docDates': return `Proposer les dates de « ${clip(name(ctx?.docs, c.docId, 'title'))} »`
       case 'planDay': return `Organiser ${c.day === 'tomorrow' ? 'demain' : 'ma journée'}`
       case 'replan': return 'Replanifier ce qui chevauche'

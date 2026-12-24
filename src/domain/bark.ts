@@ -89,7 +89,7 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
     if (t.followUpMin && t.followUpMin > 0) add(addMinutes(at, Math.round(t.followUpMin)), `Relance : ${r.title}`)
     // Fils et tâches importantes sans heure : la relance revient les deux jours suivants, même sans ouvrir le Cockpit
     if (kind === 'fil' || (!t.dueAt && isImportant(t) && !isUrgent(t))) for (const d of [1, 2]) add(addDays(at, d), r.title)
-    // V0.68 : une date limite sonne aussi avant l'heure, même sans rouvrir le Cockpit
+    // V0.69 : une date limite sonne aussi avant l'heure, même sans rouvrir le Cockpit
     if (kind !== 'fil') for (const d of limitAlertsAhead(t, now)) add(d, r.title)
   }
   const groups = new Map<string, typeof all>()

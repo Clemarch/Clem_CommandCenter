@@ -244,7 +244,7 @@ export function TaskEditor({ id }: { id: string }) {
                 </label>
               </div>
             )}
-            {/* V0.68 : la fenêtre ne se règle plus ici ; une tâche qui en a déjà une (carnet de voyage, ancienne tâche) la montre et peut la perdre */}
+            {/* V0.69 : la fenêtre ne se règle plus ici ; une tâche qui en a déjà une (carnet de voyage, ancienne tâche) la montre et peut la perdre */}
             {hasWindow && (
               <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
                 <span className="min-w-0 flex-1">Fenêtre : {[task.windowStart && `dès ${relDay(task.windowStart)}`, task.windowEnd && `jusqu’à ${relDay(task.windowEnd)}`].filter(Boolean).join(', ')}</span>

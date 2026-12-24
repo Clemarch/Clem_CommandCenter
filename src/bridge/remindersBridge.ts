@@ -86,7 +86,7 @@ function taskReminder(t: Task, now: Date): OutgoingReminder {
   let due: string | undefined
   // V0.44.1 : sans date, l'échéance est la création de la tâche (stable). Avec « maintenant », le paquet changeait
   // à chaque minute : Rappels recevait un nouveau dépôt à chaque synchro, et un test échouait à cheval sur une minute.
-  // V0.68 : la date limite approche et rien d'autre n'est prévu avant : la prochaine relance avant elle, pas l'heure même de la limite
+  // V0.69 : la date limite approche et rien d'autre n'est prévu avant : la prochaine relance avant elle, pas l'heure même de la limite
   const chosen = t.dueAt && new Date(t.dueAt) > now
   const beforeLimit = chosen ? undefined : limitAlertsAhead(t, now)[0]
   if (beforeLimit && beforeLimit <= addDays(now, 1)) due = beforeLimit.toISOString()

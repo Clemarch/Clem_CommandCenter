@@ -6,6 +6,7 @@
  */
 import { currentDb, getMeta, setMeta } from '../actions'
 import type { Snapshot } from '../actions/undo'
+import type { CalInverse } from '../calendar'
 import { archiveEntries } from './recall'
 
 export interface JournalEntry {
@@ -75,7 +76,7 @@ export const canUndoLater = (e: JournalEntry) => Boolean(e.ok && !e.undoneAt && 
 export async function captureAfter(snaps: Snapshot[]): Promise<void> {
   const db = currentDb()
   for (const s of snaps) {
-    if (s.unsafe) continue
+    if (s.unsafe || s.table === 'calendar') continue
     const now = await db.table(s.table).get(s.id)
     if (now !== undefined) s.after = JSON.parse(JSON.stringify(now))
   }
@@ -123,6 +124,7 @@ export async function undoJournal(id: string): Promise<{ ok: boolean; message: s
   const gone = new Set(e.partsUndone ?? [])
   for (const s of [...e.snapshots!].reverse()) {
     if (s.part !== undefined && gone.has(s.part)) continue
+    if (s.table === 'calendar') { await (await import('../calendar')).undoCalendar(s.before as CalInverse); continue }
     const table = db.table(s.table)
     const now = (await table.get(s.id)) as Record<string, unknown> | undefined
     if (s.before === undefined) { await table.delete(s.id); continue }
@@ -146,6 +148,7 @@ export async function undoJournalPart(id: string, part: number): Promise<{ ok: b
   if (!mine.length) return { ok: false, message: 'Rien à annuler pour cette action' }
   const db = currentDb()
   for (const s of [...mine].reverse()) {
+    if (s.table === 'calendar') { await (await import('../calendar')).undoCalendar(s.before as CalInverse); continue }
     const table = db.table(s.table)
     const now = (await table.get(s.id)) as Record<string, unknown> | undefined
     if (s.before === undefined) { await table.delete(s.id); continue }

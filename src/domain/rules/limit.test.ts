@@ -12,7 +12,7 @@ const task = (p: Partial<Task>): Task => ({ id: 't', kind: 'task', title: 'Payer
 const rings = (p: Partial<Task>) => planBark([task(p)], [], NOW).map((x) => x.at)
 const reminder = (p: Partial<Task>, now = NOW) => selectForExport({ tasks: [task(p)], lists: [], listItems: [] }, now)[0].dueAt
 
-describe('V0.68 : la date limite sonne avant l’heure', () => {
+describe('V0.69 : la date limite sonne avant l’heure', () => {
   it('9 h les jours d’avant et le jour même, 2 h avant, puis à l’heure', () => {
     expect(limitAlerts({ hardDeadline: at(26, 18) }).map((d) => d.toISOString())).toEqual([at(24, 9), at(25, 9), at(26, 9), at(26, 16), at(26, 18)])
     // Limite à 10 h : pas de 9 h ce jour-là, 8 h suffit
@@ -40,7 +40,7 @@ describe('V0.68 : la date limite sonne avant l’heure', () => {
   })
 })
 
-describe('V0.68 : la limite reste visible et prévient', () => {
+describe('V0.69 : la limite reste visible et prévient', () => {
   it('la carte montre le retour et la limite', () => {
     expect(contextLine(task({ dueAt: at(27, 9), hardDeadline: at(29, 18) }), NOW)).toMatch(/^Revient dimanche 09:00 · limite mardi 18:00$/)
     expect(contextLine(task({ dueAt: at(27, 9), hardDeadline: at(23, 18) }), NOW)).toContain('limite passée')
