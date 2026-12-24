@@ -278,7 +278,8 @@ export function JarvisChat() {
     const res = await r.a.actions[i].run()
     r.done = { ...r.done, [i]: res.ok }
     emit()
-    show(res)
+    // V0.68 : une question à cocher est déjà dans la discussion, le bandeau la cacherait
+    if (!res.clarify) show(res)
   }
   const undo = async (e: JournalEntry) => {
     const r = await undoJournal(e.id)
@@ -313,7 +314,7 @@ export function JarvisChat() {
   const last = journal[journal.length - 1]
   // V0.26 : événements validés pas encore dans le Calendrier de l'iPhone (le script Scriptable les crée)
   const toIos = useLiveQuery(async () => (await import('../../domain/calendar')).getDrafts().then((ds) => ds.filter((d) => !d.taskId && !d.id.startsWith('deep:') && (d.status === 'pending' || d.status === 'remove' || d.status === 'draft' || d.status === 'error')).length).catch(() => 0), [journal.length], 0)
-  const lastEvent = [...journal].reverse().find((e) => e.ok && !e.undoneAt && e.kinds?.includes('event'))?.id
+  const lastEvent = [...journal].reverse().find((e) => e.ok && !e.undoneAt && e.kinds?.some((k) => k === 'event' || k === 'eventEdit' || k === 'eventDelete'))?.id
   const sendToIos = async () => { const { sendNow } = await import('../calendar/sendNow'); await sendNow((m) => toast.show(m), { confirmDrafts: true }) }
 
   return (
