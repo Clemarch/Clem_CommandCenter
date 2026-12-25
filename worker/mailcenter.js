@@ -917,9 +917,10 @@ async function readAttachment(env, id, index, connectImpl, fetchImpl, origin = '
   if (!f || !f.bytes.length) throw new Error('Pièce jointe introuvable (trop lourde ?)')
   let bin = ''
   for (let i = 0; i < f.bytes.length; i += 0x8000) bin += String.fromCharCode(...f.bytes.subarray(i, i + 0x8000))
+  // V0.71 : `files`, la liste complète : l'analyse ne lit que le début d'un gros message et peut manquer les suivantes
   // V0.31.2 : lien privé pour l'ouvrir depuis l'événement du Calendrier (billet de bus, de train…)
   const fid = publish ? await publishFile(env.DB, f) : null
-  return { name: f.name, type: f.type, size: f.bytes.length, data: btoa(bin), ...(fid ? { url: `${origin}/f/${fid}` } : {}) }
+  return { name: f.name, type: f.type, size: f.bytes.length, data: btoa(bin), files: attachmentsOf(raw), ...(fid ? { url: `${origin}/f/${fid}` } : {}) }
 }
 
 // ─── Connexion Google (comptes d'école ou d'entreprise) ──────────────────────

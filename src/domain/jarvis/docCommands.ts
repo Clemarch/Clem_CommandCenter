@@ -91,26 +91,29 @@ export async function proposalForNote(noteId: string, now: Date): Promise<Jarvis
   return r.pending?.length ? r : null
 }
 
-/** Un PDF ou une image choisis (capture, page Documents) : un itinéraire devient un voyage, le reste un document avec sa fiche. */
-export async function addPdf(file: Blob, name: string, now: Date = new Date(), toText?: (b: Blob) => Promise<string>, projectId?: string): Promise<JarvisResult> {
+/** Un fichier choisi ou reçu (capture, page Documents, raccourci V0.71) : un itinéraire devient un voyage, le reste un document avec sa fiche. */
+export async function addPdf(file: Blob, name: string, now: Date = new Date(), toText?: (b: Blob) => Promise<string>, projectId?: string, opts: { once?: boolean; /** Texte déjà extrait par l'expéditeur, si le fichier ne se lit pas ici. */ hint?: string } = {}): Promise<JarvisResult> {
   const { PDF_MAX, importDocPdf, isImageFile } = await import('../docPdf')
   if (isImageFile(file, name)) {
     // Assez fine pour qu'un code-barres reste lisible au contrôle
     const light = file.size > 2_000_000 || !/^image\/(?:png|jpe?g|webp)$/i.test(file.type)
     const blob = light ? await import('../../lib/image').then((m) => m.compressImage(file, 2600, 0.88)).then((r) => r.blob).catch(() => file) : file
-    const r = await importDocPdf(blob, name, undefined, projectId ? { projectId } : {})
+    const r = await importDocPdf(blob, name, undefined, { ...(projectId ? { projectId } : {}), ...(opts.once ? { once: true } : {}) })
     return { ok: true, message: r.message, undo: r.undo, screen: { kind: 'doc', id: r.docId! } }
   }
-  if (file.size > PDF_MAX) throw new Error('PDF trop lourd (30 Mo au plus)')
-  const text = await (toText ?? (await import('../../lib/pdf')).pdfToText)(file).catch(() => '')
+  if (file.size > PDF_MAX) throw new Error('Fichier trop lourd (30 Mo au plus)')
+  const { fileText, mimeOf } = await import('../../lib/fileText')
+  const mime = mimeOf(file.type, name)
+  if (mime !== file.type) file = new Blob([file], { type: mime })
+  const text = (await (toText ?? ((b: Blob) => fileText(b, name)))(file).catch(() => '')) || (opts.hint ?? '')
   const { parseTrip } = await import('../trip')
-  const bare = name.replace(/\.pdf$/i, '')
+  const bare = name.replace(/\.[a-z][a-z0-9]{1,7}$/i, '')
   if (text && parseTrip(text)) {
     const { receiveTrip } = await import('./tripCalendar')
     return receiveTrip(file, bare, text, `Itinéraire : ${bare}`, now)
   }
-  const r = await importDocPdf(file, name, text)
-  return { ok: true, message: r.message, undo: r.undo, screen: { kind: 'doc', id: r.docId! } }
+  const r = await importDocPdf(file, name, text, { ...(projectId ? { projectId } : {}), ...(opts.once ? { once: true } : {}) })
+  return { ok: true, message: r.message, undo: r.undo, screen: { kind: 'doc', id: r.docId! }, attached: { kind: 'pdf', label: `Document « ${r.title ?? bare} »`, ...(r.noteId ? { noteId: r.noteId } : {}) } }
 }
 
 /** V0.65 : lit un billet en image avec l'IA, à ta demande : son texte est gardé et sa fiche se remplit. */

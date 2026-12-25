@@ -110,7 +110,7 @@ describe('Claude dans la boîte aux lettres (V0.23)', () => {
     expect(api.calls[0].body.model).toBe('claude-haiku-5-5')
   })
 
-  it('un PDF partagé par le raccourci n’est pas lu par l’IA : il est signalé', async () => {
+  it('un PDF partagé par le raccourci n’est pas lu par l’IA : le fichier est gardé entier, avec la consigne', async () => {
     const env = { ...base, DB: fakeD1() }
     const api = fakeApis()
     const form = new FormData()
@@ -118,8 +118,9 @@ describe('Claude dans la boîte aux lettres (V0.23)', () => {
     form.append('fichier', new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], { type: 'application/pdf' }), 'billet.pdf')
     await handle(new Request('https://box.example/capture', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: form }), env, api.fetch)
     expect(api.calls).toHaveLength(0)
-    const box = await (await handle(req('/box/to-cockpit'), env, api.fetch)).text()
-    expect(box).toMatch(/PDF « billet\.pdf » reçu mais pas lu/)
+    // Une seule entrée : le fichier, rien en double dans le casier des textes
+    expect((await (await handle(req('/box/to-cockpit?format=json'), env, api.fetch)).json()).entries).toEqual([])
+    expect(await (await handle(req('/inbound'), env, api.fetch)).json()).toMatchObject([{ name: 'billet.pdf', type: 'application/pdf', size: 5, parts: 1, kind: 'doc', consigne: 'note ça pour la Thaïlande' }])
   })
 })
 

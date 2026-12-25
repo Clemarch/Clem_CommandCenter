@@ -285,6 +285,11 @@ function dayTodos(date: string, body: string): TripTodo[] {
   return out
 }
 
+/** V0.71 : ces étiquettes décrivent le voyage (« En bref : deux jours de Mékong… ») : jamais une tâche. */
+const DESCRIBES = /^(?:en bref|en r[ée]sum[ée]|r[ée]sum[ée]|le voyage|l['’]id[ée]e|[àa] retenir|bon [àa] savoir|[àa] savoir|coup d['’]œil|vue d['’]ensemble|principe|rythme|budget|m[ée]t[ée]o|climat|itin[ée]raire|parcours|[ée]tapes?|route|d[ée]j[àa] (?:r[ée]serv[ée]|pay[ée]|fait)[es]*|r[ée]serv[ée][es]*|ce qui (?:change|a chang[ée]).*)$/i
+/** Sans date dans l'étiquette, il faut au moins une chose à faire, ou à se procurer. */
+const TO_DO = /\b(?:r[ée]server|v[ée]rifier|acheter|pr[ée]voir|confirmer|demander|imprimer|payer|t[ée]l[ée]charger|prendre|retirer|changer|appeler|choisir|d[ée]cider|faire|emporter|[ée]crire|envoyer|remplir|souscrire|commander|contacter|obtenir)\b|\b(?:visas?|billets?|dollars|euros|esp[èe]ces|photos?|passeports?|copies?|assurance|e-?sim|h[ôo]tels?|vols?|trains?|bus|minivans?|bateaux?|chauffeur|navette|chambres?|nuits? [àa])\b/i
+
 /** Haut de page : « Maintenant : … », « Mardi 8 au plus tard : … », « Aujourd'hui (dim. 6) : … ». */
 function essentialTodos(items: string[], startIso?: string, versionDate?: string, toBook = false): TripTodo[] {
   const out: TripTodo[] = []
@@ -312,8 +317,10 @@ function essentialTodos(items: string[], startIso?: string, versionDate?: string
     } else if (toBook) {
       // V0.51 : « À réserver ou vérifier, et pour quand » : chaque ligne est à faire, à la date de son étiquette
       const n = label.match(/\b(\d{1,2})\b/)
+      if (DESCRIBES.test(label)) continue
       const d = dateFromWords(label, startIso) ?? (/aujourd/i.test(label) ? versionDate : n && startIso ? dateFromWords(`lundi ${n[1]}`, startIso) : undefined)
       for (const part of text.split(/\s*;\s*(?:et\s+)?/)) {
+        if (!d && !TO_DO.test(`${label} ${part}`)) continue
         const plainPart = part.replace(/\s*\([^)]*\)?/g, '')
         let title = todoTitle(plainPart)
         let old = keyTitle(plainPart)

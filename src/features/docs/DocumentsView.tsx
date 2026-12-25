@@ -19,6 +19,8 @@ import { useJarvisToast } from '../jarvis/JarvisBar'
 import { openJarvis } from '../jarvis/JarvisChat'
 import { projectColor } from '../projectColor'
 import { DocActions, DocBadge, DocThumb } from './DocParts'
+import { DOC_ACCEPT } from './accept'
+import { IntakeCards } from './IntakeCards'
 import { ymd } from './ymd'
 
 export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial?: string }) {
@@ -55,27 +57,33 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
     { key: 'none', title: 'Sans projet', color: undefined, docs: rest.filter((d) => !projects.some((p) => p.id === d.projectId)) },
   ].filter((g) => g.docs.length)
 
-  const add = async (f?: File) => {
+  const add = async (files: File[]) => {
     if (input.current) input.current.value = ''
-    if (!f) return
+    if (!files.length) return
     setBusy(true)
-    try {
-      const { addPdf } = await import('../../domain/jarvis/docCommands')
-      const r = await addPdf(f, f.name)
-      if (r.clarify) openJarvis()
-      else {
-        show(r)
-        if (r.ok && r.screen) push(r.screen)
-      }
-    } catch (e) { toast.show(e instanceof Error ? e.message : 'Fichier illisible') } finally { setBusy(false) }
+    const [{ addPdf }, { trackLocal }] = await Promise.all([import('../../domain/jarvis/docCommands'), import('../../domain/intake')])
+    let done = 0
+    let asks = false
+    for (const f of files) {
+      try {
+        const r = await trackLocal(f.name, () => addPdf(f, f.name))
+        done++
+        if (r.clarify) asks = true
+        else if (files.length === 1) { show(r); if (r.screen) push(r.screen) }
+      } catch (e) { if (files.length === 1) toast.show(e instanceof Error ? e.message : 'Fichier illisible') }
+    }
+    if (asks) openJarvis()
+    else if (files.length > 1) toast.show(`${done} document${done > 1 ? 's' : ''} rangé${done > 1 ? 's' : ''}${done < files.length ? `, ${files.length - done} en échec` : ''}`)
+    setBusy(false)
   }
 
   return (
     <>
       <Header title="Documents" kicker={docs ? `${docs.length} document${docs.length > 1 ? 's' : ''}` : ' '} right={<button className="tap flex items-center gap-1 px-2 text-[15px] font-semibold text-accent disabled:opacity-40" disabled={busy} onClick={() => input.current?.click()} aria-label="Ajouter un document"><IconPlus width={18} height={18} />{busy ? 'Lecture…' : 'Ajouter'}</button>} />
-      <input ref={input} type="file" accept="application/pdf,.pdf,image/*" hidden onChange={(e) => void add(e.target.files?.[0])} />
+      <input ref={input} type="file" accept={DOC_ACCEPT} multiple hidden onChange={(e) => void add([...(e.target.files ?? [])])} />
       <div className="px-4 pb-28">
         {tabs}
+        <IntakeCards />
         {(docs?.length ?? 0) > 0 && (
           <label className="relative block">
             <IconSearch className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" width={18} height={18} />
@@ -91,7 +99,7 @@ export function DocumentsView({ tabs, initial = '' }: { tabs: ReactNode; initial
         )}
         {docs?.length === 0 && (
           <div className="card mt-3 p-4">
-            <p className="text-[15px]">Tes PDF et tes billets en image se rangent ici : itinéraires, billets, factures, contrats, notices, plannings. Le Cockpit lit les dates et les montants des PDF sur l’iPhone.</p>
+            <p className="text-[15px]">Tes PDF et tes billets en image se rangent ici, comme tes fichiers Word, Excel et billets Wallet : itinéraires, billets, factures, contrats, plannings. Le Cockpit lit leurs dates et leurs montants sur l’iPhone.</p>
             <Button variant="primary" className="mt-3 w-full" disabled={busy} onClick={() => input.current?.click()}>Ajouter un document</Button>
           </div>
         )}

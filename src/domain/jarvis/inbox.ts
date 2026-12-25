@@ -320,7 +320,8 @@ async function runTripImport(itemId: string, text: string, from: 'inbox' | 'task
     await db.inbox.update(itemId, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
     undo = r.undo ? async () => { await r.undo!(); await db.inbox.update(itemId, { status: 'new', updatedAt: nowIso() }) } : undefined
   }
-  const res: JarvisResult = { ok: r.ok, message: r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
+  // V0.71 : seul le texte est arrivé (raccourci sans le champ « fichier ») : le document manque, il faut le dire
+  const res: JarvisResult = { ok: r.ok, message: r.ok && from === 'inbox' ? `${r.message}. Seul le texte est arrivé : ajoute le PDF dans Documents, ou le champ « fichier » à ton raccourci (Réglages › Raccourcis et guides)` : r.message, undo, screen: r.projectId ? { kind: 'project', id: r.projectId } : { kind: 'inbox' } }
   await journalOutside(`Carnet de voyage : ${trip.title}`, 'trip', res)
   await logJarvis(trip.title, 'trip', res)
   return res
@@ -367,6 +368,13 @@ async function linkMailFiles(text: string, since: string, r: JarvisResult, comma
 }
 
 async function runCapture(itemId: string, capture: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string } = {}): Promise<JarvisResult | null> {
+  const r = await readCapture(itemId, capture, opts)
+  // V0.71 : les pièces jointes d'un e-mail vont dans Documents, que Jarvis en ait tiré quelque chose ou non
+  if (r) await import('../intake').then(async (i) => { if (await i.queueMailFiles(capture.contenu)) void i.runIntake().catch(() => {}) }).catch(() => {})
+  return r
+}
+
+async function readCapture(itemId: string, capture: Capture, opts: { propose?: boolean; attachmentId?: string; url?: string }): Promise<JarvisResult | null> {
   // La ligne technique des pièces jointes ne va jamais à l'IA ni dans les notes
   const c: Capture = { ...capture, contenu: stripMailRef(capture.contenu) }
   const since = nowIso()

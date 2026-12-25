@@ -112,7 +112,9 @@ describe('carnet de voyage : rangement par la feuille de partage ou Rappels', ()
   it('crée projet, notes et tâches ; la version suivante met à jour sans doublon', async () => {
     await A.captureInbox({ kind: 'text', text: `Jarvis\n---\n${carnet(4)}`, source: 'reminders' })
     const [r] = await runPendingJarvisInbox()
-    expect(r.message).toBe('Voyage « Voyage test » v4 rangé : 3 jours, 3 notes, 7 tâches à faire (nouveau projet)')
+    expect(r.message).toContain('Voyage « Voyage test » v4 rangé : 3 jours, 3 notes, 7 tâches à faire (nouveau projet)')
+    // V0.71 : sans le fichier, il est dit que le document manque
+    expect(r.message).toContain('Seul le texte est arrivé')
     const project = (await db.projects.toArray()).find((p) => p.name === 'Voyage test')!
     expect(project.emoji).toBe('✈️')
     const notes = await db.notes.toArray()

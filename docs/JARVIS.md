@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.71 : aucun document perdu
+
+- **Un seul chemin pour tous les fichiers** : raccourci « Vers Cockpit », pièce jointe d'un e-mail, ajout dans l'app. Le fichier d'origine est gardé d'abord, lu ensuite, et rangé dans **Documents**. Avant, le raccourci n'envoyait que le texte d'un PDF, et une pièce jointe n'était gardée que si Jarvis créait un événement ou une tâche.
+- **Tous les formats** : PDF, images, Word, Excel, PowerPoint, OpenDocument, billets Wallet, calendriers, e-mails, tableurs, texte. Leur texte est lu sur l'iPhone, sans IA (`src/lib/fileText.ts`). Un format inconnu est gardé quand même.
+- **Une barre de suivi** en tête des Documents : copie, lecture, rangement, ou la raison d'un échec avec **Réessayer**. Un passage coupé reprend tout seul (`src/domain/intake.ts`, `worker/inbound.js`).
+- **Une nouvelle version remplace l'ancienne même si son titre ou ses dates changent** : un voyage se reconnaît à sa destination et à ses dates. Ses anciens trajets quittent le Calendrier, et les tâches qu'il ne demande plus s'en vont si tu n'y as pas touché.
+- **« D'après le PDF du Laos » prend le Laos**, et seulement le jour demandé. S'il n'est pas là, Jarvis le dit au lieu de prendre un autre voyage.
+- **Une phrase de résumé n'est plus une tâche** (« En bref : deux jours de Mékong… »).
+- **Santé et papiers officiels verrouillés d'office** : l'IA ne les lit pas tant que tu ne l'autorises pas sur leur fiche. Les pages d'un PDF partagé ne partent plus à l'IA sous forme d'images.
+- **À faire une fois** : ajouter le champ `fichier` au raccourci ([mode d'emploi](CAPTURER_PARTOUT.md), §1).
+
 ## V0.70 : des notifications lisibles, sans doublon
 
 - **Rappels se tait aussi pour les tâches critiques.** Il garde la liste ; seules les alarmes y sonnent encore. Décocher « Rappels ne sonne plus en double » rend le secours sans réseau.

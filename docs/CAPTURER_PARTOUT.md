@@ -9,7 +9,7 @@ Partage n'importe quoi au Cockpit et dis en une phrase quoi en faire. Ça marche
 
 Tout part vers ta [boîte aux lettres](SYNCHRO_BOITE_AUX_LETTRES.md). Les images sont lues tout de suite par Claude (secret `ANTHROPIC_KEY`, environ 1 centime pour une capture d'écran) et rien n'est gardé sur le serveur une fois relevé. Le Cockpit fait le reste à sa prochaine ouverture, et toutes les 5 minutes quand il est ouvert.
 
-Prérequis : la boîte aux lettres installée, Claude activé pour lire les images, et `GROQ_KEY` pour transcrire les vocaux. Les PDF ne sont pas lus par l'IA : partage-les vers le Cockpit ouvert (Capture › PDF) pour les joindre à une note. Sans IA, le texte passe quand même et rien n'est perdu : le contenu devient une note.
+Prérequis : la boîte aux lettres installée, Claude activé pour lire les images, et `GROQ_KEY` pour transcrire les vocaux. Un document (PDF, Word, tableur, billet Wallet…) arrive entier dans **Documents** depuis la V0.71, sans être lu par l'IA sur le serveur ; il faut pour ça le champ `fichier` du §1. Sans IA, le texte passe quand même et rien n'est perdu : le contenu devient une note.
 
 | Raccourci | Ce que ça fait | Mise en place |
 | --- | --- | --- |
@@ -37,10 +37,11 @@ Dans le Cockpit : **Réglages** › **Raccourcis et guides** › **Raccourci « 
       - URL : l'adresse copiée (`https://cockpit-mailbox.<ton-compte>.workers.dev/capture`) ;
       - **Méthode** : `POST` ;
       - **En-têtes** : clé `Authorization`, valeur = l'en-tête copié (`Bearer ` + ta clé) ;
-      - **Corps de la requête** : **Formulaire**, avec trois champs :
+      - **Corps de la requête** : **Formulaire**, avec quatre champs :
         - Texte, clé `consigne`, valeur *Entrée demandée* ;
         - Texte, clé `texte`, valeur *Texte* ;
         - Fichier, clé `image`, valeur *Image redimensionnée* (la sortie de Redimensionner, en JPEG ; selon la version d'iOS, aussi proposée sous le nom *Si le résultat*). Pas *Images* : elles sont encore en HEIC.
+        - Fichier, clé `fichier`, valeur *Entrée du raccourci* (V0.71) : c'est lui qui apporte le document entier. Sans ce champ, seul le texte arrive.
    7. **Afficher la notification** : *Contenu de l'URL* (« Envoyé au Cockpit ✓ (3 images lues) » et le début de ce qui a été lu).
 
 Le raccourci contient ta clé : ne le partage pas.

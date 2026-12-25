@@ -27,6 +27,8 @@ export interface DocCard extends DocFacts {
   about?: DocDate
   /** V0.65 : billet ou reçu en image, pas en PDF. */
   image?: boolean
+  /** V0.71 : un autre format (Word, tableur, billet Wallet…). */
+  file?: boolean
   /** Payée, traitée. */
   done?: boolean
   /** Le texte n'est jamais envoyé à l'IA. */
@@ -56,7 +58,9 @@ export interface DocEntry {
 }
 
 const ymd = (d: Date) => format(d, 'yyyy-MM-dd')
-const cleanName = (n?: string) => (n ?? '').replace(/\.(?:pdf|png|jpe?g|heic|webp)$/i, '').replace(/_+/g, ' ').trim()
+/** Un fichier qui est un document : PDF, ou fiche d'une image ou d'un autre format. */
+const isDoc = (mime: string, card?: DocCard) => /pdf/i.test(mime) || Boolean(card?.image || card?.file)
+const cleanName = (n?: string) => (n ?? '').replace(/\.[a-z][a-z0-9]{1,7}$/i, '').replace(/_+/g, ' ').trim()
 export const getCards = async (): Promise<DocCards> => (await getMeta<DocCards>('docs')) ?? {}
 
 /** Les dates lues, complétées par le trajet que Jarvis en a tiré. */
@@ -78,7 +82,7 @@ export async function readMissing(now: Date = new Date(), only?: ID[]): Promise<
   let n = 0
   for (const id of keys) {
     const a = await db.attachments.get(id)
-    if (!a || (!/pdf/i.test(a.mime) && !cards[id]?.image)) continue
+    if (!a || !isDoc(a.mime, cards[id])) continue
     const t = await attachmentText(id)
     const facts = t?.text ? readDoc(t.text, a.name ?? '', now) : { type: 'other' as const, dates: [] }
     // Une image pas encore lue : sa fiche tient à son nom et à ce que Jarvis en a tiré, rien à relire
@@ -128,7 +132,7 @@ export async function listDocs(now: Date = new Date()): Promise<DocEntry[]> {
   const today = ymd(now)
   const out = files.flatMap((f, i): DocEntry[] => {
     const a = atts[i]
-    if (!a || (!/pdf/i.test(a.mime) && !cards[f.id]?.image)) return []
+    if (!a || !isDoc(a.mime, cards[f.id])) return []
     const card: DocCard = cards[f.id] ?? { v: 0, type: 'other', dates: [] }
     const type = f.trip ? 'trip' : card.mine?.type ?? card.type
     const dates = card.mine?.dates ?? withAbout(card)
@@ -156,7 +160,7 @@ export function usefulNow(d: DocEntry, now: Date): boolean {
 export function docLine(d: DocEntry): string {
   if (d.trip) return `${d.trip.version ? `v${d.trip.version} · ` : ''}${d.trip.days?.length ?? 0} jours`
   const date = d.next ? `${d.next.deadline ? 'Avant le ' : ''}${format(new Date(`${d.next.day}T12:00`), 'EEE d MMM', { locale: fr })}${d.next.time ? `, ${d.next.time.replace(':', 'h').replace(/^0/, '').replace(/h00$/, 'h')}` : ''}` : ''
-  return [date, d.amount].filter(Boolean).join(' · ') || (d.card.scan && !d.card.image ? 'Scan, sans texte lisible' : `Ajouté le ${format(new Date(d.addedAt), 'd MMM', { locale: fr })}`)
+  return [date, d.amount].filter(Boolean).join(' · ') || (d.card.scan && !d.card.image ? (d.card.file ? 'Fichier gardé, sans texte lisible' : 'Scan, sans texte lisible') : `Ajouté le ${format(new Date(d.addedAt), 'd MMM', { locale: fr })}`)
 }
 
 export interface DocPatch { type?: DocType; amount?: string; done?: boolean; locked?: boolean; summary?: string; /** Remplace la date utile (ou celle nommée par `from`). */ date?: { from?: string; day: string; time?: string } }
