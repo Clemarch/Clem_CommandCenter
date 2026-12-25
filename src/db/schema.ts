@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type {
-  AppEvent, Attachment, InboxItem, List, ListItem, Meta, Note, NoteLink,
+  AppEvent, Attachment, DocPassage, InboxItem, List, ListItem, Meta, Note, NoteLink,
   Project, Resolution, ResolutionEntry, Task, ThreadSession,
 } from './types'
 import { migrateTaskV1, migrateNoteV1 } from './migrations'
@@ -19,6 +19,7 @@ export class CockpitDB extends Dexie {
   meta!: Table<Meta, string>
   projects!: Table<Project, string>
   threadSessions!: Table<ThreadSession, string>
+  passages!: Table<DocPassage, string>
 
   constructor(name = 'cockpit') {
     super(name)
@@ -47,9 +48,12 @@ export class CockpitDB extends Dexie {
       await tx.table('tasks').toCollection().modify((t: Record<string, unknown>) => { migrateTaskV1(t) })
       await tx.table('notes').toCollection().modify((n: Record<string, unknown>) => { migrateNoteV1(n) })
     })
+    // v3 (Cockpit 0.72) : les passages des documents, pour chercher dedans.
+    this.version(3).stores({ passages: 'id, docId' })
   }
 }
 
 export const db = new CockpitDB()
 
+/** Format des sauvegardes : les passages, refaits depuis les fichiers, n'y sont pas. */
 export const SCHEMA_VERSION = 2

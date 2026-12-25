@@ -19,8 +19,8 @@ export type Screen =
   | { kind: 'mail' }
   /** V0.59 : ce que Jarvis fait, a fait, et ce qui attend ta décision. */
   | { kind: 'jarvis' }
-  /** V0.52 : la fiche d'un document (id de la pièce jointe). */
-  | { kind: 'doc'; id: string }
+  /** V0.52 : la fiche d'un document (id de la pièce jointe). V0.72 : `page` ouvre le PDF à cette page. */
+  | { kind: 'doc'; id: string; page?: number }
 
 /** V0.41 : sens du dernier changement d'écran, pour l'animer comme iOS (ouvrir, revenir, changer d'onglet). */
 export type Motion = 'push' | 'pop' | 'tab'

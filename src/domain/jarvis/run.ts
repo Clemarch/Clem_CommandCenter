@@ -1749,7 +1749,7 @@ export async function answerDigest(option: string): Promise<JarvisResult> {
   return runJarvis(option === D.OPT_PLAN_TOMORROW ? 'organise demain' : 'organise ma journée', { source: 'auto', keepIfMissed: false })
 }
 
-export interface MeaningHit { type: string; id: string; label: string; why: string }
+export interface MeaningHit { type: string; id: string; label: string; why: string; page?: number }
 
 /**
  * Recherche par le sens (V0.22) : mots et liens du réseau (sans IA), puis, si l'IA est là,
@@ -1758,6 +1758,9 @@ export interface MeaningHit { type: string; id: string; label: string; why: stri
 export async function searchByMeaning(q: string, opts: { ai?: boolean; fetchImpl?: typeof fetch } = {}): Promise<{ hits: MeaningHit[]; ai: boolean }> {
   const query = q.trim()
   if (query.length < 2) return { hits: [], ai: false }
+  const D = await import('../docIndex')
+  // V0.72 : les passages des documents d'abord ; la phrase ne sort de l'iPhone que si tu le demandes
+  const inDocs = (await D.searchPassages(query, { k: 5, sense: opts.ai }).catch(() => [])).map((p): MeaningHit => ({ type: 'doc', id: p.docId, label: p.title, why: `${p.page ? `page ${p.page} : ` : ''}${D.excerptOf(p.text, query)}`, ...(p.page ? { page: p.page } : {}) }))
   const { loadGraph } = await import('../network')
   const { retrieve } = await import('../rules/graph')
   const g = await loadGraph()
@@ -1772,13 +1775,13 @@ export async function searchByMeaning(q: string, opts: { ai?: boolean; fetchImpl
   }
   const ranked = [...seen.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 25)
   const local = ranked.slice(0, 10).map(([, r]) => ({ type: r.node.type, id: r.node.id, label: r.node.label, why: 'mots et liens proches' }))
-  if (!ep) return { hits: local, ai: false }
+  if (!ep) return { hits: [...inDocs, ...local], ai: false }
   const { notes: lockedNotes } = await (await import('../docLock')).aiBlocked()
   const cands = ranked.map(([key, r]) => ({ key, type: r.node.type, id: r.node.id, label: r.node.label, snippet: lockedNotes.has(r.node.id) ? '' : r.node.text }))
   const best = await N.rankCandidates(ep, query, cands, opts.fetchImpl)
   await bumpAiCount()
-  if (!best) return { hits: local, ai: false }
-  return { hits: best.map((c) => ({ type: c.type, id: c.id, label: c.label, why: c.why })), ai: true }
+  if (!best) return { hits: [...inDocs, ...local], ai: false }
+  return { hits: [...inDocs, ...best.map((c) => ({ type: c.type, id: c.id, label: c.label, why: c.why }))], ai: true }
 }
 
 /** Briefing d'un rendez-vous précis (V0.22) : ce qui s'y rattache dans tes notes et tâches. */

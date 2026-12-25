@@ -12,7 +12,7 @@ import { stripAccents } from '../lib/text'
 import type { CalEvent } from './rules/dashboard'
 
 export type ProgramKind = 'fixed' | 'soft' | 'free'
-export interface ProgramItem { /** Minutes depuis minuit. */ start: number; end: number; title: string; kind: ProgramKind }
+export interface ProgramItem { /** Minutes depuis minuit. */ start: number; end: number; /** V0.72 : la fin n'est pas écrite dans le document, elle est estimée. */ guess?: true; title: string; kind: ProgramKind }
 export interface ProgramDay { date: string; title: string; body?: string; label?: string; sleep?: string }
 /**
  * Retouche d'un moment (V0.52), dite à Jarvis : le PDF ne change pas, l'agenda si. `n` : rang du moment dans la journée
@@ -89,8 +89,11 @@ function readBullet(block: string): Raw | null {
     const end = lead[3] ? min(lead[3], lead[4]) : arr ? min(arr[1], arr[2]) : undefined
     const title = titleOf(first.replace(/^.*?·\s*/, ''))
     // « Massage de 2h » dure 2 h ; « Train de 9h » part à 9 h
+    // V0.72 : « Bus Chiang Rai → Chiang Khong, 2h » : la durée du trajet, donnée à la fin
+    const ride = TRANSPORT.test(plain(title)) || RIDE.test(plain(title)) ? plain(first).match(/[,(]\s*(\d{1,2})\s?h\s?(\d{2})?\)?\.?$|[,(]\s*(\d{1,3})\s?min(?:utes?)?\)?\.?$/) : null
+    const rideMin = ride ? (ride[3] ? +ride[3] : min(ride[1], ride[2])) : undefined
     const lasts = TRANSPORT.test(plain(title)) ? null : plain(title).match(/^[a-z]+ de (\d)\s?h(\d{2})?\b/)
-    return { start, ...(end && end > start ? { end } : {}), dur: durationOf(lead[5].split(/\.\s/)[0]) ?? (lasts ? min(lasts[1], lasts[2]) : undefined), title, kind: kindOf(title, lead[5].split(/\.\s/)[0]), numbered: false }
+    return { start, ...(end && end > start ? { end } : {}), dur: durationOf(lead[5].split(/\.\s/)[0]) ?? (rideMin && rideMin <= 14 * 60 ? rideMin : undefined) ?? (lasts ? min(lasts[1], lasts[2]) : undefined), title, kind: kindOf(title, lead[5].split(/\.\s/)[0]), numbered: false }
   }
   const numbered = /^\d{1,2}\.\s/.test(flat)
   const title = titleOf(first)
@@ -188,7 +191,7 @@ export function dayProgram(day: ProgramDay): ProgramItem[] {
     let end = r.end && r.end > r.start! ? r.end : r.start! + guess
     // Une heure écrite est gardée ; une durée estimée s'arrête au moment suivant
     if (r.end === undefined && next !== undefined) end = Math.min(end, next)
-    return { start: r.start!, end: Math.min(Math.max(end, r.start! + 10), 24 * 60 - 1), title: r.title, kind: r.kind }
+    return { start: r.start!, end: Math.min(Math.max(end, r.start! + 10), 24 * 60 - 1), title: r.title, kind: r.kind, ...(r.end === undefined && r.dur === undefined ? { guess: true as const } : {}) }
   }).filter((x) => x.start < 24 * 60)
 }
 
@@ -283,7 +286,7 @@ export function programEvents(trips: ProgramTrip[]): CalEvent[] {
   return dates.flatMap((date) => {
     const trip = tripOn(trips, date)
     if (!trip) return []
-    return tripProgram(trip, date).flatMap((p) => (p.kind === 'free' ? [] : [{ id: p.id, title: p.title, start: atMin(date, p.start), end: atMin(date, p.end), program: p.kind }]))
+    return tripProgram(trip, date).flatMap((p) => (p.kind === 'free' ? [] : [{ id: p.id, title: p.title, start: atMin(date, p.start), end: atMin(date, p.end), program: p.kind, ...(p.guess ? { guess: true as const } : {}) }]))
   })
 }
 

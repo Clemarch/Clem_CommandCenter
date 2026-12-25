@@ -144,3 +144,35 @@ test('V0.71 : le suivi montre un fichier qui bloque, avec sa raison ; un fichier
   await page.getByRole('button', { name: 'Ouvrir le fichier' }).click()
   await expect(page.getByRole('dialog', { name: 'Bail' })).toContainText('Contrat de bail')
 })
+
+/** Un vrai PDF, une ligne par page. */
+function pdfOf(pages: string[]): Buffer {
+  const n = pages.length
+  const objs = [
+    '<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${n}/Kids[${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    ...pages.flatMap((t, i) => { const s = `BT /F1 14 Tf 40 700 Td (${t}) Tj ET`; return [`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + 2 * i} 0 R>>`, `<</Length ${s.length}>>stream\n${s}\nendstream`] }),
+  ]
+  let out = '%PDF-1.4\n'
+  const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return p })
+  const x = out.length
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((p) => `${String(p).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`
+  return Buffer.from(out, 'latin1')
+}
+
+test('V0.72 : la recherche trouve le passage d’un PDF et l’ouvre à sa page', async ({ page }) => {
+  await openApp(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  await page.getByRole('tab', { name: 'Documents' }).click()
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'Notice chaudiere.pdf', mimeType: 'application/pdf', buffer: pdfOf(['Mode d emploi', 'Installation murale', 'Pour purger le radiateur, tourner la vis de gauche', 'Garantie']) })
+  await expect(page.getByText('4 pages, 4 passages : Jarvis cherche dedans, par les mots')).toBeVisible()
+  await page.getByRole('button', { name: 'Retour' }).first().click()
+  await page.getByRole('navigation').getByRole('button', { name: 'Cockpit' }).click()
+  await page.getByRole('button', { name: /^Rechercher/ }).first().click()
+  await page.getByRole('searchbox').fill('comment purger radiateurs')
+  const hit = page.getByRole('button', { name: /Notice chaudiere.*page 3/ })
+  await expect(hit).toContainText('tourner la vis')
+  await hit.click()
+  const reader = page.getByRole('dialog', { name: 'Notice chaudiere' })
+  await expect(reader).toContainText('4/4')
+  await expect(reader.locator('canvas[data-page="3"]')).toBeInViewport({ ratio: 0.5 })
+})

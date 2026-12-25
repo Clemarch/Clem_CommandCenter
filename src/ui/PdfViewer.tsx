@@ -9,7 +9,7 @@ import { Button } from './primitives'
  * V0.65 : un billet en image s'ouvre ici aussi (toucher pour agrandir).
  * `find` : un texte à chercher (« JEUDI 3 DÉCEMBRE ») pour ouvrir directement la bonne page.
  */
-export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId: string; title?: string; find?: string; onClose: () => void }) {
+export function PdfViewer({ attachmentId, title, find, page: at, onClose }: { attachmentId: string; title?: string; find?: string; /** V0.72 : ouvre à cette page. */ page?: number; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [other, setOther] = useState<{ blob: Blob; name: string; text: string } | null>(null)
   const [state, setState] = useState<{ pages: number; done: number; error?: string }>({ pages: 0, done: 0 })
@@ -59,6 +59,7 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
           canvas.dataset.page = String(i)
           el.appendChild(canvas)
           await page.render({ canvas, viewport: vp }).promise
+          if (at === i) canvas.scrollIntoView({ block: 'start' })
           if (needle && !target) {
             const txt = (await page.getTextContent()).items.map((it) => ('str' in it ? it.str : '')).join(' ').toLocaleUpperCase('fr')
             if (txt.includes(needle)) { target = canvas; canvas.scrollIntoView({ block: 'start' }) }
@@ -71,7 +72,7 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
     })()
     return () => { stop = true; el.replaceChildren(); void closeDoc?.() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachmentId, find])
+  }, [attachmentId, find, at])
 
   // Portail : une carte (flou d'arrière-plan) ne doit pas enfermer le lecteur plein écran
   return createPortal(

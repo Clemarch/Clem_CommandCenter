@@ -56,7 +56,7 @@ function Screens() {
       case 'review': content = <ReviewView />; break
       case 'mail': content = <MailView />; break
       case 'jarvis': content = <JarvisView />; break
-      case 'doc': content = <DocView id={top.id} />; break
+      case 'doc': content = <DocView id={top.id} page={top.page} />; break
     }
   } else {
     content = tab === 'cockpit' ? <DashboardView /> : tab === 'lists' ? <ProjectsView /> : tab === 'notes' ? <NotesView /> : <ResolutionsView />

@@ -12,6 +12,7 @@ import { db } from '../../db/schema'
 import { deleteNote, setNoteMeta } from '../../domain/actions'
 import { DOC_TYPES, docType, type DocType } from '../../domain/docRead'
 import { projectForDoc } from '../../domain/docFiling'
+import { indexStatus, refreshDocs } from '../../domain/docIndex'
 import { listDocs, patchDoc, readMissing, renameDoc } from '../../domain/docs'
 import { tripProgram } from '../../domain/program'
 import { bytes } from '../../lib/format'
@@ -28,7 +29,7 @@ import { DocActions, DocBadge, DocThumb } from './DocParts'
 import { ShiftCards } from './TicketCards'
 import { ymd } from './ymd'
 
-export function DocView({ id }: { id: string }) {
+export function DocView({ id, page }: { id: string; page?: number }) {
   const { pop, push } = useNav()
   const now = useNow()
   const toast = useToast()
@@ -45,12 +46,13 @@ export function DocView({ id }: { id: string }) {
   // V0.64 : sans projet évident, les projets possibles sont à un toucher
   const homeless = Boolean(doc?.own && !doc.projectId)
   const choices = useLiveQuery(async () => (doc && homeless ? (await projectForDoc({ title: doc.title, type: doc.type, dates: doc.dates, text: (await db.attachments.get(id))?.text })).choices : []), [id, homeless, doc?.title, doc?.type], [])
-  const [reading, setReading] = useState<{ id: string; find?: string } | null>(null)
+  const [reading, setReading] = useState<{ id: string; find?: string; page?: number } | null>(page ? { id, page } : null)
+  const index = useLiveQuery(() => indexStatus(id), [id], null)
   const [busy, setBusy] = useState(false)
   const [past, setPast] = useState(false)
   const [open, setOpen] = useState<string | null>(today)
   const [name, setName] = useState('')
-  useEffect(() => { void readMissing(new Date(), [id]).catch(() => {}) }, [id])
+  useEffect(() => { void readMissing(new Date(), [id]).then(refreshDocs).catch(() => {}) }, [id])
   useEffect(() => { setName(doc?.title ?? '') }, [doc?.title])
 
   if (doc === undefined) return <Header title="" kicker="Document" onBack={pop} />
@@ -107,6 +109,7 @@ export function DocView({ id }: { id: string }) {
           <DocBadge badge={doc.badge} />
         </div>
         {doc.card.mail && <p className="mt-2 px-1 text-[13px] text-ink-3">✉️ Reçu par e-mail le {format(new Date(doc.card.mail.at), 'd MMM', { locale: fr })}{doc.card.mail.from ? `, de ${doc.card.mail.from}` : ''} · {doc.card.mail.subject}</p>}
+        {index && index.n > 0 && <p className="num mt-2 px-1 text-[13px] text-ink-3">{indexLine(index)}</p>}
         {homeless && choices.length > 0 && (
           <div className="card mt-3 p-3.5">
             <p className="mb-2 text-[14.5px] font-semibold">Dans quel projet ?</p>
@@ -236,9 +239,16 @@ export function DocView({ id }: { id: string }) {
         </div>
         {old.length > 0 && <p className="mt-4 px-1 text-[13.5px] text-ink-3">Anciennes versions : {old.map((o, i) => <button key={o.pdfId} className="tap px-1.5 text-accent" onClick={() => setReading({ id: o.pdfId })}>{o.version ? `v${o.version}` : `n° ${i + 1}`}</button>)}</p>}
       </div>
-      {reading && <PdfViewer attachmentId={reading.id} title={doc.title} find={reading.find} onClose={() => setReading(null)} />}
+      {reading && <PdfViewer attachmentId={reading.id} title={doc.title} find={reading.find} page={reading.page} onClose={() => setReading(null)} />}
     </>
   )
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+
+/** « 38 pages, 142 passages : Jarvis cherche dedans. » */
+function indexLine(x: { n: number; pages?: number; sense: number; locked: boolean }): string {
+  const size = `${x.pages ? `${x.pages} page${x.pages > 1 ? 's' : ''}, ` : ''}${x.n} passage${x.n > 1 ? 's' : ''}`
+  if (x.locked) return `🔎 ${size} : trouvables par toi, pas par l’IA`
+  return `🔎 ${size} : Jarvis cherche dedans${x.sense && x.sense < x.n ? ` (par le sens : ${Math.round((100 * x.sense) / x.n)} %)` : x.sense ? ', par les mots et par le sens' : ', par les mots'}`
+}

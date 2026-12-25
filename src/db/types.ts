@@ -272,6 +272,17 @@ export interface Attachment {
   createdAt: ISO
 }
 
+/** V0.72 : un morceau de document, avec sa page. Refait depuis le fichier : absent des sauvegardes. */
+export interface DocPassage {
+  id: ID
+  docId: ID
+  n: number
+  page?: number
+  text: string
+  /** Son sens, un octet par dimension (voir worker/embed.js). */
+  vec?: Uint8Array
+}
+
 export interface AppEvent {
   id: ID
   at: ISO
