@@ -34,6 +34,8 @@ export function useBoot(): { ready: boolean; error?: string } {
           announce([{ ok: true, message: msg }])
         }
         if (s?.received) { await runPendingAndAnnounce().catch(() => {}); await refreshBadge() }
+        // V0.71 : fichiers partagés et pièces jointes, rangés dans Documents
+        void import('../domain/intake').then((m) => m.runIntake()).catch(() => {})
       })
       // Tâches de fond légères, espacées
       // V0.31 : copie hebdomadaire hors de l'iPhone (boîte aux lettres)

@@ -27,6 +27,9 @@
  *                                        dans to-cockpit sous la forme « Jarvis <consigne>\n---\n<contenu> ».
  *                                        V0.47 : un lien seul (Reel, publication, page) est lu sur place.
  *
+ *                                        V0.71 : un fichier (PDF, Word, tableur, billet…) attend entier dans /inbound (inbound.js).
+ *   /inbound, /inbound/<id>/<n>, /inbound/<id>/ack   (V0.71) ces fichiers, relevés par l'app : voir inbound.js.
+ *
  * Clé : en-tête « Authorization: Bearer <clé> » ou paramètre « ?key=<clé> ».
  * Réglages Cloudflare : variable secrète TOKEN, liaison D1 nommée DB ;
  * pour la dictée, variable secrète GROQ_KEY (clé gratuite sur console.groq.com, Whisper seulement).
@@ -60,6 +63,7 @@ import { instagramCode, readPage, safeUrl } from './read.js'
 import { googleCallback, handleMail, keepSessions, pollMail } from './mailcenter.js'
 import { handleShare, servePublicShare } from './share.js'
 import { deleteFile, servePublicFile } from './files.js'
+import { handleInbound, INBOUND_MAX, keepInbound } from './inbound.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -383,6 +387,12 @@ function toBase64(buf) {
   return btoa(bin)
 }
 
+/** Formats qui sont des documents, même sans type annoncé. Un texte ou un lien partagés n'en sont pas. */
+const DOC_NAME = /\.(?:pdf|docx?|xlsx?|pptx?|od[tsp]|pages|numbers|key|rtf|csv|tsv|md|ics|eml|pkpass|epub|gpx|kml|zip)$/i
+const DOC_TYPE = /pdf|msword|ms-excel|ms-powerpoint|officedocument|opendocument|rtf|text\/(?:csv|calendar|markdown)|message\/rfc822|pkpass|epub|gpx|kml|\/zip/i
+/** Ce que Raccourcis fabrique d'un lien ou d'une page : rien à garder. */
+const NOT_DOC = /\.(?:webloc|url|webarchive|html?|txt|json|xml)$/i
+
 const isImageType = (t) => /^image\//i.test(t || '')
 function sniffImage(buf) {
   const b = new Uint8Array(buf.slice(0, 12))
@@ -397,7 +407,7 @@ function sniffImage(buf) {
 /** Lit le formulaire, le JSON ou le texte brut envoyé par le raccourci. */
 async function readCapture(request) {
   const type = request.headers.get('Content-Type') || ''
-  const out = { consigne: '', texts: [], images: [], audios: [], pdfs: [], skipped: [], rawImages: [] }
+  const out = { consigne: '', texts: [], images: [], audios: [], docs: [], skipped: [], rawImages: [] }
   const addFile = async (f) => {
     const buf = await f.arrayBuffer()
     if (!buf.byteLength) return
@@ -411,11 +421,15 @@ async function readCapture(request) {
     } else if (audio) {
       if (buf.byteLength > MAX_AUDIO) out.skipped.push(`${f.name || 'audio'} (trop long)`)
       else out.audios.push({ type: f.type || 'audio/mp4', buf, name: f.name || 'audio.m4a' })
-    } else if (/pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || '') || new Uint8Array(buf.slice(0, 4)).every((b, i) => b === [0x25, 0x50, 0x44, 0x46][i])) {
-      if (buf.byteLength > 20 * 1024 * 1024) out.skipped.push(`${f.name || 'PDF'} (trop lourd, 20 Mo au plus)`)
-      else out.pdfs.push({ buf, name: f.name || 'document.pdf' })
-    } else if (/^text\/|json|xml|html/i.test(f.type || '')) out.texts.push(new TextDecoder().decode(buf))
-    else out.skipped.push(`${f.name || 'fichier'} (${f.type || 'format inconnu'})`)
+    } else {
+      const pdf = new Uint8Array(buf.slice(0, 4)).every((b, i) => b === [0x25, 0x50, 0x44, 0x46][i])
+      const known = pdf || DOC_NAME.test(f.name || '') || DOC_TYPE.test(f.type || '')
+      if (!known && /^text\/|json|xml|html/i.test(f.type || '')) out.texts.push(new TextDecoder().decode(buf))
+      else if (!known && (NOT_DOC.test(f.name || '') || !/\.\w{2,8}$/.test(f.name || ''))) out.skipped.push(`${f.name || 'fichier'} (${f.type || 'format inconnu'})`)
+      else if (buf.byteLength > INBOUND_MAX) out.skipped.push(`${f.name || 'fichier'} (trop lourd, 30 Mo au plus)`)
+      // V0.71 : tout autre format est gardé tel quel : c'est l'app qui dira ce qu'elle sait en lire
+      else out.docs.push({ buf, name: pdf && !/\.pdf$/i.test(f.name || '') ? `${f.name || 'document'}.pdf` : f.name || 'document', type: pdf ? 'application/pdf' : f.type || 'application/octet-stream' })
+    }
   }
   if (/multipart\/form-data|application\/x-www-form-urlencoded/i.test(type)) {
     const form = await request.formData()
@@ -445,6 +459,8 @@ async function readCapture(request) {
     }
   } else if (isImageType(type)) {
     out.images.push({ type, buf: await request.arrayBuffer() })
+  } else if (DOC_TYPE.test(type)) {
+    await addFile(new File([await request.arrayBuffer()], '', { type: type.split(';')[0] }))
   } else {
     const t = await request.text()
     if (t.trim()) out.texts.push(t)
@@ -605,10 +621,12 @@ async function handleCapture(request, env, fetchImpl) {
   // Le nom d'une photo n'apprend rien à l'IA : retiré du texte ; s'il ne reste rien de la photo, la capture est refusée
   const names = input.texts.filter(isPhotoName)
   input.texts = input.texts.filter((t) => !isPhotoName(t))
-  if (!input.images.length && !input.audios.length && !input.pdfs.length && !input.texts.some((t) => t.trim()) && (names.length || heicOnly)) {
+  if (!input.images.length && !input.audios.length && !input.docs.length && !input.texts.some((t) => t.trim()) && (names.length || heicOnly)) {
     const what = names.length ? `seul son nom (${names.join(', ').replace(/\s+/g, ' ').slice(0, 60)}) est arrivé` : 'elle est arrivée en HEIC, illisible'
     return reply(`Photo non reçue : ${what}. Rien n'a été envoyé au Cockpit. Dans le raccourci, le champ Fichier « image » du formulaire doit valoir l'image convertie en JPEG (« Si le résultat »). Voir docs/CAPTURER_PARTOUT.md §1.`, 422)
   }
+  // V0.71 : « Obtenir les images » tire aussi une image de chaque page d'un PDF. Le fichier est là : rien à faire lire à l'IA
+  if (input.docs.length && !input.rawImages.length) input.images = []
   const images = input.images.slice(0, MAX_IMAGES)
   if (input.images.length > MAX_IMAGES) input.skipped.push(`${input.images.length - MAX_IMAGES} image(s) en trop (${MAX_IMAGES} au plus)`)
   const texts = input.texts.map((t) => t.replace(/\r\n/g, '\n').trim()).filter(Boolean)
@@ -616,7 +634,7 @@ async function handleCapture(request, env, fetchImpl) {
   // et la notification du raccourci dit ce qui a été compris.
   // V0.48 : aussi avec une capture d'écran (« Écran → Cockpit » sur un Reel, lien copié avant) : la capture
   // montre l'instant vu, le lien apporte la légende et l'audio ; la couverture n'est alors pas décrite.
-  const link = !input.audios.length && !input.pdfs.length ? loneLink(texts) : null
+  const link = !input.audios.length && !input.docs.length ? loneLink(texts) : null
   const linkUrl = link ? safeUrl(link) : null
   const igLink = !!(linkUrl && instagramCode(linkUrl))
   const parts = []
@@ -635,9 +653,6 @@ async function handleCapture(request, env, fetchImpl) {
       if (kept.length) parts.push(kept.join('\n\n--- image suivante ---\n\n'))
     }
   }
-  // Les PDF ne sont pas lus par l'IA : ils se joignent à une note depuis le Cockpit (Capture › PDF)
-  const pdfRead = 0
-  for (const p of input.pdfs.slice(0, 3)) parts.push(`[PDF « ${p.name} » reçu mais pas lu : ajoute-le à une note depuis le Cockpit (Capture › PDF), ou partage son texte]`)
   for (const a of input.audios.slice(0, 3)) parts.push(env.GROQ_KEY ? await readAudio(env, a, fetchImpl) : '[vocal reçu mais non transcrit : ajoute le secret GROQ_KEY]')
   const heard = env.GROQ_KEY ? Math.min(3, input.audios.length) : 0
   let page = null
@@ -647,12 +662,29 @@ async function handleCapture(request, env, fetchImpl) {
     try { page = await readFull(env, link, fetchImpl, shot ? { cover: false } : {}) } catch { page = null }
     if (page && !page.error) { await countUsage(env.DB, 'lecture-lien'); parts.push(pageContent(page)) } else page = null
   }
-  if (!page) parts.push(...[...new Set(texts)])
-  else { const said = texts.join('\n').replace(link, '').replace(/\s+/g, ' ').trim(); if (said) parts.push(`Texte partagé avec le lien : ${said}`) }
-  if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
   const consigne = input.consigne.replace(/\s+/g, ' ').replace(/^\s*(?:ok |hey |dis )?jarvis\b[\s,:!.-]*/i, '').trim()
+  // V0.71 : un fichier attend entier, avec son texte (extrait par le raccourci) et ta consigne ; l'app le range dans
+  // Documents, puis fait ce que tu demandes. Il n'y a qu'une entrée : son texte ne repart pas en note à côté.
+  const kept = []
+  const doc = input.docs.length === 1 ? texts.join('\n\n') : ''
+  for (const d of input.docs) {
+    try { await keepInbound(env.DB, { ...d, consigne, text: doc }); kept.push(d.name) } catch (e) { input.skipped.push(e && e.message ? e.message : String(e)) }
+  }
+  if (input.docs.length && !kept.length) return reply(`Fichier non gardé : ${input.skipped.join(', ')}`, 413)
+  if (!page) { if (!kept.length) parts.push(...[...new Set(texts)]) }
+  else { const said = texts.join('\n').replace(link, '').replace(/\s+/g, ' ').trim(); if (said) parts.push(`Texte partagé avec le lien : ${said}`) }
+  if (kept.length && !parts.length) {
+    const lost = input.skipped.length ? `\nIgnoré : ${input.skipped.join(', ')}` : ''
+    return reply(`Envoyé au Cockpit ✓ (${kept.length > 1 ? `${kept.length} documents` : 'document'})\n${kept.map((n) => `« ${n} »`).join(', ')}${consigne ? `\nConsigne : ${consigne}` : ''}${lost}`)
+  }
+  // Une image de billet ou de facture est aussi un document : l'app en décide, d'après ce qui a été lu
+  if (images.length === 1 && read && !page) {
+    const { type, buf } = images[0]
+    await keepInbound(env.DB, { name: `Image.${/png/i.test(type) ? 'png' : /webp/i.test(type) ? 'webp' : 'jpg'}`, type, buf, kind: 'image', text: parts.join('\n\n') }).catch(() => null)
+  }
+  if (input.skipped.length) parts.push(`[ignoré : ${input.skipped.join(', ')}]`)
   const contenu = parts.join('\n\n').trim().replace(/\n-{3,}\n/g, '\n— — —\n').slice(0, MAX_BIG - 600)
-  if (!contenu && !consigne) return reply('Rien à capturer : partage une image, un PDF, un texte ou dicte une consigne', 400)
+  if (!contenu && !consigne) return reply('Rien à capturer : partage une image, un document, un texte ou dicte une consigne', 400)
   const body = contenu ? `Jarvis ${consigne}\n---\n${contenu}` : `Jarvis ${consigne}`
   const db = env.DB
   await ensureSchema(db)
@@ -660,7 +692,7 @@ async function handleCapture(request, env, fetchImpl) {
   if ((count?.n ?? 0) >= MAX_PENDING) return reply('Casier plein : ouvre le Cockpit pour le relever', 429)
   await db.prepare('INSERT INTO entries (box, at, body) VALUES (?, ?, ?)').bind('to-cockpit', new Date().toISOString(), body).run()
   const pageWhat = page ? (page.kind === 'instagram' ? `${page.media === 'reel' ? 'Reel lu' : 'publication lue'}${page.transcribed ? ', audio écouté' : page.audio === 'blocked' ? ' sans l’audio (musique protégée)' : ''}` : 'page lue') : ''
-  const what = [pageWhat, read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', pdfRead ? `${pdfRead} PDF lu${pdfRead > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', wall && !read && !page ? 'publication Instagram non lue : Instagram demande l’appli' : '', texts.length && !page ? 'texte reçu' : ''].filter(Boolean).join(' + ')
+  const what = [pageWhat, kept.length ? `${kept.length} document${kept.length > 1 ? 's' : ''}` : '', read ? `${read} image${read > 1 ? 's' : ''} lue${read > 1 ? 's' : ''}` : '', heard ? `${heard} vocal${heard > 1 ? 'aux' : ''} transcrit${heard > 1 ? 's' : ''}` : '', wall && !read && !page ? 'publication Instagram non lue : Instagram demande l’appli' : '', texts.length && !page && !kept.length ? 'texte reçu' : ''].filter(Boolean).join(' + ')
   const shown = page ? String(page.text).replace(/^Légende : /, '') : contenu
   const peek = shown.replace(/\s+/g, ' ').slice(0, 90)
   return reply(`Envoyé au Cockpit ✓${what ? ` (${what})` : ''}${consigne ? `\nConsigne : ${consigne}` : ''}${peek ? `\n« ${peek}${shown.length > 90 ? '…' : ''} »` : ''}`)
@@ -706,6 +738,7 @@ async function route(request, env, fetchImpl, connectImpl) {
   } else if (!sameSecret(key, env.TOKEN)) return reply('Clé refusée', 401)
 
   if (path === '/capture') return handleCapture(request, env, fetchImpl)
+  if (path === '/inbound' || path.startsWith('/inbound/')) return handleInbound(request, env, path, reply)
   if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
   const del = path.match(/^\/files\/([^/]+)\/delete$/)
   if (del && request.method === 'POST') return reply((await deleteFile(env, del[1])) ? 'ok' : 'Introuvable', 200)

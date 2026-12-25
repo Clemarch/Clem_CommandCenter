@@ -1,3 +1,4 @@
+import { DOC_ACCEPT } from '../docs/accept'
 import { useEffect, useRef, useState } from 'react'
 import { Sheet } from '../../ui/Sheet'
 import { Button } from '../../ui/primitives'
@@ -96,21 +97,21 @@ export function CaptureSheet() {
     }
   }
 
-  // PDF (Fichiers → PDF) : un carnet de voyage devient projet, notes, tâches (lu sur l'iPhone) ;
-  // tout autre PDF (V0.23) devient une note avec le PDF joint, lisible dans l'app (V0.25 : et par Jarvis)
+  // Un carnet de voyage devient projet, notes, tâches (lu sur l'iPhone) ; tout autre fichier va dans Documents
   const onPdf = async (f?: File) => {
     if (!f) return
     setBusy(true)
     try {
       // V0.52 : le même chemin que « Ajouter un PDF » de la page Documents
       const { addPdf } = await import('../../domain/jarvis/docCommands')
-      const r = await addPdf(f, f.name)
+      const { trackLocal } = await import('../../domain/intake')
+      const r = await trackLocal(f.name, () => addPdf(f, f.name))
       if (r.ok) setText('')
       close()
       if (r.clarify) openJarvis()
       else showJarvis(r)
     } catch (e) {
-      toast.show(e instanceof Error ? `PDF illisible : ${e.message}` : 'PDF illisible')
+      toast.show(e instanceof Error ? `Document non rangé : ${e.message}` : 'Document illisible')
     } finally {
       setBusy(false)
       if (pdfRef.current) pdfRef.current.value = ''
@@ -173,13 +174,13 @@ export function CaptureSheet() {
           <IconMic />{rec && <span className="num text-[14px]">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>}
         </Button>
         <Button aria-label="Coller" onClick={paste} disabled={busy || !!rec}><IconLink /></Button>
-        <Button aria-label="Importer un PDF" onClick={() => pdfRef.current?.click()} disabled={busy || !!rec} className="text-[14px] font-semibold">PDF</Button>
+        <Button aria-label="Importer un document" onClick={() => pdfRef.current?.click()} disabled={busy || !!rec} className="text-[14px] font-semibold">Fichier</Button>
         <div className="flex-1" />
         <Button variant="primary" onClick={submitText} disabled={busy || !text.trim() || !!rec}>{dest === 'auto' ? 'Capturer' : 'Ranger'}</Button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onPhoto(e.target.files?.[0])} />
-      <input ref={pdfRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => onPdf(e.target.files?.[0])} />
-      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. « Vers » choisit la destination : Auto laisse Jarvis ranger (ou l’Inbox s’il hésite), Tâche, Agenda (un événement daté) ou Note la range tout de suite. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. PDF : un carnet de voyage devient projet, notes et tâches ; tout autre PDF (facture, courrier, devis…) devient une note avec le PDF joint, lisible dans l’app.</p>
+      <input ref={pdfRef} type="file" accept={DOC_ACCEPT} hidden onChange={(e) => onPdf(e.target.files?.[0])} />
+      <p className="mt-3 text-[12.5px] text-ink-3">Tout est enregistré sur l’iPhone, même hors ligne. « Vers » choisit la destination : Auto laisse Jarvis ranger (ou l’Inbox s’il hésite), Tâche, Agenda (un événement daté) ou Note la range tout de suite. Une phrase claire (« dentiste jeudi 14h », « courses : lait ») est rangée tout de suite, avec Annuler. Fichier : un itinéraire devient un voyage ; tout autre document (billet, facture, Word, tableur…) va dans Documents.</p>
     </Sheet>
   )
 }

@@ -24,7 +24,8 @@ export async function attachmentText(id: string): Promise<{ name: string; text: 
   const db = currentDb()
   const a = await db.attachments.get(id)
   if (a && /^image\//i.test(a.mime) && a.text) return { name: a.name ?? 'image', text: a.text }
-  if (!a || !/pdf/i.test(a.mime)) return null
+  // V0.71 : Word, tableur, billet Wallet… : leur texte est lu à l'arrivée
+  if (!a || (!/pdf/i.test(a.mime) && (/^(?:image|audio|video)\//i.test(a.mime) || typeof a.text !== 'string'))) return null
   const name = a.name ?? 'document.pdf'
   if (typeof a.text === 'string') return { name, text: a.text }
   let text = ''
@@ -56,5 +57,5 @@ export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentId
 export const hasPdf = async (n: Pick<Note, 'attachmentIds'>): Promise<boolean> => {
   if (!n.attachmentIds?.length) return false
   const all = await currentDb().attachments.bulkGet(n.attachmentIds)
-  return all.some((a) => a && /pdf/i.test(a.mime))
+  return all.some((a) => a && (/pdf/i.test(a.mime) || (Boolean(a.text) && !/^(?:image|audio|video)\//i.test(a.mime))))
 }

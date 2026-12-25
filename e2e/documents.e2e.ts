@@ -122,3 +122,25 @@ test('V0.65 : le billet du moment en tête de l’accueil, la journée décalée
   await ticket.getByRole('button', { name: 'Masquer' }).click()
   await expect(ticket).toBeHidden()
 })
+
+test('V0.71 : le suivi montre un fichier qui bloque, avec sa raison ; un fichier Word s’ajoute et se relit', async ({ page }) => {
+  await openApp(page)
+  await page.evaluate(async () => {
+    const A = (await import(/* @vite-ignore */ '/src/domain/actions/index.ts' as string)) as { setMeta: (k: string, v: unknown) => Promise<void> }
+    await A.setMeta('intake', [
+      { id: 'a', name: 'Billet bus.pdf', from: 'mail', at: new Date().toISOString(), step: 'error', tries: 6, error: 'Message introuvable' },
+      { id: 'b', name: 'Itinéraire.pdf', from: 'share', at: new Date().toISOString(), step: 'download', part: 0.5, tries: 0 },
+    ])
+  })
+  await page.getByRole('navigation').getByRole('button', { name: 'Notes' }).click()
+  await page.getByRole('tab', { name: 'Documents' }).click()
+  const box = page.getByRole('region', { name: 'Documents en cours' })
+  await expect(box.getByRole('progressbar', { name: 'Itinéraire.pdf' })).toHaveAttribute('aria-valuenow', '40')
+  await expect(box).toContainText('Message introuvable')
+  await box.getByRole('button', { name: 'Masquer' }).click()
+  await expect(box).not.toContainText('Billet bus.pdf')
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'Bail.rtf', mimeType: 'application/rtf', buffer: Buffer.from('{\\rtf1 Contrat de bail\\par Locataire}') })
+  await expect(page.getByText('Contrat').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Ouvrir le fichier' }).click()
+  await expect(page.getByRole('dialog', { name: 'Bail' })).toContainText('Contrat de bail')
+})

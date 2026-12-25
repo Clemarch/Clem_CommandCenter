@@ -8,7 +8,6 @@
 import { getMeta, setMeta } from './actions'
 import type { Undo } from './actions/undo'
 import type { DocDate } from './docRead'
-import { nowIso, uid } from '../lib/ids'
 import { getSyncConfig } from '../bridge/mailbox'
 
 export const MAIL_PREFIX = 'Jarvis trie cet e-mail\n---\n'
@@ -345,31 +344,23 @@ export function boxHealth(b: MailBoxStatus, now = new Date()): { dot: string; to
  * V0.64 : il devient un document (nom clair, projet, et l'e-mail d'origine sur sa fiche), jamais une note d'une phrase ;
  * V0.65 : une image aussi. `made` : le titre de l'événement ou de la tâche que Jarvis en a tiré ; `about` : son horaire.
  */
-export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | 'from' | 'at'>, att: MailAttachment, projectId?: string, opts: { publish?: boolean; made?: string; about?: DocDate } = {}): Promise<{ noteId: string; attachmentId?: string; url?: string; /** Rangé dans Documents (sinon : une note porte le fichier). */ doc?: boolean; project?: { id: string; name: string }; undo?: Undo }> {
-  const r = await call<{ name: string; type: string; data: string; url?: string }>('/mail/attachment', { method: 'POST', body: JSON.stringify({ id: msg.id, index: att.index, ...(opts.publish ? { publish: true } : {}) }) })
+export async function fileMailAttachment(msg: Pick<MailMsg, 'id' | 'subject' | 'from' | 'at'>, att: MailAttachment, projectId?: string, opts: { publish?: boolean; made?: string; about?: DocDate } = {}): Promise<{ noteId: string; attachmentId?: string; url?: string; /** Rangé dans Documents (sinon : une note porte le fichier). */ doc?: boolean; project?: { id: string; name: string }; undo?: Undo; /** Toutes les pièces du message, si la boîte aux lettres le dit. */ files?: MailAttachment[] }> {
+  const r = await call<{ name: string; type: string; data: string; url?: string; files?: MailAttachment[] }>('/mail/attachment', { method: 'POST', body: JSON.stringify({ id: msg.id, index: att.index, ...(opts.publish ? { publish: true } : {}) }) })
   const bin = atob(r.data)
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   const { importDocPdf, isImageFile } = await import('./docPdf')
-  const pdf = /pdf/i.test(r.type) || /\.pdf$/i.test(r.name)
-  const image = !pdf && isImageFile({ type: r.type }, r.name)
-  if (!pdf && !image) {
-    // Un autre fichier (tableur, texte) ne se lit pas dans l'app : une note le porte
-    const { currentDb, saveNote } = await import('./actions')
-    const id = uid()
-    await currentDb().attachments.add({ id, blob: new Blob([bytes], { type: r.type || 'application/octet-stream' }), mime: r.type || 'application/octet-stream', bytes: bytes.length, name: r.name, createdAt: nowIso() })
-    const day = new Date(msg.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
-    const note = await saveNote({ title: `📎 ${msg.subject || r.name}`.slice(0, 120), body: `Pièce jointe « ${r.name} » de l’e-mail de ${senderName(msg.from)} du ${day}.`, attachmentIds: [id], ...(projectId ? { projectId } : {}) })
-    return { noteId: note.id, attachmentId: id, ...(r.url ? { url: r.url } : {}) }
-  }
-  const blob = new Blob([bytes], { type: image ? (r.type || 'image/jpeg') : 'application/pdf' })
-  // Son texte entre dans la recherche et dans ce que Jarvis sait (au mieux : un PDF illisible reste joint)
-  const text = image ? undefined : await import('../lib/pdf').then((m) => m.pdfToText(blob)).catch(() => '')
+  const { fileText, mimeOf } = await import('../lib/fileText')
+  const image = isImageFile({ type: r.type }, r.name)
+  // V0.71 : tout format devient un document (Word, tableur, billet Wallet…), plus une note qui le porte
+  const blob = new Blob([bytes], { type: mimeOf(image && !/^image\//i.test(r.type) ? '' : r.type, r.name) })
+  // Son texte entre dans la recherche et dans ce que Jarvis sait (au mieux : un fichier illisible reste gardé)
+  const text = image ? undefined : await fileText(blob, r.name).catch(() => '')
   const { isForward } = await import('./docFiling')
   // Transféré par toi : l'expéditeur est toi, il ne dit rien
   const from = isForward(msg.subject) ? '' : senderName(msg.from)
   const d = await importDocPdf(blob, r.name, text, { ...(projectId ? { projectId } : {}), ...(opts.about ? { about: opts.about } : {}), mail: { subject: msg.subject || r.name, at: msg.at, ...(from ? { from } : {}), ...(opts.made ? { made: opts.made } : {}) } })
-  return { noteId: d.noteId!, attachmentId: d.docId!, doc: true, ...(d.project ? { project: d.project } : {}), ...(d.undo ? { undo: d.undo } : {}), ...(r.url ? { url: r.url } : {}) }
+  return { noteId: d.noteId!, attachmentId: d.docId!, doc: true, ...(r.files ? { files: r.files } : {}), ...(d.project ? { project: d.project } : {}), ...(d.undo ? { undo: d.undo } : {}), ...(r.url ? { url: r.url } : {}) }
 }
 
 // ─── V0.31.2 : apprendre à Jarvis, règles suggérées ─────────────────────────

@@ -23,14 +23,15 @@ export async function importTripPdf(file: Blob, toText?: (b: Blob) => Promise<st
   const db = currentDb()
   const id = uid()
   await db.attachments.add({ id, blob: file, mime: file.type || 'application/pdf', bytes: file.size, ...(text ? { text } : {}), createdAt: nowIso() })
+  const key = r.tripKey ?? trip.key
   const trips = (await getMeta<Record<string, TripRecord>>('trips')) ?? {}
   // L'ancienne version du PDF n'est plus référencée : le ménage de la corbeille la retirera
-  await setMeta('trips', { ...trips, [trip.key]: withPdf(trips[trip.key], id) })
+  await setMeta('trips', { ...trips, [key]: withPdf(trips[key], id) })
   return {
     ok: true,
     message: `${r.message} · PDF lisible dans le Cockpit`,
     projectId: r.projectId,
-    tripKey: trip.key,
+    tripKey: key,
     undo: async () => { await r.undo?.(); await db.attachments.delete(id) },
   }
 }

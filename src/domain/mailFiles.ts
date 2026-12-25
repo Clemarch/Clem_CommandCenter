@@ -33,12 +33,12 @@ export function mailRef(text: string): MailRef | null {
 export const stripMailRef = (text: string) => text.replace(REF, '').trimEnd()
 
 /** Seuls les documents utiles suivent (PDF, images) : pas les logos ni les fichiers de calendrier. */
-const useful = (f: MailAttachment) => !/^(?:logo|signature|icone?|banner|image\d{3})\b/i.test(f.name) && (/pdf|image\/(png|jpe?g|heic|webp)/i.test(f.type) || /\.(pdf|png|jpe?g|heic)$/i.test(f.name))
+const useful = (f: MailAttachment) => !/^(?:logo|signature|icone?|banner|image\d{3})\b/i.test(f.name) && (/pdf|pkpass|image\/(png|jpe?g|heic|webp)|officedocument|msword/i.test(f.type) || /\.(pdf|png|jpe?g|heic|pkpass|docx?)$/i.test(f.name))
 
 /**
  * Après l'exécution d'un plan tiré d'un e-mail : joint ses fichiers aux tâches et événements créés depuis `since`,
  * et aux événements que le plan a modifiés (`edited`) : un billet qui corrige une heure est gardé aussi.
- * Sans rien de créé, on ne fait rien (les fichiers restent à ranger depuis l'écran E-mails).
+ * Sans rien de créé, on ne fait rien ici : intake.ts range de toute façon les fichiers dans Documents (V0.71).
  */
 export async function attachMailFiles(contenu: string, since: string, edited: string[] = []): Promise<{ count: number; project?: string; undo?: Undo }> {
   const ref = mailRef(contenu)
@@ -72,7 +72,8 @@ export async function attachMailFiles(contenu: string, since: string, edited: st
       if (r.attachmentId) attIds.push(r.attachmentId)
       if (r.url) links.push(`📎 ${f.name} : ${r.url}`)
       n++
-    } catch { /* fichier trop lourd ou boîte injoignable : il reste à ranger depuis E-mails */ }
+      await import('./intake').then((i) => i.noteMailFile(ref.id, f, r.attachmentId)).catch(() => undefined)
+    } catch { /* trop lourd ou boîte injoignable : intake.ts le garde en attente, dit pourquoi et réessaie */ }
   }
   for (const t of tasks) if (attIds.length) await db.tasks.update(t.id, { attachmentIds: [...(t.attachmentIds ?? []), ...attIds] })
   const own = (await getDrafts()).filter((d) => !d.taskId && !events.some((e) => e.id === d.id) && edited.includes(d.id))

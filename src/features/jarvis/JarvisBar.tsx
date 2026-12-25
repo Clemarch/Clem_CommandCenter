@@ -244,7 +244,7 @@ export function JarvisBar({ autoFocus, onDone, taskId, page, seed, prefill, chat
         }
         // Le PDF est gardé dans une note (comme Capture › PDF), puis son texte part avec la demande
         const { importDocPdf } = await import('../../domain/docPdf')
-        const r = await importDocPdf(keep.doc.file, keep.doc.name, keep.doc.text)
+        const r = await importDocPdf(keep.doc.file, keep.doc.name, keep.doc.text, { lock: false })
         attached = { kind: 'pdf', label: `PDF « ${keep.doc.name} »`, text: keep.doc.text, ...(r.noteId ? { noteId: r.noteId } : {}) }
       }
       const ok = await submitTo(raw, picked, { pageTaskId: taskId, ...(attached ? { attached } : {}) })

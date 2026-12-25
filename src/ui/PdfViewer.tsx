@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { db } from '../db/schema'
 import { IconBack } from './icons'
+import { Button } from './primitives'
 
 /**
  * Lecteur de PDF plein écran, dans le Cockpit et hors ligne (pdf.js dessine chaque page).
@@ -10,6 +11,7 @@ import { IconBack } from './icons'
  */
 export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId: string; title?: string; find?: string; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
+  const [other, setOther] = useState<{ blob: Blob; name: string; text: string } | null>(null)
   const [state, setState] = useState<{ pages: number; done: number; error?: string }>({ pages: 0, done: 0 })
 
   useEffect(() => {
@@ -33,6 +35,8 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
           if (!stop) el.appendChild(img)
           return
         }
+        // V0.71 : Word, tableur, billet Wallet… : le texte lu ici, et le fichier d'origine dans l'app qui sait l'ouvrir
+        if (!/pdf/i.test(att.mime)) { if (!stop) setOther({ blob: att.blob, name: att.name ?? title ?? 'document', text: att.text ?? '' }); return }
         const { openPdf } = await import('../lib/pdf')
         const { doc, close } = await openPdf(att.blob)
         closeDoc = close
@@ -80,7 +84,13 @@ export function PdfViewer({ attachmentId, title, find, onClose }: { attachmentId
       {state.error && <p className="px-4 py-3 text-[14px] text-ink-2">{state.error}</p>}
       <div className="flex-1 overflow-auto px-2" style={{ paddingBottom: 'calc(var(--sab) + 16px)' }}>
         <div ref={box} />
-        {!state.error && state.done < state.pages && <p className="py-4 text-center text-[13px] text-ink-3">Chargement des pages…</p>}
+        {other && (
+          <div className="px-2">
+            <Button variant="primary" className="w-full" onClick={() => void import('../lib/clipboard').then((m) => m.shareOrDownload(other.blob, other.name))}>Ouvrir dans une autre app</Button>
+            <p className="mt-3 text-[15px] leading-relaxed whitespace-pre-wrap">{other.text || 'Le Cockpit ne sait pas lire ce format, mais le fichier est bien gardé.'}</p>
+          </div>
+        )}
+        {!state.error && !other && state.done < state.pages && <p className="py-4 text-center text-[13px] text-ink-3">Chargement des pages…</p>}
       </div>
     </div>,
     document.body,

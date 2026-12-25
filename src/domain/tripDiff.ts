@@ -43,7 +43,7 @@ async function unseen(): Promise<CalEvent[]> {
 
 /** Les moments que les versions d'avant annonçaient, lus dans leurs PDF. */
 async function pastMoments(trip: TripRecord): Promise<CalEvent[]> {
-  const out: CalEvent[] = []
+  const out: CalEvent[] = (trip.before ?? []).flatMap((b) => programEvents([{ key: trip.key, start: b.start, end: b.end, days: b.days }]))
   for (const o of trip.old ?? []) {
     const text = (await attachmentText(o.pdfId).catch(() => null))?.text
     const t = text ? parseTrip(text) : null
@@ -57,10 +57,11 @@ export async function tripDiff(trip: TripRecord, now: Date = new Date()): Promis
   const program = programEvents([trip])
   const from = trip.start ? new Date(`${trip.start}T00:00`) : now
   const to = trip.end ? new Date(`${trip.end}T23:59:59`) : new Date(8.64e15)
-  const all = [...await knownEvents(), ...await unseen()].filter((k) => new Date(k.end) > now && new Date(k.end) > from && new Date(k.start) <= to)
-  const known = all.filter((k) => !k.allDay)
   /** Posé d'après une ancienne version : même titre, même heure. */
   const traced = (k: CalEvent) => past.some((o) => plain(o.title) === plain(k.title) && gap(o.start, k.start) <= 10)
+  // V0.71 : une version qui raccourcit ou décale le voyage laisse des traces hors de ses nouvelles dates
+  const all = [...await knownEvents(), ...await unseen()].filter((k) => new Date(k.end) > now && ((new Date(k.end) > from && new Date(k.start) <= to) || (!k.allDay && traced(k))))
+  const known = all.filter((k) => !k.allDay)
   const used = new Set<string>()
   const twin = new Map<string, CalEvent>()
   const fixed = program.filter((m) => m.program === 'fixed' && new Date(m.end) > now)
