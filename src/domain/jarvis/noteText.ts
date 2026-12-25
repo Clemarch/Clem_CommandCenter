@@ -19,6 +19,9 @@ let reader: PdfReader | null = null
 export function setPdfReader(r: PdfReader | null): void { reader = r }
 const readPdf: PdfReader = async (blob) => (reader ?? (await import('../../lib/pdf')).pdfToText)(blob)
 
+/** Le texte d'un PDF avec ses sauts de page (\f). */
+export const readPdfPages = (blob: Blob): Promise<string> => readPdf(blob)
+
 /** Texte d'une pièce jointe PDF, extrait au besoin et gardé pour la prochaine fois. '' si illisible. V0.65 : celui d'une image déjà lue aussi. */
 export async function attachmentText(id: string): Promise<{ name: string; text: string } | null> {
   const db = currentDb()
@@ -29,11 +32,15 @@ export async function attachmentText(id: string): Promise<{ name: string; text: 
   const name = a.name ?? 'document.pdf'
   if (typeof a.text === 'string') return { name, text: a.text }
   let text = ''
-  try { text = (await readPdf(a.blob)).replace(/\f/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() } catch { text = '' }
+  try { text = (await readPdf(a.blob)).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() } catch { text = '' }
   // Gardé même vide : un PDF scanné (images seules) n'est pas relu à chaque demande
+  // V0.72 : les sauts de page restent, l'index en a besoin pour dire la page
   await db.attachments.update(id, { text })
   return { name, text }
 }
+
+/** V0.72 : chaque page annoncée, pour que Jarvis puisse la citer. */
+const withPages = (text: string): string => text.split('\f').map((p, i) => (i ? `[page ${i + 1}]\n${p.trim()}` : p.trim())).join('\n')
 
 /** Le contenu d'une note, PDF compris. Trop long pour `max` : les passages qui répondent à `about.query` (V0.51), sinon le début. */
 export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentIds'>, max = 8000, about?: { query: string; now?: Date }): Promise<string> {
@@ -46,7 +53,7 @@ export async function noteContent(n: Pick<Note, 'title' | 'body' | 'attachmentId
     if (files.has(id)) { parts.push(LOCKED); continue }
     const t = await attachmentText(id)
     if (!t) continue
-    parts.push(t.text ? `[PDF joint « ${t.name} »]\n${t.text}` : `[PDF joint « ${t.name} » : sans texte lisible (scan ?)]`)
+    parts.push(t.text ? `[PDF joint « ${t.name} »]\n${withPages(t.text)}` : `[PDF joint « ${t.name} » : sans texte lisible (scan ?)]`)
   }
   const all = parts.join('\n\n')
   if (about && all.length > max) return passages(all, about.query, max, about.now)

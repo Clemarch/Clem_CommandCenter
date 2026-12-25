@@ -14,13 +14,14 @@ import { aiBlocked, eventsForAi } from '../docLock'
 import { programEvents, sameMoment } from '../program'
 import { getTrips } from '../tripImport'
 import { tripDiff } from '../tripDiff'
+import type { PassageHit } from '../docIndex'
 import type { Command } from './parse'
 import { localIso, type Refs } from './ai'
 import { getJournal } from './journal'
 import { noteContent } from './noteText'
 import { recallPast } from './recall'
 
-export type Look = { find: string } | { read: string } | { agenda: string; to?: string } | { log: string } | { trip: true }
+export type Look = { find: string } | { read: string; page?: number } | { agenda: string; to?: string } | { log: string } | { trip: true }
 export interface ChatMessage { role: string; content: string }
 export type LookRef = { type: 'task' | 'note' | 'project' | 'list' | 'resolution'; id: string; label: string }
 
@@ -35,9 +36,9 @@ const TOTAL_MAX = 24000
 export const LOOK_RULES = `
 
 CHERCHER AVANT DE RÉPONDRE. Les données reçues ne sont qu'un extrait choisi d'avance : ce qui n'y est pas existe peut-être dans l'app. S'il te manque une info pour comprendre, répondre, vérifier ou choisir le bon objet, réponds d'abord UNIQUEMENT :
-{"look":[{"find":"mots"},{"read":"N3"},{"agenda":"AAAA-MM-JJ","to":"AAAA-MM-JJ"},{"log":"mots"},{"trip":true}]}  (4 au plus à la fois)
+{"look":[{"find":"mots"},{"read":"N3"},{"read":"D1","page":12},{"agenda":"AAAA-MM-JJ","to":"AAAA-MM-JJ"},{"log":"mots"},{"trip":true}]}  (4 au plus à la fois)
 - find : cherche dans tout (tâches faites ou non, notes, texte des PDF, projets, listes, événements, Inbox). Mots simples, sans phrase.
-- read : lit en entier une note, une tâche, un projet ou une liste (T, N, P, L).
+- read : lit en entier une note, une tâche, un projet ou une liste (T, N, P, L), ou une page d'un document et les deux suivantes (D, avec "page").
 - agenda : tout ce qui est daté entre deux jours.
 - log : ce que TU as fait et dit, même tout seul (imports, tâches créées, titres changés). "" = les plus récents.
 - trip : le voyage : version du carnet, date d'import, jours, et ce qui manque, a changé ou est périmé dans le Calendrier.
@@ -60,7 +61,7 @@ export function parseLooks(content: string): Look[] {
     if (!x || typeof x !== 'object') continue
     const o = x as Record<string, unknown>
     if (typeof o.find === 'string' && o.find.trim()) out.push({ find: o.find.trim().slice(0, 120) })
-    else if (typeof o.read === 'string' && o.read.trim()) out.push({ read: o.read.trim().toUpperCase().slice(0, 8) })
+    else if (typeof o.read === 'string' && o.read.trim()) out.push({ read: o.read.trim().toUpperCase().slice(0, 8), ...(Number.isInteger(o.page) && (o.page as number) > 0 ? { page: o.page as number } : {}) })
     else if (typeof o.agenda === 'string' && /^\d{4}-\d{2}-\d{2}/.test(o.agenda)) out.push({ agenda: o.agenda.slice(0, 10), ...(typeof o.to === 'string' && /^\d{4}-\d{2}-\d{2}/.test(o.to) ? { to: o.to.slice(0, 10) } : {}) })
     else if (typeof o.log === 'string') out.push({ log: o.log.trim().slice(0, 120) })
     else if (o.trip) out.push({ trip: true })
@@ -103,6 +104,14 @@ function excerpt(text: string, query: string, max = 260): string {
 
 const day = (iso?: string) => (iso ? localIso(new Date(iso)) : '')
 
+/** Une ligne pour l'IA : « D2 « Guide Laos », page 12 : … ». */
+export const passageLine = (ref: string, p: PassageHit): string => `${ref} « ${p.title} »${p.page ? `, page ${p.page}` : ''} : ${p.text.replace(/\s+/g, ' ').slice(0, 900)}`
+
+async function passagesFor(query: string, k: number, now: Date): Promise<PassageHit[]> {
+  const { searchPassages } = await import('../docIndex')
+  return searchPassages(query, { k, forAi: true, sense: true, now }).catch(() => [])
+}
+
 export class LookSession {
   /** Objets montrés pendant la recherche : la réponse peut les citer. */
   readonly seen = new Map<string, LookRef>()
@@ -125,7 +134,7 @@ export class LookSession {
       const head = JSON.stringify(l)
       let body: string
       try {
-        body = 'find' in l ? await this.find(l.find) : 'read' in l ? await this.read(l.read) : 'agenda' in l ? await this.agenda(l.agenda, l.to) : 'log' in l ? await this.log(l.log) : await this.trip()
+        body = 'find' in l ? await this.find(l.find) : 'read' in l ? await this.read(l.read, l.page) : 'agenda' in l ? await this.agenda(l.agenda, l.to) : 'log' in l ? await this.log(l.log) : await this.trip()
       } catch { body = 'Recherche impossible.' }
       const room = Math.max(0, TOTAL_MAX - this.spent)
       const cut = body.length > room ? `${body.slice(0, room)}\n[coupé]` : body
@@ -172,17 +181,22 @@ export class LookSession {
       if (blocked.trips.has(t.key)) continue
       add(score(`${t.title} v${t.version ?? ''} version ${t.version ?? ''} carnet voyage itinéraire`), () => `Voyage « ${t.title} »${t.version ? `, carnet v${t.version}` : ''}, importé ${day(t.importedAt)} (détail avec {"trip":true})`)
     }
+    // V0.72 : les passages des documents, avec leur page
+    const parts = await passagesFor(query, 4, this.now)
+    const passages = parts.length ? `\nPassages des documents :\n${parts.map((p) => passageLine(this.ref('D', p.docId), p)).join('\n')}` : ''
+    if (!hits.length && passages) return passages.trim()
     if (!hits.length) return `Rien pour « ${query} » avec ces mots. Essaie un synonyme, un seul mot, "log" ou "trip".`
     hits.sort((a, b) => b.s - a.s)
     const more = hits.length - FOUND_MAX
-    return hits.slice(0, FOUND_MAX).map((h) => h.line()).join('\n') + (more > 0 ? `\n(et ${more} autres, moins proches : précise les mots)` : '')
+    return hits.slice(0, FOUND_MAX).map((h) => h.line()).join('\n') + (more > 0 ? `\n(et ${more} autres, moins proches : précise les mots)` : '') + passages
   }
 
-  private async read(ref: string): Promise<string> {
-    const m = ref.match(/^([TNPL])(\d+)$/)
+  private async read(ref: string, page?: number): Promise<string> {
+    const m = ref.match(/^([TNPLD])(\d+)$/)
     const id = m ? this.refs[m[1] as keyof Refs]?.[+m[2] - 1] : undefined
     if (!m || !id) return `« ${ref} » n'existe pas : cherche-le d'abord avec "find".`
     const db = currentDb()
+    if (m[1] === 'D') return this.readDoc(id, page)
     if (m[1] === 'T') {
       const t = await db.tasks.get(id)
       if (!t || t.deletedAt) return 'Tâche supprimée.'
@@ -210,6 +224,18 @@ export class LookSession {
         .map((t) => `${this.ref('T', t.id, { type: 'task', id: t.id, label: t.title })} ${t.status === 'done' ? '[faite]' : '[à faire]'} ${t.title}${t.dueAt || t.hardDeadline ? ` (${day(t.hardDeadline ?? t.dueAt)})` : ''}`),
       ...notes.slice(0, 40).map((n) => `${this.ref('N', n.id, { type: 'note', id: n.id, label: n.title || 'Note sans titre' })} note « ${n.title || 'sans titre'} »`),
     ].join('\n')
+  }
+
+  /** V0.72 : une page d'un document et les deux suivantes. */
+  private async readDoc(id: string, page = 1): Promise<string> {
+    if ((await aiBlocked()).files.has(id)) return 'Document verrouillé : l’utilisateur ne veut pas que tu le lises.'
+    if (((await currentDb().meta.get('aiReadNotes'))?.value as boolean | undefined) === false) return 'Les documents ne sont pas partagés avec toi (réglage de l’utilisateur).'
+    const rows = await currentDb().passages.where('docId').equals(id).sortBy('n')
+    if (!rows.length) return 'Document sans texte lisible.'
+    const shown = rows[0].page ? rows.filter((p) => p.page! >= page && p.page! < page + 3) : rows
+    if (!shown.length) return `Ce document a ${rows.at(-1)!.page} pages.`
+    let last = 0
+    return shown.map((p) => { const head = p.page && p.page !== last ? `[page ${p.page}]\n` : ''; last = p.page ?? 0; return head + p.text }).join('\n').slice(0, READ_MAX)
   }
 
   private async agenda(from: string, to?: string): Promise<string> {

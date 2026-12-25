@@ -40,8 +40,8 @@ export function SearchView({ initial }: { initial?: string }) {
   }
   const shown = new Set(groups ? [...groups.projects, ...groups.tasks, ...groups.notes, ...groups.lists].map((h) => h.key) : [])
   const meaningHits = (meaning?.q === q.trim() ? meaning.hits : []).filter((h) => meaning?.ai || !shown.has(h.id))
-  const screenOf = (h: MeaningHit): Screen => (h.type === 'task' ? { kind: 'task', id: h.id } : h.type === 'note' ? { kind: 'note', id: h.id } : h.type === 'project' ? { kind: 'project', id: h.id } : h.type === 'list' ? { kind: 'list', id: h.id } : { kind: 'tasks' })
-  const ICON: Record<string, string> = { task: '☐', note: '✎', project: '◆', resolution: '◎', list: '≡' }
+  const screenOf = (h: MeaningHit): Screen => (h.type === 'doc' ? { kind: 'doc', id: h.id, ...(h.page ? { page: h.page } : {}) } : h.type === 'task' ? { kind: 'task', id: h.id } : h.type === 'note' ? { kind: 'note', id: h.id } : h.type === 'project' ? { kind: 'project', id: h.id } : h.type === 'list' ? { kind: 'list', id: h.id } : { kind: 'tasks' })
+  const ICON: Record<string, string> = { doc: '📄', task: '☐', note: '✎', project: '◆', resolution: '◎', list: '≡' }
 
   const block = (title: string, hits: SearchHit[]) => hits.length > 0 && (
     <section key={title}>
@@ -74,7 +74,7 @@ export function SearchView({ initial }: { initial?: string }) {
             {meaningHits.length > 0 ? (
               <div className="card divide-y divide-line">
                 {meaningHits.map((h) => (
-                  <button key={`${h.type}:${h.id}`} onClick={() => push(screenOf(h))} className="flex w-full items-center gap-2.5 px-4 py-3 text-left active:opacity-70">
+                  <button key={`${h.type}:${h.id}:${h.why}`} onClick={() => push(screenOf(h))} className="flex w-full items-center gap-2.5 px-4 py-3 text-left active:opacity-70">
                     <span className="w-4 shrink-0 text-center text-ink-3" aria-hidden>{ICON[h.type] ?? '•'}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15.5px]">{h.label}</span>

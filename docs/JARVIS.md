@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.72 : Jarvis cherche dans les documents
+
+- **Chaque document est coupé en passages, avec leur page**, dès son arrivée, sur l'iPhone (`src/domain/docIndex.ts`). Sa fiche dit où il en est : « 38 pages, 142 passages : Jarvis cherche dedans ».
+- **Trois recherches fondues** : les mots exacts, les formes proches (faute de frappe, pluriel) et le sens (« argent liquide » trouve « dollars »). Le sens vient de vecteurs calculés une fois par passage chez Cloudflare (Workers AI, modèle bge-m3, `worker/embed.js`), dans le quota gratuit de 10 000 neurones par jour ; au-delà, l'appel est refusé, pas facturé. Sans réseau, les mots suffisent.
+- **« Selon le PDF du Laos » ne cherche que dans le PDF du Laos.**
+- **Une réponse tirée d'un document montre sa page**, à un toucher. L'app vérifie que la phrase citée est vraiment dans le document ; sinon, elle le dit.
+- **Sans IA**, Jarvis montre le passage lui-même. La recherche du Cockpit donne aussi les passages.
+- **Confidentialité** : un document verrouillé n'est cherchable que par toi. Aucun de ses passages ne part, ni vers Claude, ni vers Cloudflare. Couper « L'IA peut lire mes notes » arrête tout envoi.
+- **« Rappelle-moi de retirer de l'argent quand j'arrive dans la prochaine ville »** : une tâche à l'heure d'arrivée du prochain trajet, prise dans le Calendrier d'abord, dans le guide sinon (`src/domain/jarvis/arrival.ts`). Une heure estimée est dite estimée.
+- « Bus Chiang Rai → Chiang Khong, 2h » dure 2 h dans le programme (1 h avant).
+
 ## V0.71 : aucun document perdu
 
 - **Un seul chemin pour tous les fichiers** : raccourci « Vers Cockpit », pièce jointe d'un e-mail, ajout dans l'app. Le fichier d'origine est gardé d'abord, lu ensuite, et rangé dans **Documents**. Avant, le raccourci n'envoyait que le texte d'un PDF, et une pièce jointe n'était gardée que si Jarvis créait un événement ou une tâche.

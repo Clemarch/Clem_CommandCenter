@@ -14,6 +14,10 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 
+# V0.72 : vecteurs des documents (recherche par le sens), dans le quota gratuit de Workers AI. Rien à régler à la main.
+[ai]
+binding = "AI"
+
 # V0.23 : notifications iPhone, envoyées par le Worker (V0.66 : chaque minute, pour sonner à l'heure)
 [triggers]
 crons = ["* * * * *"]

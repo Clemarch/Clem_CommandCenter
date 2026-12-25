@@ -161,6 +161,8 @@ async function pass(now: () => Date): Promise<void> {
       }
     }
   })
+  // V0.72 : le nouveau document devient cherchable tout de suite
+  void import('./docIndex').then((m) => m.refreshDocs()).catch(() => {})
 }
 
 const PAPERS = new Set(['ticket', 'booking', 'invoice'])
@@ -232,6 +234,7 @@ export async function trackLocal<T extends { ok: boolean; message: string; scree
     const r = await fn()
     if (!r.ok) throw new Error(r.message)
     await dismissIntake(id)
+    void import('./docIndex').then((m) => m.refreshDocs()).catch(() => {})
     return r
   } catch (e) {
     await patch(id, { step: 'error', tries: TRIES, error: e instanceof Error ? e.message : 'Fichier illisible' })

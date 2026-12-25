@@ -13,6 +13,7 @@ import { docType, readDoc, typeInWords } from '../docRead'
 import { docInWords, getCards, VERSION, listDocs, patchDoc, readMissing, renameDoc, type DocEntry } from '../docs'
 import { sameMoment } from '../program'
 import { programPhrase } from '../programEdit'
+import { arrivalReminder } from './arrival'
 import { findDate } from './dates'
 import type { JournalEntry } from './journal'
 import type { Command, Ctx } from './parse'
@@ -179,7 +180,7 @@ export async function localPhrase(text: string, ctx: Ctx, journal: JournalEntry[
     const d = docInWords(text, docs, threadNote(journal, focus, now))
     if (d) { const c = onDoc(t, text, d, ctx, about, now); if (c) return c }
   }
-  return programPhrase(text, ctx, now)
+  return (await arrivalReminder(text, now)) ?? programPhrase(text, ctx, now)
 }
 
 function onDoc(t: string, text: string, d: DocEntry, ctx: Ctx, about: boolean, now: Date): Command | null {

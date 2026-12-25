@@ -75,7 +75,7 @@ export interface FreeSlot { start: Date; end: Date; minutes: number }
 export interface Agenda { items: AgendaItem[]; free: FreeSlot[]; dayStart: Date; dayEnd: Date; allDay: CalEvent[] }
 
 /** Événement du calendrier de l'iPhone (envoyé par le script Cockpit Sync), en lecture seule. */
-export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string; /** V0.51 : vient du programme de voyage, pas du Calendrier. */ program?: 'fixed' | 'soft' }
+export interface CalEvent { id: string; title: string; start: string; end: string; allDay?: boolean; calendar?: string; location?: string; /** V0.51 : vient du programme de voyage, pas du Calendrier. */ program?: 'fixed' | 'soft'; /** V0.72 : heure de fin estimée. */ guess?: true }
 
 
 /**

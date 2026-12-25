@@ -74,6 +74,8 @@ export function useBoot(): { ready: boolean; error?: string } {
       if (fixed) announce([{ ok: true, message: `${fixed} titre${fixed > 1 ? 's' : ''} de tâche nettoyé${fixed > 1 ? 's' : ''} (plus de « Tâche : » en tête)` }])
       // V0.44 : fiche « Mon contexte » relue chaque jour (échéances de vie, anniversaires, météo des sorties)
       setTimeout(() => void import('../domain/life/daily').then((m) => m.runLifeDaily()).then((r) => { if (r) announce([r]) }).catch(() => {}), 10000)
+      // V0.72 : l'index des documents, au calme après l'ouverture
+      setTimeout(() => void import('../domain/docIndex').then((m) => m.refreshDocs()).catch(() => {}), 5000)
       // V0.21 : contrôle quotidien des données par Jarvis (résultat dans sa conversation et dans Suivi)
       setTimeout(() => void runDataCheck().catch(() => {}), 4000)
       // V0.22 : un rendez-vous arrivé sur une tâche calée, ou un créneau passé → replanifier (ou le proposer)

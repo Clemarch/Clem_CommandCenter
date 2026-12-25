@@ -25,7 +25,7 @@ export function wantsWhole(text: string): boolean {
 const MONTHS = 'janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre'
 
 /** Les dates de la demande, telles qu'un document les écrit (« 24 decembre », « 24/12 »). */
-function datesOf(query: string, now: Date): RegExp[] {
+export function datesOf(query: string, now: Date): RegExp[] {
   const t = plain(query)
   const days: Date[] = []
   if (/\b(?:aujourd'?hui|ce matin|cet apres-midi|cet aprem|ce soir|maintenant|cette nuit)\b/.test(t)) days.push(now)
@@ -41,7 +41,7 @@ function datesOf(query: string, now: Date): RegExp[] {
 }
 
 /** Coupe aux lignes, en morceaux d'environ CHUNK caractères (une ligne interminable est coupée aussi). */
-function chunksOf(text: string): string[] {
+export function chunksOf(text: string): string[] {
   const out: string[] = []
   let cur = ''
   for (const line of text.split('\n')) {

@@ -64,6 +64,7 @@ import { googleCallback, handleMail, keepSessions, pollMail } from './mailcenter
 import { handleShare, servePublicShare } from './share.js'
 import { deleteFile, servePublicFile } from './files.js'
 import { handleInbound, INBOUND_MAX, keepInbound } from './inbound.js'
+import { handleEmbed } from './embed.js'
 
 const BOXES = new Set(['to-reminders', 'to-cockpit', 'widget', 'focus', 'to-calendar'])
 const MAX_BODY = 64 * 1024
@@ -300,6 +301,7 @@ async function handleAi(request, env, path, fetchImpl) {
     return reply(JSON.stringify({ ok: true, groq: Boolean(env.GROQ_KEY), claude: Boolean(env.ANTHROPIC_KEY), calls: await callStats(env.DB), month: { usd: Math.round((await monthCost(env.DB)) * 1000) / 1000, cap: Number(env.AI_MONTHLY_CAP ?? 10) }, today: Object.fromEntries(todayRows.map((r) => [r.kind, r.n])), days: results.map((r) => ({ day: r.day, kind: r.kind, n: r.n })) }), 200, 'application/json; charset=utf-8')
   }
   if (request.method !== 'POST') return reply('Méthode refusée', 405)
+  if (path === '/ai/embed') return handleEmbed(request, env, reply)
   if (path === '/ai/chat') {
     if (!env.ANTHROPIC_KEY) return reply('IA non configurée : ajoute le secret ANTHROPIC_KEY', 503)
     let input

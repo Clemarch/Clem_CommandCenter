@@ -160,7 +160,8 @@ export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: M
   emit()
 }
 
-export function screenOf(it: Pick<AnswerItem, 'type' | 'id'>): Screen | 'suivi' {
+export function screenOf(it: Pick<AnswerItem, 'type' | 'id' | 'doc'>): Screen | 'suivi' {
+  if (it.doc) return { kind: 'doc', id: it.doc.id, ...(it.doc.page ? { page: it.doc.page } : {}) }
   switch (it.type) {
     case 'task': return { kind: 'task', id: it.id }
     case 'note': return { kind: 'note', id: it.id }
@@ -184,9 +185,9 @@ export function ItemChip({ it, onGo }: { it: AnswerItem; onGo: () => void }) {
   const { push, setTab } = useNav()
   return (
     <button onClick={() => { onGo(); const s = screenOf(it); if (s === 'suivi') setTab('suivi'); else push(s) }} className="flex w-full items-center gap-2 rounded-xl border border-line bg-bg-2 px-3 py-2 text-left active:opacity-70">
-      <span className="w-4 shrink-0 text-center text-ink-3" aria-hidden>{ICON[it.type]}</span>
+      <span className="w-4 shrink-0 text-center text-ink-3" aria-hidden>{it.doc ? '📄' : ICON[it.type]}</span>
       <span className="min-w-0 flex-1 truncate text-[14.5px]">{it.label}</span>
-      <span className="shrink-0 text-[12px] text-ink-3">{it.detail ?? TYPE_LABEL[it.type]}</span>
+      <span className="shrink-0 text-[12px] text-ink-3">{it.detail ?? (it.doc ? 'document' : TYPE_LABEL[it.type])}</span>
     </button>
   )
 }

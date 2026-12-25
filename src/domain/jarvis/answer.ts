@@ -30,13 +30,13 @@ import { gatherContext } from './context'
 import { getJournal, type JournalEntry } from './journal'
 import { findLink, pageAsContent, readLink } from './link'
 import { coversQuestion, unexplained } from './gate'
-import { converse, LOOK_RULES, LookSession, type ChatMessage } from './lookup'
+import { converse, LOOK_RULES, LookSession, passageLine, type ChatMessage } from './lookup'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult, journaled, validated } from './run'
-import { normalizePhrase, stripAccents } from '../../lib/text'
+import { normalizePhrase, stripAccents, tokenize } from '../../lib/text'
 import { describeSituation, situationOf } from '../situation'
 import { getDrafts } from '../calendar'
 
-export interface AnswerItem { type: NodeType; id: string; label: string; detail?: string }
+export interface AnswerItem { type: NodeType; id: string; label: string; detail?: string; /** V0.72 : la page d'un document d'où vient la réponse. */ doc?: { id: string; page?: number } }
 export interface AnswerAction { label: string; run: () => Promise<JarvisResult> }
 export interface Answer {
   text: string
@@ -334,11 +334,12 @@ export interface Turn { role: 'user' | 'assistant'; content: string }
 
 const ANSWER_SYSTEM = `Tu es Jarvis, l'assistant personnel de l'utilisateur dans son app d'organisation (tâches, fils continus, notes, suivis d'habitudes, projets, listes). Tu réponds en français, en le tutoyant, de façon concrète et brève (5 phrases au plus, listes courtes permises).
 Tu reçois : la date, son agenda, ses priorités, et les objets de son app les plus liés à la question (trouvés par un réseau de liens pondérés), avec des identifiants courts (T1 tâche, N1 note, R1 suivi, P1 projet, L1 liste, I1 élément de liste).
-Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"actions":[...],"warning":"…"?}
+Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"sources":[{"doc":"D1","page":12,"quote":"…"}]?,"actions":[...],"warning":"…"?}
 - answer : ta réponse. Appuie-toi seulement sur les données fournies ; si l'info manque, dis-le. Fais des liens entre les objets quand c'est utile (« ta note X parle de Y, ça touche la tâche Z »).
 - L'utilisateur ne cite pas ses objets avec « @ » : retrouve toi-même de quoi il parle (objets liés, fil de la conversation marqué ★ : « elle », « ça » = le plus récent). Le texte des notes et PDF « lue en entier » est leur vrai contenu : lis-le pour répondre (dates, lieux, horaires, prix).
 - Esprit critique : si la question ou la demande contredit les fiches projets, le voyage, les notes ou l'agenda (lieu hors de l'itinéraire, date hors du séjour, doublon, chevauchement), dis-le d'abord, factuellement, et propose la correction dans "actions". Mets alors aussi "warning":"ce qui cloche, en une phrase".
 - Contenu partagé (page web, Instagram, PDF) : résume ce qui est utile, relie-le au bon projet, et propose les actions qui en découlent.
+- sources : dès qu'une info vient d'un document (D1…), sa page et la phrase EXACTE du document qui la prouve, recopiée sans rien changer (4 à 20 mots ; 3 sources au plus). L'app vérifie la citation et l'affiche : ne répète pas la page dans "answer". Un horaire, un prix ou une adresse sans source ne se dit pas comme une certitude. Prends le document dont on te parle (« le PDF du Laos » n'est pas celui de la Thaïlande) ; s'il ne répond pas, dis-le.
 - refs : les objets que tu cites (6 au plus).
 - actions : seulement si l'utilisateur demande d'agir ou si une action évidente l'aide (créer, reporter, cocher, regrouper dans un projet…). Elles seront proposées, jamais appliquées sans son accord. Même format que d'habitude :
   {"type":"task","title":"…","due":"AAAA-MM-JJTHH:MM"?,"deadline":"AAAA-MM-JJTHH:MM"?,"importance":0-3?,"urgency":0-3?,"project":"P1"?,"tags":[]?}
@@ -408,8 +409,14 @@ export async function buildAnswerContext(question: string, history: Turn[], now:
   if (r.length) lines.push('Radar : ' + r.slice(0, 5).map((x) => `${x.label} (${x.detail})`).join(' ; '))
   const w = weekReview(d, now)
   lines.push(`Semaine : ${w.headline}`)
+  // V0.72 : les passages des documents qui répondent, avec leur page
+  const passages = await (await import('../docIndex')).searchPassages(q, { k: 5, forAi: true, sense: true, now }).catch(() => [])
   const trip = await (await import('./tripAnswer')).tripContext(now)
   if (trip) lines.push(trip)
+  if (passages.length) {
+    const D = (refs.D ??= [])
+    lines.push('Passages des documents proches de la question :\n' + passages.map((p) => { if (!D.includes(p.docId)) D.push(p.docId); return passageLine(`D${D.indexOf(p.docId) + 1}`, p) }).join('\n'))
+  }
   lines.push(base.text)
   // Détail des objets les plus liés à la question
   const detail: string[] = []
@@ -465,6 +472,27 @@ export function parseAnswerReply(content: string, actx: AnswerContext, now: Date
     .filter((c): c is Command => Boolean(c))
   const warning = typeof data.warning === 'string' && data.warning.trim() ? data.warning.trim().slice(0, 400) : undefined
   return { text: clean, items: items.slice(0, 8), commands, ...(warning ? { warning } : {}) }
+}
+
+/**
+ * V0.72 : chaque citation est cherchée dans le document. Trouvée : elle devient un lien vers sa vraie page. Introuvable :
+ * elle n'est pas montrée, et si aucune ne tient, la réponse le dit.
+ */
+async function checkSources(content: string, refs: AnswerContext['refs']): Promise<{ items: AnswerItem[]; doubt: boolean }> {
+  let list: unknown
+  try { list = (JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)) as { sources?: unknown }).sources } catch { return { items: [], doubt: false } }
+  const asked = (Array.isArray(list) ? list.slice(0, 3) : []) as Array<{ doc?: unknown; quote?: unknown } | null>
+  if (!asked.length) return { items: [], doubt: false }
+  const [{ findQuote }, { listDocs }] = await Promise.all([import('../docIndex'), import('../docs')])
+  const docs = await listDocs()
+  const items: AnswerItem[] = []
+  for (const x of asked) {
+    const id = refs.D?.[Number(String(x?.doc ?? '').match(/^D(\d+)$/i)?.[1]) - 1]
+    const d = docs.find((y) => y.id === id)
+    const at = d && typeof x?.quote === 'string' ? await findQuote(d.id, x.quote) : null
+    if (d && at && !items.some((i) => i.doc?.id === d.id && i.doc.page === at.page)) items.push({ type: 'note', id: d.noteId ?? d.id, label: d.title, ...(at.page ? { detail: `page ${at.page}` } : {}), doc: { id: d.id, ...at } })
+  }
+  return { items, doubt: !items.length }
 }
 
 async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'heavy', now: Date = new Date()): Promise<string> {
@@ -554,7 +582,9 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
           const n = await T.tripLate(now).catch(() => 0)
           if (n) actions.push({ label: `Mettre le Calendrier à jour (${n} changement${n > 1 ? 's' : ''})`, run: () => apply([{ kind: 'tripSync' }]) })
         }
-        return { intent: 'ai', ai: true, text: r.text || summarize(r.commands, ctx), items: r.items, actions, ...(r.warning ? { warning: r.warning } : {}) }
+        const src = await checkSources(content, actx.refs)
+        const text = `${r.text || summarize(r.commands, ctx)}${src.doubt ? '\n(Je n’ai pas retrouvé cette phrase dans le document : vérifie avant de t’y fier.)' : ''}`
+        return { intent: 'ai', ai: true, text, items: [...src.items, ...r.items.filter((i) => !src.items.some((s) => s.id === i.id))], actions, ...(r.warning ? { warning: r.warning } : {}) }
       }
     } catch (e) { await noteAiError(e) }
   }
@@ -566,9 +596,21 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
     return { intent: 'none', text: ep ? 'L’IA n’a pas répondu. Voici ce que tu as mentionné :' : 'Sans IA, je ne peux pas raisonner sur un objet précis. Le voici :', items: focus.map((m) => ({ type: m.type, id: m.id, label: m.label })), actions: [] }
   }
   const words = normalizePhrase(q).split(' ').filter((w) => w.length > 3).join(' ')
+  // V0.72 : sans l'IA, le passage du document qui répond, tel quel, avec sa page
+  const [best] = await (await import('../docIndex')).searchPassages(q, { k: 1, now }).catch(() => [])
+  if (best && words && coversWords(best.text, words)) {
+    return { intent: 'about', text: `${ep ? 'L’IA n’a pas répondu.' : 'Sans IA, je te montre le passage le plus proche.'} « ${best.title} »${best.page ? `, page ${best.page}` : ''} :\n${best.text.slice(0, 700)}`, items: [{ type: 'note', id: best.noteId ?? best.docId, label: best.title, ...(best.page ? { detail: `page ${best.page}` } : {}), doc: { id: best.docId, ...(best.page ? { page: best.page } : {}) } }], actions: [] }
+  }
   const about = words ? await answerAbout(words, now) : null
   if (about && about.items.length) return { ...about, text: `${ep ? 'L’IA n’a pas répondu.' : 'Sans IA, je ne sais répondre qu’aux questions courantes (« j’ai quoi demain ? », « plan de ma journée »…).'} Voici ce qui est lié à ta question :` }
   return { intent: 'none', text: 'Je n’ai pas la réponse. Essaie « j’ai quoi demain ? », « qu’est-ce qui est en retard ? », « plan de ma journée » ou « trouve-moi 1 h ».', items: [], actions: [] }
+}
+
+/** Au moins la moitié des mots de la question sont dans le passage. */
+function coversWords(text: string, words: string): boolean {
+  const has = new Set(tokenize(text))
+  const q = [...new Set(tokenize(words))]
+  return q.length > 0 && q.filter((w) => has.has(w)).length / q.length >= 0.5
 }
 
 /** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une question courante gagne ; sinon une commande reconnue gagne (« tu peux ajouter du lait ? »). */
