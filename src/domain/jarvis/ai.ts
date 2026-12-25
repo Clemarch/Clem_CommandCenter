@@ -10,6 +10,7 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { withHours } from '../eventTime'
 import { plainRefs } from './proposal'
 import { passages, wantsWhole, WHOLE_DOC } from './passages'
 import { nextOpening, openingsOf, pickupDetails, type Busy, type Pickup } from './pickup'
@@ -164,6 +165,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"eventDelete","event":"E1"}  (retirer un événement listé du Calendrier)
 - {"type":"docEdit","document":"D1","title":"nouveau nom"?,"docType":"trip"|"ticket"|"booking"|"invoice"|"quote"|"contract"|"health"|"admin"|"manual"|"planning"|"other"?,"date":"AAAA-MM-JJ"|"AAAA-MM-JJTHH:MM"?,"replaces":"AAAA-MM-JJ"?,"amount":"84,20 €"?,"done":true?}  (corriger la fiche d'un document listé : son type, sa date utile (replaces = l'ancienne), son montant, « c'est payé »)
 - {"type":"tripSync"}  (« mets le calendrier à jour avec la v16 », « enlève les anciens trajets du guide » : le Cockpit compare le carnet au Calendrier, ajoute ce qui manque, déplace ce qui a changé et retire ce qui vient d'une ancienne version)
+- {"type":"tripPlace","places":["Mae Salong"],"date":"AAAA-MM-JJ"?,"back":true?}  (« Mae Salong ne fait plus partie du voyage », « on ne passe plus par Pai » : retire l'étape du programme, du Calendrier et des tâches du carnet, et les prochaines versions ne la remettront pas ; "date" seulement si l'étape ne saute que ce jour-là ; "back" pour la remettre)
 - {"type":"docDates","document":"D1"}  (« mets les dates de ce document dans mon agenda » : le Cockpit relit le PDF et propose tout)
 - {"type":"planDay","day":"today"|"tomorrow"}  (caler les tâches du jour dans les créneaux libres : « organise ma journée », « time-block »)
 - {"type":"deepWork","on":true|false?,"days":[1,2,3,4,5]?,"start":"09:00"?,"end":"11:30"?,"toCalendar":true?}  (plages de concentration protégées ; days 1 = lundi … 7 = dimanche)
@@ -183,7 +185,7 @@ Règles :
 - ITINÉRAIRE, PROGRAMME, BILLETS (note, PDF ou page lue) : un "event" par étape. Séjour dans une ville = "allDay":true du jour d'arrivée au jour de départ ("end" = jour du départ), titre « 📍 Ville » ; trajet daté = événement avec l'heure si elle est donnée. Puis une "task" par chose à acheter ou réserver qui en découle (billet de train, bus, avion, ferry, hébergement pas encore réservé, entrée ou activité à réserver), avec "deadline" avant le trajet et le "project" du voyage. Ne recrée pas un événement déjà présent dans « Événements à venir ».
 - AFFINER : si la phrase commente ou corrige « TA DERNIÈRE PROPOSITION, EN ATTENTE » (« mets plutôt des horaires », « pas de journée entière », « enlève Pai », « ajoute les vols »), renvoie la proposition COMPLÈTE corrigée (toutes ses actions, modifiées selon la remarque), en relisant le document fourni : jamais seulement le morceau changé, jamais une nouvelle tâche qui recopie la remarque. Si elle commente « CE QUE TU VIENS D’APPLIQUER », modifie ces objets (eventEdit sur les E listés, edit sur les T) au lieu d'en recréer.
 - PROGRAMME DU VOYAGE (événements marqués « programme du voyage ») : ils viennent du carnet PDF. Pour les corriger (« le bus est à 9h », « on saute le temple »), "eventEdit" ou "eventDelete" sur l'événement listé : jamais une tâche ni un nouvel événement en double.
-- HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start"/"end" à l'heure, pas "allDay") ; une journée entière seulement pour un séjour sans heure.
+- HORAIRES : quand le document donne des heures (départ, arrivée, check-in, visite), utilise-les ("start" et "end" à l'heure, toujours les deux) ; "allDay" seulement pour une ville (« 📍 Ville »).
 - LISTE OU NOTE (V0.48) : une LISTE énumère des choses distinctes qu'on choisira ou cochera plus tard (adresses, restos, spots, films, musiques, livres, cadeaux, produits) : un élément par chose, court, avec ses infos pratiques. Une NOTE garde le savoir qu'on relit avant d'agir (astuces, avis, règles, pièges à éviter, budget, culture, comment s'y prendre) : rédigée, classée par thèmes, jamais une liste d'adresses. Un contenu qui mélange les deux donne LES DEUX : les adresses en éléments de liste, le reste dans la note.
 - GUIDE D'UN PAYS OU D'UNE VILLE (captures, Reels, articles, conseils d'amis pour un voyage) : deux objets durables par pays (ou ville), qui grossissent au fil des partages :
   • la LISTE « Adresses <pays> » : la liste listée de ce pays si elle existe (Adresses, Lieux, Restos, Recommandations <pays>…), sinon {"type":"list","name":"Adresses <pays>","project":<projet du voyage>} puis "listAdd" avec "list":"NEW". Un élément "kind":"place" par adresse : "text" = le nom, "summary" = ce que c'est et pourquoi c'est bien en 1 phrase (avec la ville), "address", et "hours"/"price" s'ils sont donnés.
@@ -265,8 +267,8 @@ Règles :
   Consigne courte du menu des raccourcis : « à écouter » = MUSIQUE ; « bonne adresse » = élément(s) "place" dans la liste d'adresses du lieu ; « astuce » ou « avis » = la note d'astuces et avis du sujet (complétée si elle existe) ; « à faire » = tâches ; « note » = une note "@contenu".
   Sans consigne : choisis le plus utile (tâches si le contenu demande des actions datées, sinon une note "@contenu") avec confidence 0.6 au plus.
 - event (Calendrier) : quand la phrase dit agenda/calendrier/événement, ou quand le contenu partagé est un billet (avion, train, bus), une réservation (hôtel, restaurant, location), une invitation, une convocation ou un rendez-vous confirmé, ou si la consigne dit « ajoute », « mets au calendrier », « réserve la date ».
-  Un événement par trajet ou rendez-vous (aller et retour = 2 événements). Vol : "title" = « Vol Paris → Bangkok (AF166) », "start"/"end" = départ/arrivée en heure locale du départ, "location" = aéroport et terminal, "notes" = référence de réservation, siège, bagages. Train : pareil avec la gare et la voiture/place. Hôtel : "allDay":true du jour d'arrivée au jour de départ, "location" = adresse. Invitation : le lieu, et dans "notes" qui invite et ce qu'il faut apporter.
-  Sans heure de fin : n'en mets pas. Une date sans heure : "allDay":true.
+  Un événement par trajet ou rendez-vous (aller et retour = 2 événements). Vol : "title" = « Vol Paris → Bangkok (AF166) », "start"/"end" = départ/arrivée en heure locale du départ, "location" = aéroport et terminal, "notes" = référence de réservation, siège, bagages. Train : pareil avec la gare et la voiture/place. Hôtel : un événement à l'arrivée (« Arrivée : Hôtel Riva », heure du check-in) et un au départ (heure du check-out), "location" = adresse. Invitation : le lieu, et dans "notes" qui invite et ce qu'il faut apporter.
+  DÉBUT ET FIN obligatoires pour toute visite, tout trajet, tout rendez-vous : prends les heures écrites ; sans heure de fin, estime une durée raisonnable et écris « Fin estimée » dans "notes". "allDay":true est réservé au nom d'une ville ou d'une île (« 📍 Bangkok »), jamais à un hôtel, une visite ou un trajet. Date sans aucune heure : demande l'heure avec "ask" si c'est l'utilisateur qui parle ; pour un document, estime-la et écris « Heure estimée » dans "notes".
   "calendar" : le calendrier nommé par l'utilisateur ; « partagé » si l'événement concerne aussi Inoushka (« avec Inoushka », « pour nous », « on »). Sinon rien (calendrier par défaut).
   Ajoute des tâches seulement si le contenu demande une action datée : répondre à une invitation avant une date, payer un solde, envoyer un document. Pour un vol, l'app ajoute seule l'enregistrement la veille et le départ pour l'aéroport : ne les crée pas.
   Ne crée jamais d'événement pour une publicité, une newsletter ou une promotion.
@@ -485,12 +487,12 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
       const start = dateOf(a.start, now)
       if (!title || !start) return null
       const end = dateOf(a.end, now)
-      return {
+      return withHours({
         kind: 'event', title: title[0].toUpperCase() + title.slice(1), start,
         ...(end && end > start ? { end } : {}), ...(a.allDay === true ? { allDay: true } : {}),
         ...(str(a.location, 200) ? { location: str(a.location, 200) } : {}), ...(str(a.notes, 1500) ? { notes: str(a.notes, 1500) } : {}),
         ...(str(a.calendar, 60) ? { calendar: str(a.calendar, 60) } : {}),
-      }
+      })
     }
     case 'formatNotes': {
       const projectId = ref(refs, 'P', a.project)
@@ -567,6 +569,11 @@ export function toCommand(a: Record<string, unknown>, refs: Refs, now: Date, bus
       return eventId ? { kind: 'eventDelete', eventId } : null
     }
     case 'tripSync': return { kind: 'tripSync' }
+    case 'tripPlace': {
+      const places = (Array.isArray(a.places) ? a.places : [a.place]).map((x) => str(x, 60)).filter((x): x is string => Boolean(x)).slice(0, 5)
+      const date = String(a.date ?? '').match(/^\d{4}-\d{2}-\d{2}/)?.[0]
+      return places.length ? { kind: 'tripPlace', places, ...(date ? { date } : {}), ...(a.back === true ? { back: true } : {}) } : null
+    }
     case 'docDates': { const docId = ref(refs, 'D', a.document); return docId ? { kind: 'docDates', docId } : null }
     case 'docEdit': {
       const docId = ref(refs, 'D', a.document)
@@ -749,6 +756,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'programAdd': return `Programme du voyage : ${c.title}${fmt(c.start)}`
       case 'docEdit': return `Document « ${clip(name(ctx?.docs, c.docId, 'title'))} » : ${[c.title ? `renommé « ${c.title} »` : '', c.type ? docType(c.type).label.toLowerCase() : '', c.date ? `date du ${c.date.day.split('-').reverse().join('/')}` : '', c.amount ?? '', c.done ? 'traité' : c.done === false ? 'à traiter' : '', c.locked ? 'verrouillé' : c.locked === false ? 'déverrouillé' : ''].filter(Boolean).join(', ')}`
       case 'tripSync': return 'Mettre le Calendrier au niveau du carnet de voyage'
+      case 'tripPlace': return c.back ? `Remettre dans le voyage : ${c.places.join(', ')}` : `Retirer du voyage, pour de bon : ${c.places.join(', ')}${c.date ? ` (le ${c.date.split('-').reverse().slice(0, 2).join('/')})` : ''}`
       case 'docDates': return `Proposer les dates de « ${clip(name(ctx?.docs, c.docId, 'title'))} »`
       case 'planDay': return `Organiser ${c.day === 'tomorrow' ? 'demain' : 'ma journée'}`
       case 'replan': return 'Replanifier ce qui chevauche'

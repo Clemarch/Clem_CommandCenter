@@ -8,9 +8,10 @@ import { fr } from 'date-fns/locale'
 import { stripAccents } from '../../lib/text'
 import { countriesIn } from '../countries'
 import { currentDb, setMeta } from '../actions'
-import { getCalSettings } from '../calendar'
+import { getCalendars, getCalSettings } from '../calendar'
 import { tripOn } from '../program'
-import { tripDiff, type DiffStep } from '../tripDiff'
+import { clashAsk, tripDiff, type DiffStep } from '../tripDiff'
+import { voyageCalendar } from '../tripMirror'
 import { parseTrip } from '../trip'
 import { destinationOf, getTrips, importTrip, versionsOf, withPdf, type TripRecord } from '../tripImport'
 import { importTripPdf } from '../tripPdf'
@@ -24,7 +25,7 @@ const nameOf = (t: TripRecord) => `« ${t.title} »${t.version ? ` v${t.version}
  * V0.68 : `act` (nouvelle version d'un voyage déjà suivi dans le Calendrier, ou ordre clair) : Jarvis le fait lui-même
  * (Annuler reste possible) et ne demande que ce dont il n'est pas sûr. Sinon, ou si tu as choisi de tout valider : à cocher.
  */
-async function proposal(lead: string, trip: TripRecord, now: Date, act: 'order' | 'update' | false = false, only?: string): Promise<JarvisResult> {
+async function changes(lead: string, trip: TripRecord, now: Date, act: 'order' | 'update' | false = false, only?: string): Promise<JarvisResult> {
   const diff = await tripDiff(trip, now)
   const onDay = only ? await daysOf(only) : () => true
   const { followed } = diff
@@ -33,7 +34,8 @@ async function proposal(lead: string, trip: TripRecord, now: Date, act: 'order' 
   const screen = { kind: 'project' as const, id: trip.projectId }
   if (!sure.length && !doubt.length) return { ok: true, message: `${lead}\nPas de nouveau trajet ni de réservation à mettre dans ton Calendrier${only ? ` pour le ${dayName(only)}` : ''} : il est à jour.`, screen }
   const free = (await getAutonomy()) !== 'suggest' && (act === 'order' || (act === 'update' && followed && !(await getCalSettings()).ask))
-  if (!free) return ask(lead, sure, doubt, screen)
+  const rest = voyageCalendar(await getCalendars()) ? 'les visites et les repas vont dans ton calendrier « Voyage »' : 'le reste du programme s’affiche seulement dans le Cockpit'
+  if (!free) return ask(lead, sure, doubt, screen, rest)
   const r = sure.length ? await executePlan({ commands: validated(sure.map((x) => x.command)) }) : null
   // Une action refusée (script trop ancien, événement disparu) est dite, jamais comptée comme faite
   const failed = r && (r.parts?.length ?? (r.ok ? 1 : 0)) < sure.length ? (await tripDiff(trip, now)).sure.filter(onDay) : []
@@ -44,7 +46,17 @@ async function proposal(lead: string, trip: TripRecord, now: Date, act: 'order' 
     failed.length ? `Je n’ai pas réussi :\n${failed.map((x) => `• ${x.line}`).join('\n')}${r && !r.ok ? `\n${r.message}` : ''}` : '',
   ].filter(Boolean).join('\n')
   const base = { ...(r?.ok && r.undo ? { undo: r.undo } : {}), kinds: done.map((x) => x.command.kind) }
-  return doubt.length ? { ...ask(said, [], doubt, screen), ...base } : { ok: !failed.length || done.length > 0, message: said, screen, ...base }
+  return doubt.length ? { ...ask(said, [], doubt, screen, rest), ...base } : { ok: !failed.length || done.length > 0, message: said, screen, ...base }
+}
+
+/** V0.73 : le même, avec la question du billet et du guide quand ils ne disent pas la même heure. */
+async function proposal(lead: string, trip: TripRecord, now: Date, act: 'order' | 'update' | false = false, only?: string): Promise<JarvisResult> {
+  const r = await changes(lead, trip, now, act, only)
+  const clash = (await tripDiff(trip, now)).clash.filter((c) => !only || format(new Date(c.mine.start), 'yyyy-MM-dd') === only)
+  if (!clash.length) return r
+  const { text, question, options, pending } = clashAsk(clash)
+  // Une seule question à la fois : celle des changements d'abord, le billet gagne en attendant
+  return { ...r, message: `${r.message}\n${text}`, ...(r.clarify ? {} : { clarify: { question, options }, pending }) }
 }
 
 const dayName = (d: string) => format(new Date(`${d}T12:00`), 'd MMMM', { locale: fr })
@@ -56,13 +68,13 @@ async function daysOf(only: string): Promise<(x: DiffStep) => boolean> {
   return ({ command: c }) => (c.kind === 'event' && on(c.start)) || (c.kind === 'eventEdit' && on(c.start)) || ((c.kind === 'eventEdit' || c.kind === 'eventDelete') && on(events.find((e) => e.id === c.eventId)?.start))
 }
 
-function ask(lead: string, sure: DiffStep[], doubt: DiffStep[], screen: JarvisResult['screen']): JarvisResult {
+function ask(lead: string, sure: DiffStep[], doubt: DiffStep[], screen: JarvisResult['screen'], rest: string): JarvisResult {
   const list = [...sure, ...doubt]
   const lines = [...sure.map((x) => x.line), ...doubt.map((x) => `${x.line} (à vérifier : semble venir d’une ancienne version)`)]
   const many = list.length > 1
   return {
     ok: true, screen,
-    message: `${lead}\nPour ton Calendrier, je propose${many ? ` ces ${list.length} changements` : ''} (le reste du programme s’affiche seulement dans le Cockpit) :\n${lines.map((l) => `• ${l}`).join('\n')}`,
+    message: `${lead}\nPour ton Calendrier, je propose${many ? ` ces ${list.length} changements` : ''} (${rest}) :\n${lines.map((l) => `• ${l}`).join('\n')}`,
     clarify: { question: many ? 'Je le fais ?' : 'Je m’en occupe ?', options: [OPT_YES, OPT_NO], ...(many ? { review: lines } : {}) },
     pending: [{ summary: lines.join(' ; '), commands: list.map((x) => x.command) }],
   }

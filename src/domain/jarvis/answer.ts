@@ -348,7 +348,8 @@ Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"s
   {"type":"note","title":"…","body":"…","project":"P1"?} {"type":"project","name":"…"} {"type":"edit","task":"T1","importance":0-3?,"urgency":0-3?,"title":"…"?,"project":"P1"?,"addDetails":"…"?}
   {"type":"event","title":"…","start":"AAAA-MM-JJTHH:MM","end":"AAAA-MM-JJTHH:MM"?,"allDay":true?,"location":"…"?,"notes":"…"?} {"type":"noteEdit","note":"N1","append":"…"?,"project":"P1"?}
   {"type":"eventEdit","event":"E1","title":"…"?,"start":"AAAA-MM-JJTHH:MM"?,"end":"AAAA-MM-JJTHH:MM"?,"location":"…"?} {"type":"eventDelete","event":"E1"} (E : événements vus dans "agenda" ou "trip")
-  {"type":"tripSync"} (met le Calendrier au niveau du carnet de voyage : ajoute, déplace, et retire ce qui vient d'une ancienne version)
+  {"type":"tripSync"} (met le Calendrier au niveau du carnet de voyage : ajoute, déplace, et retire ce qui vient d'une ancienne version) {"type":"tripPlace","places":["…"],"back":true?} (une étape ne fait plus partie du voyage, pour toutes les versions du carnet ; "back" la remet)
+- Un événement a toujours "start" ET "end" ; "allDay" est réservé au nom d'une ville (« 📍 Ville »).
 - Tu PEUX créer, déplacer, corriger et supprimer des événements du Calendrier de l'iPhone : le Cockpit les envoie. Ne dis jamais que tu ne peux pas, ni « ajoute-le à la main » : mets l'action dans "actions", et dis qu'il suffit de toucher le bouton. Calendrier en retard sur le carnet : "tripSync", plus un "eventDelete" pour chaque autre événement clairement périmé.
 N'invente jamais d'identifiant. Sans action utile : "actions":[].
 Si, même après avoir cherché, tu n'es pas sûr de ta réponse, ajoute "unsure":true.`

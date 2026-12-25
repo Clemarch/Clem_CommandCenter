@@ -251,6 +251,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         ...(cmd.waitingOn ? { waitingOn: { ...cmd.waitingOn, since: nowIso() } } : {}),
       }, log)
       if (cmd.durationMin) await db.tasks.update(id, { durationMin: cmd.durationMin })
+      if (cmd.arrival && cmd.dueAt) await (await import('./arrival')).linkArrival(id, cmd.arrival, cmd.dueAt)
       const what = cmd.thread ? 'Fil continu créé' : cmd.waitingOn ? 'En attente, relance prévue' : 'Tâche créée'
       const date = cmd.hardDeadline ? ` · avant ${relDay(cmd.hardDeadline)}` : when(cmd.dueAt)
       const extra = [cmd.thread && cmd.nudgeEveryDays ? `relance tous les ${cmd.nudgeEveryDays} jours` : '', cmd.followUpMin ? `relance +${cmd.followUpMin} min` : '', cmd.alarm ? 'alarme' : ''].filter(Boolean).join(', ')
@@ -573,12 +574,30 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'event': {
       const C = await import('../calendar')
-      const r = await C.addEvent({ title: cmd.title, start: cmd.start, end: cmd.end, allDay: cmd.allDay, location: cmd.location, notes: cmd.notes, calendarHint: cmd.calendar, noAutoTasks: cmd.noAutoTasks, ...(cmd.confirmed ? { confirm: false } : {}) })
+      const { usualMinutes, WHOLE_DAY, withHours } = await import('../eventTime')
+      const { getTrips } = await import('../tripImport')
+      const trips = Object.values(await getTrips())
+      // V0.73 : un début et une fin, toujours ; la journée entière est réservée aux villes
+      const asked = cmd.allDay && !cmd.askTime && WHOLE_DAY.test(cmd.calendar ?? '')
+      const fit = cmd.allDay && !asked ? withHours(cmd, (await import('../tripPlace')).tripPlaces(trips)) : cmd
+      const guessed = Boolean(cmd.allDay && !fit.allDay)
+      if (guessed && cmd.askTime) {
+        const question = `À quelle heure commence « ${cmd.title} » ?`
+        return { ok: false, keepText: false, message: question, clarify: { question, options: ['9h', '14h', '19h', 'Toute la journée'] }, command: cmd }
+      }
+      const noEnd = !fit.allDay && !fit.end
+      const e = noEnd ? { ...fit, end: new Date(Date.parse(fit.start) + usualMinutes(fit.title) * 60_000).toISOString() } : fit
+      const r = await C.addEvent({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, location: e.location, notes: e.notes, calendarHint: e.calendar, noAutoTasks: e.noAutoTasks, ...(e.confirmed ? { confirm: false } : {}) })
       const d = r.draft
       const where = d.calendarTitle ? ` (${d.calendarTitle})` : ''
       const extra = r.tasks.length ? ` · + ${r.tasks.length === 1 ? '1 tâche' : `${r.tasks.length} tâches`} (${(await Promise.all(r.tasks.map((id) => db.tasks.get(id)))).map((t) => t?.title.split(' — ')[0].toLowerCase()).join(', ')})` : ''
       const head = d.status === 'draft' ? `Événement à confirmer${where}` : `Agenda${where}`
-      return { ok: true, message: `${head} : ${d.title} · ${C.whenLabel(d)}${extra}`, undo: r.undo, command: cmd, touched: { type: 'event', id: d.id, created: true, title: d.title } }
+      const unsure = guessed ? ' · heure estimée, à vérifier' : noEnd ? ` · fin estimée à ${new Date(d.end).toTimeString().slice(0, 5)}` : ''
+      // V0.73 : le guide donne une autre heure : le billet gagne, et la question est posée
+      const T = await import('../tripDiff')
+      const clash = trips.length && !d.allDay && !guessed ? await T.guideClash({ id: d.id, title: d.title, start: d.start, end: d.end }, trips, [d]) : null
+      const ask = clash ? T.clashAsk([clash]) : null
+      return { ok: true, message: `${head} : ${d.title} · ${C.whenLabel(d)}${extra}${unsure}${ask ? `\n${ask.text}` : ''}`, undo: r.undo, command: e, touched: { type: 'event', id: d.id, created: true, title: d.title }, ...(ask ? { clarify: { question: ask.question, options: ask.options }, pending: ask.pending } : {}) }
     }
     case 'breakdown': {
       const parent = await db.tasks.get(cmd.taskId)
@@ -606,10 +625,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
         return r.ok ? { ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId } } : { ok: false, message: r.message }
       }
       const was = (await C.knownEvents()).find((e) => e.id === cmd.eventId)
-      const r = await C.editAnyEvent(cmd.eventId, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}), ...(cmd.allDay !== undefined ? { allDay: cmd.allDay } : {}), ...(cmd.location ? { location: cmd.location } : {}) })
+      // V0.73 : seule une ville peut passer en journée entière
+      const whole = cmd.allDay && !(await import('../eventTime')).mayBeAllDay(cmd.title ?? was?.title ?? '', (await import('../tripPlace')).tripPlaces(Object.values(await (await import('../tripImport')).getTrips()))) ? undefined : cmd.allDay
+      const r = await C.editAnyEvent(cmd.eventId, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}), ...(whole !== undefined ? { allDay: whole } : {}), ...(cmd.location ? { location: cmd.location } : {}) })
       if (!r.ok) return { ok: false, message: r.message }
       // Le même moment dans le programme du voyage suit, sinon l'ancienne heure resterait affichée à côté
-      const follow = was && !cmd.allDay ? await followCalendar(was, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}) }) : null
+      const follow = was && !whole ? await followCalendar(was, { ...(cmd.title ? { title: cmd.title } : {}), ...(cmd.start ? { start: cmd.start } : {}), ...(cmd.end ? { end: cmd.end } : {}) }) : null
       return { ok: true, message: `Agenda modifié : ${r.title} · ${C.whenLabel({ start: r.start })}`, undo: async () => { await follow?.(); await r.undo() }, command: cmd }
     }
     case 'eventDelete': {
@@ -624,6 +645,19 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       if (!r.ok) return { ok: false, message: r.message }
       const follow = was ? await followCalendar(was, { remove: true }) : null
       return { ok: true, message: `Retiré du Calendrier : ${r.title}`, ...(r.undo || follow ? { undo: async () => { await follow?.(); await r.undo?.() } } : {}), command: cmd }
+    }
+    case 'tripPlace': {
+      const r = await (await import('../tripPlace')).setPlace(cmd)
+      if (!r.ok) return { ok: false, message: r.message }
+      const n = r.tickets.length
+      return {
+        ok: true, message: r.message, undo: r.undo, command: cmd, screen: { kind: 'project', id: r.projectId },
+        ...(n ? {
+          message: `${r.message}\nTu as ${n > 1 ? 'des billets' : 'un billet'} : ${r.tickets.map((e) => `« ${e.title} »`).join(', ')}.`,
+          clarify: { question: n > 1 ? 'Je les retire aussi du Calendrier ?' : 'Je le retire aussi du Calendrier ?', options: [OPT_YES, OPT_NO] },
+          pending: [{ summary: `Retirer du Calendrier : ${r.tickets.map((e) => e.title).join(', ')}`, commands: r.tickets.map((e) => ({ kind: 'eventDelete' as const, eventId: e.id })) }],
+        } : {}),
+      }
     }
     case 'programAdd': {
       const { addMoment } = await import('../programEdit')

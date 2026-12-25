@@ -63,6 +63,7 @@ function change(c: Command, line: string, all: Command[], ctx?: Ctx): Change {
         ? { action: 'Retirer le doublon', subject: e.title, detail: 'Il est deux fois dans ton Calendrier.', dupe }
         : { action: 'Retirer du Calendrier', subject: e.title, detail: `${day(e.start)}${e.allDay ? '' : ` à ${hour(e.start)}`}` }
     }
+    case 'tripPlace': return { action: c.back ? 'Remettre dans le voyage' : 'Retirer du voyage', subject: c.places.join(', '), detail: c.back ? 'Le programme les reprend.' : 'Programme, Calendrier et tâches du guide.' }
     case 'event': return { action: 'Ajouter au Calendrier', subject: c.title, detail: `${day(c.start)}${c.allDay ? '' : ` à ${hour(c.start)}`}` }
     case 'task': {
       const at = c.hardDeadline ?? c.dueAt

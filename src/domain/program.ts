@@ -19,8 +19,13 @@ export interface ProgramDay { date: string; title: string; body?: string; label?
  * écrite ; -1 : moment ajouté. Les heures sont en minutes.
  */
 export interface ProgramEdit { date: string; n: number; title: string; start?: number; end?: number; name?: string; remove?: boolean; to?: string }
+/**
+ * V0.73 : ce que tu as retiré du voyage, pour toutes les versions du carnet à venir : un lieu (« Mae Salong ne fait plus
+ * partie du voyage », ou seulement un jour), ou un moment précis que la version du moment ne contient plus.
+ */
+export interface Gone { place?: string; title?: string; date?: string }
 /** Ce que ce module lit d'un voyage rangé (TripRecord). */
-export interface ProgramTrip { key: string; projectId?: string; start?: string; end?: string; importedAt?: string; days?: ProgramDay[]; edits?: ProgramEdit[] }
+export interface ProgramTrip { key: string; projectId?: string; start?: string; end?: string; importedAt?: string; days?: ProgramDay[]; edits?: ProgramEdit[]; gone?: Gone[] }
 
 const T = '(\\d{1,2})\\s?h\\s?([0-5]\\d)?(?!\\w)'
 const min = (h: string, m?: string) => +h * 60 + (m ? +m : 0)
@@ -204,6 +209,13 @@ export function tripOn<X extends ProgramTrip>(trips: X[], date: string): X | nul
     .sort((a, b) => Number(!!b.days?.some((d) => d.date === date)) - Number(!!a.days?.some((d) => d.date === date)) || (b.importedAt ?? '').localeCompare(a.importedAt ?? ''))[0] ?? null
 }
 
+const asWords = (s: string) => ` ${plain(s).replace(/[^a-z0-9]+/g, ' ').trim()} `
+/** Ce titre parle-t-il de ce lieu ? Le nom entier, pas un morceau de mot (« Pai » n'est pas dans « paiement »). */
+export const namesPlace = (title: string, place: string): boolean => asWords(place).trim() !== '' && asWords(title).includes(asWords(place))
+/** Le lieu retiré du voyage que ce titre nomme, s'il y en a un pour ce jour. */
+export const goneFor = (gone: Gone[] | undefined, title: string, date?: string): Gone | undefined =>
+  gone?.find((g) => g.place && (!g.date || g.date === date) && namesPlace(title, g.place))
+
 export interface DayMoment extends ProgramItem { id: string; edited?: boolean }
 
 /** Le programme d'une date, retouches comprises. */
@@ -222,21 +234,33 @@ export function tripProgram(trip: ProgramTrip, date: string): DayMoment[] {
     if (p) out.push({ ...apply(p, e), id: id(e.date, e.n), edited: true })
   }
   edits.filter((x) => x.n < 0 && x.date === date && !x.remove).forEach((e) => out.push({ start: e.start ?? 9 * 60, end: e.end ?? (e.start ?? 9 * 60) + 60, title: e.name ?? e.title, kind: 'soft', id: id(date, `a${-e.n}`), edited: true }))
-  return out.sort((a, b) => a.start - b.start)
+  // V0.73 : un lieu retiré du voyage ne revient pas, sauf un moment que tu as ajouté toi-même
+  return out.filter((p) => /:a\d+$/.test(p.id) || !goneFor(trip.gone, p.title, date)).sort((a, b) => a.start - b.start)
 }
 
-/** Une nouvelle version arrive : les retouches suivent leur moment (même jour, même titre) ; les autres sont rendues. */
-export function carryEdits(edits: ProgramEdit[], days: ProgramDay[]): { kept: ProgramEdit[]; lost: ProgramEdit[] } {
+/** Une nouvelle version arrive : les retouches suivent leur moment (même jour, même titre) ; les autres sont rendues.
+ * V0.73 : un moment retiré le reste, même si le carnet le décale de quelques jours ; s'il n'y est plus, `gone` s'en souvient. */
+export function carryEdits(edits: ProgramEdit[], days: ProgramDay[], was: Gone[] = []): { kept: ProgramEdit[]; lost: ProgramEdit[]; gone: Gone[] } {
   const kept: ProgramEdit[] = []
   const lost: ProgramEdit[] = []
+  const gone: Gone[] = was.filter((g) => !g.title)
+  const removed = [...edits.filter((e) => e.remove && e.n >= 0), ...was.filter((g) => g.title && g.date).map((g): ProgramEdit => ({ date: g.date!, n: 0, title: g.title!, remove: true }))]
+  for (const e of removed) {
+    const found = days.flatMap((d) => dayProgram(d).flatMap((p, n) => (plain(p.title) === plain(e.title) && Math.abs(Date.parse(d.date) - Date.parse(e.date)) <= 3 * 864e5 ? [{ date: d.date, n }] : [])))
+    // Un titre qui revient plusieurs fois (« Déjeuner ») ne se suit que le même jour
+    const hit = found.find((x) => x.date === e.date) ?? (found.length === 1 ? found[0] : undefined)
+    if (hit && !kept.some((k) => k.date === hit.date && k.n === hit.n)) kept.push({ ...e, ...hit })
+    else if (!hit) gone.push({ title: e.title, date: e.date })
+  }
   for (const e of edits) {
     if (e.n < 0) { kept.push(e); continue }
+    if (e.remove) continue
     const day = days.find((d) => d.date === e.date)
     const n = day ? dayProgram(day).findIndex((p) => plain(p.title) === plain(e.title)) : -1
     if (n >= 0) kept.push({ ...e, n })
     else lost.push(e)
   }
-  return { kept, lost }
+  return { kept, lost, gone }
 }
 
 const clockOf = (m: number) => `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`
@@ -301,8 +325,27 @@ export function sameMoment(a: Pick<CalEvent, 'title' | 'start' | 'allDay'>, b: P
   return [...words(b.title)].some((x) => w.has(x))
 }
 
+/**
+ * V0.73 : le même trajet ou la même réservation, le même jour, mais à une autre heure (un billet et le carnet) : 10 min à
+ * 8 h d'écart. Un aller n'est pas son retour, et un seul mot en commun ne suffit qu'entre deux transports.
+ */
+export function disagrees(mine: CalEvent, guide: CalEvent): boolean {
+  if (mine.allDay || guide.program !== 'fixed' || new Date(mine.start).toDateString() !== new Date(guide.start).toDateString()) return false
+  const g = Math.abs(Date.parse(mine.start) - Date.parse(guide.start)) / 60_000
+  if (g < 10 || g > 8 * 60) return false
+  if (plain(mine.title).trim() === plain(guide.title).trim()) return true
+  const a = [...words(mine.title)]
+  const b = [...words(guide.title)]
+  const shared = a.filter((x) => b.includes(x) && !TRANSPORT.test(x))
+  if (shared.join() !== b.filter((x) => shared.includes(x)).join()) return false
+  return shared.length >= 2 || (shared.length === 1 && isTransport(mine.title) && isTransport(guide.title))
+}
+
 /** Agenda complet : les événements connus, plus le programme du voyage qui n'y est pas déjà. */
 export function withProgram(events: CalEvent[], trips: ProgramTrip[]): CalEvent[] {
   const prog = programEvents(trips)
-  return prog.length ? [...events, ...prog.filter((p) => !events.some((e) => sameMoment(e, p)))] : events
+  if (!prog.length) return events
+  // V0.73 : le billet passe devant l'heure du carnet, sauf s'il correspond déjà à un autre moment
+  const loose = events.filter((e) => !e.allDay && !prog.some((p) => sameMoment(e, p)))
+  return [...events, ...prog.filter((p) => !events.some((e) => sameMoment(e, p)) && !loose.some((e) => disagrees(e, p)))]
 }

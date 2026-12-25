@@ -2,6 +2,17 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.73 : le Calendrier tient tes décisions
+
+- **Une étape retirée le reste.** « Mae Salong ne fait plus partie du voyage », « on ne va plus à Pai », « enlève Chiang Rai du 27 décembre du voyage » : le programme, le Calendrier et les tâches nées du guide l'oublient, et les prochaines versions du guide ne la remettent pas (Jarvis le dit). Un billet n'est jamais retiré sans te demander. « Remets Mae Salong dans le voyage » la fait revenir.
+- **Un moment retiré** (« enlève le massage ») le reste aussi d'une version à l'autre, même décalé de trois jours au plus. Un trajet effacé à la main dans l'app Calendrier n'est pas remis.
+- **Un début et une fin, toujours.** La journée entière est réservée aux villes (« 📍 Bangkok »), aux anniversaires, et à ce que tu dis « toute la journée ». Sans heure, Jarvis te la demande ; pour un document, il l'estime et l'écrit (« à vérifier »).
+- **Billet et guide en désaccord.** Le billet gagne, le programme n'affiche plus que lui, et Jarvis demande « Quelle heure est la bonne ? ».
+- **Visites et repas** dans un calendrier « Voyage » à part ([mode d'emploi](CALENDRIER.md#visites-et-repas-du-voyage-v073)).
+- **Rappel à l'arrivée** : si le trajet change d'heure, le rappel suit. Celui que tu as déplacé toi-même est laissé.
+
+Code : `tripPlace.ts`, `eventTime.ts`, `tripMirror.ts`, `tripDiff.ts` (`clashAsk`), `arrival.ts` (`followArrivals`).
+
 ## V0.72 : Jarvis cherche dans les documents
 
 - **Chaque document est coupé en passages, avec leur page**, dès son arrivée, sur l'iPhone (`src/domain/docIndex.ts`). Sa fiche dit où il en est : « 38 pages, 142 passages : Jarvis cherche dedans ».
