@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Task } from '../db/types'
 import { selectForExport, buildExportPacket } from '../bridge/remindersBridge'
 import { prepareExport } from '../bridge/bridgeService'
-import { barkKind, newBarkSecret, planBark, setBarkPrefs, getBarkPrefs } from './bark'
+import { barkKind, silentInReminders, splitTitle, newBarkSecret, planBark, setBarkPrefs, getBarkPrefs } from './bark'
 import { schedulePushes } from './push'
 import * as A from './actions'
 import { flushOnHide } from '../bridge/mailbox'
@@ -22,8 +22,8 @@ describe('V0.66 : relances confiées à Bark', () => {
   it('prévoit la relance à l’heure, puis le second rappel ; rien pour une tâche faite', () => {
     const t = task({ id: 'v', title: 'Visa', importance: 3, urgency: 3, dueAt: iso(24, 15), followUpMin: 10 })
     expect(planBark([t], [], NOW)).toMatchObject([
-      { at: iso(24, 15), title: 'Visa', body: 'Critique · Immédiat', bark: 'critique' },
-      { at: iso(24, 15, 10), title: 'Relance : Visa', bark: 'critique' },
+      { at: iso(24, 15), title: 'Visa', body: '', bark: 'critique', vol: 7 },
+      { at: iso(24, 15, 10), title: 'Visa', body: 'Relance', bark: 'critique' },
     ])
     expect(planBark([{ ...t, status: 'done', remindersHash: 'x' }], [], NOW)).toEqual([])
   })
@@ -78,7 +78,7 @@ describe('V0.67 : aucune relance perdue', () => {
   it('critique sans date, ou en retard : resonne à 9 h, 14 h et 19 h ; urgente : à 9 h', () => {
     const crit = task({ importance: 3, urgency: 3 })
     expect(at(crit).slice(0, 3)).toEqual([`${iso(24, 14)}|urgente`, `${iso(24, 19)}|urgente`, `${iso(25, 9)}|urgente`])
-    expect(planBark([{ ...crit, dueAt: iso(24, 8) }], [], NOW)[0].body).toMatch(/^En retard · /)
+    expect(planBark([{ ...crit, dueAt: iso(24, 8) }], [], NOW)[0].body).toBe('En retard')
     expect(at(task({ urgency: 2 }))).toEqual([25, 26, 27].map((d) => `${iso(d, 9)}|urgente`))
     expect(at(task({ dueAt: iso(23, 9) }))[0]).toBe(`${iso(25, 9)}|rappel`)
   })
@@ -98,5 +98,30 @@ describe('V0.67 : aucune relance perdue', () => {
     const urls = f.mock.calls.map((c) => String(c[0]))
     expect(urls.some((u) => u.includes('/push/schedule'))).toBe(true)
     expect(urls.some((u) => u.includes('/box/to-reminders'))).toBe(true)
+  })
+})
+
+describe('V0.70 : notifications lisibles, sans doublon', () => {
+  it('un titre long passe à la ligne au lieu d’être coupé', () => {
+    expect(splitTitle('Appeler la banque')).toEqual(['Appeler la banque', ''])
+    expect(splitTitle('Demander des informations complémentaires à l’agence')).toEqual(['Demander des informations…', '…complémentaires à l’agence'])
+    expect(splitTitle('Réserver le bateau lent pour la descente du Mékong')).toEqual(['Réserver le bateau lent…', '…pour la descente du Mékong'])
+    const p = { id: 'p', name: 'Maldives' } as never
+    expect(planBark([task({ title: 'Demander des informations complémentaires', importance: 3, urgency: 3, projectId: 'p', dueAt: iso(24, 15) })], [p], NOW, 'coupe')[0])
+      .toMatchObject({ title: 'Demander des informations…', body: '…complémentaires\nMaldives', vol: 0 })
+  })
+
+  it('« demain » se compte depuis le jour où la relance sonne', () => {
+    const plan = planBark([task({ importance: 2, hardDeadline: iso(27, 18) })], [], NOW)
+    expect(plan.find((i) => i.at === iso(26, 9))!.body).toContain('Limite demain 18:00')
+    expect(plan.find((i) => i.at === iso(27, 9))!.body).toContain('Limite aujourd\'hui 18:00')
+  })
+
+  it('Rappels se tait aussi pour les critiques, pas pour les alarmes', async () => {
+    await setBarkPrefs({ on: true, mute: true })
+    const silent = (await silentInReminders())!
+    expect(silent(task({ importance: 3, urgency: 3 }))).toBe(true)
+    expect(silent(task({ alarm: true }))).toBe(false)
+    await setBarkPrefs({ on: false })
   })
 })

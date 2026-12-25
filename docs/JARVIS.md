@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.70 : des notifications lisibles, sans doublon
+
+- **Rappels se tait aussi pour les tâches critiques.** Il garde la liste ; seules les alarmes y sonnent encore. Décocher « Rappels ne sonne plus en double » rend le secours sans réseau.
+- **Un titre long n'est plus coupé** : le début en gras, la suite juste dessous. Le texte ne répète plus « Importante · Immédiat », que l'icône dit déjà ; il garde le projet, le retard, la date limite et la personne attendue.
+- **Son des critiques** : Fort, Doux ou Coupé (Réglages › Notifications › Relances urgentes).
+
 ## V0.69 : une seule date, limite en option
 
 - **La fiche d'une tâche montre une date**, celle où elle revient et sonne. « + Ajouter une date limite » n'apparaît qu'en petit dessous ; « avant vendredi » dit à Jarvis la remplit toujours. La fenêtre ne se règle plus dans la fiche ; une tâche qui en a déjà une la garde, et peut la perdre d'un ✕.

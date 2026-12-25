@@ -64,7 +64,7 @@ export function BarkCard() {
     void syncNow()
     return s.cipher === 'ok' ? 'Relances confiées à Bark, chiffrées.' : 'Relances confiées à Bark, sans leur titre : ajoute BARK_SECRET pour les lire.'
   })
-  const essay = (kind: BarkKind) => run(async (cfg) => ((await testBark(cfg, kind)) ? `Essai « ${BARK_LABELS[kind].label} » envoyé` : 'Bark a refusé l’essai : vérifie BARK_KEY dans Cloudflare.'))
+  const essay = (kind: BarkKind) => run(async (cfg) => ((await testBark(cfg, kind, false, prefs.crit)) ? `Essai « ${BARK_LABELS[kind].label} » envoyé` : 'Bark a refusé l’essai : vérifie BARK_KEY dans Cloudflare.'))
   const later = () => run(async (cfg) => ((await testBark(cfg, 'urgente', true)) ? 'Verrouille l’iPhone : la relance arrive dans 1 à 2 minutes.' : 'Essai refusé : vérifie BARK_KEY dans Cloudflare.'))
   const secret = async () => {
     const key = newBarkSecret()
@@ -84,15 +84,23 @@ export function BarkCard() {
       {prefs.on && <Button className="w-full" disabled={busy} onClick={() => void later()}>Essayer une vraie relance (1 min)</Button>}
       {prefs.on && (
         <label className="flex min-h-[48px] items-center gap-3">
-          <span className="flex-1"><span className="text-[14.5px]">Rappels ne sonne plus en double</span><span className="block text-[12.5px] text-ink-3">Sauf critiques et alarmes, en secours. Demande Cockpit Sync V0.24.</span></span>
+          <span className="flex-1"><span className="text-[14.5px]">Rappels ne sonne plus en double</span><span className="block text-[12.5px] text-ink-3">Rappels garde la liste. Seules les alarmes sonnent aux deux endroits.</span></span>
           <input type="checkbox" className="h-5 w-5 accent-[var(--c-accent)]" checked={prefs.mute} onChange={() => void setBarkPrefs({ mute: !prefs.mute }).then(() => syncNow())} />
         </label>
+      )}
+      {prefs.on && (
+        <div role="radiogroup" aria-label="Son des critiques" className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 text-[14.5px]">Son des critiques</span>
+          {([['fort', 'Fort'], ['doux', 'Doux'], ['coupe', 'Coupé']] as const).map(([k, l]) => (
+            <Button key={k} role="radio" aria-checked={prefs.crit === k} variant={prefs.crit === k ? 'tinted' : 'soft'} onClick={() => void setBarkPrefs({ crit: k }).then(() => syncNow())}>{l}</Button>
+          ))}
+        </div>
       )}
       <ul className="divide-y divide-line" aria-label="Essayer chaque relance">
         {(Object.keys(BARK_LABELS) as BarkKind[]).map((k) => (
           <li key={k} className="flex min-h-[52px] items-center gap-3 py-1.5">
             <img src={`${import.meta.env.BASE_URL}notif/${k}.png`} alt="" width={32} height={32} className="rounded-full" />
-            <span className="min-w-0 flex-1"><span className="text-[14.5px]">{BARK_LABELS[k].label}</span><span className="block text-[12.5px] text-ink-3">{BARK_LABELS[k].hint}</span></span>
+            <span className="min-w-0 flex-1"><span className="text-[14.5px]">{BARK_LABELS[k].label}</span><span className="block text-[12.5px] text-ink-3">{k === 'critique' && prefs.crit === 'coupe' ? 's’affiche partout, sans son' : BARK_LABELS[k].hint}</span></span>
             <Button variant="ghost" disabled={busy} aria-label={`Essayer : ${BARK_LABELS[k].label}`} onClick={() => void essay(k)}>Essayer</Button>
           </li>
         ))}

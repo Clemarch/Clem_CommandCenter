@@ -1,7 +1,7 @@
 /**
  * Relances par Bark (V0.66) : l'app gratuite Bark sait sonner en silencieux et traverser les modes Concentration,
  * ce qu'une app web ne peut pas faire. Le Cockpit calcule les relances, le Worker les confie à Bark à l'heure dite.
- * Rappels garde la liste ; seules les tâches critiques et les alarmes y sonnent encore, en secours (sans réseau, par exemple).
+ * Rappels garde la liste ; depuis la V0.70, seules les alarmes y sonnent encore (elles servent aussi à l'app Horloge).
  */
 import { relDay } from '../lib/format'
 import { limitAlertsAhead } from './rules/limit'
@@ -9,7 +9,7 @@ import { addDays, addMinutes, startOfDay } from 'date-fns'
 import type { Project, Task } from '../db/types'
 import { selectForExport } from '../bridge/remindersBridge'
 import { getMeta, setMeta } from './actions'
-import { IMPORTANCE_LABELS, URGENCY_LABELS, isCritical, isImportant, isUrgent } from './rules/matrix'
+import { isCritical, isImportant, isUrgent } from './rules/matrix'
 import type { PushItem } from './push'
 
 /** Mêmes noms que dans worker/bark.js et public/notif/. */
@@ -24,9 +24,12 @@ export const BARK_LABELS: Record<BarkKind, { label: string; hint: string }> = {
   fil: { label: 'Fil continu', hint: 'un fil à reprendre' },
 }
 
-/** `mute` : Rappels ne sonne plus pour ce que Bark annonce déjà (sauf critiques et alarmes). */
-export interface BarkPrefs { on: boolean; mute: boolean }
-export const BARK_DEFAULT: BarkPrefs = { on: false, mute: true }
+/** V0.70 : volume d'une critique. « Coupé » : elle s'affiche partout, même en Ne pas déranger, mais sans son. */
+export type CritSound = 'fort' | 'doux' | 'coupe'
+export const CRIT_VOLUME: Record<CritSound, number> = { fort: 7, doux: 3, coupe: 0 }
+/** `mute` : Rappels ne sonne plus pour ce que Bark annonce déjà (sauf alarmes). */
+export interface BarkPrefs { on: boolean; mute: boolean; crit: CritSound }
+export const BARK_DEFAULT: BarkPrefs = { on: false, mute: true, crit: 'fort' }
 export async function getBarkPrefs(): Promise<BarkPrefs> { return { ...BARK_DEFAULT, ...((await getMeta<Partial<BarkPrefs>>('barkPrefs')) ?? {}) } }
 export async function setBarkPrefs(p: Partial<BarkPrefs>): Promise<void> { await setMeta('barkPrefs', { ...(await getBarkPrefs()), ...p }); await setMeta('pushHash', '') }
 
@@ -43,7 +46,7 @@ const LOUD: BarkKind[] = ['critique', 'alarme']
 /** Ce que Rappels garde sans sonner ; rien si Bark est coupé. */
 export async function silentInReminders(): Promise<((t: Task) => boolean) | undefined> {
   const p = await getBarkPrefs()
-  return p.on && p.mute ? (t) => !LOUD.includes(barkKind(t)) : undefined
+  return p.on && p.mute ? (t) => barkKind(t) !== 'alarme' : undefined
 }
 
 const HORIZON_D = 30
@@ -54,8 +57,20 @@ const MAX = 60
 /** Trois relances calmes ou plus à la même minute (les tâches importantes de 9 h) n'en font qu'une. */
 const BUNDLE: Partial<Record<BarkKind, string>> = { urgente: 'tâches urgentes en attente', importante: 'tâches importantes', rappel: 'rappels', attente: 'personnes à relancer', fil: 'fils à reprendre' }
 
+/** iOS impose la taille du titre et le coupe à une ligne, vers 33 caractères. */
+const TITLE_MAX = 30
+const DANGLING = /\s+(?:à|au|aux|avec|chez|dans|de|des|du|en|et|la|le|les|ou|par|pour|sur|un|une)$/i
+/** V0.70 : un titre long passe à la ligne au lieu d'être coupé : le début en gras, la suite en tête du texte. */
+export function splitTitle(title: string): [string, string] {
+  if (title.length <= TITLE_MAX) return [title, '']
+  const at = title.lastIndexOf(' ', TITLE_MAX)
+  if (at < 12) return [title, '']
+  const start = title.slice(0, at).replace(DANGLING, '')
+  return [`${start}…`, `…${title.slice(start.length).trim()}`]
+}
+
 /** Les relances à venir, aux mêmes heures que dans Rappels (fonction pure, testée). */
-export function planBark(tasks: Task[], projects: Project[], now: Date): PushItem[] {
+export function planBark(tasks: Task[], projects: Project[], now: Date, crit: CritSound = 'fort'): PushItem[] {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const names = new Map(projects.map((p) => [p.id, `${p.emoji ? `${p.emoji} ` : ''}${p.name}`]))
   const until = addDays(now, HORIZON_D)
@@ -64,11 +79,12 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
     const t = byId.get(r.ccid.replace(/\.s\d+$/, ''))
     if (r.done || !t) continue
     const kind = barkKind(t)
-    const levels = kind === 'fil' ? 'Fil continu' : `${IMPORTANCE_LABELS[t.importance]} · ${URGENCY_LABELS[t.urgency]}`
-    const body = [t.waitingOn ? `En attente de ${t.waitingOn.who}` : '', levels, t.hardDeadline ? `Limite ${relDay(t.hardDeadline, now)}` : '', t.projectId ? names.get(t.projectId) ?? '' : ''].filter(Boolean).join(' · ')
-    const add = (at: Date, title: string) => {
+    // L'icône dit déjà le genre : le texte garde ce qu'elle ne dit pas
+    // « Limite demain » se compte depuis le jour où la relance sonne, pas depuis celui où elle est préparée
+    const bodyAt = (at: Date) => [t.waitingOn ? `En attente de ${t.waitingOn.who}` : '', t.hardDeadline ? `Limite ${relDay(t.hardDeadline, at)}` : '', t.projectId ? names.get(t.projectId) ?? '' : ''].filter(Boolean).join(' · ')
+    const add = (at: Date, note = '') => {
       const id = `task:${r.ccid}@${at.toISOString()}`
-      if (at > now && at <= until && !all.some((x) => x.id === id || x.id === id.replace('task:', 'late:'))) all.push({ id, at, kind, title, body })
+      if (at > now && at <= until && !all.some((x) => x.id === id || x.id === id.replace('task:', 'late:'))) all.push({ id, at, kind, title: r.title, body: [note, bodyAt(at)].filter(Boolean).join(' · ') })
     }
     if (kind !== 'fil' && (!r.dueAt || new Date(r.dueAt) <= now)) {
       // Seule l'heure prévue sonne en silencieux : les rappels d'une tâche en retard restent « time sensitive »
@@ -76,21 +92,21 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
       for (let d = 0; d <= LATE_DAYS; d++) for (const h of loud ? LATE_HOURS.critique : LATE_HOURS.autre) {
         const day = addDays(startOfDay(now), d)
         const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h)
-        if (at > now) all.push({ id: `late:${r.ccid}@${at.toISOString()}`, at, kind: loud ? 'urgente' : kind, title: r.title, body: `${r.dueAt && t.dueAt ? 'En retard' : 'Toujours à faire'} · ${body}`, late: true })
+        if (at > now) all.push({ id: `late:${r.ccid}@${at.toISOString()}`, at, kind: loud ? 'urgente' : kind, title: r.title, body: [r.dueAt && t.dueAt ? 'En retard' : 'Toujours à faire', bodyAt(at)].filter(Boolean).join(' · '), late: true })
       }
       // La relance « x min après » d'une heure à peine passée reste due
-      if (r.dueAt && t.followUpMin && t.followUpMin > 0) add(addMinutes(new Date(r.dueAt), Math.round(t.followUpMin)), `Relance : ${r.title}`)
-      for (const d of limitAlertsAhead(t, now)) add(d, r.title)
+      if (r.dueAt && t.followUpMin && t.followUpMin > 0) add(addMinutes(new Date(r.dueAt), Math.round(t.followUpMin)), 'Relance')
+      for (const d of limitAlertsAhead(t, now)) add(d)
       continue
     }
     if (!r.dueAt) continue
     const at = new Date(r.dueAt)
-    add(at, r.title)
-    if (t.followUpMin && t.followUpMin > 0) add(addMinutes(at, Math.round(t.followUpMin)), `Relance : ${r.title}`)
+    add(at)
+    if (t.followUpMin && t.followUpMin > 0) add(addMinutes(at, Math.round(t.followUpMin)), 'Relance')
     // Fils et tâches importantes sans heure : la relance revient les deux jours suivants, même sans ouvrir le Cockpit
-    if (kind === 'fil' || (!t.dueAt && isImportant(t) && !isUrgent(t))) for (const d of [1, 2]) add(addDays(at, d), r.title)
+    if (kind === 'fil' || (!t.dueAt && isImportant(t) && !isUrgent(t))) for (const d of [1, 2]) add(addDays(at, d))
     // V0.69 : une date limite sonne aussi avant l'heure, même sans rouvrir le Cockpit
-    if (kind !== 'fil') for (const d of limitAlertsAhead(t, now)) add(d, r.title)
+    if (kind !== 'fil') for (const d of limitAlertsAhead(t, now)) add(d)
   }
   const groups = new Map<string, typeof all>()
   for (const a of all) {
@@ -99,7 +115,10 @@ export function planBark(tasks: Task[], projects: Project[], now: Date): PushIte
   }
   const out: PushItem[] = []
   for (const [key, g] of groups) {
-    if (g.length < 3) out.push(...g.map((a) => ({ id: a.id, at: a.at.toISOString(), title: a.title, body: a.body, bark: a.kind })))
+    if (g.length < 3) out.push(...g.map((a) => {
+      const [title, rest] = splitTitle(a.title)
+      return { id: a.id, at: a.at.toISOString(), title, body: [rest, a.body].filter(Boolean).join('\n'), bark: a.kind, ...(a.kind === 'critique' ? { vol: CRIT_VOLUME[crit] } : {}) }
+    }))
     else out.push({ id: `tasks:${key}`, at: g[0].at.toISOString(), title: `${g.length} ${BUNDLE[g[0].kind]}`, body: `${g.slice(0, 5).map((a) => `• ${a.title}`).join('\n')}${g.length > 5 ? `\n… et ${g.length - 5} de plus` : ''}`, bark: g[0].kind })
   }
   return out.sort((a, b) => a.at.localeCompare(b.at)).slice(0, MAX)
@@ -118,8 +137,8 @@ export async function barkStatus(cfg: Cfg): Promise<BarkState | null> {
 }
 
 /** `later` : l'essai attend une minute dans la file du serveur, comme une vraie relance. */
-export async function testBark(cfg: Cfg, kind: BarkKind, later = false): Promise<boolean> {
-  const r = await fetch(`${cfg.url}/push/bark`, { method: 'POST', headers: head(cfg), body: JSON.stringify({ kind, later }) })
+export async function testBark(cfg: Cfg, kind: BarkKind, later = false, crit: CritSound = 'fort'): Promise<boolean> {
+  const r = await fetch(`${cfg.url}/push/bark`, { method: 'POST', headers: head(cfg), body: JSON.stringify({ kind, later, ...(kind === 'critique' ? { vol: CRIT_VOLUME[crit] } : {}) }) })
   return r.ok && ((await r.json()) as { ok: boolean }).ok
 }
 

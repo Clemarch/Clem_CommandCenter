@@ -13,7 +13,7 @@ import type { Project, Task } from '../db/types'
 import type { BarkKind } from './bark'
 import { debriefPrefix, isMeetingLike } from './debrief'
 
-export interface PushItem { id: string; at: string; title: string; body: string; url?: string; /** V0.66 : genre de relance, confiée à Bark */ bark?: BarkKind }
+export interface PushItem { id: string; at: string; title: string; body: string; url?: string; /** V0.66 : genre de relance, confiée à Bark */ bark?: BarkKind; /** V0.70 : volume d'une critique, 0 à 10 */ vol?: number }
 export interface PushPrefs { on: boolean; briefing: boolean; digest: boolean; conflicts: boolean; projects: boolean; /** V0.49 : compte rendu 5 min après une réunion */ debrief: boolean }
 export const PUSH_DEFAULT: PushPrefs = { on: false, briefing: true, digest: true, conflicts: true, projects: true, debrief: true }
 /** Fin de projet : prévenir 3 jours avant (9h), puis le bilan le lendemain de la fin (10h). */
@@ -140,7 +140,7 @@ async function depositPushes(cfg: { url: string; token: string }, now: Date, fet
     digest: (kind, at) => (kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, at) : D.eveningDigest({ tasks, events, resolutions, entries }, at)).text.replace(/^(Bonjour|Bilan du jour)\.\s*/, ''),
     conflicts: (at) => replanConflicts(tasks, events.filter((e) => !e.id.startsWith('deep:')), at).map((m) => ({ taskId: m.taskId, title: m.title, from: m.from, why: m.why })),
   }, prefs, from)
-  const items = [...web, ...(bark.on ? B0.planBark(tasks, projects, from) : [])]
+  const items = [...web, ...(bark.on ? B0.planBark(tasks, projects, from, bark.crit) : [])]
   const hash = JSON.stringify(items)
   if (hash === (await getMeta<string>('pushHash'))) return items.length
   const body = JSON.stringify({ items, ...(bark.on ? {} : { keepBark: true }) })
