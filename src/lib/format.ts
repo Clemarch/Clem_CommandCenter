@@ -1,13 +1,13 @@
-import { format, formatDistanceToNowStrict, isToday, isTomorrow, isYesterday, differenceInCalendarDays } from 'date-fns'
+import { format, formatDistanceToNowStrict, differenceInCalendarDays } from 'date-fns'
 import { fr } from 'date-fns/locale'
 
 export function relDay(iso: string, now = new Date()): string {
   const d = new Date(iso)
   const hm = format(d, 'HH:mm')
-  if (isToday(d)) return `aujourd'hui ${hm}`
-  if (isTomorrow(d)) return `demain ${hm}`
-  if (isYesterday(d)) return `hier ${hm}`
   const diff = differenceInCalendarDays(d, now)
+  if (diff === 0) return `aujourd'hui ${hm}`
+  if (diff === 1) return `demain ${hm}`
+  if (diff === -1) return `hier ${hm}`
   if (diff > 0 && diff < 7) return `${format(d, 'EEEE', { locale: fr })} ${hm}`
   return format(d, 'd MMM', { locale: fr })
 }

@@ -50,7 +50,7 @@ Dans les réglages iOS › Notifications › **Bark**, laisse **Time Sensitive N
 
 ## 6. Éviter les doublons avec Rappels
 
-Recolle **Cockpit Sync V0.24** dans Scriptable (`scriptable/Cockpit Sync.js`). Rappels garde alors tes tâches sans les faire sonner, sauf les critiques et les alarmes, qui sonnent aussi dans Rappels en secours. Avec l'ancien script, tout marche, mais chaque relance arrive deux fois.
+Recolle **Cockpit Sync V0.24** dans Scriptable (`scriptable/Cockpit Sync.js`). Rappels garde alors tes tâches sans les faire sonner, sauf les alarmes, qui servent aussi à l'app Horloge. Depuis la V0.70, les critiques ne sonnent donc plus que par Bark, qui a besoin de réseau : décoche **Rappels ne sonne plus en double** avant une journée sans connexion. Avec l'ancien script, tout marche, mais chaque relance arrive deux fois.
 
 ## Les sept genres
 
@@ -69,6 +69,12 @@ Pour changer un son ou une insistance : `BARK_KINDS` dans `worker/bark.js`. iOS 
 ## Tâche en retard ou critique sans date
 
 Elle resonne jusqu'à ce qu'elle soit faite : 9 h, 14 h et 19 h pour une critique ou une alarme, 9 h pour les autres. Ces rappels traversent les modes Concentration, mais ne sonnent pas en silencieux. Ils sont prévus trois jours à l'avance ; ouvrir le Cockpit les prolonge.
+
+## Son, taille et place à l'écran (V0.70)
+
+- **Son des critiques** : Fort, Doux ou Coupé, au même endroit que les essais. Coupé, une critique s'affiche même en Ne pas déranger, sans son. Les alarmes sonnent toujours.
+- **Titre** : iOS impose sa taille et le coupe à une ligne. Un titre long continue donc dans le texte, en dessous. Pour tout agrandir : réglages iOS › Display & Brightness › Text Size.
+- **Rester à l'écran** : après un déverrouillage, iOS range d'ordinaire les notifications dans le Notification Centre. Réglages iOS › Notifications › Bark › Banner Style › **Persistent** garde la bannière jusqu'à ce que tu la touches quand l'iPhone est déverrouillé.
 
 ## À savoir
 

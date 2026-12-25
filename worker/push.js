@@ -14,7 +14,7 @@
  * V0.66 : un élément avec `bark: <genre>` part par Bark (voir bark.js), ou par ici si Bark ne répond pas.
  */
 
-import { BARK_KINDS, barkCipher, barkTarget, sendBark } from './bark.js'
+import { BARK_KINDS, barkCipher, barkTarget, sendBark, volOf } from './bark.js'
 
 const enc = new TextEncoder()
 
@@ -176,7 +176,7 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
     for (const it of items) {
       const due = new Date(it?.at)
       if (!it?.id || !it?.title || Number.isNaN(due.getTime())) continue
-      const msg = { title: String(it.title).slice(0, 120), body: String(it.body ?? '').slice(0, 600), url: String(it.url ?? '').slice(0, 300), tag: String(it.id).slice(0, 120), ...(BARK_KINDS[it.bark] ? { bark: it.bark } : {}) }
+      const msg = { title: String(it.title).slice(0, 120), body: String(it.body ?? '').slice(0, 600), url: String(it.url ?? '').slice(0, 300), tag: String(it.id).slice(0, 120), ...(BARK_KINDS[it.bark] ? { bark: it.bark, ...volOf(it.vol) } : {}) }
       // Une notification déjà partie ne repart pas (même id)
       await env.DB.prepare('INSERT OR IGNORE INTO push_queue (id, due, body, sent) VALUES (?, ?, ?, 0)').bind(String(it.id).slice(0, 120), due.toISOString(), JSON.stringify(msg)).run()
       n++
@@ -189,11 +189,11 @@ export async function handlePush(request, env, path, cors, fetchImpl = fetch) {
     if (input?.later) {
       if (!barkTarget(env)) return json({ ok: false }, 200, cors)
       const at = new Date(Date.now() + 60_000).toISOString()
-      const msg = { title, body: 'Partie toute seule du serveur, comme une vraie relance.', tag: `${TRIAL}${at}`, bark: kind }
+      const msg = { title, body: 'Partie toute seule du serveur, comme une vraie relance.', tag: `${TRIAL}${at}`, bark: kind, ...volOf(input.vol) }
       await env.DB.prepare('INSERT OR IGNORE INTO push_queue (id, due, body, sent) VALUES (?, ?, ?, 0)').bind(msg.tag, at, JSON.stringify(msg)).run()
       return json({ ok: true, at }, 200, cors)
     }
-    const ok = await sendBark(env, { title, body: 'Voilà à quoi ressemblera cette relance.' }, kind, fetchImpl)
+    const ok = await sendBark(env, { title, body: 'Voilà à quoi ressemblera cette relance.', ...volOf(input?.vol) }, kind, fetchImpl)
     return json({ ok }, 200, cors)
   }
   if (path === '/push/test') {

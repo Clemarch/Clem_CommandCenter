@@ -78,6 +78,16 @@ describe('V0.66 : relances par Bark', () => {
     for (const k of Object.values(BARK_KINDS) as Array<{ level: string }>) expect(['timeSensitive', 'critical']).toContain(k.level)
   })
 
+  it('V0.70 : le volume choisi vaut pour les critiques seulement ; une valeur fausse est ignorée', async () => {
+    const { env, call } = await setup({ BARK_KEY: 'CLE123', BARK_SECRET: SECRET })
+    const at = new Date(Date.now() - 1000).toISOString()
+    await call('/push/schedule', { items: [{ ...due(), id: 'a', vol: 0 }, { ...due(), id: 'b', vol: 99 }, { id: 'c', at, title: 'T', bark: 'urgente', vol: 0 }] })
+    const f = vi.fn(async (_u: string, _i: RequestInit) => Response.json({ code: 200 }))
+    await runDuePushes(env, new Date(), f)
+    const inner = f.mock.calls.map((c) => open(JSON.parse(String(c[1].body))))
+    expect(inner.map((m) => m.volume).sort()).toEqual(['0', '7', undefined])
+  })
+
   it('V0.67 : refusée partout, la relance repart à la minute suivante', async () => {
     const { env, call } = await setup({ BARK_KEY: 'CLE123' })
     await call('/push/schedule', { items: [due()] })

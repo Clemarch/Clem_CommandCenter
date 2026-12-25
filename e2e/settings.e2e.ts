@@ -55,6 +55,8 @@ test('Réglages : activer les relances par Bark et en essayer une', async ({ pag
   await expect(page.getByRole('status')).toHaveText('Relances confiées à Bark, chiffrées.')
   await expect(page.getByRole('checkbox', { name: /Rappels ne sonne plus/ })).toBeChecked()
   await expect(page.getByRole('list', { name: 'État des relances' })).toContainText(/Prochaine relance : .*24.* · 4 prévues/)
+  await page.getByRole('radio', { name: 'Coupé' }).click()
+  await expect(page.getByRole('radio', { name: 'Coupé' })).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Essayer : Critique' }).click()
   await expect(page.getByRole('status')).toHaveText('Essai « Critique » envoyé')
   expect(sent).toEqual(['critique'])

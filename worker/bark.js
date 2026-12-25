@@ -24,6 +24,9 @@ export const BARK_KINDS = {
   fil: { label: 'Fil continu', group: 'Fils', level: 'timeSensitive', sound: 'birdsong' },
 }
 
+/** Volume accepté par Bark : 0 à 10, sinon celui du genre. */
+export const volOf = (v) => (Number.isInteger(v) && v >= 0 && v <= 10 ? { vol: v } : {})
+
 /** Clé seule, ou adresse copiée telle quelle depuis Bark (« https://api.day.app/CLÉ/… »). */
 export function barkTarget(env) {
   const raw = String(env.BARK_KEY ?? '').trim()
@@ -57,7 +60,8 @@ export async function sendBark(env, msg, kind, fetchImpl = fetch) {
   const style = BARK_KINDS[kind]
   if (!to || !style) return false
   const { label, ...alert } = style
-  const look = { ...alert, icon: `${ICONS}${kind}.png` }
+  // V0.70 : volume choisi dans le Cockpit ; 0 = la critique s'affiche partout, sans son
+  const look = { ...alert, ...(style.level === 'critical' && msg.vol !== undefined ? { volume: String(msg.vol) } : {}), icon: `${ICONS}${kind}.png` }
   // En clair : seulement de quoi sonner. Le titre et le détail partent chiffrés, ou ne partent pas.
   const body = barkCipher(env) === 'ok'
     ? { ...look, ...(await barkEncrypt({ ...look, title: msg.title, body: msg.body || label }, env)) }
