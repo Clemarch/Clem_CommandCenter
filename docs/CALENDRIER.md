@@ -21,7 +21,7 @@ Tes calendriers apparaissent après le premier passage du script. Seuls ceux qui
 | --- | --- |
 | Billet d'avion en PDF › **Partager** › **Vers Cockpit** › « mets au calendrier » | L'événement « Vol Paris → Bangkok (AF166) », avec l'aéroport, le terminal et la référence. Plus deux tâches : **faire l'enregistrement en ligne** la veille, à l'heure du vol, et **partir pour l'aéroport** 2 h 30 avant, avec sonnerie. |
 | Capture d'une invitation › **Vers Cockpit** › « ajoute avec Inoushka » | L'événement dans le calendrier partagé, avec le lieu. Si l'invitation demande une réponse avant une date : une tâche « Répondre ». |
-| E-mail de réservation (hôtel, resto, train) › **Vers Cockpit** › « rendez-vous » ou « calendrier » | L'événement ; un hôtel prend toute la durée du séjour. Un train ajoute « partir pour la gare » 45 min avant. |
+| E-mail de réservation (hôtel, resto, train) › **Vers Cockpit** › « rendez-vous » ou « calendrier » | L'événement ; un hôtel donne son arrivée et son départ, à l'heure. Un train ajoute « partir pour la gare » 45 min avant. |
 | Jarvis : « ajoute à l'agenda dîner chez Paul samedi 20h » | Fait sans réseau. « de 14h à 16h », « pendant 2 h », « à Lyon » sont compris. |
 | Jarvis : « mets dans l'agenda partagé ciné vendredi 21h » | Dans le calendrier partagé. Marche aussi avec « avec Inoushka », « pour nous », ou le nom d'un calendrier. |
 
@@ -35,6 +35,15 @@ Sur l'accueil, la carte **Vers le calendrier** montre chaque événement captur�
 - un événement que tu as effacé à la main dans Calendrier n'est jamais recréé : la carte affiche « Pas ajouté : introuvable ».
 
 Le bouton **＋ Événement** de l'accueil crée un événement à la main.
+
+## Visites et repas du voyage (V0.73)
+
+Les trajets et les réservations vont dans ton calendrier habituel. Les visites et les repas du guide peuvent aller dans un calendrier à part, que tu masques quand tu veux.
+
+1. App **Calendrier** › **Calendriers** (en bas) › **Ajouter un calendrier** › nomme-le **Voyage**. Le Cockpit ne peut pas le créer lui-même : Scriptable ne sait créer que des listes de rappels.
+2. Lance **Cockpit Sync** une fois, puis ouvre le Cockpit : les 30 prochains jours s'y rangent au passage suivant du script. Le script n'a pas besoin d'être remplacé.
+
+Ils suivent le programme : retirés, déplacés ou renommés avec lui. Un moment déplacé dans l'app Calendrier déplace le programme. Si tu renommes le calendrier « Voyage », le Cockpit retire ces créneaux et s'arrête là.
 
 ## Tes tâches à heure fixe dans le Calendrier (V0.15)
 

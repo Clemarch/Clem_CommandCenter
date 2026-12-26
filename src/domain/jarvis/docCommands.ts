@@ -13,6 +13,8 @@ import { docType, readDoc, typeInWords } from '../docRead'
 import { docInWords, getCards, VERSION, listDocs, patchDoc, readMissing, renameDoc, type DocEntry } from '../docs'
 import { sameMoment } from '../program'
 import { programPhrase } from '../programEdit'
+import { usualMinutes, withHours } from '../eventTime'
+import { placePhrase } from '../tripPlace'
 import { arrivalReminder } from './arrival'
 import { findDate } from './dates'
 import type { JournalEntry } from './journal'
@@ -51,8 +53,8 @@ function commandOf(d: DocEntry, x: DocEntry['dates'][number]): Extract<Command, 
     }
   }
   const start = new Date(`${x.day}T${x.time ?? '00:00'}`)
-  const end = x.end && x.end > (x.time ?? '') ? new Date(`${x.day}T${x.end}`) : x.time ? new Date(start.getTime() + 60 * 60_000) : start
-  return { kind: 'event', title, start: start.toISOString(), end: end.toISOString(), ...(x.time ? {} : { allDay: true }), noAutoTasks: true, notes: [`Document : ${d.title}`, d.ref ? `Référence : ${d.ref}` : ''].filter(Boolean).join('\n') }
+  const end = x.end && x.end > (x.time ?? '') ? new Date(`${x.day}T${x.end}`) : x.time ? new Date(start.getTime() + usualMinutes(title) * 60_000) : start
+  return withHours({ kind: 'event', title, start: start.toISOString(), end: end.toISOString(), ...(x.time ? {} : { allDay: true }), noAutoTasks: true, notes: [`Document : ${d.title}`, d.ref ? `Référence : ${d.ref}` : ''].filter(Boolean).join('\n') })
 }
 
 /** Tout ce que le document a de daté et d'à venir, à cocher. Rien n'est ajouté sans accord, rien en double. */
@@ -73,7 +75,7 @@ export async function docProposal(id: string, now: Date = new Date()): Promise<J
     ? !tasks.some((t) => plain(t.title) === plain(c.title) && (t.status !== 'done' || t.hardDeadline?.slice(0, 10) === c.hardDeadline?.slice(0, 10)))
     : !events.some((e) => (c.allDay ? plain(e.title) === plain(c.title) && new Date(e.start).toDateString() === new Date(c.start).toDateString() : sameMoment(e, c))))).slice(0, 30)
   if (!list.length) return { ...base, ok: true, message: d.dates.some((x) => x.day >= today) ? `Les dates de « ${d.title} » sont déjà dans ton agenda et tes tâches.` : `Je n’ai pas trouvé de date à venir dans « ${d.title} ».` }
-  const lines = list.map(({ x, c }) => `${dayLabel(x.day)}${x.time ? `, ${clock(x.time)}${x.end ? ` à ${clock(x.end)}` : ''}` : ''} : ${c.title}${c.kind === 'task' ? ' (tâche, date limite)' : ''}`)
+  const lines = list.map(({ x, c }) => `${dayLabel(x.day)}${x.time ? `, ${clock(x.time)}${x.end ? ` à ${clock(x.end)}` : ''}` : c.kind === 'event' && !c.allDay ? `, vers ${clock(format(new Date(c.start), 'HH:mm'))} (heure à vérifier)` : ''} : ${c.title}${c.kind === 'task' ? ' (tâche, date limite)' : ''}`)
   const many = list.length > 1
   return {
     ...base, ok: true,
@@ -180,7 +182,7 @@ export async function localPhrase(text: string, ctx: Ctx, journal: JournalEntry[
     const d = docInWords(text, docs, threadNote(journal, focus, now))
     if (d) { const c = onDoc(t, text, d, ctx, about, now); if (c) return c }
   }
-  return (await arrivalReminder(text, now)) ?? programPhrase(text, ctx, now)
+  return (await arrivalReminder(text, now)) ?? (await placePhrase(text, now)) ?? programPhrase(text, ctx, now)
 }
 
 function onDoc(t: string, text: string, d: DocEntry, ctx: Ctx, about: boolean, now: Date): Command | null {

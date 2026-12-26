@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/schema'
 import { getCalendars, getTaskCal, setTaskCal, type CalInfo } from '../../domain/calendar'
+import { voyageCalendar } from '../../domain/tripMirror'
 import { Card, Toggle } from './SettingsUi'
 import { CalendarChips } from '../calendar/EventSheet'
 
@@ -30,6 +31,10 @@ export function CalendarSection() {
             <p className="mt-1.5 text-[12.5px] text-ink-3">Quand on parle d’Inoushka ou de « nous ».</p>
           </div>
         )}
+        <div>
+          <p className="mb-1 text-[15px]">Visites et repas du voyage</p>
+          <p className="text-[12.5px] text-ink-3">{voyageCalendar(cals) ? 'Ils vont dans ton calendrier « Voyage ». Tu peux le masquer dans l’app Calendrier.' : 'Crée un calendrier nommé « Voyage » dans l’app Calendrier : ils s’y rangent tout seuls, et tu peux le masquer.'}</p>
+        </div>
         <Toggle label="Me demander avant d’ajouter" checked={meta.ask} onChange={(v) => void db.meta.put({ key: 'calAsk', value: v })} />
         <Toggle label="Anniversaires et échéances" hint="Tirés de « Mon contexte »." checked={meta.life} onChange={(v) => void db.meta.put({ key: 'lifeCalendar', value: v })} />
         <Toggle label="Météo sur mes sorties" hint="Seul le lieu est envoyé (Open-Meteo)." checked={meta.weather} onChange={(v) => void db.meta.put({ key: 'weatherOn', value: v })} />

@@ -39,6 +39,13 @@ export function countriesIn(text: string): string[] {
   return RE.filter((c) => c.re.test(t)).map((c) => c.name)
 }
 
+const WHOLE = RE.map((c) => new RegExp(`^(?:${c.re.source})$`))
+/** V0.73 : ce texte n'est-il que le nom d'un pays, d'une ville ou d'une étape courante ? */
+export function isPlaceName(text: string): boolean {
+  const t = stripAccents(text.toLowerCase()).replace(/[-’']/g, ' ').replace(/\s+/g, ' ').trim()
+  return WHOLE.some((re) => re.test(t))
+}
+
 type Placed = Pick<Project, 'name' | 'stages' | 'also'>
 /** Les pays du projet : son nom, ses étapes, et ceux que tu as choisi d'y garder. Vide : le projet n'est pas lié à un pays. */
 export function projectCountries(p: Placed): string[] {

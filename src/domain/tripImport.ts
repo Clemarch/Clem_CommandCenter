@@ -8,7 +8,7 @@ import { applyMatrixRules } from './rules/matrix'
 import { UndoLog, type Undo } from './actions/undo'
 import { bestMatch } from './jarvis/parse'
 import { slug, type Trip, type TripDay } from './trip'
-import { carryEdits, diffDays, tripOn, type ProgramEdit } from './program'
+import { carryEdits, dayProgram, diffDays, goneFor, tripOn, type Gone, type ProgramEdit } from './program'
 
 export interface TripRecord {
   key: string
@@ -33,6 +33,8 @@ export interface TripRecord {
   before?: Array<Pick<TripRecord, 'version' | 'start' | 'end' | 'days'>>
   /** V0.52 : retouches dites à Jarvis (« le bus est à 9h »), par-dessus le carnet. */
   edits?: ProgramEdit[]
+  /** V0.73 : ce que tu as retiré du voyage, respecté par toutes les versions suivantes. */
+  gone?: Gone[]
   /** V0.52 : ce qui a changé depuis la version d'avant. */
   diff?: { from?: number; lines: string[] }
 }
@@ -197,10 +199,11 @@ export async function importTrip(raw: Trip, now: Date = new Date()): Promise<Tri
 
   // Tâches : le haut de page, puis les « à faire » des jours qui ne sont pas passés
   const today = localDay(now)
+  const isGone = (title: string, date?: string) => goneFor(rec?.gone, title, date)
   const todos = [
     ...t.todos.filter((x) => !x.deadline || x.deadline.slice(0, 10) >= today || new Date(x.deadline) >= now),
-    ...t.days.filter((d) => d.date >= today).flatMap((d) => d.todos),
-  ]
+    ...t.days.filter((d) => d.date >= today).flatMap((d) => d.todos.filter((x) => !isGone(x.title, d.date))),
+  ].filter((x) => !isGone(x.title))
   const taskIds: Record<string, string> = Object.assign({}, ...[...merged].reverse().map((m) => m.tasks), rec?.tasks)
   const taskTitles: Record<string, string> = Object.assign({}, ...[...merged].reverse().map((m) => m.taskTitles), rec?.taskTitles)
   // V0.54 : une étape dans un autre pays (« Pakbeng », au Laos) va dans le projet de ce pays, s'il existe
@@ -254,7 +257,7 @@ export async function importTrip(raw: Trip, now: Date = new Date()): Promise<Tri
   }
 
   const noteOfDay = (d: TripDay) => notes.find((n) => n.title === d.section)?.key ?? (noteIds['section:jour-par-jour'] ? 'section:jour-par-jour' : undefined)
-  const edits = carryEdits(rec?.edits ?? [], t.days)
+  const edits = carryEdits(rec?.edits ?? [], t.days, rec?.gone)
   const changes = rec?.days && rec.version !== t.version ? diffDays(rec.days, t.days, today) : []
   const moved = rec?.days?.length && (rec.version !== t.version || diffDays(rec.days, t.days, '0000').length > 0 || rec.start !== t.start || rec.end !== t.end)
   const before = [...(moved ? [rec] : []), ...merged].map(({ version, start, end, days }) => ({ ...(version ? { version } : {}), start, end, days })).concat((rec?.before ?? []) as never[]).slice(0, 5)
@@ -263,7 +266,7 @@ export async function importTrip(raw: Trip, now: Date = new Date()): Promise<Tri
     key: t.key, title: t.title, version: t.version ?? rec?.version, projectId, start: t.start, end: t.end, notes: noteIds, tasks: taskIds, taskTitles,
     days: t.days.map((d) => ({ date: d.date, label: d.label, title: d.title, ...(d.sleep ? { sleep: d.sleep } : {}), ...(d.place ? { place: d.place } : {}), ...(d.holiday ? { holiday: true } : {}), body: d.body, ...(noteOfDay(d) ? { noteKey: noteOfDay(d) } : {}) })),
     ...(rec?.pdfId ? { pdfId: rec.pdfId } : {}), ...(rec?.pdfId && (rec.pdfVersion ?? rec.version) ? { pdfVersion: rec.pdfVersion ?? rec.version } : {}), ...(old.length ? { old } : {}), ...(before.length ? { before } : {}),
-    ...(edits.kept.length ? { edits: edits.kept } : {}),
+    ...(edits.kept.length ? { edits: edits.kept } : {}), ...(edits.gone.length ? { gone: edits.gone } : {}),
     ...(changes.length ? { diff: { ...(rec?.version ? { from: rec.version } : {}), lines: changes } } : rec?.diff && rec.version === t.version ? { diff: rec.diff } : {}),
     importedAt: now.toISOString(),
   }
@@ -276,5 +279,8 @@ export async function importTrip(raw: Trip, now: Date = new Date()): Promise<Tri
       ? `« ${t.title} »${v} : déjà à jour`
       : `« ${t.title} » mis à jour${rec.version && t.version && rec.version !== t.version ? ` (v${rec.version} → v${t.version})` : ''} : ${changedNotes} note${changedNotes > 1 ? 's' : ''} modifiée${changedNotes > 1 ? 's' : ''}${createdNotes ? `, ${createdNotes} nouvelle${createdNotes > 1 ? 's' : ''}` : ''}${createdTasks ? `, ${createdTasks} nouvelle${createdTasks > 1 ? 's' : ''} tâche${createdTasks > 1 ? 's' : ''}` : ''}${updatedTasks ? `, ${updatedTasks} tâche${updatedTasks > 1 ? 's' : ''} précisée${updatedTasks > 1 ? 's' : ''}` : ''}${droppedTasks ? `, ${droppedTasks} tâche${droppedTasks > 1 ? 's' : ''} périmée${droppedTasks > 1 ? 's' : ''} en moins` : ''}${removedNotes ? `, ${removedNotes} note${removedNotes > 1 ? 's' : ''} en moins` : ''}${t.changes ? `. ${t.changes.slice(0, 140)}${t.changes.length > 140 ? '…' : ''}` : ''}`
   const lost = edits.lost.length ? `. À revoir, ta retouche ne correspond plus au nouveau carnet : ${edits.lost.map((e) => e.title).slice(0, 3).join(', ')}` : ''
-  return { ok: true, message: `${message}${lost}`, undo: () => log.undo(), projectId, tripKey: t.key, essentialsNoteId: noteIds.essentiel }
+  // V0.73 : le carnet propose encore un lieu que tu as retiré : dit, jamais remis
+  const back = rec?.version === t.version ? [] : [...new Set(t.days.flatMap((d) => [d.title, ...dayProgram(d).map((p) => p.title)].flatMap((x) => isGone(x, d.date)?.place ?? [])))]
+  const kept = back.length ? `. J’ai laissé de côté ${back.join(', ')}, que tu avais retiré du voyage` : ''
+  return { ok: true, message: `${message}${kept}${lost}`, undo: () => log.undo(), projectId, tripKey: t.key, essentialsNoteId: noteIds.essentiel }
 }

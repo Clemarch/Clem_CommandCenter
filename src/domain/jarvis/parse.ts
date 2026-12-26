@@ -8,6 +8,7 @@ import { applyWordRules, DEFAULT_WORD_RULES, intensities, type WordRule } from '
 import type { Level, SnoozeKindOrDate } from './types'
 import type { ListItem } from '../../db/types'
 import { findDate } from './dates'
+import { WHOLE_DAY } from '../eventTime'
 import { parseWaiting } from '../waiting'
 import { parseHealth, type HealthInput } from '../life/health'
 import { hashtagsIn } from '../rules/tags'
@@ -85,7 +86,7 @@ export type Command =
   | { kind: 'listAdd'; listId: string; items: string[]; /** V0.28 : éléments riches, alignés sur items. */ rich?: RichItem[]; /** rangés dans la liste créée par la même proposition */ newList?: boolean }
   | { kind: 'list'; name: string; projectId?: string; newProject?: boolean }
   | { kind: 'listCheck'; itemId: string }
-  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean; /** V0.49 : en attente de quelqu'un (délégation, réponse attendue). */ waitingOn?: { who: string; kind: 'delegated' | 'reply' } }
+  | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean; /** V0.49 : en attente de quelqu'un (délégation, réponse attendue). */ waitingOn?: { who: string; kind: 'delegated' | 'reply' }; /** V0.73 : rappel posé à l'arrivée dans cette ville : il suit le trajet. */ arrival?: string }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
@@ -106,7 +107,7 @@ export type Command =
   | { kind: 'focusExtend'; minutes: number }
   | { kind: 'focusProfile'; name: string; minutes?: number; allow?: string[]; fromCurrent?: boolean; remove?: boolean }
   | { kind: 'focusStop' }
-  | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean; /** V0.26 : validé par l'utilisateur (revue, « ok ») : part tout de suite vers le Calendrier. */ confirmed?: boolean }
+  | { kind: 'event'; title: string; start: string; end?: string; allDay?: boolean; location?: string; notes?: string; calendar?: string; noAutoTasks?: boolean; /** V0.26 : validé par l'utilisateur (revue, « ok ») : part tout de suite vers le Calendrier. */ confirmed?: boolean; /** V0.73 : dit par toi sans heure : Jarvis la demande au lieu de l'estimer. */ askTime?: boolean }
   | { kind: 'focusAllow'; add: string[]; remove: string[]; only?: boolean; forMin?: number }
   /** Mettre en forme des notes (titres, gras, listes…) : notes précises, d'un projet, ou toutes. */
   | { kind: 'formatNotes'; noteIds?: string[]; projectId?: string; all?: boolean }
@@ -122,6 +123,8 @@ export type Command =
   | { kind: 'eventEdit'; eventId: string; title?: string; start?: string; end?: string; allDay?: boolean; location?: string }
   | { kind: 'eventDelete'; eventId: string }
   /** V0.52 : un moment en plus dans le programme du voyage (Cockpit seulement) */
+  /** V0.73 : une étape ne fait plus partie du voyage (ou y revient), pour toutes les versions du carnet */
+  | { kind: 'tripPlace'; places: string[]; date?: string; back?: boolean }
   | { kind: 'programAdd'; title: string; start: string; end?: string }
   /** V0.52 : corriger la fiche d'un document (PDF) ; from = date à remplacer (AAAA-MM-JJ) */
   | { kind: 'docEdit'; docId: string; title?: string; type?: DocType; amount?: string; done?: boolean; locked?: boolean; date?: { from?: string; day: string; time?: string } }
@@ -1024,9 +1027,12 @@ export const CALENDAR_WORDS = /\b(?:agenda|calendrier|calendar)\b/i
  */
 export function parseEvent(text: string, now: Date = new Date()): Command | null {
   if (!CALENDAR_WORDS.test(text)) return null
+  // V0.73 : la réponse à « À quelle heure ? » : « … (précision : 14h) »
+  text = text.replace(/\s*\(précision : ([^)]*)\)/g, (_m, x: string) => ` ${/^\d{1,2}\s?(?:h|:)/i.test(x.trim()) ? 'à ' : ''}${x.trim()}`)
+  const whole = WHOLE_DAY.test(text)
   // Une question (« qu'est-ce que j'ai dans l'agenda ») n'est pas un ajout
   if (/\?\s*$/.test(text) || /^(?:qu'est-ce|quoi|qu'ai|j'ai quoi|montre|affiche|lis|dis-moi)/i.test(text.replace(/[’]/g, "'"))) return null
-  let rest = text.replace(/[’]/g, "'")
+  let rest = text.replace(/[’]/g, "'").replace(WHOLE_DAY, ' ')
   // « dans l'agenda partagé », « au calendrier Famille », « dans notre agenda » : retiré du titre.
   // Le choix du calendrier se fait sur la phrase entière (noms de calendriers, Inoushka, « nous »).
   rest = rest.replace(/(?:^|\s)(?:(?:dans|à|a|au|sur|en)\s+)?(?:l'|le |la |mon |ma |notre |nos )?(?:agenda|calendrier|calendar)(?:\s+(?:partag[ée]e?|commun|perso(?:nnel)?|pro(?:fessionnel)?|du travail))?(?=[\s,.:;!]|$)/i, ' ')
@@ -1052,7 +1058,7 @@ export function parseEvent(text: string, now: Date = new Date()): Command | null
   else if (d.hasTime && minutes) end = new Date(d.date.getTime() + minutes * 60_000).toISOString()
   return {
     kind: 'event', title: cap(title).slice(0, 140), start,
-    ...(d.hasTime ? {} : { allDay: true }),
+    ...(d.hasTime ? {} : { allDay: true, ...(whole ? {} : { askTime: true }) }),
     ...(end ? { end } : {}),
     ...(location ? { location } : {}),
     calendar: text,

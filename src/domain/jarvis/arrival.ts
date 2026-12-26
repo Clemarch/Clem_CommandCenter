@@ -6,6 +6,7 @@
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { stripAccents } from '../../lib/text'
+import { currentDb, getMeta, setMeta, updateTask } from '../actions'
 import { agendaEvents } from '../calendar'
 import { isTransport } from '../program'
 import type { CalEvent } from '../rules/dashboard'
@@ -39,6 +40,36 @@ function destination(title: string): string | undefined {
 }
 
 interface Arrival { at: Date; place: string; how: string; exact: boolean; /** Trajet sans heure d'arrivée écrite. */ guess?: true; projectId?: string }
+
+const LINKS = 'arrivalTasks'
+type Links = Record<string, { place: string; at: string }>
+
+/** Le rappel reste attaché à l'arrivée : si le trajet change d'heure, il suit. */
+export async function linkArrival(taskId: string, place: string, at: string): Promise<void> {
+  await setMeta(LINKS, { ...((await getMeta<Links>(LINKS)) ?? {}), [taskId]: { place, at } })
+}
+
+/** V0.73 : les rappels d'arrivée dont le trajet a bougé sont remis à l'heure. Celui que tu as déplacé toi-même est laissé. */
+export async function followArrivals(now: Date = new Date()): Promise<string[]> {
+  const links = (await getMeta<Links>(LINKS)) ?? {}
+  if (!Object.keys(links).length) return []
+  const all = await arrivals(now)
+  const next: Links = {}
+  const moved: string[] = []
+  for (const [id, l] of Object.entries(links)) {
+    const t = await currentDb().tasks.get(id)
+    if (!t || t.deletedAt || t.status !== 'active' || t.dueAt !== l.at || new Date(l.at) < now) continue
+    const gap = (a: Arrival) => Math.abs(a.at.getTime() - Date.parse(l.at))
+    const hit = all.filter((a) => same(a.place, l.place) && gap(a) <= 4 * 864e5).sort((a, b) => gap(a) - gap(b))[0]
+    if (!hit || gap(hit) < 5 * 60_000) { next[id] = l; continue }
+    const at = hit.at.toISOString()
+    await updateTask(id, { dueAt: at, details: detailsOf(hit) })
+    next[id] = { place: l.place, at }
+    moved.push(t.title)
+  }
+  if (JSON.stringify(next) !== JSON.stringify(links)) await setMeta(LINKS, next)
+  return moved
+}
 
 /** Les arrivées à venir : la fin de chaque trajet, puis les étapes du guide sans trajet à l'heure. */
 async function arrivals(now: Date): Promise<Arrival[]> {
@@ -82,10 +113,13 @@ export async function arrivalReminder(text: string, now: Date): Promise<Extract<
   const hit = p.place ? all.find((a) => same(a.place, p.place!)) : all.find((a) => a.how !== 'Calendrier')
   if (!hit) return null
   const title = p.what[0].toUpperCase() + p.what.slice(1)
-  const when = format(hit.at, "EEEE d MMMM 'à' H'h'mm", { locale: fr })
   return {
     kind: 'task', title: `${title} (${hit.place})`.slice(0, 120), dueAt: hit.at.toISOString(), tags: [],
-    details: hit.exact ? `À l’arrivée à ${hit.place}, ${when} : ${hit.how}${hit.guess ? '. Heure d’arrivée estimée : elle n’est pas écrite dans le guide.' : ''}` : `En arrivant à ${hit.place}, le ${format(hit.at, 'EEEE d MMMM', { locale: fr })}. L’heure d’arrivée n’est écrite nulle part : midi par défaut.`,
+    details: detailsOf(hit), arrival: hit.place,
     ...(hit.projectId ? { projectId: hit.projectId } : {}),
   }
 }
+
+const detailsOf = (hit: Arrival): string => (hit.exact
+  ? `À l’arrivée à ${hit.place}, ${format(hit.at, "EEEE d MMMM 'à' H'h'mm", { locale: fr })} : ${hit.how}${hit.guess ? '. Heure d’arrivée estimée : elle n’est pas écrite dans le guide.' : ''}`
+  : `En arrivant à ${hit.place}, le ${format(hit.at, 'EEEE d MMMM', { locale: fr })}. L’heure d’arrivée n’est écrite nulle part : midi par défaut.`)

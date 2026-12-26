@@ -8,7 +8,7 @@ import { fr } from 'date-fns/locale'
 import { stripAccents, tokenize } from '../lib/text'
 import { currentDb, setMeta } from './actions'
 import { UndoLog, type Undo } from './actions/undo'
-import { editAnyEvent, knownEvents, removeAnyEvent } from './calendar'
+import { editAnyEvent, knownEvents, pushCalendarSoon, removeAnyEvent } from './calendar'
 import { aiBlocked } from './docLock'
 import { isProgram, parseProgramId, programEvents, sameMoment, tripOn, type ProgramEdit } from './program'
 import type { CalEvent } from './rules/dashboard'
@@ -59,12 +59,14 @@ export async function editProgram(id: string, patch: MomentPatch, opts: { calend
   let cal = ''
   if (opts.calendar !== false) {
     const twin = (await knownEvents()).find((e) => sameMoment(e, before))
-    if (twin) {
+    // Déjà à la bonne heure (un billet que le programme rejoint) : rien à lui demander
+    if (twin && (patch.remove || patch.title || Date.parse(twin.start) !== s1.getTime() || Date.parse(twin.end) !== e1.getTime())) {
       const r = patch.remove ? await removeAnyEvent(twin.id) : await editAnyEvent(twin.id, { ...(patch.title ? { title: patch.title } : {}), start: s1.toISOString(), end: e1.toISOString() })
       if (r.ok) { if (r.undo) undos.push(r.undo); cal = ' · Calendrier mis à jour aussi' } else cal = ` · Calendrier inchangé : ${r.message}`
     }
   }
-  const undo = async () => { for (const u of [...undos].reverse()) await u() }
+  const undo = async () => { for (const u of [...undos].reverse()) await u(); void pushCalendarSoon() }
+  void pushCalendarSoon()
   const name = `« ${patch.title ?? before.title} »`
   const message = patch.remove ? `Retiré du programme du ${day(s0)} : « ${before.title} »${cal}`
     : `Programme du ${day(s1)} : ${name}, ${clock(s1)} à ${clock(e1)}${s1.getTime() !== s0.getTime() ? ` (au lieu de ${isSameDay(s0, s1) ? '' : `${day(s0)}, `}${clock(s0)})` : patch.title ? ` (à la place de « ${before.title} »)` : ''}${cal}`
@@ -83,6 +85,7 @@ export async function addMoment(title: string, start: Date, end?: Date): Promise
   const s = mins(start)
   const e = Math.min(end ? mins(end) : s + 60, 24 * 60 - 1)
   await setMeta('trips', { ...trips, [trip.key]: { ...trip, edits: [...edits, { date: ymd(start), n, title, start: s, end: Math.max(e, s + 10) }] } })
+  void pushCalendarSoon()
   return { ok: true, message: `Ajouté au programme du ${day(start)} : ${title}, ${clock(start)}`, undo: () => log.undo(), projectId: trip.projectId }
 }
 

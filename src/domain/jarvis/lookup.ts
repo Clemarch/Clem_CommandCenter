@@ -288,6 +288,7 @@ export class LookSession {
         `Voyage « ${t.title} », carnet ${t.version ? `v${t.version}` : 'sans numéro de version'} (la dernière version rangée), importé ${day(t.importedAt)}, du ${t.start ?? '?'} au ${t.end ?? '?'}, projet ${this.ref('P', t.projectId)}.`,
         t.old?.length ? `Versions d'avant : ${t.old.map((o) => `v${o.version ?? '?'}`).join(', ')}.` : '',
         t.diff?.lines.length ? `Changé depuis ${t.diff.from ? `la v${t.diff.from}` : 'la version d’avant'} :\n${t.diff.lines.slice(0, 20).map((l) => `- ${l}`).join('\n')}` : '',
+        t.gone?.some((g) => g.place) ? `Retiré du voyage par l'utilisateur, même si le carnet en parle encore (n'en parle pas comme d'une étape) : ${t.gone.filter((g) => g.place).map((g) => `${g.place}${g.date ? ` le ${g.date}` : ''}`).join(', ')}.` : '',
         `Programme : ${t.days?.length ?? 0} jours, ${all} moments, tous affichés dans l'agenda du Cockpit.`,
         `Calendrier de l'iPhone : ${inCal} trajet(s) ou réservation(s) déjà dedans.${late.sure.length ? ` En retard sur ce carnet, à corriger d'un coup avec {"type":"tripSync"} :\n${late.sure.slice(0, 30).map((x) => `- ${refOf(x.command)}${x.line}`).join('\n')}` : ' À jour avec ce carnet.'}`,
         late.doubt.length ? `Semble venir d'une ancienne version ("tripSync" demandera) :\n${late.doubt.slice(0, 20).map((x) => `- ${refOf(x.command)}${x.line}`).join('\n')}` : '',

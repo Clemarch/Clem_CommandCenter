@@ -65,6 +65,10 @@ export interface EventInput {
   confirm?: boolean
 }
 
+/** V0.73 : créneau d'une visite ou d'un repas dans le calendrier « Voyage » (voir tripMirror.ts), au lieu d'une tâche. */
+export const MOMENT = 'moment:'
+export const isMoment = (d: Pick<CalDraft, 'taskId'>): boolean => Boolean(d.taskId?.startsWith(MOMENT))
+
 export const CALS_HEADER = 'COCKPIT-CALS/1'
 export const SCRIPTABLE_RUN = 'scriptable:///run/Cockpit%20Sync?mode=agenda'
 
@@ -303,6 +307,9 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 export async function pushCalendarOut(cfg?: { url: string; token: string } | null, fetchImpl: typeof fetch = fetch, opts: { force?: boolean; now?: Date } = {}): Promise<boolean> {
   const conf = cfg === undefined ? await (await import('../bridge/mailbox')).getSyncConfig() : cfg
   if (!conf) return false
+  // V0.73 : les rappels d'arrivée suivent leur trajet, le calendrier « Voyage » suit le programme
+  await import('./jarvis/arrival').then((m) => m.followArrivals()).catch(() => [])
+  await import('./tripMirror').then((m) => m.syncTripEvents()).catch(() => 0)
   await syncTaskEvents().catch(() => 0)
   await syncDeepEvents().catch(() => 0)
   const ops = opsOf(await getDrafts())
@@ -451,7 +458,7 @@ export async function pullTaskMoves(events: CalEvent[], now: Date = new Date()):
   const moved: string[] = []
   let dirty = false
   for (const d of list) {
-    if (!d.taskId || !d.iosId || d.status !== 'added') continue
+    if (!d.taskId || isMoment(d) || !d.iosId || d.status !== 'added') continue
     const e = byIos.get(d.iosId)
     if (!e || e.allDay) continue
     const s = new Date(e.start).getTime()
@@ -495,7 +502,7 @@ export async function syncTaskEvents(now: Date = new Date()): Promise<number> {
   let changes = 0
   const out: CalDraft[] = []
   for (const d of list) {
-    if (!d.taskId) { out.push(d); continue }
+    if (!d.taskId || isMoment(d)) { out.push(d); continue }
     const w = want.get(d.taskId)
     want.delete(d.taskId)
     if (d.status === 'remove' || d.status === 'removed') {

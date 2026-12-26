@@ -116,6 +116,8 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
       // V0.21 : un créneau de tâche déplacé dans le Calendrier déplace la tâche
       const moved = await pullTaskMoves(events).catch(() => [] as string[])
       if (moved.length) out.movedFromCalendar = moved
+      // V0.73 : une visite déplacée dans le calendrier « Voyage » : le programme suit
+      await import('../domain/tripMirror').then((m) => m.pullMomentMoves(events!)).catch(() => [])
       const mine = taskEventIds(await getDrafts())
       events = events.filter((e) => !mine.has(e.id))
       // V0.50 : les rendez-vous finis sont gardés 13 mois (journal de vie, « quand suis-je allé chez… »)
