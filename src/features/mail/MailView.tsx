@@ -80,20 +80,28 @@ export function MailView() {
   const [older, setOlder] = useState<'idle' | 'loading' | 'none' | 'error'>('idle')
   const olderTried = useRef(new Set<string>())
 
+  // Écran fermé pendant une relève : la réponse n'a plus rien à afficher
+  const open = useRef(true)
+  useEffect(() => { open.current = true; return () => { open.current = false } }, [])
+
   const load = useCallback(async (v: View, a = '') => {
+    if (!open.current) return
     setLoading(true)
     try {
       // V0.41 : actions faites hors réseau d'abord, puis la liste ; les premiers à traiter sont lus d'avance
       if ((await queuedActs()).length) await flushMailQueue().catch(() => null)
       const list = await listMail(v, a)
-      setData(withoutQueued(list, await queuedIds())); setOffline('')
+      const shown = withoutQueued(list, await queuedIds())
+      if (!open.current) return
+      setData(shown); setOffline('')
       if (v === 'todo' || v === 'important') whenIdle(() => void prefetchMail(list).catch(() => 0))
     } catch (e) {
       // Copie locale illisible (base refermée) : la liste reste telle quelle, sans erreur
       const cached = await cachedMail(v, a).then(async (c) => (c ? withoutQueued(c, await queuedIds()) : null)).catch(() => null)
+      if (!open.current) return
       if (cached) setData(cached)
       setOffline(isNetworkError(e) ? 'pas de réseau' : e instanceof Error ? e.message : 'Hors ligne')
-    } finally { setLoading(false) }
+    } finally { if (open.current) setLoading(false) }
   }, [])
   // V0.31.1 : état réel des boîtes à l'ouverture (connexion testée, pas seulement la dernière relève), puis chaque minute
   useEffect(() => {
