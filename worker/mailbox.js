@@ -28,6 +28,7 @@
  *                                        V0.47 : un lien seul (Reel, publication, page) est lu sur place.
  *
  *                                        V0.71 : un fichier (PDF, Word, tableur, billet…) attend entier dans /inbound (inbound.js).
+ *   /folder, /folder/<id>, /folder/in   (V0.74) le dossier « Cockpit » de Fichiers, tenu par le script : voir folder.js.
  *   /inbound, /inbound/<id>/<n>, /inbound/<id>/ack   (V0.71) ces fichiers, relevés par l'app : voir inbound.js.
  *
  * Clé : en-tête « Authorization: Bearer <clé> » ou paramètre « ?key=<clé> ».
@@ -63,6 +64,7 @@ import { instagramCode, readPage, safeUrl } from './read.js'
 import { googleCallback, handleMail, keepSessions, pollMail } from './mailcenter.js'
 import { handleShare, servePublicShare } from './share.js'
 import { deleteFile, servePublicFile } from './files.js'
+import { handleFolder } from './folder.js'
 import { handleInbound, INBOUND_MAX, keepInbound } from './inbound.js'
 import { handleEmbed } from './embed.js'
 
@@ -741,6 +743,7 @@ async function route(request, env, fetchImpl, connectImpl) {
 
   if (path === '/capture') return handleCapture(request, env, fetchImpl)
   if (path === '/inbound' || path.startsWith('/inbound/')) return handleInbound(request, env, path, reply)
+  if (path === '/folder' || path.startsWith('/folder/')) return handleFolder(request, env, path, reply)
   if (path === '/share' || path.startsWith('/share/')) return handleShare(request, env, path, reply)
   const del = path.match(/^\/files\/([^/]+)\/delete$/)
   if (del && request.method === 'POST') return reply((await deleteFile(env, del[1])) ? 'ok' : 'Introuvable', 200)

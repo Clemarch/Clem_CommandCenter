@@ -264,6 +264,23 @@ La nouvelle version de « Cockpit Sync » envoie aussi les événements de ton c
    Si elle dit « pas d'accès au Calendrier » sans que iOS ait rien demandé (accès refusé un jour, ou « Ajout seulement ») : **Réglages** de l'iPhone › **Apps** › **Scriptable** › **Calendriers** › **Accès complet**, puis relance.
 3. Pour ne rien envoyer : en haut du script, remplace `const CALENDAR = true` par `false`. Pour ignorer un calendrier : ajoute son nom dans `CAL_SKIP`.
 
+### 3.5 bis Tes documents dans l'app Fichiers (V0.74)
+
+Avec **Cockpit Sync V0.25**, tes documents sont aussi dans **Fichiers › iCloud Drive › Scriptable › Cockpit**, rangés par genre (Billets, Voyages, Factures…). Ils s'ouvrent sans réseau et ne prennent pas de place en plus dans le Cockpit.
+
+1. Remplace le script par la nouvelle version (section 2.2), puis lance-le une fois dans Scriptable.
+2. La fenêtre **Synchro faite ✓** finit par **Script V0.25** et dit combien de documents ont été rangés. S'il en reste, ils arrivent aux passages suivants : 15 au plus à la fois.
+3. Pour les avoir à coup sûr en avion : dans Fichiers, appui long sur le dossier **Cockpit** › **Conserver le téléchargement** (iCloud peut sinon retirer de l'iPhone un fichier ancien).
+
+Dans l'autre sens, dépose n'importe quel fichier dans **À ranger** : au passage suivant, il part dans Documents du Cockpit, et l'original va dans **À ranger › Envoyés**.
+
+À savoir :
+- **Rien n'est effacé.** Un document supprimé du Cockpit va dans **Retirés**. Un fichier que tu effaces ou déplaces dans Fichiers n'est pas remis, et reste dans le Cockpit.
+- Un document arrive ici après sa copie automatique (Réglages › Données) : souvent au passage suivant, plus tard s'il y en a beaucoup.
+- Les documents de plus de 15 Mo restent seulement dans le Cockpit.
+- Les documents verrouillés y sont aussi : le verrou empêche l'IA de les lire, pas toi. Ils sont alors dans ton iCloud.
+- Pour ne pas avoir ce dossier : en haut du script, remplace `const FOLDER = true` par `false`.
+
 ### 3.6 Widget d'écran d'accueil (V0.6)
 
 Le Cockpit dépose un petit résumé du jour (focus, prochains rendez-vous, retards, Inbox, séries) dans la boîte aux lettres à chaque synchro. Le script **Cockpit Widget** l'affiche.

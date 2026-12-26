@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: sync-alt;
-// ===== COCKPIT SYNC — VERSION V0.24 (24/12/2026) =====
+// ===== COCKPIT SYNC — VERSION V0.25 (26/12/2026) =====
 
 /**
  * Cockpit Sync : synchronise l'app Rappels avec la boîte aux lettres du Cockpit.
@@ -17,6 +17,9 @@
  *     pour que le plan du jour évite tes rendez-vous. La première fois, iOS demande l'accès au calendrier.
  *  4. Événements (V0.13) : ceux que le Cockpit a capturés (billet, invitation, phrase à Jarvis) sont créés,
  *     modifiés ou retirés dans le calendrier choisi. La liste de tes calendriers repart au Cockpit (pour le choix).
+ *
+ *  5. Fichiers (V0.25) : tes documents sont rangés dans iCloud Drive › Scriptable › Cockpit ; ce que tu déposes
+ *     dans « À ranger » part dans le Cockpit.
  *
  * Premier lancement : depuis l'app Scriptable, il demande l'adresse et la clé
  * (gardées dans le trousseau de l'iPhone). Ensuite : Raccourcis › action Scriptable
@@ -61,7 +64,12 @@ const EV_FILE = 'cockpit-events.json'
 const MORNING = true
 const K_MORNING = 'cockpit.morning.day'
 // Version affichée en bas de la fenêtre « Synchro faite » : si elle manque, c'est l'ancien script.
-const VERSION = 'V0.24'
+const VERSION = 'V0.25'
+// Dossier « Cockpit » (V0.25), dans Fichiers › iCloud Drive › Scriptable : tes documents rangés, lisibles sans réseau.
+// Un fichier déposé dans « À ranger » part dans Documents du Cockpit. Mets false pour l'éteindre.
+const FOLDER = true
+const FOLDER_FILE = 'cockpit-folder.json'
+const TO_FILE = 'À ranger'
 const K_URL = 'cockpit.mailbox.url'
 const K_KEY = 'cockpit.mailbox.key'
 
@@ -589,6 +597,138 @@ async function allEventCals() {
   try { return await Calendar.forEvents() } catch (e) { return [] }
 }
 
+/** « 48656C6C6F » → base64. `rest` : les octets en trop, repris avec la suite (la base64 va par trois octets). */
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function hexTo64(hex, last) {
+  const n = last ? hex.length : hex.length - (hex.length % 6)
+  const out = []
+  for (let i = 0; i < n; i += 6) {
+    const h = hex.slice(i, Math.min(i + 6, n))
+    const v = parseInt((h + '0000').slice(0, 6), 16)
+    out.push(B64[v >> 18] + B64[(v >> 12) & 63] + (h.length > 2 ? B64[(v >> 6) & 63] : '=') + (h.length > 4 ? B64[v & 63] : '='))
+  }
+  return { text: out.join(''), rest: hex.slice(n) }
+}
+
+const newId = () => { let s = ''; while (s.length < 24) s += 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 56)]; return s }
+
+/**
+ * Le dossier « Cockpit ». Le Cockpit dit ce qu'il doit contenir ; un fichier que tu as effacé ou déplacé ici n'est pas
+ * remis, et rien n'est effacé : ce qui n'est plus dans le Cockpit va dans « Retirés ».
+ */
+async function folderSync(cfg) {
+  if (!FOLDER) return ''
+  let ic, root
+  try { ic = FileManager.iCloud(); root = ic.joinPath(ic.documentsDirectory(), 'Cockpit') } catch (e) { return 'Dossier : iCloud Drive est coupé pour Scriptable.' }
+  const at = (p) => p.split('/').reduce((a, b) => ic.joinPath(a, b), root)
+  const mkdir = (p) => { if (!ic.fileExists(p)) ic.createDirectory(p, true) }
+  /** Jamais par-dessus un autre fichier : « Billet (2).pdf ». */
+  const free = (p) => {
+    const m = p.match(/^(.*?)(\.[^./]{1,8})?$/)
+    let to = p
+    for (let i = 2; ic.fileExists(at(to)); i++) to = m[1] + ' (' + i + ')' + (m[2] || '')
+    return to
+  }
+  const inbox = at(TO_FILE)
+  mkdir(inbox)
+  const path = fm.joinPath(fm.documentsDirectory(), FOLDER_FILE)
+  let mine = {}
+  try { mine = fm.fileExists(path) ? JSON.parse(fm.readString(path)) : {} } catch (e) { mine = {} }
+  const save = () => fm.writeString(path, JSON.stringify(mine))
+  let sent = 0
+  let got = 0
+  let left = 0
+  // Une automatisation est vite coupée par iOS : le reste part au passage suivant
+  const until = Date.now() + (config.runsInApp ? 120000 : 15000)
+  const errors = []
+
+  // 1. « À ranger » → Cockpit
+  for (const raw of ic.listContents(inbox)) {
+    const name = raw.replace(/^\.(.+)\.icloud$/, '$1')
+    const file = ic.joinPath(inbox, name)
+    if (name.startsWith('.') || (ic.fileExists(file) && ic.isDirectory(file))) continue
+    if (sent >= 5 || Date.now() > until) { left++; continue }
+    try {
+      await ic.downloadFileFromiCloud(file)
+      const data = ic.read(file).toBase64String().replace(/\s+/g, '')
+      const size = (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+      if (!size) continue
+      const step = 1800000 // multiple de 4 : chaque morceau se décode seul
+      const parts = Math.ceil(data.length / step)
+      const id = newId()
+      for (let i = 0; i < parts; i++) await call(cfg, '/folder/in?id=' + id + '&name=' + encodeURIComponent(name) + '&size=' + size + '&part=' + i + '&parts=' + parts, 'POST', data.slice(i * step, (i + 1) * step))
+      mkdir(at(TO_FILE + '/Envoyés'))
+      ic.move(file, at(free(TO_FILE + '/Envoyés/' + name)))
+      sent++
+    } catch (e) { errors.push(name + ' : ' + String((e && e.message) || e)) }
+  }
+
+  // 2. Cockpit → dossier
+  const files = JSON.parse(await call(cfg, '/folder')).files || []
+  let bytes = 0
+  for (const f of files) {
+    const old = mine[f.id]
+    try {
+      if (old) {
+        if (old.want === f.path) continue
+        // Renommé ou reclassé dans le Cockpit : le fichier suit, s'il est toujours là
+        if (ic.fileExists(at(old.path))) {
+          const to = free(f.path)
+          if (to.includes('/')) mkdir(at(to.split('/').slice(0, -1).join('/')))
+          ic.move(at(old.path), at(to))
+          mine[f.id] = { want: f.path, path: to }
+        } else mine[f.id] = { want: f.path, path: old.path }
+        save()
+        continue
+      }
+      if (!f.ready || f.size > 15e6) continue
+      if (got >= 15 || Date.now() > until || bytes + f.size > 25e6) { left++; continue }
+      // Déjà là (Scriptable réinstallé, qui a oublié sa liste) : repris tel quel, pas de double
+      if (ic.fileExists(at(f.path)) && Math.abs((ic.fileSize(at(f.path)) || 0) * 1000 / f.size - 1) < 0.06) {
+        mine[f.id] = { want: f.path, path: f.path }
+        save()
+        continue
+      }
+      const chunks = []
+      let rest = ''
+      let n = 0
+      while (n < f.size) {
+        const hex = await call(cfg, '/folder/' + encodeURIComponent(f.id) + '?at=' + (f.from + n))
+        if (!hex.length || !/^[0-9A-F]+$/.test(hex.slice(0, 64))) throw new Error('fichier illisible')
+        n += hex.length / 2
+        const r = hexTo64(rest + hex, n >= f.size)
+        chunks.push(r.text)
+        rest = r.rest
+      }
+      if (n !== f.size) throw new Error('fichier incomplet')
+      const to = free(f.path)
+      if (to.includes('/')) mkdir(at(to.split('/').slice(0, -1).join('/')))
+      ic.write(at(to), Data.fromBase64String(chunks.join('')))
+      mine[f.id] = { want: f.path, path: to }
+      save()
+      bytes += f.size
+      got++
+    } catch (e) { errors.push(f.path + ' : ' + String((e && e.message) || e)) }
+  }
+  // Une liste vide (app réinstallée) ne retire rien
+  if (files.length) {
+    for (const id of Object.keys(mine)) {
+      if (files.some((f) => f.id === id)) continue
+      try {
+        if (ic.fileExists(at(mine[id].path))) { mkdir(at('Retirés')); ic.move(at(mine[id].path), at(free('Retirés/' + mine[id].path.split('/').pop()))) }
+        delete mine[id]
+        save()
+      } catch (e) { errors.push(mine[id].path + ' : ' + String((e && e.message) || e)) }
+    }
+  }
+  const said = []
+  if (sent) said.push(sent + ' envoyé(s) au Cockpit')
+  if (got) said.push(got + ' rangé(s) dans Fichiers')
+  if (left) said.push(left + ' au prochain passage')
+  if (errors.length) said.push('en erreur : ' + errors.slice(0, 3).join(' ; '))
+  return said.length ? 'Dossier Cockpit : ' + said.join(', ') + '.' : ''
+}
+
 async function morningBrief(cfg) {
   const now = new Date()
   const day = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate()
@@ -631,12 +771,14 @@ async function main() {
   await rollThreads(lists)
   saveIds()
   if (mode !== 'push') { try { await morningBrief(cfg) } catch (e) { /* pas de résumé : rien à dire */ } }
+  let folder = ''
+  if (mode !== 'push') { try { folder = await folderSync(cfg) } catch (e) { folder = 'Dossier Cockpit : erreur (' + String((e && e.message) || e) + ').' } }
   if (mode === 'alarmes') return alarmsToCreate()
   const open = await Reminder.allIncomplete(lists.mine)
   const count = {}
   for (const r of open) { const n = lists.canonOf(r.calendar); count[n] = (count[n] || 0) + 1 }
   const seen = Object.keys(lists.byTitle).map((n) => n + ' (' + (count[n] || 0) + ')').join(', ')
-  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.' + (events.status ? '\n' + events.status : '') + (agenda.status ? '\n' + agenda.status : '') + '\nListes suivies (rappels non cochés) : ' + (seen || 'aucune') + '\nScript ' + VERSION
+  let summary = 'Cockpit Sync : ' + sent + ' envoyé(s) au Cockpit, ' + applied + ' rappel(s) mis à jour.' + (events.status ? '\n' + events.status : '') + (agenda.status ? '\n' + agenda.status : '') + (folder ? '\n' + folder : '') + '\nListes suivies (rappels non cochés) : ' + (seen || 'aucune') + '\nScript ' + VERSION
   if (lists.created.length) summary += '\nListe(s) créée(s) car introuvable(s) : ' + lists.created.join(', ') + '. Si tu en avais une au nom proche, renomme-la exactement ainsi.'
   if (config.runsInApp) {
     const a = new Alert()

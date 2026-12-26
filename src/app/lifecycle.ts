@@ -40,6 +40,10 @@ export function useBoot(): { ready: boolean; error?: string } {
       // Tâches de fond légères, espacées
       // V0.31 : copie hebdomadaire hors de l'iPhone (boîte aux lettres)
       void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).then(() => import('../bridge/mediaBackup')).then((m) => m.sendMedia()).catch(() => {})
+        // V0.74 : ce que le dossier « Cockpit » de Fichiers doit contenir
+        .then(() => import('../bridge/folder')).then((m) => m.sendFolder()).catch(() => {})
+      // V0.74 : une fois, les versions d'un même voyage rangées à part se fondent
+      void import('../domain/tripCatchup').then((m) => m.catchUp()).catch(() => {})
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
         await purgeTrash()

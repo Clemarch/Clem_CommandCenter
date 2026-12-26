@@ -56,6 +56,25 @@ export async function keepInbound(db, { name, type, buf, kind = 'doc', consigne 
   return id
 }
 
+/**
+ * V0.74 : un fichier déposé dans « À ranger », envoyé morceau par morceau, déjà en base64 : il est gardé tel quel, sans
+ * rien décoder. Annoncé à l'app quand tous ses morceaux sont là. Rejouer un envoi coupé ne fait pas de double.
+ */
+export async function keepPart(db, { id, name, size, part, parts, data }, now = new Date()) {
+  const label = String(name || 'document').slice(0, 160)
+  if (!/^[A-Za-z0-9]{24}$/.test(id) || !Number.isInteger(part) || !Number.isInteger(parts) || part < 0 || part >= parts || parts > 100 || !(size > 0)) throw new Error('Morceau mal désigné')
+  if (size > INBOUND_MAX) throw new Error(`« ${label} » est trop lourd (30 Mo au plus)`)
+  if (!data || data.length > 1_900_000) throw new Error('Morceau trop lourd')
+  await ensureInbound(db)
+  // Les morceaux d'un envoi jamais fini s'en vont avec le reste, au bout de 30 jours
+  if (part === 0) await db.prepare('DELETE FROM inbound_parts WHERE at < ?').bind(new Date(now.getTime() - KEEP_DAYS * 864e5).toISOString()).run()
+  const waiting = await db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM inbound').first()
+  if ((waiting?.n ?? 0) + size > PENDING_MAX) throw new Error('Trop de fichiers en attente : ouvre le Cockpit pour les ranger')
+  await db.prepare('INSERT OR REPLACE INTO inbound_parts (id, part, at, data) VALUES (?, ?, ?, ?)').bind(id, part, now.toISOString(), data).run()
+  const got = await db.prepare('SELECT COUNT(*) AS n FROM inbound_parts WHERE id = ?').bind(id).first()
+  if (got.n === parts) await db.prepare('INSERT OR REPLACE INTO inbound (id, name, type, size, parts, at, kind, consigne, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, label, '', size, parts, now.toISOString(), 'doc', '', '').run()
+}
+
 export async function handleInbound(request, env, path, reply) {
   const db = env.DB
   await ensureInbound(db)

@@ -14,6 +14,8 @@ export interface DocImport { ok: boolean; message: string; noteId?: string; docI
 export interface DocOptions { projectId?: string; /** Reçu par e-mail : l'objet, et le titre de ce que Jarvis en a tiré. */ mail?: DocMail & { made?: string }; /** V0.65 : le trajet ou rendez-vous que Jarvis en a tiré. */ about?: DocDate; /** V0.71 : reçu tout seul (raccourci, relance) : le même fichier n'est gardé qu'une fois. */ once?: boolean; title?: string; /** V0.71 : `false` : tu demandes toi-même à Jarvis de le lire, même sensible. */ lock?: boolean }
 /** V0.71 : ces papiers sont verrouillés d'office : l'IA ne les lit que si tu l'autorises sur leur fiche. */
 const SENSITIVE = new Set<string>(['health', 'admin'])
+/** V0.74 : la banque, les impôts et la paie aussi, quel que soit leur genre. Un IBAN seul ne suffit pas : toute facture en porte un. */
+const MONEY = /relev[ée]s? d['’]identit[ée] bancaire|relev[ée]s? de comptes?|avis d['’]imp[oô]t|avis d['’]imposition|bulletin de (?:paie|salaire)|fiche de paie/i
 export const PDF_MAX = 30 * 1024 * 1024
 
 export const isImageFile = (f: { type: string }, name = '') => /^image\//i.test(f.type) || /\.(?:png|jpe?g|heic|webp)$/i.test(name)
@@ -62,7 +64,7 @@ export async function importDocPdf(file: Blob, name: string, text?: string, opts
   if (other) await filing.addToCard(id, { file: true })
   // V0.52 : sa fiche (type, dates, montant) est lue tout de suite ; sans texte fourni, à l'ouverture des documents
   if (text !== undefined && !image) await import('./docs').then((d) => d.readMissing(new Date(), [id])).catch(() => {})
-  const locked = opts.lock !== false && !image && SENSITIVE.has(facts.type)
+  const locked = opts.lock !== false && !image && (SENSITIVE.has(facts.type) || MONEY.test(`${name} ${(text ?? '').slice(0, 3000)}`))
   if (locked) await filing.addToCard(id, { locked: true })
   return { ok: true, noteId: note.id, docId: id, title, ...(project ? { project: { id: project.id, name: project.name } } : {}), message: `« ${title} » est dans tes documents${project ? `, projet ${project.name}` : ''}${locked ? ' (verrouillé pour l’IA)' : ''}`, undo: () => log.undo() }
 }

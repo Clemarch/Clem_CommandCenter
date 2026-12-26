@@ -8,6 +8,7 @@
 import { getSyncConfig, type SyncConfig } from '../bridge/mailbox'
 import { nowIso, uid } from '../lib/ids'
 import { working } from '../lib/busy'
+import { mimeOf } from '../lib/fileText'
 import { currentDb, getMeta } from './actions'
 import { docType, readDoc } from './docRead'
 import type { MailAttachment } from './mail'
@@ -109,7 +110,7 @@ async function download(cfg: SyncConfig, f: Inbound, onPart: (done: number) => P
     chunks.push(Uint8Array.from(atob(await (await box(cfg, `/inbound/${f.id}/${i}`)).text()), (c) => c.charCodeAt(0)))
     await onPart((i + 1) / f.parts)
   }
-  const blob = new Blob(chunks, { type: f.type })
+  const blob = new Blob(chunks, { type: f.type || mimeOf('', f.name) })
   if (blob.size !== f.size) throw new Error('Fichier reçu incomplet')
   return blob
 }

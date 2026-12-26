@@ -10,6 +10,7 @@ import { useToast } from '../../ui/Toast'
 import { exportBackup, importBackup, markManualBackup, parseBackup, summarizeBackup, type BackupFile } from '../../lib/backup'
 import { shareOrDownload } from '../../lib/clipboard'
 import { bytes } from '../../lib/format'
+import { folderStatus } from '../../bridge/folder'
 import { backupStatus, restoreMedia, sendMedia } from '../../bridge/mediaBackup'
 import { SyncSection } from './SyncSection'
 import { Card } from './SettingsUi'
@@ -28,6 +29,7 @@ export function DataPage() {
   const [fromCloud, setFromCloud] = useState(false)
   const [mediaBusy, setMediaBusy] = useState(false)
   const media = useLiveQuery(() => backupStatus(), [])
+  const folder = useLiveQuery(() => folderStatus(), [])
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -74,6 +76,14 @@ export function DataPage() {
           </div>
           {media?.auto && media.missing > 0 && <Button variant="primary" className="w-full" disabled={mediaBusy} onClick={() => void sendAll()}>{mediaBusy ? `Copie… encore ${media.missing}` : media.missing > 1 ? `Copier les ${media.missing} photos et fichiers maintenant` : 'Copier le dernier fichier maintenant'}</Button>}
           <Button className="w-full" onClick={() => void fromBox()}>Restaurer la copie automatique…</Button>
+        </Card>
+      )}
+      {meta.syncUrl && folder && folder.count > 0 && (
+        <Card>
+          <div>
+            <p className="text-[15px] font-semibold">Dossier dans Fichiers</p>
+            <p className="num mt-0.5 text-[13px] text-ink-3">{folder.on ? `${folder.count} document${folder.count > 1 ? 's' : ''} dans iCloud Drive › Scriptable › Cockpit, lisibles sans réseau. Un fichier déposé dans « À ranger » arrive ici.` : 'Installe Cockpit Sync V0.25 dans Scriptable : tes documents seront aussi dans l’app Fichiers, lisibles sans réseau.'}</p>
+          </div>
         </Card>
       )}
       <Card>
