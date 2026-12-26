@@ -25,7 +25,7 @@ const MAX_PARTS = 60
 const MEDIA_KEEP_DAYS = 60
 
 const ready = new WeakSet()
-async function ensureBackups(db) {
+export async function ensureBackups(db) {
   if (ready.has(db)) return
   await db.prepare('CREATE TABLE IF NOT EXISTS backups (at TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL)').run()
   await db.prepare('CREATE TABLE IF NOT EXISTS media (id TEXT NOT NULL, part INTEGER NOT NULL, parts INTEGER NOT NULL, size INTEGER NOT NULL, seen TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, part))').run()

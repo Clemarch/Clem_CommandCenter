@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V0.74 : tes documents dans Fichiers, et les anciens voyages remis en ordre
+
+- **Un dossier « Cockpit » dans l'app Fichiers**, tenu par le script Cockpit Sync V0.25 : tes documents rangés par genre, lisibles sans réseau. Un fichier déposé dans **À ranger** arrive dans Documents. Mode d'emploi : [SYNCHRO_BOITE_AUX_LETTRES.md](SYNCHRO_BOITE_AUX_LETTRES.md), 3.5 bis (`src/bridge/folder.ts`, `worker/folder.js`).
+- **Les versions d'un même voyage rangées à part** avant la V0.71 se fondent dans la plus récente, une seule fois, au premier lancement. Jarvis le dit et propose le ménage du Calendrier ; Annuler reste possible (`src/domain/tripCatchup.ts`).
+- **Banque, impôts et paie** : un nouveau relevé, RIB, avis d'impôt ou bulletin de paie est verrouillé pour l'IA d'office, comme la santé et les papiers officiels.
+
 ## V0.73 : le Calendrier tient tes décisions
 
 - **Une étape retirée le reste.** « Mae Salong ne fait plus partie du voyage », « on ne va plus à Pai », « enlève Chiang Rai du 27 décembre du voyage » : le programme, le Calendrier et les tâches nées du guide l'oublient, et les prochaines versions du guide ne la remettent pas (Jarvis le dit). Un billet n'est jamais retiré sans te demander. « Remets Mae Salong dans le voyage » la fait revenir.

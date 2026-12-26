@@ -36,6 +36,8 @@ let pending: Array<{ identifier: string; title: string; sound: string; nextTrigg
 let files: Record<string, string>
 type Ev = { identifier: string; title: string; startDate: Date; endDate: Date; isAllDay: boolean; calendar: Cal; location?: string; notes?: string }
 let events: Ev[] | null
+/** iCloud Drive › Scriptable : chemin → contenu en base64, `null` pour un dossier. */
+let cloud: Record<string, string | null>
 let evCals: Cal[]
 let seq = 0
 const ids = (): Record<string, string> => JSON.parse(files['/docs/cockpit-ids.json'] ?? '{}')
@@ -59,7 +61,20 @@ async function run(param?: string) {
     config: { runsInApp: false },
     Keychain: { contains: (k: string) => k in keychain, get: (k: string) => keychain[k], set: (k: string, v: string) => { keychain[k] = v } },
     Alert: class {},
-    FileManager: { local: () => ({
+    Data: { fromBase64String: (s: string) => ({ toBase64String: () => s }) },
+    FileManager: { iCloud: () => ({
+      documentsDirectory: () => '/cloud',
+      joinPath: (a: string, b: string) => `${a}/${b}`,
+      fileExists: (f: string) => f in cloud,
+      isDirectory: (f: string) => cloud[f] === null,
+      createDirectory: (f: string) => { const p = f.split('/'); for (let i = 3; i <= p.length; i++) cloud[p.slice(0, i).join('/')] = null },
+      listContents: (f: string) => Object.keys(cloud).filter((x) => x.startsWith(`${f}/`) && !x.slice(f.length + 1).includes('/')).map((x) => x.slice(f.length + 1)),
+      downloadFileFromiCloud: async () => {},
+      fileSize: (f: string) => Math.round((cloud[f] ?? '').length * 0.75 / 1000),
+      read: (f: string) => ({ toBase64String: () => cloud[f] }),
+      write: (f: string, d: { toBase64String(): string }) => { if (cloud[f.split('/').slice(0, -1).join('/')] !== null) throw new Error('dossier absent'); cloud[f] = d.toBase64String() },
+      move: (a: string, b: string) => { if (cloud[b.split('/').slice(0, -1).join('/')] !== null) throw new Error('dossier absent'); cloud[b] = cloud[a]; delete cloud[a] },
+    }), local: () => ({
       documentsDirectory: () => '/docs',
       joinPath: (a: string, b: string) => `${a}/${b}`,
       fileExists: (f: string) => f in files,
@@ -116,6 +131,7 @@ beforeEach(() => {
   notes = []
   pending = []
   files = {}
+  cloud = {}
   events = null
   evCals = []
 })
@@ -276,7 +292,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     ]
     const out = await run('push')
     expect(out).toContain('Agenda : envoyé (1 événements')
-    expect(out).toContain('Script V0.24')
+    expect(out).toContain('Script V0.25')
     const { entries } = await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }
     const cal = entries.find((e) => e.text.startsWith('COCKPIT-CAL/1'))!
     const rows = JSON.parse(cal.text.slice(cal.text.indexOf('\n') + 1))
@@ -347,7 +363,7 @@ describe('Scriptable « Cockpit Sync »', () => {
     expect(ev.startDate.getTime()).toBe(s1.getTime())
     const back = (await (await box('/box/to-cockpit?format=json')).json() as { entries: Array<{ text: string }> }).entries
     const cals = back.filter((e) => e.text.startsWith('COCKPIT-CALS/1')).at(-1)!
-    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.24')
+    expect(JSON.parse(cals.text.slice(cals.text.indexOf('\n') + 1)).v).toBe('V0.25')
   })
 
   it('briefing du matin : une notification par jour à partir du résumé du Cockpit', async () => {
@@ -384,5 +400,96 @@ describe('scripts Scriptable : version visible en haut', () => {
     }
     const sync = readFileSync(new URL('../scriptable/Cockpit Sync.js', import.meta.url), 'utf8')
     expect(sync.split('\n')[3]).toContain(`VERSION ${sync.match(/const VERSION = '(V[\d.]+)'/)![1]} `)
+  })
+})
+
+describe('V0.74 : le dossier « Cockpit » de Fichiers', () => {
+  const ROOT = '/cloud/Cockpit'
+  const bytes = (n: number, k = 251) => Uint8Array.from({ length: n }, (_, i) => (i * 7) % k)
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+  /** Une copie telle que l'app l'envoie : fiche, puis contenu, en morceaux. */
+  const media = async (id: string, content: Uint8Array) => {
+    const head = new TextEncoder().encode(JSON.stringify({ id, name: 'é.pdf' }))
+    const all = new Uint8Array(4 + head.length + content.length)
+    new DataView(all.buffer).setUint32(0, head.length)
+    all.set(head, 4)
+    all.set(content, 4 + head.length)
+    const parts = Math.ceil(all.length / 1_400_000)
+    for (let p = 0; p < parts; p++) expect((await box(`/backup/media?id=${id}&part=${p}&parts=${parts}`, { method: 'POST', body: all.slice(p * 1_400_000, (p + 1) * 1_400_000) })).status).toBe(200)
+  }
+  const want = (files: Array<{ id: string; path: string }>) => box('/folder', { method: 'POST', body: JSON.stringify({ files }) })
+  const seen = () => Object.keys(cloud).filter((k) => cloud[k] !== null).map((k) => k.slice(ROOT.length + 1)).sort()
+
+  it('range les documents à l’octet près, une seule fois, et suit un renommage', async () => {
+    const big = bytes(3_000_001)
+    const small = bytes(1000)
+    await media('a', big)
+    await media('b', small)
+    await want([{ id: 'a', path: 'Voyages/Laos.pdf' }, { id: 'b', path: 'Billets/Bus.pdf' }, { id: 'pas-copie', path: 'Billets/Vol.pdf' }])
+    expect(await run()).toContain('Dossier Cockpit : 2 rangé(s) dans Fichiers.')
+    expect(seen()).toEqual(['Billets/Bus.pdf', 'Voyages/Laos.pdf'])
+    expect(cloud[`${ROOT}/Voyages/Laos.pdf`] === b64(big)).toBe(true)
+    expect(cloud[`${ROOT}/Billets/Bus.pdf`]).toBe(b64(small))
+    expect(await run()).not.toContain('Dossier Cockpit')
+    await want([{ id: 'a', path: 'Voyages/Laos v2.pdf' }, { id: 'b', path: 'Billets/Bus.pdf' }])
+    await run()
+    expect(seen()).toEqual(['Billets/Bus.pdf', 'Voyages/Laos v2.pdf'])
+  })
+
+  it('n’efface rien : un document retiré du Cockpit va dans « Retirés », un fichier que tu as enlevé ne revient pas', async () => {
+    await media('a', bytes(1000))
+    await media('b', bytes(2000))
+    await want([{ id: 'a', path: 'Billets/A.pdf' }, { id: 'b', path: 'Billets/B.pdf' }])
+    await run()
+    delete cloud[`${ROOT}/Billets/B.pdf`]
+    await run()
+    expect(seen()).toEqual(['Billets/A.pdf'])
+    await want([{ id: 'b', path: 'Billets/B.pdf' }])
+    await run()
+    expect(seen()).toEqual(['Retirés/A.pdf'])
+    // Une liste vide (app réinstallée) ne touche à rien
+    await want([])
+    await run()
+    expect(seen()).toEqual(['Retirés/A.pdf'])
+  })
+
+  it('ne passe jamais par-dessus un fichier à toi, et reprend sa liste si Scriptable l’a oubliée', async () => {
+    cloud[`${ROOT}/Billets`] = null
+    cloud[ROOT] = null
+    cloud[`${ROOT}/Billets/A.pdf`] = b64(bytes(90_000))
+    await media('a', bytes(4000))
+    await want([{ id: 'a', path: 'Billets/A.pdf' }])
+    await run()
+    expect(seen()).toEqual(['Billets/A (2).pdf', 'Billets/A.pdf'])
+    await media('c', bytes(50_000))
+    await want([{ id: 'c', path: 'Billets/C.pdf' }])
+    await run()
+    files = {}
+    await run()
+    expect(seen().filter((x) => x.includes('/C'))).toEqual(['Billets/C.pdf'])
+  })
+
+  it('« À ranger » : le fichier part entier vers Documents, puis va dans « Envoyés »', async () => {
+    await run()
+    const content = bytes(3_100_000)
+    cloud[`${ROOT}/À ranger/Billet été.pdf`] = b64(content)
+    cloud[`${ROOT}/À ranger/.DS_Store`] = b64(bytes(9))
+    expect(await run()).toContain('1 envoyé(s) au Cockpit')
+    expect(seen()).toEqual(['À ranger/.DS_Store', 'À ranger/Envoyés/Billet été.pdf'])
+    const list = await (await box('/inbound')).json() as Array<{ id: string; name: string; size: number; parts: number; kind: string }>
+    expect(list).toMatchObject([{ name: 'Billet été.pdf', size: 3_100_000, kind: 'doc' }])
+    const got: Buffer[] = []
+    for (let i = 0; i < list[0].parts; i++) got.push(Buffer.from(await (await box(`/inbound/${list[0].id}/${i}`)).text(), 'base64'))
+    expect(Buffer.concat(got).equals(Buffer.from(content))).toBe(true)
+    expect(await run()).not.toContain('Dossier Cockpit')
+    expect(await (await box('/inbound')).json()).toHaveLength(1)
+  })
+
+  it('refuse un chemin qui sort du dossier, et la clé des raccourcis', async () => {
+    await want([{ id: 'x', path: '../secret.pdf' }, { id: 'y', path: 'Billets/../../z.pdf' }, { id: 'z', path: 'Billets/ok.pdf' }])
+    const { files: kept } = await (await box('/folder')).json() as { files: Array<{ id: string }> }
+    expect(kept.map((f) => f.id)).toEqual(['z'])
+    const env2 = { ...env, SHORTCUT_TOKEN: 'rac' }
+    expect((await handle(new Request('https://box.test/folder?key=rac'), env2)).status).toBe(403)
   })
 })
