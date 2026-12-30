@@ -1,0 +1,34 @@
+# Configuration du Worker « cockpit-mailbox ».
+#
+# Déploiement depuis GitHub (Workers Builds, faisable sur iPhone) :
+#   Worker › Settings › Build › Connect, dépôt Clem_CommandCenter, branche main,
+#   Root directory = worker, Deploy command = npx wrangler deploy.
+#   La base D1 est créée automatiquement au premier déploiement (pas d'id à recopier).
+#   Le secret TOKEN se règle à part (Settings › Variables and Secrets) et n'est jamais écrasé.
+#
+# Déploiement en ligne de commande : npx wrangler deploy, puis npx wrangler secret put TOKEN.
+name = "cockpit-mailbox"
+main = "mailbox.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+
+# V0.72 : vecteurs des documents (recherche par le sens), dans le quota gratuit de Workers AI. Rien à régler à la main.
+[ai]
+binding = "AI"
+
+# V0.23 : notifications iPhone, envoyées par le Worker (V0.66 : chaque minute, pour sonner à l'heure)
+[triggers]
+crons = ["* * * * *"]
+
+# V0.43 : boîte aux lettres e-mails. Toutes les connexions IMAP partent d'un seul objet durable, créé en
+# Europe de l'Ouest : La Poste voit toujours le même endroit (et jamais deux connexions à la fois).
+# Disponible sur l'offre gratuite (stockage SQLite). Rien à régler à la main : le déploiement le crée.
+[[durable_objects.bindings]]
+name = "MAILGATE"
+class_name = "MailGate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailGate"]

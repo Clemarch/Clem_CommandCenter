@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2f2f7" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Cockpit" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <title>Cockpit</title>
+  </head>
+  <body>
+    <!-- V0.61 : iOS 26 et 27 floutent le haut d'une app installée, sauf si une bande opaque y est fixée (voir .top-edge) -->
+    <div class="top-edge" aria-hidden="true"></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // V0.40.1 : filet de secours. Si l'app n'a rien affiché au bout de 10 s (fichiers introuvables, cache abîmé),
+      // on oublie le service worker et ses caches, puis on recharge une seule fois depuis le réseau.
+      setTimeout(function () {
+        var root = document.getElementById('root')
+        if (!root || root.hasChildNodes() || sessionStorage.getItem('cockpit.rescued')) return
+        sessionStorage.setItem('cockpit.rescued', '1')
+        var sw = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister() })) }) : Promise.resolve()
+        var cs = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k) })) }) : Promise.resolve()
+        Promise.all([sw, cs]).catch(function () {}).then(function () { location.reload() })
+      }, 10000)
+    </script>
+  </body>
+</html>

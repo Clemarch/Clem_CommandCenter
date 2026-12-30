@@ -1,0 +1,29 @@
+# Boîte aux lettres Cockpit (Worker Cloudflare « cockpit-mailbox »).
+# Même configuration que worker/wrangler.toml, lue quand Cloudflare construit
+# depuis la racine du dépôt (Root directory laissé vide). Le site du Cockpit,
+# lui, reste sur GitHub Pages : ce fichier ne le concerne pas.
+name = "cockpit-mailbox"
+main = "worker/mailbox.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+
+# V0.72 : vecteurs des documents (recherche par le sens), dans le quota gratuit de Workers AI. Rien à régler à la main.
+[ai]
+binding = "AI"
+
+# V0.23 : notifications iPhone, envoyées par le Worker (V0.66 : chaque minute, pour sonner à l'heure)
+[triggers]
+crons = ["* * * * *"]
+
+# V0.43 : boîte aux lettres e-mails. Toutes les connexions IMAP partent d'un seul objet durable, créé en
+# Europe de l'Ouest : La Poste voit toujours le même endroit (et jamais deux connexions à la fois).
+# Disponible sur l'offre gratuite (stockage SQLite). Rien à régler à la main : le déploiement le crée.
+[[durable_objects.bindings]]
+name = "MAILGATE"
+class_name = "MailGate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailGate"]

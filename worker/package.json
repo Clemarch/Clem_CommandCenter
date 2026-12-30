@@ -1,0 +1,9 @@
+{
+  "name": "cockpit-mailbox",
+  "private": true,
+  "type": "module",
+  "description": "Boîte aux lettres du Cockpit (Worker Cloudflare). Cloudflare installe ces dépendances avant « npx wrangler deploy ».",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0"
+  }
+}
