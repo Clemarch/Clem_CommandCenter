@@ -10,6 +10,7 @@ import type { AiEngine } from '../aiNet'
 import { answerQuestion, isQuestionFor } from '../answer'
 import { runPendingJarvisInbox } from '../inbox'
 import { getJournal } from '../journal'
+import type { Advice } from '../advice'
 import type { Target } from '../focused'
 import type { Command } from '../parse'
 import { runJarvis, shortReply, watchCommands } from '../run'
@@ -59,6 +60,8 @@ export async function runCase(c: BenchCase, o: LaneOpts, seen: { ai: number; fai
   let got: Fact[] = []
   let sure = true
   let answer: string | undefined
+  let advice: Advice | undefined
+  let offers = 0
   let bug = false
   try {
     if (c.via === 'inbox') {
@@ -72,7 +75,7 @@ export async function runCase(c: BenchCase, o: LaneOpts, seen: { ai: number; fai
     } else if (shortReply(c.said) === null && await isQuestionFor(c.said)) {
       got = [{ do: 'question' }]
       // Les objets cités sous la réponse en font partie
-      if (c.says) { const a = await answerQuestion(c.said, {}); answer = [a.text, ...a.items.map((i) => i.label)].join('\n') }
+      if (c.says || c.steps) { const a = await answerQuestion(c.said, {}); answer = [a.reply ?? a.text, ...a.items.map((i) => i.label)].join('\n'); advice = a.advice; offers = a.actions.length }
     } else {
       const r = await runJarvis(c.said, { fallback: 'ask', ...(c.focus ? { focus: c.focus as Target[] } : {}), ...(c.attached ? { attached: c.attached } : {}) })
       const plan = r.pending?.[0]?.commands
@@ -91,6 +94,17 @@ export async function runCase(c: BenchCase, o: LaneOpts, seen: { ai: number; fai
     const ok = c.says.filter((w) => w.split('|').some((x) => same(answer ?? '').includes(same(x)))).length
     s.right += ok
     if (ok < c.says.length) s.wrong.push('réponse')
+  }
+  if (c.steps && s.action) {
+    // Des étapes, ce qui est gardé dans le bon ordre, et aucune action non demandée
+    const kept = (advice?.steps ?? []).flatMap((x) => (x.kept ? [same(x.kept.label)] : []))
+    const at = c.steps.map((w) => kept.findIndex((l) => w.split('|').some((x) => l.includes(same(x)))))
+    const checks = [Boolean(advice?.steps.length), at.every((i, n) => i >= 0 && (!n || i > at[n - 1])), !offers]
+    s.asked += checks.length
+    s.right += checks.filter(Boolean).length
+    if (!checks[0]) s.wrong.push('étapes')
+    if (!checks[1]) s.wrong.push('ordre')
+    if (!checks[2]) s.wrong.push('action non demandée')
   }
   return { id: c.id, ...s, got, ms, ai: seen.ai, sure, ...(bug ? { fail: 'bug' as const } : seen.fail ? { fail: seen.fail } : {}), ...(answer ? { said: answer.slice(0, 200) } : {}) }
 }

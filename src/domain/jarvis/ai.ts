@@ -10,6 +10,9 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { relDay } from '../../lib/format'
+import { asProject } from './undertaking'
+import { airList } from '../../lib/text'
 import { KEYWORDS } from '../keywords'
 import { withHours } from '../eventTime'
 import { plainRefs } from './proposal'
@@ -46,6 +49,8 @@ export interface AiPlan {
   doubts?: string[]
   /** V0.25 : une réponse courte à l'utilisateur, en plus (ou à la place) des actions. */
   say?: string
+  /** V1.02 : une demande de conseil : rien à faire, la réponse se construit à part (advice.ts). */
+  advice?: true
   /** V0.91 : un e-mail a été lu (texte d'un inconnu) ou va bouger : toujours montré avant d'agir. */
   ask?: boolean
   /** V0.76 : ce que Jarvis a compris d'un contenu reçu. */
@@ -555,10 +560,12 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, MAX_ACTIONS) : []
   // Rendez-vous de l'agenda : un passage à faire (colis, retrait) ne tombe pas dessus
   const busy: Busy[] = (ctx?.events ?? []).filter((e) => !e.allDay).map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) })).filter((b) => b.end > b.start)
+  // V1.02 : « Débuter la poterie » est un projet, même si l'IA l'écrit comme une tâche
+  const read = (a: Record<string, unknown>) => { const c = toCommand(a, refs, now, busy); return c && asProject(c, said, now) }
   const commands: Command[] = []
   let dropped = 0
   for (const a of namedNewList(raw)) {
-    const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now, busy) : null
+    const c = a && typeof a === 'object' ? read(a as Record<string, unknown>) : null
     if (c) commands.push(c)
     else dropped++
   }
@@ -571,7 +578,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   for (const x of Array.isArray((obj as { choices?: unknown }).choices) ? (obj as { choices: unknown[] }).choices.slice(0, 3) : []) {
     const o = (x ?? {}) as { label?: unknown; actions?: unknown }
     const label = str(o.label, 28)
-    const made = (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).flatMap((a) => { const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now, busy) : null; return c ? [c] : [] })
+    const made = (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).flatMap((a) => { const c = a && typeof a === 'object' ? read(a as Record<string, unknown>) : null; return c ? [c] : [] })
     if (label && made.length) choices.push({ label, commands: made, lines: made.map((c) => summarize([c], ctx)), summary: summarize(made, ctx) })
   }
   if (choices.length > 1) commands.splice(0, commands.length, ...(choices[0].commands as Command[]))
@@ -584,12 +591,13 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   const plain = (x: string) => plainRefs(x.trim(), refs, ctx, said)
   const warning = typeof extra.warning === 'string' && extra.warning.trim() ? plain(extra.warning).slice(0, 400) : undefined
   const doubts = [...(Array.isArray(extra.doubts) ? extra.doubts.filter((d): d is string => typeof d === 'string' && !!d.trim()).map((d) => plain(d).slice(0, 200)) : []), ...extraDoubts].slice(0, 8)
-  const say = typeof extra.say === 'string' && extra.say.trim() ? plain(extra.say).slice(0, 1200) : undefined
+  const say = typeof extra.say === 'string' && extra.say.trim() ? airList(plain(extra.say)).slice(0, 1200) : undefined
   if (warning) confidence = Math.min(confidence, 0.6)
   const plan: AiPlan = {
     commands, confidence, summary: summarize(commands, ctx), dropped, lines: commands.map((c) => summarize([c], ctx)),
     ...(warning ? { warning } : {}), ...(doubts.length ? { doubts } : {}), ...(say ? { say } : {}),
     ...(choices.length > 1 ? { choices } : {}),
+    ...(!commands.length && (obj as { advice?: unknown }).advice === true ? { advice: true as const } : {}),
   }
   const fiche = readFiche((obj as { fiche?: unknown }).fiche, said, plain, ctx?.replies?.join('\n'))
   // V0.77 : seuls des objets qui existent vraiment sont reliés à la fiche
@@ -656,7 +664,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'increment': return `${name(ctx?.resolutions, c.resolutionId, 'name')} +${c.n}`
       case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'note': return `Note : ${c.title}`
-      case 'project': return `Projet : ${c.name}`
+      case 'project': return `Projet : ${c.name}${c.targetDate ? ` (avant ${relDay(c.targetDate)})` : ''}`
       case 'edit': return `« ${clip(name(ctx?.tasks, c.taskId, 'title'))} » : ${editLabel(c.patch, ctx)}`
       case 'tidy': return 'Ranger les doublons'
       case 'formatNotes': return c.projectId ? `Mettre en forme les notes de ${name(ctx?.projects, c.projectId, 'name')}` : c.all ? 'Mettre en forme toutes les notes' : 'Mettre en forme la note'
@@ -791,7 +799,7 @@ export async function askAi(ep: AiEndpoint, text: string, ctx: Ctx, now: Date = 
   if (sawMail && plan.commands.length) { plan.ask = true; plan.confidence = Math.min(plan.confidence, ESCALATE_BELOW) }
   // Haiku hésite ou ne trouve rien → on redemande à Sonnet (le Worker reprend déjà les réponses illisibles)
   // (une simple réponse, ou une incohérence déjà relevée, n'a pas besoin d'un second avis payant)
-  const settled = plan.warning || (plan.say && !plan.commands.length)
+  const settled = plan.warning || (plan.say && !plan.commands.length) || plan.advice
   // V0.45 : pas de second avis pour un contenu joint : « rien à faire » est une réponse normale pour un e-mail ou un lien,
   // et ce qui est incertain arrive de toute façon dans l'Inbox, à valider (c'était un appel Sonnet de plus à chaque fois)
   if (ep.engine !== 'sonnet' && tier === 'fast' && !forceTier && !settled && !attached && (!plan.commands.length || plan.confidence < ESCALATE_BELOW)) {

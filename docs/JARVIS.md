@@ -2,6 +2,31 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V1.02 : un vrai conseil quand tu demandes un conseil
+
+« Par quoi commencer la guitare ? », « quel film ce soir ? », « un menu avec mes recettes », « que visiter en Finlande ? » : toutes ces demandes attendent un avis, pas une action.
+
+**La réponse attendue**, quel que soit le sujet :
+
+1. **Il part de ce que tu as gardé.** Les listes et notes du sujet sont lues en entier, résumés compris. Ce qui vient de lui porte « Mon idée, pas dans tes listes ». Rien de gardé : il le dit, puis donne ses idées.
+2. **Il tranche.** Apprendre : 3 à 6 étapes, du plus facile au plus dur, chacune préparée par les précédentes. Choisir : un choix, et deux autres au plus. Enchaîner (menu, visites) : l'ordre où les faire. Des idées : 3 à 5 pistes différentes, la meilleure d'abord.
+3. **Ça se lit d'un coup d'œil.** Une ou deux phrases, puis une étape par ligne : quoi, pourquoi maintenant, combien de temps, et le lien vers le réel ou l'élément gardé.
+4. **Tu peux commencer tout de suite.** « Pour commencer » donne la première séance, précise et courte.
+5. **Il ne touche à rien.** Ni ajout à une liste, ni doublon supprimé. Un bouton propose la suite, avec Annuler : « En faire un projet » pour un apprentissage ou un but de fond, « En faire un plan à cocher » pour un menu ou des visites (une tâche et ses étapes). Une action part seulement si tu la demandes (« … et mets-le samedi »), et tu la valides.
+6. **Il répond d'abord, il demande ensuite.** Une seule question, facultative, si ta réponse changerait le conseil (niveau, temps, budget). « Plutôt plus court » ou « j'ai déjà fait la 2 » refait le conseil.
+
+**Un apprentissage est un projet, jamais une tâche.** « Débuter la guitare », « apprendre le finnois », « préparer un marathon » ne se cochent pas un soir : ce sont des projets, et leurs étapes sont les tâches. Un projet du même sujet déjà ouvert (« Guitare ») reçoit les étapes, sans doublon. La règle vaut aussi quand tu le dictes directement. Restent des tâches : une séance (« apprendre la guitare samedi »), une date limite à moins de trois semaines, une leçon ou un texte à savoir, et ce que tu appelles toi-même « tâche » ou « rappel ». « Non, c'est une tâche » ou « non, un fil tous les 2 jours » corrige.
+
+**Ce qui clochait** : le « ? » final était effacé avant d'être cherché. Une question qui ne commençait pas par un mot interrogatif partait donc comme un ordre, et l'IA rangeait au lieu de répondre.
+
+**Comment c'est fait** :
+- `adviceAsk.ts` reconnaît la demande. Si les mots ne suffisent pas, l'IA le signale (`"advice":true`) et la question repart par le bon chemin.
+- `advice.ts` choisit quoi lire, donne la consigne, puis vérifie la réponse : ordre par difficulté, liens réels, doublons, longueur.
+- `undertaking.ts` distingue un projet d'une tâche, pour les conseils, la lecture locale et l'IA.
+- `AdviceSteps.tsx` affiche les étapes, gardées dans l'historique.
+- Un conseil part à Sonnet, qui raisonne mieux sur l'ordre : quelques centimes de dollar par demande (estimation).
+- Banc d'essai : 3 cas de plus (`conseil-…`), qui jugent l'ordre, les liens et l'absence d'action.
+
 ## V1.01 : des propositions liées entre elles
 
 - **Deux partages, une même nouvelle liste** : seule la première proposition montre « Créer la liste ». La suivante dit que la liste est déjà proposée et ne sera créée qu'une fois.

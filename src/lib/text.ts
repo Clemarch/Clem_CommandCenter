@@ -42,3 +42,10 @@ export function domainOf(url: string): string {
     return url
   }
 }
+
+/** V1.02 : « 1) … ; 2) … ; 3) … » dans un seul paragraphe devient une ligne par point. */
+export function airList(text: string): string {
+  let n = 0
+  const out = text.replace(/(^|[^\S\n]*[;,]?[^\S\n]+|\n)(\d{1,2})([).]) (?=\S)/g, (all, _gap: string, d: string, end: string) => (Number(d) === n + 1 ? `\n${++n}${end} ` : all))
+  return n >= 3 ? out.trim() : text
+}

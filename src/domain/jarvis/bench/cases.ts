@@ -17,6 +17,8 @@ export interface BenchCase {
   may?: string[]
   /** Question : ce que la réponse doit contenir (« a|b » : l'un des deux). */
   says?: string[]
+  /** V1.02, conseil : ces étapes, dans cet ordre (« a|b » : l'un des deux), rattachées à ce qui est gardé. */
+  steps?: string[]
   /** Entrée de l'Inbox. */
   item?: { kind: 'text' | 'link' | 'photo'; text?: string; url?: string }
   page?: PageRead
@@ -44,8 +46,12 @@ export async function seedWorld(db: CockpitDB): Promise<void> {
     project('p-lyon', 'Week-end à Lyon', 0, { startDate: at(26), targetDate: at(28) }), project('p-potager', 'Potager du balcon', 1),
     project('p-cuisine', 'Rénovation cuisine', 2), project('p-photo', 'Atelier photo', 3),
   ])
-  await db.lists.bulkAdd([list('l-courses', 'Courses', 0), list('l-cadeaux', 'Idées cadeaux', 1), list('l-films', 'Films à voir', 2), list('l-restos', 'Restaurants à tester', 3), list('l-livres', 'Livres à lire', 4)])
-  await db.listItems.bulkAdd([item('i-riz', 'l-courses', 'Riz'), item('i-savon', 'l-courses', 'Savon'), item('i-film', 'l-films', 'Le Voyage de Chihiro'), item('i-resto', 'l-restos', 'La Table du Marché')])
+  await db.lists.bulkAdd([list('l-courses', 'Courses', 0), list('l-cadeaux', 'Idées cadeaux', 1), list('l-films', 'Films à voir', 2), list('l-restos', 'Restaurants à tester', 3), list('l-livres', 'Livres à lire', 4), list('l-guitare', 'Recommandations guitare', 5), list('l-recettes', 'Recettes', 6)])
+  await db.listItems.bulkAdd([item('i-riz', 'l-courses', 'Riz'), item('i-savon', 'l-courses', 'Savon'), item('i-film', 'l-films', 'Le Voyage de Chihiro'), item('i-resto', 'l-restos', 'La Table du Marché'),
+    // Un ordre volontairement mauvais : le plus dur d'abord
+    { ...item('i-solo', 'l-guitare', 'Solo de blues rapide'), kind: 'video', summary: 'Bends et vibrato à 140 bpm, demande une main gauche déliée.' }, { ...item('i-barre', 'l-guitare', 'Réussir le fa barré'), kind: 'video', summary: 'Le premier accord barré, quand les accords ouverts passent bien.' },
+    { ...item('i-accords', 'l-guitare', 'Trois accords ouverts'), kind: 'video', summary: 'Mi mineur, sol et do, pour un tout premier morceau.' },
+    { ...item('i-dahl', 'l-recettes', 'Dahl de lentilles'), kind: 'recipe', summary: '30 minutes, sans viande.' }, { ...item('i-lasagnes', 'l-recettes', 'Lasagnes maison'), kind: 'recipe', summary: '2 heures, pour six, avec du bœuf.' }])
   await db.tasks.bulkAdd([
     task('t-garage', 'Appeler le garage pour la révision', { dueAt: at(11, 10), timed: true }), task('t-hotel', 'Réserver l’hôtel à Lyon', { projectId: 'p-lyon', dueAt: at(12) }),
     task('t-terreau', 'Commander le terreau', { projectId: 'p-potager', dueAt: at(8) }), task('t-devis', 'Demander trois devis pour le plan de travail', { projectId: 'p-cuisine', dueAt: at(16) }),
@@ -102,6 +108,9 @@ export const PHRASES: BenchCase[] = [
   bar('attente', 'j’attends la réponse de Karim pour les dates de l’atelier, relance-moi lundi', [{ do: ['waiting', 'task'], title: 'karim', date: '2027-03-15' }]),
   bar('decoupe', 'découpe la tâche des devis en étapes', [{ do: 'breakdown', target: 'devis' }]),
   bar('veille', 'rappelle-moi la veille du train de préparer mon sac', [{ do: 'task', title: 'sac', date: '2027-03-25' }]),
+  bar('conseil-ordre', 'je voudrais me mettre à la guitare, dans quel ordre je prends mes vidéos ?', Q, { steps: ['accords', 'barr', 'solo'] }),
+  bar('conseil-choix', 'qu’est-ce que je peux cuisiner vite ce soir sans viande ?', Q, { steps: ['dahl'] }),
+  bar('conseil-rien', 'comment débuter la poterie ?', Q, { steps: [] }),
   bar('film', 'faut que je voie Drive My Car', [{ do: 'listAdd', list: 'films', items: ['drive my car'] }]),
 ]
 

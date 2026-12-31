@@ -81,10 +81,11 @@ describe('rangement automatique des captures', () => {
 describe('Jarvis V0.8 : se corrige et apprend', () => {
   it('« non, je voulais un fil tous les 2 jours » transforme la tâche et retient la règle', async () => {
     const r1 = await runJarvis('il faut apprendre le finnois')
-    expect(r1.message).toMatch(/^Tâche créée : Apprendre le finnois/)
+    expect(r1.message).toMatch(/^Projet créé : Apprendre le finnois/)
     const r2 = await runJarvis('non tu t’es trompé, corrige, je voulais en fil continu avec rappel tous les 2 jours')
     expect(r2.ok).toBe(true)
-    expect(r2.message).toMatch(/devient un fil continu.*relance tous les 2 jours.*retenu/)
+    expect(r2.message).toMatch(/Fil continu créé.*relance tous les 2 jours.*Retenu/)
+    expect(await db.projects.filter((p) => !p.deletedAt).count()).toBe(0)
     const t = (await db.tasks.toArray())[0]
     expect(t).toMatchObject({ kind: 'thread', nudgeEveryDays: 2, title: 'Apprendre le finnois' })
     expect(t.dueAt).toBeUndefined()

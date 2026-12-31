@@ -36,9 +36,11 @@ import { coversQuestion, unexplained } from './gate'
 import { converse, LOOK_RULES, LookSession, passageLine, type ChatMessage } from './lookup'
 import { aiChat, AiError, partialAnswer } from './aiNet'
 import { aiEndpoint, bumpAiCount, buildCtx, executePlan, noteAiError, type JarvisResult, journaled, validated } from './run'
-import { normalizePhrase, stripAccents, tokenize } from '../../lib/text'
+import { airList, normalizePhrase, stripAccents, tokenize } from '../../lib/text'
 import { describeSituation, situationOf } from '../situation'
 import { getDrafts } from '../calendar'
+import { asksAdvice, refinesAdvice } from './adviceAsk'
+import type { Advice } from './advice'
 
 export interface AnswerItem { type: NodeType; id: string; label: string; detail?: string; /** V0.72 : la page d'un document d'où vient la réponse. */ doc?: { id: string; page?: number } }
 export interface AnswerAction { label: string; run: () => Promise<JarvisResult> }
@@ -52,6 +54,10 @@ export interface Answer {
   intent: Intent['kind'] | 'ai' | 'none'
   /** V0.75 : l'IA a été appelée et n'a pas répondu : pourquoi. */
   failed?: string
+  /** V1.02 : un conseil, étape par étape ; `text` n'en est que l'introduction. */
+  advice?: Advice
+  /** V1.02 : le conseil complet en texte (historique, Siri, tour suivant). */
+  reply?: string
 }
 
 export type Intent =
@@ -73,7 +79,9 @@ const s = (t: string) => stripAccents(t.toLowerCase()).replace(/[’‘]/g, "'")
 export function isQuestion(text: string): boolean {
   const t = s(stripWake(text))
   if (!t) return false
-  if (t.endsWith('?')) return true
+  // V1.02 : stripWake retire la ponctuation finale : le « ? » se cherche dans la phrase d'origine, sinon une vraie question
+  // partait comme un ordre. « Tu peux ranger mes notes ? » reste une demande d'agir, polie.
+  if (/\?[\s"»)]*$/.test(text) && !/^(?:tu (?:peux|pourrais|veux bien)|(?:peux|pourrais)[- ]tu)\b/.test(s(text).replace(/^(?:ok |hey |dis )?jarvis\b[\s,:!.-]*/, ''))) return true
   // V0.56 : dictées sans « ? » : « où on dort à Vanha Porvoo », « tu as bien pris en compte la v12 », « on part à quelle heure »
   if (/^(?:où|ou est|ou on)(?=\s)/i.test(stripWake(text).trim()) || /^(?:c'est quoi|tu as|t'as|as[- ]tu|a quelle heure|il y a quoi|y a[- ]t[- ]il|on \w+ (?:quand|ou|quoi|comment|a quelle heure))\b/.test(t)) return true
   return /^(qu'?est[- ]ce|qu'est ce|quoi|quel(le)?s?|quand|combien|comment|pourquoi|ou en|ou j'en|est[- ]ce que|qui|dis[- ]moi|montre[- ]moi|resume|explique|lis|relis|que dit|qu'y a|aide[- ]moi|j'ai quoi|qu'ai[- ]je|que dois[- ]je|que faire|par quoi|trouve[- ]moi|plan (du|de la|de ma)|planifie|organise (ma|mon)|bilan|revue|tout sur|liens? (de|avec|entre))\b/.test(t)
@@ -360,6 +368,7 @@ Réponds UNIQUEMENT avec un objet JSON : {"answer":"texte","refs":["T1","N2"],"s
 ${MORE_ACTIONS}
 - Tu PEUX créer, déplacer, corriger et supprimer des événements du Calendrier de l'iPhone : le Cockpit les envoie. Ne dis jamais que tu ne peux pas, ni « ajoute-le à la main » : mets l'action dans "actions", et dis qu'il suffit de toucher le bouton. Calendrier en retard sur le carnet : "tripSync", plus un "eventDelete" pour chaque autre événement clairement périmé.
 N'invente jamais d'identifiant. Sans action utile : "actions":[].
+- CONSEIL (il veut ton avis : quoi choisir, par où commencer, dans quel ordre, des idées) et aucune règle de conseil reçue : réponds seulement {"advice":true}, l'app te redonne la question avec tout ce qu'il a gardé sur le sujet.
 Si, même après avoir cherché, tu n'es pas sûr de ta réponse, ajoute "unsure":true.`
 
 /** Longueur des données envoyées avec une question ; le reste se cherche (lookup.ts). */
@@ -469,7 +478,7 @@ export function parseAnswerReply(content: string, actx: AnswerContext, now: Date
   try { data = JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)) } catch {
     return { text: content.trim().slice(0, 1200), items: [], commands: [] }
   }
-  const text = typeof data.answer === 'string' ? data.answer.trim().slice(0, 1500) : ''
+  const text = typeof data.answer === 'string' ? airList(data.answer.trim()).slice(0, 1500) : ''
   const items: AnswerItem[] = []
   for (const r of Array.isArray(data.refs) ? data.refs : []) {
     const it = typeof r === 'string' ? actx.nodes.get(r.trim().toUpperCase()) : undefined
@@ -511,18 +520,20 @@ async function checkSources(content: string, refs: AnswerContext['refs']): Promi
   return { items, doubt: !items.length }
 }
 
-async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'heavy', now: Date = new Date(), onText?: (soFar: string) => void): Promise<string> {
+async function askAnswer(ep: AiEndpoint, question: string, history: Turn[], actx: AnswerContext, fetchImpl: typeof fetch = fetch, attached?: string, forceTier?: 'heavy', now: Date = new Date(), onText?: (soFar: string) => void, rules = ''): Promise<string> {
   const shared = attached ? `\n\nContenu partagé :\n\"\"\"\n${attached.slice(0, ATTACHED_MAX)}\n\"\"\"` : ''
   const messages = [
     { role: 'system', content: ANSWER_SYSTEM + LOOK_RULES },
+    ...(rules ? [{ role: 'system', content: rules }] : []),
     { role: 'user', content: `Données de l'app :\n${actx.text}` },
     { role: 'assistant', content: '{"answer":"Compris, j\'ai les données.","refs":[],"actions":[]}' },
-    ...history.slice(-6).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
+    // Le Worker garde 12 messages, recherches comprises : la consigne en plus prend la place du plus vieil échange
+    ...history.slice(rules ? -4 : -6).map((h) => ({ role: h.role, content: h.content.slice(0, 800) })),
     { role: 'user', content: `${question.slice(0, 1500)}${shared}` },
   ]
   const tier = forceTier ?? (HEAVY_WORDS.test(question) || question.length > 280 || (attached?.length ?? 0) > 3000 ? 'heavy' : 'fast')
   const send = async (list: ChatMessage[]): Promise<string> => {
-    return aiChat(ep, { messages: list, json: true, maxTokens: attached ? 3000 : 1500, ...engineOf(ep, tier, 'question') }, { fetchImpl, ...(onText ? { onText: (json) => onText(partialAnswer(json)) } : {}) })
+    return aiChat(ep, { messages: list, json: true, maxTokens: attached || rules ? 3000 : 1500, ...engineOf(ep, tier, 'question') }, { fetchImpl, ...(onText ? { onText: (json) => onText(partialAnswer(json)) } : {}) })
   }
   // V0.56 : Jarvis cherche lui-même ce qui lui manque avant de répondre ; ce qu'il a trouvé peut être cité
   const session = new LookSession(actx.refs, now)
@@ -546,7 +557,7 @@ const unsure = (content: string): boolean => /"unsure"\s*:\s*true/.test(content)
  * sinon avec l'IA, sinon avec ce que le réseau trouve.
  * `history` : l'échange en cours (pour les questions de suite, « et demain ? »).
  */
-export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean; focus?: Mention[]; attached?: string; journal?: JournalEntry[]; /** V0.75 : la réponse de l'IA au fil de l'écriture. */ onText?: (soFar: string) => void } = {}): Promise<Answer> {
+export async function answerQuestion(question: string, opts: { now?: Date; history?: Turn[]; fetchImpl?: typeof fetch; preferAi?: boolean; focus?: Mention[]; attached?: string; journal?: JournalEntry[]; /** V1.02 : l'IA a reconnu une demande de conseil que les mots ne disaient pas. */ advise?: boolean; /** V0.75 : la réponse de l'IA au fil de l'écriture. */ onText?: (soFar: string) => void } = {}): Promise<Answer> {
   const now = opts.now ?? new Date()
   const history = opts.history ?? []
   const q = stripWake(question)
@@ -561,26 +572,53 @@ export async function answerQuestion(question: string, opts: { now?: Date; histo
   }
   let local: Answer | null = null
   let failed = ''
-  if (!opts.preferAi && !focus.length && !attached) {
+  // V1.02 : un conseil : ce que tu as gardé sur le sujet est lu en entier, et la réponse est ordonnée
+  const refines = !attached && refinesAdvice(question, (opts.journal ?? await getJournal()).at(-1), now)
+  const advises = !attached && (opts.advise || refines || asksAdvice(question))
+  const A = advises ? await import('./advice') : undefined
+  if (!opts.preferAi && !focus.length && !attached && !advises) {
     local = await answerLocally(q, now)
     // V0.56 : une règle ne répond à la place de l'IA que si elle explique toute la question
     if (local && (!ep || coversQuestion(q, local))) return local
   }
   if (ep) {
     try {
-      let actx = await buildAnswerContext(q, history, now, focus, opts.journal)
-      let content = await askAnswer(ep, q, history, actx, opts.fetchImpl, attached, undefined, now, opts.onText)
+      const gather = async () => {
+        const c = await buildAnswerContext(q, history, now, focus, opts.journal)
+        if (A) {
+          const kept = await A.keptFor(refines ? [q, ...history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content)].join(' ') : q, c.refs, now)
+          for (const [ref, it] of kept.seen) c.nodes.set(ref, it)
+          c.text = `${kept.text}\n\n${c.text}`
+        }
+        return c
+      }
+      const rules = A?.ADVICE_RULES
+      let actx = await gather()
+      // Un conseil demande de raisonner (prérequis, arbitrage) : Sonnet d'emblée
+      let content = await askAnswer(ep, q, history, actx, opts.fetchImpl, attached, A ? 'heavy' : undefined, now, opts.onText, rules)
       await bumpAiCount()
+      // V1.02 : un conseil que les mots ne disaient pas (« un bon livre pour l'avion ? »)
+      if (!A && !attached && /"advice"\s*:\s*true/.test(content)) return answerQuestion(question, { ...opts, now, advise: true })
       let r = parseAnswerReply(content, actx, now)
       // Rien, ou pas sûr : Sonnet reprend une fois, plutôt qu'une réponse au hasard
-      if (ep.engine !== 'sonnet' && (unsure(content) || (!r.text && !r.commands.length))) {
+      if (!A && ep.engine !== 'sonnet' && (unsure(content) || (!r.text && !r.commands.length))) {
         try {
-          const again = await buildAnswerContext(q, history, now, focus, opts.journal)
+          const again = await gather()
           const second = await askAnswer(ep, q, history, again, opts.fetchImpl, attached, 'heavy', now, opts.onText)
           await bumpAiCount()
           const better = parseAnswerReply(second, again, now)
           if (better.text || better.commands.length) { actx = again; content = second; r = better }
         } catch (e) { if (!r.text) throw e }
+      }
+      if (A) {
+        const known = actx
+        const advice = await A.readAdvice(content, known.refs, refines ? `${question} (précision : ${question})` : question, (x) => plainRefs(x, known.refs, known.ctx, question))
+        // Rien n'est proposé qu'il n'ait demandé : ni ajout à une liste, ni doublon à supprimer
+        if (!A.alsoActs(q)) r = { ...r, commands: [] }
+        if (advice) {
+          const ctx = known.ctx ?? await buildCtx()
+          return { intent: 'ai', ai: true, text: r.text || 'Voici ce que je te conseille.', reply: A.adviceText(r.text, advice), items: [], advice: { ...advice, intro: r.text }, actions: r.commands.length ? [{ label: `Appliquer : ${summarize(r.commands, ctx)}`, run: () => apply(r.commands) }] : [], ...(r.warning ? { warning: r.warning } : {}) }
+        }
       }
       if (r.text || r.commands.length) {
         const ctx = actx.ctx ?? await buildCtx()
@@ -625,17 +663,20 @@ function coversWords(text: string, words: string): boolean {
   return q.length > 0 && q.filter((w) => has.has(w)).length / q.length >= 0.5
 }
 
+const commandIn = async (text: string, now: Date) => (await import('./parse')).parseCommand(stripWake(text), await buildCtx(), now)
+
 /** Barre Jarvis : question (→ réponse) ou commande (→ action) ? Une question courante gagne ; sinon une commande reconnue gagne (« tu peux ajouter du lait ? »). */
 export async function isQuestionFor(text: string, now: Date = new Date()): Promise<boolean> {
+  // V1.02 : un conseil se répond, il ne s'exécute jamais (« conseille-moi un resto pour samedi » devenait une tâche)
+  if (asksAdvice(text)) return true
   // « où on dort jeudi », « reste à réserver », « combien de focus cette semaine » : questions même sans « ? » (dictée)
   const { detectTripIntent } = await import('./tripAnswer')
   // « il faut réserver un hôtel à Tafraout » est une tâche ; « reste à réserver » est une question
   if ((detectTripIntent(text, now) && (isQuestion(text) || !unexplained(text).length)) || /\b(combien|bilan|temps)\b.*\b(focus|pomodoros?)\b/.test(s(stripWake(text)))) return true
   const { detectMore } = await import('./answerMore')
   if (await detectMore(text, now)) return true
+  if (refinesAdvice(text, (await getJournal()).at(-1), now) && !detectIntent(text, now) && !(await commandIn(text, now))) return true
   if (!isQuestion(text)) return false
   if (detectIntent(text, now)) return true
-  const { parseCommand } = await import('./parse')
-  const cmd = parseCommand(stripWake(text), await buildCtx(), now)
-  return !cmd
+  return !(await commandIn(text, now))
 }

@@ -12,6 +12,8 @@ import { TYPE_LABEL } from '../../domain/rules/graph'
 import type { Command } from '../../domain/jarvis/parse'
 import { JarvisBar, useJarvisToast } from './JarvisBar'
 import { liveProposal } from '../../domain/jarvis/linked'
+import { AdviceSteps } from './AdviceSteps'
+import { refinesAdvice } from '../../domain/jarvis/adviceAsk'
 import { ProposalLines } from './ProposalLines'
 import { useToast } from '../../ui/Toast'
 import { uid } from '../../lib/ids'
@@ -177,7 +179,10 @@ export async function askJarvis(q: string, opts: { preferAi?: boolean; focus?: M
     a = { intent: 'none', text: `Je n’ai pas pu répondre : ${err instanceof Error ? err.message : 'erreur'}`, items: [], actions: [] }
   }
   rich.set(e.id, { a })
-  await addJournal({ id: e.id, at: e.at, said: q, kind: 'question', reply: a.warning ? `⚠️ ${a.warning}\n${a.text}` : a.text, ok: !failed, ...(a.ai ? { ai: true } : {}), ...(e.focus ? { focus: e.focus } : {}), ...(t ? { attached: t } : {}), ...(a.warning ? { warning: a.warning } : {}) })
+  // V1.02 : il a répondu en toutes lettres à la question d'un conseil : ses boutons s'effacent
+  const before = (await getJournal()).at(-1)
+  if (a.advice && before?.advice && before.clarify && !before.clarify.answered && refinesAdvice(q, before, new Date(e.at))) await patchJournal(before.id, { clarify: { ...before.clarify, answered: q } })
+  await addJournal({ id: e.id, at: e.at, said: q, kind: 'question', reply: a.warning ? `⚠️ ${a.warning}\n${a.reply ?? a.text}` : a.reply ?? a.text, ok: !failed, ...(a.advice ? { advice: a.advice, ...(a.advice.ask ? { clarify: a.advice.ask } : {}) } : {}), ...(a.ai ? { ai: true } : {}), ...(e.focus ? { focus: e.focus } : {}), ...(t ? { attached: t } : {}), ...(a.warning ? { warning: a.warning } : {}) })
   pending = pending.filter((x) => x.id !== e.id)
   emit()
 }
@@ -353,7 +358,7 @@ export function JarvisChat() {
   const sendToIos = async () => { const { sendNow } = await import('../calendar/sendNow'); await sendNow((m) => toast.show(m), { confirmDrafts: true }) }
 
   return (
-    <JarvisPanel open={snap.open} onClose={close} onActivity={() => { close(); if (stack[stack.length - 1]?.kind !== 'jarvis') push({ kind: 'jarvis' }) }} follow={`${journal.length}:${snap.pending.length}:${Math.floor((snap.pending.at(-1)?.partial?.length ?? 0) / 40)}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} footer={
+    <JarvisPanel open={snap.open} onClose={close} onActivity={() => { close(); if (stack[stack.length - 1]?.kind !== 'jarvis') push({ kind: 'jarvis' }) }} follow={`${journal.length}:${snap.pending.length}:${Math.floor((snap.pending.at(-1)?.partial?.length ?? 0) / 40)}:${last?.id ?? ''}:${last?.clarify?.answered ?? ''}`} mine={snap.pending.length} top={last?.advice && last.at >= openedAt ? last.id : undefined} footer={
       <>
         {snap.open && <JarvisBar chat key={`${snap.page?.id ?? 'x'}-${snap.prefill?.n ?? 0}`} page={snap.page} seed={snap.prefill?.focus} prefill={snap.prefill?.text} autoFocus={Boolean(snap.prefill) || snap.keys} />}
         <div className="mt-1 flex items-center justify-between px-1 text-[12px] text-ink-3">
@@ -378,9 +383,10 @@ export function JarvisChat() {
           const undone = Boolean(e.undoneAt)
           const reviewing = Boolean(e.clarify?.review && !e.clarify.answered)
           let reply = (e.parts && e.parts.length > 1 && !undone && canUndoLater(e) && e.snapshots?.some((x) => x.part !== undefined) ? withParts(e.reply, e.parts) : reviewing ? e.reply.split('\n').filter((l) => !l.startsWith('• ')).join('\n').replace(/ :$/m, ', à cocher :') : e.reply).replace(/^Jarvis IA · /, '')
+          if (e.advice) reply = e.advice.intro ?? ''
           if (e.warning) reply = reply.replace(`⚠️ ${e.warning}`, '').replace(/^\s+/, '')
           return (
-            <div key={e.id} className="space-y-1.5">
+            <div key={e.id} data-entry={e.id} className="space-y-1.5">
               <UserBubble said={e.said} focus={e.focus} attached={e.attached} onOpen={openAttached} />
               <div className="mr-4 space-y-1.5">
                 {e.warning && (
@@ -395,6 +401,8 @@ export function JarvisChat() {
                     <span className="ml-1.5 align-middle text-[11px] text-ink-3">· {when(e.at)}{e.source && SRC[e.source] ? ` · ${SRC[e.source]}` : ''}{e.ai ? ' · IA' : ''}{undone ? ' · annulé' : ''}</span>
                   </div>
                 )}
+                {e.advice && <AdviceSteps id={e.id} advice={e.advice} onGo={close} onDone={show} />}
+                {e.advice && e.clarify && !e.clarify.answered && <p className="px-1 text-[14.5px] text-ink-2">{e.clarify.question}</p>}
                 {r && r.a.items.length > 0 && <div className="space-y-1.5">{r.a.items.map((it) => <ItemChip key={it.type + it.id} it={it} onGo={close} />)}</div>}
                 {r && r.a.actions.map((act, i) => (
                   <button key={act.label} disabled={r.done?.[i]} onClick={() => void run(e.id, i)} className="w-full rounded-xl bg-accent/15 px-3 py-2.5 text-left text-[14.5px] font-semibold text-accent disabled:opacity-50">
@@ -405,7 +413,7 @@ export function JarvisChat() {
                 {e.clarify && !e.clarify.answered && !(e.clarify.review && e.clarify.review.length >= 2) && e.clarify.options.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {e.clarify.options.map((o, i) => (
-                      <button key={o} onClick={() => void answerClarify(e, o, () => { close(); setTab('suivi') })} className={`min-h-[36px] rounded-full px-3 py-1.5 text-[14px] font-semibold ${i === 0 ? 'bg-accent text-accent-ink' : 'bg-accent/15 text-accent'}`}>{o}</button>
+                      <button key={o} onClick={() => void answerClarify(e, o, () => { close(); setTab('suivi') })} className={`min-h-[36px] rounded-full px-3 py-1.5 text-[14px] font-semibold ${i === 0 && !e.advice ? 'bg-accent text-accent-ink' : 'bg-accent/15 text-accent'}`}>{o}</button>
                     ))}
                   </div>
                 )}
@@ -471,7 +479,7 @@ export function JarvisChat() {
  * V0.25 : le fil reste collé en bas quand on y est (nouveau message, champ qui grandit, clavier qui s'ouvre),
  * mais ne saute plus quand on relit plus haut : un bouton « ↓ » ramène au dernier message.
  */
-function JarvisPanel({ open: isOpen, onClose, onActivity, footer, children, follow, mine }: { open: boolean; onClose: () => void; onActivity?: () => void; footer: ReactNode; children: ReactNode; follow: string; mine: number }) {
+function JarvisPanel({ open: isOpen, onClose, onActivity, footer, children, follow, mine, top }: { /** L'échange à montrer depuis son début. */ top?: string; open: boolean; onClose: () => void; onActivity?: () => void; footer: ReactNode; children: ReactNode; follow: string; mine: number }) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -505,6 +513,17 @@ function JarvisPanel({ open: isOpen, onClose, onActivity, footer, children, foll
     if (atBottom.current || sent) toBottom()
     else setBehind(true)
   }, [follow, mine, isOpen, toBottom])
+  // V1.02 : un conseil tient sur plus d'un écran : on arrive à son début, pas sur ses boutons
+  const seenTop = useRef(top)
+  useEffect(() => {
+    if (seenTop.current === top) return
+    seenTop.current = top
+    const el = scroller.current
+    const at = isOpen && top && el ? el.querySelector(`[data-entry="${CSS.escape(top)}"]`) : null
+    if (!el || !at) return
+    atBottom.current = false
+    el.scrollTo({ top: el.scrollTop + at.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 })
+  }, [top, isOpen])
   // Le fil ou la zone visible change de taille (clavier, champ qui grandit, image) : on reste collé en bas
   useEffect(() => {
     if (!isOpen || typeof ResizeObserver === 'undefined') return

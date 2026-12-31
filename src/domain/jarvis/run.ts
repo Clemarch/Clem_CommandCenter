@@ -39,6 +39,9 @@ import { isMore } from './moreActions'
 import { deWho } from '../waiting'
 import { normalizePhrase } from '../../lib/text'
 import { guessProject } from '../projectGuess'
+import { asksAdvice } from './adviceAsk'
+import { asProject } from './undertaking'
+import type { Mention } from './answer'
 import { isDebrief, localDebriefNote } from '../debrief'
 
 export interface JarvisResult {
@@ -78,6 +81,8 @@ export interface JarvisResult {
   parts?: string[]
   /** V0.25 : incohérence relevée par Jarvis (la demande n'a pas été appliquée telle quelle). */
   warning?: string
+  /** V1.02 : un conseil, étape par étape. */
+  advice?: import('./advice').Advice
   /** V0.25 : pièce jointe lue avec la demande (PDF, page web, Instagram). */
   attached?: Attached
 }
@@ -354,9 +359,9 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       // V1.01 : un projet en cours du même nom sert, sans doublon
       const twin = sameName(await db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), cmd.name)
       if (twin) return { ok: true, message: `Projet déjà là : ${twin.name}`, undo, screen: { kind: 'project', id: twin.id }, command: cmd, touched: { type: 'project', id: twin.id, created: false, title: twin.name } }
-      const id = await createProject({ name: cmd.name, startDate: cmd.startDate })
+      const id = await createProject({ name: cmd.name, startDate: cmd.startDate, targetDate: cmd.targetDate, description: cmd.description })
       log.created(db.projects, id)
-      return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
+      return { ok: true, message: `Projet créé : ${cmd.name}${cmd.targetDate ? ` · avant ${relDay(cmd.targetDate)}` : ''}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
     }
     case 'edit': {
       const t = await db.tasks.get(cmd.taskId)
@@ -1052,7 +1057,7 @@ async function tryAi(text: string, ctx: Ctx, now?: Date, attached?: string): Pro
     const plan = await askAi(ep, text || 'exploite ce contenu', ctx, now, fetch, attached)
     await bumpAiCount()
     plan.commands = await inRightCountry(plan.commands, text)
-    return plan.commands.length || plan.warning || plan.say ? plan : null
+    return plan.commands.length || plan.warning || plan.say || plan.advice ? plan : null
   } catch (e) {
     await noteAiError(e)
     aiUnreachable = !(e instanceof AiError && e.status)
@@ -1184,7 +1189,7 @@ export async function journaled(said: string, opts: RunOpts, fn: () => Promise<J
   if (r.journalId) return r
   const id = uid()
   r.journalId = id
-  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: 'command', reply: r.message, ok: r.ok, ...(r.clarify ? { clarify: r.clarify } : {}), ...(r.pending?.length ? { pending: r.pending } : {}), ...(r.attached ? { attached: r.attached } : {}), ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app', ...(r.ok && r.parts ? { parts: r.parts } : {}), ...(r.ok && (r.kinds?.length || r.command) ? { kinds: r.kinds?.length ? r.kinds : [r.command!.kind] } : {}) })
+  await addJournal({ id, at: (opts.now ?? new Date()).toISOString(), said: said.trim(), kind: r.advice ? 'question' : 'command', reply: r.message, ok: r.ok, ...(r.warning ? { warning: r.warning } : {}), ...(r.advice ? { advice: r.advice } : {}), ...(r.clarify ? { clarify: r.clarify } : {}), ...(r.pending?.length ? { pending: r.pending } : {}), ...(r.attached ? { attached: r.attached } : {}), ...(r.ai ? { ai: true } : {}), ...(r.touched ? { touched: r.touched } : {}), ...(r.ok && snapshots.length ? { snapshots } : {}), source: opts.source ?? 'app', ...(r.ok && r.parts ? { parts: r.parts } : {}), ...(r.ok && (r.kinds?.length || r.command) ? { kinds: r.kinds?.length ? r.kinds : [r.command!.kind] } : {}) })
   const u = r.undo
   if (u) r.undo = async () => { await u(); await patchJournal(id, { undoneAt: nowIso() }) }
   return r
@@ -1197,7 +1202,8 @@ export async function journaled(said: string, opts: RunOpts, fn: () => Promise<J
 async function answerInWords(text: string, opts: RunOpts, now: Date): Promise<JarvisResult | null> {
   const e = (await getJournal()).at(-1)
   const q = e?.clarify
-  if (!e || !q || q.answered || e.pending?.length || (e.source ?? 'app') !== 'app' || q.options.includes(OPT_MAKE_TASK)) return null
+  // V1.02 : après un conseil, la question est facultative : une nouvelle tâche dictée ensuite n'est pas sa réponse
+  if (!e || !q || q.answered || e.advice || e.pending?.length || (e.source ?? 'app') !== 'app' || q.options.includes(OPT_MAKE_TASK)) return null
   if (now.getTime() - new Date(e.at).getTime() > PENDING_MIN * 60_000 || opts.attached) return null
   const t = stripWake(text).trim()
   if (!t || t.length > 200 || soundsLikeCommand(t)) return null
@@ -1227,6 +1233,8 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
     : typeof kind === 'number' ? opt[kind - 1]
     : null
   if (kind === 'thanks') return journaled(text, opts, async () => ({ ok: true, message: 'Avec plaisir 🙂' }))
+  // V1.02 : « ok » après un conseil l'approuve ; il ne choisit pas la première réponse à la question
+  if (e.advice && !opts.answer && typeof kind === 'string' && !opt.some((o) => fold(o) === (kind === 'yes' ? 'oui' : 'non'))) return journaled(text, opts, async () => ({ ok: true, message: kind === 'yes' ? '👍' : 'D’accord' }))
   if (!option) return journaled(text, opts, async () => ({ ok: false, message: `Choisis entre : ${opt.map((o, i) => `${i + 1}. ${o}`).join(' · ')}` }))
   await patchJournal(e.id, { clarify: { ...e.clarify, answered: option } })
   const said = opts.answer ? option : text
@@ -1266,7 +1274,7 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
   if (option === OPT_ANSWER) {
     const { answerQuestion } = await import('./answer')
     const a = await answerQuestion(e.said, { now, preferAi: true })
-    return journaled(said, opts, async () => ({ ok: true, ...(a.ai ? { ai: true } : {}), message: a.text }))
+    return journaled(said, opts, async () => ({ ok: true, ...(a.ai ? { ai: true } : {}), message: a.reply ?? a.text, ...(a.advice ? { advice: a.advice } : {}) }))
   }
   if (e.source === 'digest') return journaled(said, opts, () => answerDigest(option))
   if (e.source === 'autoplan') return journaled(said, opts, async () => (option === 'Laisser' || option === OPT_NO ? { ok: true, message: 'D’accord, ta journée reste libre' } : applyProposedPlan(now)))
@@ -1308,6 +1316,16 @@ export function fixDataNow(): Promise<JarvisResult> {
     return { ok: true, ai: true, message: r.message, ...(r.undo ? { undo: r.undo } : {}), ...(r.journalId ? { journalId: r.journalId } : {}) }
   })
 }
+async function adviseNow(text: string, opts: RunOpts, advise = false): Promise<JarvisResult> {
+  return journaled(text, opts, async () => {
+    const { answerQuestion } = await import('./answer')
+    const journal = await getJournal()
+    const history = journal.slice(-2).flatMap((e) => [{ role: 'user' as const, content: e.said }, { role: 'assistant' as const, content: e.reply }])
+    const a = await answerQuestion(text, { ...(opts.now ? { now: opts.now } : {}), history, preferAi: true, journal, ...(advise ? { advise } : {}), ...(opts.focus?.length ? { focus: opts.focus.filter((f) => f.type !== 'listItem') as Mention[] } : {}) })
+    return { ok: !a.failed, ...(a.ai ? { ai: true } : {}), message: a.reply ?? a.text, ...(a.advice ? { advice: a.advice } : {}), ...(a.advice?.ask ? { clarify: a.advice.ask } : a.failed ? { clarify: { question: 'Je réessaie ?', options: [OPT_RETRY, OPT_NO] } } : {}), ...(a.warning ? { warning: a.warning } : {}) }
+  })
+}
+
 async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
   const clean = stripWake(text)
   // V0.80 : « Mission : trouve… » prépare un plan, à lancer depuis la page Jarvis
@@ -1322,6 +1340,8 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       } catch (e) { return { ok: false, message: e instanceof Error ? e.message : String(e) } }
     })
   }
+  // V1.02 : un conseil ne passe jamais par le chemin des actions, d'où qu'il vienne (Siri, raccourci, réponse à une question)
+  if (!opts.attached && clean && asksAdvice(text) && await aiEndpoint()) return adviseNow(text, opts)
   const ctx = await buildCtx(opts.now, clean)
   const autonomy = await getAutonomy()
   const journal = await getJournal()
@@ -1406,6 +1426,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
       const early = plan ? aiOutcome(plan) : null
+      if (plan?.advice) { UndoLog.recorder = null; return adviseNow(text, opts, true) }
       if (early) result = early
       else if (plan && plan.confidence >= sureFor(autonomy) && (autonomy === 'auto' || plan.commands.length < BIG_PLAN)) result = withPlanText(await executePlan(plan), plan)
       else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
@@ -1472,6 +1493,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       const early = plan ? aiOutcome(plan) : null
       // V0.25 : un gros lot (itinéraire → événements et billets, rangement) se relit d'abord, case par case
       const big = plan && autonomy !== 'auto' && plan.commands.length >= BIG_PLAN
+      if (plan?.advice) { UndoLog.recorder = null; return adviseNow(text, opts, true) }
       if (early) result = early
       else if (plan && big) result = { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'Je propose'), plan) }
       else if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: withExtras(proposalText(plan, plan.ask ? 'Je propose' : 'À confirmer, avant de supprimer'), plan) }
@@ -1491,7 +1513,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     // V0.91 : un changement de plans ne se devine pas sans l'IA : la demande attend, l'agenda ne bouge pas
     else if (clean && newPlans(clean) && aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && newPlans(clean) && aiStumbled) result = stumbled()
-    else if (cmd) result = await execute(cmd)
+    else if (cmd) result = await execute(asProject(cmd, clean, opts.now ?? new Date()))
     else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && aiStumbled && (soundsLikeCommand(text) || looksMulti(clean) || opts.fallback === 'ask')) result = stumbled()
     else if (clean && soundsLikeCommand(text)) {
@@ -1505,7 +1527,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       result = { ok: false, keepText: false, message: `Je ne suis pas sûr de ce que tu veux avec « ${short(clean)} ».`, clarify: { question: 'C’est une tâche à créer ?', options: [OPT_MAKE_TASK, OPT_ANSWER, OPT_NO] } }
     } else if (clean && opts.fallback === 'task') {
       // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
-      result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
+      result = await execute(asProject(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] }, clean, opts.now ?? new Date()))
     } else if (opts.keepIfMissed !== false && clean) {
       const id = await captureInbox({ kind: 'text', text: clean })
       result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
