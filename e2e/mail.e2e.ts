@@ -52,6 +52,8 @@ test('Réglages : l’état du Cockpit (budget IA, boîtes, synchro)', async ({ 
   await mockMailbox(page)
   await openApp(page)
   await setMeta(page, { syncUrl: BOX, syncToken: 'test' })
+  // Des démarrages rapides déjà notés : la carte ne doit pas dépendre de la vitesse de la machine de test
+  await page.evaluate(() => localStorage.setItem('cockpit.launches', JSON.stringify(Array.from({ length: 5 }, () => ({ at: '2026-01-05T08:00:00.000Z', ms: 400, v: 'test' })))))
   await page.reload()
   await page.getByRole('button', { name: 'Réglages' }).first().click()
   const card = page.getByRole('region', { name: 'État du Cockpit' })
