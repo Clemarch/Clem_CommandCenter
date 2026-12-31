@@ -2,6 +2,14 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V1.01 : des propositions liées entre elles
+
+- **Deux partages, une même nouvelle liste** : seule la première proposition montre « Créer la liste ». La suivante dit que la liste est déjà proposée et ne sera créée qu'une fois.
+- **Tout se met à jour** : une proposition acceptée, et l'autre range dans la liste créée, même si tu la renommes ou la déplaces ensuite. Annulée ou jetée, l'autre propose de nouveau la création.
+- **Une correction suit** : le nom ou le projet corrigé sur l'une change aussi sur l'autre.
+- **Le même nom** : Jarvis sait ce qui attend dans l'Inbox et reprend le nom exact. « Livre à lire » et « Livres à lire » comptent comme une seule liste. Deux projets différents gardent chacun leur liste.
+- **Pareil ailleurs** : un nouveau projet n'est créé qu'une fois ; deux notes proposées sous le même titre n'en font qu'une, complétée ; un élément déjà dans la liste garde les deux liens ; un événement identique n'est pas ajouté deux fois.
+
 ## V0.99 : des titres en mots-clés, et tous les liens Instagram relus
 
 - **Titres en mots-clés, pas des phrases** : 2 à 5 mots et 45 signes au plus pour une note, un Reel ou un élément de liste ; un verbe et des mots-clés pour une tâche (« Réserver train Ait Baha »). La règle est dans `src/domain/keywords.ts` et dans chaque consigne donnée à l'IA. Un titre qui invente un nom ou un nombre est refusé. Livres, films, musiques et BD gardent leur titre exact.

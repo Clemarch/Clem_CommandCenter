@@ -53,7 +53,7 @@ describe('V0.98 : une seule liste par nom', () => {
   })
   it('la proposition le montre d’avance ; un autre projet garde sa propre liste', () => {
     const have = [{ id: 'a', name: 'liste  Surprise' }]
-    expect(reuseLists(plan('X'), have)).toEqual([{ kind: 'listAdd', listId: 'a', items: ['X'] }])
+    expect(reuseLists(plan('X'), have)).toEqual([{ kind: 'listAdd', listId: 'a', items: ['X'], made: { name: 'Liste surprise' } }])
     expect(reuseLists([{ kind: 'list', name: '🎁' }, plan('X')[1]], [{ id: 'b', name: '📚' }])).toHaveLength(2)
     expect(reuseLists([{ ...plan('X')[0], projectId: 'p1' } as Command, plan('X')[1]], [{ ...have[0], projectId: 'p2' }])).toHaveLength(2)
   })

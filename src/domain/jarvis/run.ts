@@ -2,7 +2,8 @@
  * Exécution des commandes Jarvis : uniquement via la couche d'actions, toujours annulable.
  * Ce qui n'est pas compris part dans l'Inbox : rien n'est perdu.
  */
-import { sameList } from './sameList'
+import { listKey, sameList, sameName } from './sameList'
+import { pendingNew, readyToApply } from './linked'
 import { destOf, getChoiceRules } from './choices'
 import { limitWarning } from '../rules/limit'
 import { describeChanges } from './proposal'
@@ -142,6 +143,7 @@ export async function buildCtx(now: Date = new Date(), said?: string): Promise<C
     import('../focus').then((f) => f.currentFocus()).catch(() => null),
     import('../mail').then((m) => m.cachedMail('todo')).catch(() => undefined),
   ])
+  const soonNew = pendingNew(waiting)
   const running = focusing && Date.parse(focusing.end) > now.getTime() ? `focus « ${focusing.title} » en cours jusqu'à ${localIso(new Date(focusing.end)).slice(11, 16)}` : ''
   const mails = mail?.messages?.filter((x) => x.state === 'new' && x.kind !== 'aside').length ?? 0
   const nowLine = [running, mails ? `${mails} e-mail${mails > 1 ? 's' : ''} à traiter (look "mail")` : ''].filter(Boolean).join(' ; ')
@@ -173,6 +175,7 @@ export async function buildCtx(now: Date = new Date(), said?: string): Promise<C
     tasks: tasks.map((t) => ({ id: t.id, title: t.title, kind: t.kind, projectId: t.projectId, dueAt: t.dueAt, importance: t.importance, urgency: t.urgency, ...(t.timed ? { timed: true } : {}), ...(t.waitingOn ? { waitingFor: t.waitingOn.who } : {}) })),
     ...(done.length ? { doneLately: done.sort((a, b) => b.completedAt!.localeCompare(a.completedAt!)).slice(0, 15).map((t) => ({ id: t.id, title: t.title })) } : {}),
     ...(waiting.length ? { inbox: waiting.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((i) => ({ id: i.id, label: (i.text ?? i.url ?? { photo: 'photo', audio: 'mémo vocal', text: 'texte', link: 'lien' }[i.kind]).replace(/\s+/g, ' ').slice(0, 80), ...(i.aiPlan ? { plan: i.aiPlan.summary.slice(0, 100) } : {}) })) } : {}),
+    ...(soonNew.length ? { pendingNew: soonNew } : {}),
     ...(nowLine ? { nowLine: `En ce moment : ${nowLine}` } : {}),
     // Les plus récentes d'abord : c'est d'elles qu'on parle
     notes: [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((n) => ({ id: n.id, title: n.title, ...(n.projectId ? { projectId: n.projectId } : {}) })),
@@ -224,7 +227,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
   switch (cmd.kind) {
     case 'list': {
       // V0.98 : elle existe déjà : on range dedans, sans doublon
-      const twin = sameList(await db.lists.filter((l) => !l.deletedAt).toArray(), cmd.name, cmd.projectId)
+      const twin = (cmd.is ? await db.lists.get(cmd.is).then((l) => (l?.deletedAt ? undefined : l)) : undefined) ?? sameList(await db.lists.filter((l) => !l.deletedAt).toArray(), cmd.name, cmd.projectId)
       if (twin) return { ok: true, message: `Liste déjà là : ${twin.name}`, undo, screen: { kind: 'list', id: twin.id }, command: cmd, touched: { type: 'list', id: twin.id, created: false, title: twin.name } }
       const id = await createList(cmd.name, cmd.projectId)
       log.created(db.lists, id)
@@ -234,8 +237,21 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       const list = await db.lists.get(cmd.listId)
       if (!list) break
       const ids: string[] = []
-      for (const [i, it] of cmd.items.entries()) ids.push(await addListItem(cmd.listId, it, cmd.rich?.[i] ?? {}, log))
-      return { ok: true, message: `Ajouté à ${list?.name ?? 'la liste'} : ${cmd.items.join(', ').toLowerCase()}`, undo, screen: { kind: 'list', id: cmd.listId }, command: cmd, touched: { type: 'listItem', id: ids[ids.length - 1], created: true, title: cmd.items[cmd.items.length - 1] } }
+      const [added, known]: string[][] = [[], []]
+      const open = await db.listItems.filter((x) => x.listId === cmd.listId && !x.deletedAt && !x.done).toArray()
+      for (const [i, it] of cmd.items.entries()) {
+        // V1.01 : déjà dans la liste, pas encore coché : complété avec ce qui manque, sans doublon
+        const twin = open.find((x) => listKey(x.text) === listKey(it))
+        if (!twin) { ids.push(await addListItem(cmd.listId, it, cmd.rich?.[i] ?? {}, log)); added.push(it); continue }
+        const extra = cmd.rich?.[i] ?? {}
+        const other = extra.url && twin.url && extra.url !== twin.url && !twin.notes?.includes(extra.url) ? `Autre lien : ${extra.url}` : ''
+        const notes = [twin.notes, extra.notes && !twin.notes?.includes(extra.notes) ? extra.notes : '', other].filter(Boolean).join('\n\n')
+        const patch = { ...Object.fromEntries(Object.entries(extra).filter(([k, v]) => v !== undefined && twin[k as keyof typeof twin] === undefined)), ...(notes && notes !== twin.notes ? { notes } : {}) }
+        if (Object.keys(patch).length) { await log.track(db.listItems, twin.id); await db.listItems.update(twin.id, { ...patch, updatedAt: nowIso() }) }
+        ids.push(twin.id); known.push(it)
+      }
+      const said = [added.length ? `Ajouté à ${list.name} : ${added.join(', ').toLowerCase()}` : '', known.length ? `Déjà dans ${list.name} : ${known.join(', ').toLowerCase()}` : ''].filter(Boolean).join(' · ')
+      return { ok: true, message: said, undo, screen: { kind: 'list', id: cmd.listId }, command: cmd, touched: { type: 'listItem', id: ids[ids.length - 1], created: known.at(-1) !== cmd.items.at(-1), title: cmd.items[cmd.items.length - 1] } }
     }
     case 'listCheck': {
       const it = await db.listItems.get(cmd.itemId)
@@ -327,11 +343,17 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       return { ok: true, message: `Séance notée : ${t?.title ?? ''}`, undo: u, screen: { kind: 'task', id: cmd.taskId }, command: cmd }
     }
     case 'note': {
+      // V1.01 : la même note, mot pour mot : le même contenu reçu deux fois
+      const twin = await db.notes.filter((x) => !x.deletedAt && x.title === cmd.title.trim() && x.body === cmd.body && x.projectId === cmd.projectId).first()
+      if (twin) return { ok: true, message: `Note déjà là : ${twin.title}`, undo, screen: { kind: 'note', id: twin.id }, command: cmd, touched: { type: 'note', id: twin.id, created: false, title: twin.title } }
       const n = await saveNote({ id: uid(), title: cmd.title, body: cmd.body, projectId: cmd.projectId }, log)
       if (cmd.tags.length) await setNoteMeta(n.id, { tags: [...n.tags, ...cmd.tags] })
       return { ok: true, message: `Note créée : ${cmd.title}`, undo, screen: { kind: 'note', id: n.id }, command: cmd, touched: { type: 'note', id: n.id, created: true, title: cmd.title } }
     }
     case 'project': {
+      // V1.01 : un projet en cours du même nom sert, sans doublon
+      const twin = sameName(await db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), cmd.name)
+      if (twin) return { ok: true, message: `Projet déjà là : ${twin.name}`, undo, screen: { kind: 'project', id: twin.id }, command: cmd, touched: { type: 'project', id: twin.id, created: false, title: twin.name } }
       const id = await createProject({ name: cmd.name, startDate: cmd.startDate })
       log.created(db.projects, id)
       return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
@@ -689,6 +711,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       }
       const noEnd = !fit.allDay && !fit.end
       const e = noEnd ? { ...fit, end: new Date(Date.parse(fit.start) + usualMinutes(fit.title) * 60_000).toISOString() } : fit
+      // V1.01 : le même moment, déjà ajouté par une autre proposition
+      const twin = (await C.knownEvents()).find((d) => listKey(d.title) === listKey(e.title) && Date.parse(d.start) === Date.parse(e.start) && Boolean(d.allDay) === Boolean(e.allDay))
+      if (twin) {
+        const confirmed = e.confirmed && (await C.getDrafts()).some((d) => d.id === twin.id && d.status === 'draft') ? await C.confirmEvent(twin.id) : undefined
+        return { ok: true, message: `Déjà dans l’agenda : ${twin.title} · ${C.whenLabel(twin)}`, undo: confirmed ?? undo, command: e, touched: { type: 'event', id: twin.id, created: false, title: twin.title } }
+      }
       const r = await C.addEvent({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, location: e.location, notes: e.notes, calendarHint: e.calendar, noAutoTasks: e.noAutoTasks, ...(e.confirmed ? { confirm: false } : {}) })
       const d = r.draft
       const where = d.calendarTitle ? ` (${d.calendarTitle})` : ''
@@ -1227,7 +1255,7 @@ async function answerShort(text: string, opts: RunOpts): Promise<JarvisResult | 
     const shown = pick ? `${pick.length} sur ${plan.commands.length}` : said
     return journaled(shown === said ? said : `Seulement ${shown}`, opts, async () => {
       if (plan.inboxId) return applyInboxPlan(plan.inboxId, pick)
-      return executePlan({ commands: validated(pick ? plan.commands.filter((_, i) => pick.includes(i)) : plan.commands) })
+      return executePlan({ commands: validated(await readyToApply(pick ? withDeps(plan.commands, pick) : plan.commands)) })
     })
   }
   if (option === OPT_MAKE_TASK) {
@@ -1571,13 +1599,18 @@ async function planBlock(b: BlockRequest, cited: Target[]): Promise<JarvisResult
 /** V0.26 : un doute ou une incohérence relevés par l'IA = jamais appliqué en silence, gardé dans l'Inbox avec l'alerte. */
 export const held = (plan: AiPlan): boolean => !!plan.warning || !!plan.doubts?.length
 export const heldText = (plan: AiPlan): string => [plan.warning ? `\n⚠️ ${plan.warning}` : '', ...(plan.doubts ?? []).map((d) => `\n– ${d}`)].join('')
+/** V1.01 : la liste visée garde son nom : si sa création est annulée avant ton accord, la proposition la recrée. */
+const withMade = (cmds: Command[], ctx?: Ctx): Command[] => cmds.map((c) => {
+  const l = c.kind === 'listAdd' && c.listId && !c.made ? ctx?.lists.find((x) => x.id === c.listId) : undefined
+  return l ? { ...c, made: { name: l.name, ...(l.projectId ? { projectId: l.projectId } : {}) } } as Command : c
+})
 export const inboxPlan = (plan: AiPlan, ctx?: Ctx): NonNullable<InboxItem['aiPlan']> => ({
-  commands: plan.commands, summary: plan.summary, confidence: plan.confidence,
+  commands: withMade(plan.commands, ctx), summary: plan.summary, confidence: plan.confidence,
   ...(plan.lines && plan.lines.length > 1 ? { lines: plan.lines } : {}), ...(plan.say ? { say: plan.say } : {}),
   ...(plan.warning ? { warning: plan.warning } : {}), ...(plan.doubts?.length ? { doubts: plan.doubts } : {}),
   changes: describeChanges(plan, ctx),
   ...(plan.fiche ? { fiche: plan.fiche, first: plan.choices ? '' : destOf(plan.commands, ctx ?? { lists: [], projects: [] }) } : {}),
-  ...(plan.choices ? { choice: 0, choices: plan.choices.map((c) => ({ ...c, changes: describeChanges({ commands: c.commands as Command[], lines: c.lines, summary: c.summary }, ctx) })) } : {}),
+  ...(plan.choices ? { choice: 0, choices: plan.choices.map((c) => ({ ...c, commands: withMade(c.commands as Command[], ctx), changes: describeChanges({ commands: c.commands as Command[], lines: c.lines, summary: c.summary }, ctx) })) } : {}),
 })
 
 /**
@@ -1983,4 +2016,4 @@ export async function briefingFor(eventId: string, now: Date = new Date()) {
 
 // Inbox (rangement des captures, partages, photos, e-mails) : voir ./inbox
 export { applyInboxPlan, withDeps, autoFileEnabled, runPendingJarvisInbox, transcribePendingAudio, readPendingPhotos } from './inbox'
-import { applyInboxPlan, runPendingJarvisInbox } from './inbox'
+import { applyInboxPlan, runPendingJarvisInbox, withDeps } from './inbox'

@@ -3,10 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useNav } from '../../app/nav'
 import { db } from '../../db/schema'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
-import { changesOf, headline, notesOf, type Headline } from '../../domain/jarvis/proposal'
+import { headline, notesOf, type Headline } from '../../domain/jarvis/proposal'
 import { ABOVE_FLOATING } from '../../lib/chrome'
 import { Button } from '../../ui/primitives'
 import { useToast } from '../../ui/Toast'
+import { useLivePlan } from './useLivePlan'
 import { closeProposal, proposalStore } from './proposalStore'
 
 const ProposalSheet = lazy(() => import('./ProposalSheet').then((m) => ({ default: m.ProposalSheet })))
@@ -19,6 +20,7 @@ export function ProposalBanner() {
   const id = useSyncExternalStore(proposalStore.subscribe, proposalStore.get)
   const item = useLiveQuery(() => (id ? db.inbox.get(id) : undefined), [id])
   const toast = useToast()
+  const live = useLivePlan(item)
   const { stack } = useNav()
   const [open, setOpen] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,7 +35,7 @@ export function ProposalBanner() {
   const top = stack[stack.length - 1]?.kind
   if (top === 'inbox' || top === 'jarvis' || toast.visible) return null
   // V0.76 : plusieurs suites se valent : à toi de choisir dans la fiche, pas à l'aveugle ici
-  const h = plan.choices ? { title: plan.fiche?.title ?? 'Plusieurs suites possibles', text: plan.choices.map((c) => c.label).join(' · ') } as Headline : headline(changesOf(plan))
+  const h = plan.choices ? { title: plan.fiche?.title ?? 'Plusieurs suites possibles', text: plan.choices.map((c) => c.label).join(' · ') } as Headline : headline(live.shown.map((i) => live.changes[i]))
   const notes = notesOf(plan).length
   const apply = async () => { setBusy(true); try { done(await applyInboxPlan(id)) } finally { setBusy(false) } }
   return (

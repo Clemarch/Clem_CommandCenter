@@ -50,7 +50,7 @@ export function partsOf(c: Command, ctx: Ctx, all: Command[] = [c]): Part[] {
   }
   const list = (key: string, id: string, isNew = false): Slot => {
     const made = isNew && !id ? all.find((x) => x.kind === 'list') : undefined
-    return { key, type: 'list', label: made?.kind === 'list' ? `${made.name} (nouvelle)` : nameIn(ctx.lists, id, 'name'), value: id || null }
+    return { key, type: 'list', label: made?.kind === 'list' ? `${made.name} (nouvelle)` : isNew && !id && c.kind === 'listAdd' && c.made ? `${c.made.name} (nouvelle)` : nameIn(ctx.lists, id, 'name'), value: id || null }
   }
   const when = (key: string, iso: string | null | undefined, optional = true): Slot =>
     iso ? { key, type: 'when', label: SNOOZE[iso] ?? sayDate(iso), value: iso, optional } : { key, type: 'when', label: '＋ date', value: null, optional, empty: true }
@@ -64,9 +64,9 @@ export function partsOf(c: Command, ctx: Ctx, all: Command[] = [c]): Part[] {
       const date: Part[] = c.thread ? (c.nudgeEveryDays ? [c.nudgeEveryDays === 1 ? ', relance chaque jour' : `, relance tous les ${c.nudgeEveryDays} jours`] : []) : c.hardDeadline ? add(', avant ', when('hardDeadline', c.hardDeadline)) : add(', pour ', when('dueAt', c.dueAt))
       return [head, text('title', c.title), ...add(' dans ', project('projectId', c.projectId, true, c.newProject)), ...date]
     }
-    case 'note': return ['Note : ', text('title', c.title), ...add(' dans ', project('projectId', c.projectId, true, c.newProject))]
-    case 'list': return ['Créer la liste ', text('name', c.name), ...add(' dans ', project('projectId', c.projectId, true, c.newProject))]
-    case 'project': return ['Créer le projet ', text('name', c.name)]
+    case 'note': return c.is ? ['Compléter la note ', `« ${c.title} »`] : ['Note : ', text('title', c.title), ...add(' dans ', project('projectId', c.projectId, true, c.newProject))]
+    case 'list': return c.is ? [`La liste « ${c.name} » existe déjà`] : ['Créer la liste ', text('name', c.name), ...add(' dans ', project('projectId', c.projectId, true, c.newProject))]
+    case 'project': return c.is ? [`Le projet « ${c.name} » existe déjà`] : ['Créer le projet ', text('name', c.name)]
     case 'listAdd': return ['Dans la liste ', list('listId', c.listId, c.newList), ' : ', ...c.items.flatMap((x, i): Part[] => [...(i ? [', '] : []), text(`item:${i}`, x)])]
     case 'complete': return ['Marquer ', task('taskId', c.taskId), ' comme faite']
     case 'snooze': return ['Reporter ', task('taskId', c.taskId), ' ', when('to', c.to, false)]
@@ -133,7 +133,7 @@ export function withSlot(c: Command, key: string, value: string | null): Command
       if (v === null) { const { [key]: _x, ...rest } = c as unknown as Record<string, unknown>; return rest as unknown as Command }
       return v ? { ...c, [key]: v } as Command : c
     case 'listAdd': {
-      if (key === 'listId') { if (!v) return c; const { newList: _n, ...rest } = c; return { ...rest, listId: v } }
+      if (key === 'listId') { if (!v) return c; const { newList: _n, made: _m, ...rest } = c; return { ...rest, listId: v } }
       const i = Number(key.split(':')[1])
       return v ? { ...c, items: c.items.map((x, j) => (j === i ? v : x)), ...(c.rich ? { rich: c.rich.map((r, j) => (j === i ? { ...r, text: v } : r)) } : {}) } : c
     }
@@ -228,6 +228,8 @@ export async function amendProposal(at: ProposalRef, index: number, key: string,
     const meta = (await db.meta.get('jarvisPending'))?.value as { journalId: string } | undefined
     if (meta?.journalId === entry.id) await db.meta.put({ key: 'jarvisPending', value: { ...meta, plans } })
   }
+  // V1.01 : le nom ou le projet d'une liste à créer change aussi dans les propositions qui la partagent
+  if (inboxId) await import('./linked').then((m) => m.carryEdit(inboxId, commands, kept))
   if (line !== oldLine && ['projectId', 'listId', 'b'].includes(key)) {
     const { saveLesson } = await import('./run')
     const id = JSON.stringify(after)

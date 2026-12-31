@@ -11,7 +11,7 @@ import { stripMailRef } from '../../domain/mailFiles'
 import { fileByTags } from '../../domain/jarvis/tags'
 import { importFromReminders } from '../../bridge/bridgeService'
 import { applyInboxPlan, type JarvisResult } from '../../domain/jarvis/run'
-import { changesOf, commonSubject, notesOf, type Change, type ChangeRow } from '../../domain/jarvis/proposal'
+import { commonSubject, notesOf, type Change, type ChangeRow } from '../../domain/jarvis/proposal'
 import { inboxProjectChoices, planProject, retargetInboxPlan } from '../../domain/jarvis/inbox'
 import type { Command } from '../../domain/jarvis/parse'
 import { ProjectChoices } from '../../ui/ProjectChoices'
@@ -19,6 +19,7 @@ import { ago } from '../../lib/format'
 import { domainOf } from '../../lib/text'
 import { MailPeek } from '../mail/MailPeek'
 import { ProposalLines } from '../jarvis/ProposalLines'
+import { useLivePlan } from '../jarvis/useLivePlan'
 import { suggestTriage } from '../../domain/rules/inboxRules'
 import { onlyPhotoName } from '../../domain/jarvis/capture'
 import { INBOX_STATE, inboxState } from '../../domain/jarvis/inboxState'
@@ -124,15 +125,16 @@ export function Proposal({ item, onDone, onLater, onLeave, children }: { item: I
   const toast = useToast()
   // V0.63 : chaque action en clair : quoi, sur quoi, avant → après
   // V0.95 : rien à faire proposé : pas de ligne vide ni de bouton « Appliquer »
-  const changes = plan.commands.length ? changesOf(plan) : []
-  const subject = commonSubject(changes)
+  // V1.01 : ce qui existe déjà, ou qu'une autre proposition crée, n'est plus proposé
+  const { commands, changes, shown, notes } = useLivePlan(item)
+  const subject = commonSubject(shown.map((i) => changes[i]))
   const [off, setOff] = useState<number[]>([])
   // Une correction peut retirer une action devenue inutile : les cases repartent cochées
   useEffect(() => setOff([]), [changes.length])
-  const pick = changes.map((_, i) => i).filter((i) => !off.includes(i))
+  const pick = shown.filter((i) => !off.includes(i))
   const apply = async () => onDone(await applyInboxPlan(item.id, pick))
   // V0.60 : le projet choisi par Jarvis se change avant de valider : les autres projets possibles, ou un nouveau
-  const dest = planProject(plan.commands as Command[])
+  const dest = planProject(commands)
   const projects = useLiveQuery(() => db.projects.orderBy('order').filter((p) => !p.deletedAt && p.status !== 'done').toArray(), [], [])
   const guesses = useLiveQuery(() => inboxProjectChoices(item.text ?? ''), [item.id], [])
   const [changing, setChanging] = useState(false)
@@ -167,22 +169,23 @@ export function Proposal({ item, onDone, onLater, onLeave, children }: { item: I
         </fieldset>
       )}
       <ul className="space-y-2" aria-label="Jarvis propose">
-        <ProposalLines commands={changes.length === plan.commands.length ? plan.commands as Command[] : changes.map(() => ({ kind: 'tidy' as const }))} at={{ inboxId: item.id }} lines={changes.map((c) => c.action)} bare={() => true} row={(i, content, editable) => changes[i] && (
+        <ProposalLines commands={changes.length === commands.length ? commands : changes.map(() => ({ kind: 'tidy' as const }))} at={{ inboxId: item.id }} lines={changes.map((c) => c.action)} bare={() => true} row={(i, content, editable) => changes[i] && shown.includes(i) && (
           <li>
             <label className="flex items-start gap-3 rounded-2xl bg-bg-3 px-3.5 py-3">
-              {changes.length > 1 && <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--c-accent)]" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />}
+              {shown.length > 1 && <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--c-accent)]" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />}
               {editable ? <EditableText c={changes[i]} content={content} /> : <ChangeText c={changes[i]} withSubject={!onLater || !subject} />}
             </label>
           </li>
         )} />
       </ul>
+      {notes.map((n) => <p key={n} className="mt-2 px-1 text-[13.5px] leading-snug text-ink-2">{n}</p>)}
       {children}
       <FicheReply item={item} onDone={onDone} />
       {changes.length > 0 && <button className="tap mt-2 px-1 text-[13px] text-ink-3" onClick={() => void import('../../domain/jarvis/bench').then((b) => b.keepInbox(item)).then((r) => toast.show(r.message))}>Garder comme exemple</button>}
       <div className="mt-2 flex gap-2">
         {onLater && <Button className="flex-1" onClick={onLater}>Plus tard</Button>}
         {changes.length > 0 && <Button variant="primary" className="flex-[2]" disabled={!pick.length} onClick={apply}>
-          {changes.length === 1 ? 'Appliquer' : pick.length === changes.length ? `Appliquer les ${changes.length}` : `Appliquer ${pick.length} sur ${changes.length}`}
+          {shown.length === 1 ? 'Appliquer' : pick.length === shown.length ? `Appliquer les ${shown.length}` : `Appliquer ${pick.length} sur ${shown.length}`}
         </Button>}
       </div>
     </div>

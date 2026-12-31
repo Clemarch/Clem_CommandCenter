@@ -69,7 +69,8 @@ function change(c: Command, line: string, all: Command[], ctx?: Ctx): Change {
       const at = c.hardDeadline ?? c.dueAt
       return { action: c.thread ? 'Créer un fil' : 'Créer une tâche', subject: c.title, ...(at ? { detail: `${c.hardDeadline ? 'avant le ' : ''}${day(at)}` } : {}) }
     }
-    case 'note': return { action: 'Créer une note', subject: c.title }
+    case 'list': case 'project': return c.is ? { action: c.kind === 'list' ? 'Liste déjà créée' : 'Projet déjà créé', subject: c.name } : fromLine(line)
+    case 'note': return c.is ? { action: 'Compléter la note', subject: c.title } : { action: 'Créer une note', subject: c.title }
     case 'listAdd': return { action: `Ajouter à ${c.newList ? 'la nouvelle liste' : ctx?.lists.find((l) => l.id === c.listId)?.name ?? 'une liste'}`, subject: c.items.join(', ') }
     default: return fromLine(line)
   }

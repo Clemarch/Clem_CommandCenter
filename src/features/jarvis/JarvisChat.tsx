@@ -11,6 +11,7 @@ import { answerQuestion, type Answer, type AnswerItem, type Mention, type Turn }
 import { TYPE_LABEL } from '../../domain/rules/graph'
 import type { Command } from '../../domain/jarvis/parse'
 import { JarvisBar, useJarvisToast } from './JarvisBar'
+import { liveProposal } from '../../domain/jarvis/linked'
 import { ProposalLines } from './ProposalLines'
 import { useToast } from '../../ui/Toast'
 import { uid } from '../../lib/ids'
@@ -116,13 +117,18 @@ export function Review({ e, onSee, onResult }: { e: JournalEntry; onSee: () => v
   const lines = e.clarify!.review!
   // Une proposition sans ses actions (très ancienne) reste lisible, sans correction possible
   const commands = (e.pending?.[0]?.commands.length === lines.length ? e.pending[0].commands : lines.map(() => ({ kind: 'tidy' }))) as Command[]
+  const inboxId = e.pending?.[0]?.inboxId
+  // V1.01 : ce qui existe déjà, ou qu'une autre proposition crée, n'est plus proposé
+  const live = useLiveQuery(() => liveProposal({ commands, lines, summary: lines.join(' + ') }, inboxId), [e], null)
+  const now = live?.commands.length === lines.length ? live : { commands, shown: lines.map((_, i) => i), notes: [] }
   const [on, setOn] = useState<boolean[]>(() => lines.map(() => true))
   // Une correction peut retirer une ligne devenue inutile (« Créer le projet … »)
   if (on.length !== lines.length) setOn(lines.map(() => true))
-  const n = on.filter(Boolean).length
+  const n = now.shown.filter((i) => on[i]).length
+  const all = n === now.shown.length
   const apply = async () => {
-    const pick = on.flatMap((v, i) => (v ? [i] : []))
-    const w = beginWork(n === lines.length ? OPT_YES : `Seulement ${n} sur ${lines.length}`, e.focus as Mention[] | undefined)
+    const pick = all ? lines.map((_, i) => i) : now.shown.filter((i) => on[i])
+    const w = beginWork(all ? OPT_YES : `Seulement ${n} sur ${now.shown.length}`, e.focus as Mention[] | undefined)
     try {
       const r = await runJarvis(OPT_YES, { answer: e.id, keepIfMissed: false, pick })
       onResult?.(r)
@@ -130,15 +136,16 @@ export function Review({ e, onSee, onResult }: { e: JournalEntry; onSee: () => v
   }
   return (
     <div className="rounded-2xl bg-bg-2 p-2">
-      <ProposalLines commands={commands} at={{ journalId: e.id }} lines={lines} row={(i, content) => (
+      <ProposalLines commands={now.commands} at={{ journalId: e.id }} lines={lines} row={(i, content) => now.shown.includes(i) && (
         <label className="flex min-h-[44px] items-center gap-3 rounded-xl px-2 py-1.5 text-[14.5px] active:bg-bg-3">
           <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--c-accent)]" checked={on[i] ?? true} onChange={() => setOn(on.map((v, j) => (j === i ? !v : v)))} />
           <span className={`min-w-0 [overflow-wrap:anywhere] ${on[i] ? '' : 'text-ink-3 line-through opacity-60'}`}>{content}</span>
         </label>
       )} />
+      {now.notes.map((x) => <p key={x} className="px-2 py-1 text-[13.5px] leading-snug text-ink-2">{x}</p>)}
       <div className="mt-1 grid grid-cols-2 gap-2">
         <button disabled={!n} onClick={() => void apply()} className="rounded-xl bg-accent px-3 py-2.5 text-[14.5px] font-semibold text-accent-ink disabled:opacity-40">
-          {n === lines.length ? 'Tout appliquer' : `Appliquer ${n}`}
+          {all ? 'Tout appliquer' : `Appliquer ${n}`}
         </button>
         <button onClick={() => void answerClarify(e, 'Non', onSee).then(onResult)} className="rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent">Rien</button>
       </div>

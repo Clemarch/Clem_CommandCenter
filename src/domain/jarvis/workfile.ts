@@ -94,6 +94,7 @@ export async function buildWorkFile(now: Date = new Date()): Promise<{ file: Wor
     lists: full.lists.filter((l) => !isPrivate(l.name)), listItems: [], resolutions: full.resolutions.filter((r) => !isPrivate(r.name, r.description)),
     projects: full.projects.filter((p) => !isPrivate(p.name)), tasks: full.tasks.filter((t) => open.has(t.id)).map(({ waitingFor: _w, ...t }) => t),
     ...(full.events ? { events: full.events.filter((e) => !isPrivate(e.title)) } : {}), ...(full.calendars ? { calendars: full.calendars.filter((c) => !isPrivate(c.title)) } : {}),
+    ...(full.pendingNew ? { pendingNew: full.pendingNew.filter((x) => !isPrivate(x.name, x.newProject)) } : {}),
     ...(full.wordRules ? { wordRules: full.wordRules } : {}), ...(full.choiceRules ? { choiceRules: full.choiceRules.filter((r) => !isPrivate(r)) } : {}),
   }
   const { messages, refs } = buildMessages('§CONSIGNE§', ctx, now, HOLE, false, true)

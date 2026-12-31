@@ -7,6 +7,7 @@ import { clashes, dropInvented } from './fiche'
 import { fetchSharedImage } from './sharedImage'
 import { checkPlaces } from './places'
 import { nameComics } from './comics'
+import { carryEdit, pinTwins, readyToApply } from './linked'
 import { reuseLists } from './sameList'
 import { imageForAi } from '../../lib/aiImage'
 import { nowIso } from '../../lib/ids'
@@ -35,10 +36,13 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   if (!item?.aiPlan) return { ok: false, message: 'Plus de proposition' }
   const all = item.aiPlan.commands as Command[]
   const since = nowIso()
-  const r = await executePlan({ commands: validated(pick ? withDeps(all, pick) : all) })
+  const chosen = pick ? withDeps(all, pick) : all
+  // V1.01 : ce qu'une autre proposition a créé entre-temps n'est pas recréé
+  const r = await executePlan({ commands: validated(await readyToApply(chosen)) })
   if (!r.ok) return r
   await linkMailFiles(item.text ?? '', since, r, pick ? withDeps(all, pick) : all)
   await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
+  await pinTwins(itemId, chosen, since)
   const u = r.undo
   // V0.77 : où tu as rangé ce genre de contenu ; au bout de trois fois, Jarvis propose une règle
   const dest = destOf(pick ? withDeps(all, pick) : all, await lineCtx())
@@ -94,6 +98,7 @@ export async function retargetInboxPlan(itemId: string, to: { id: string } | { n
   const ctx = await buildCtx()
   const said = { commands, lines: commands.map((x) => summarize([x], ctx)), summary: summarize(commands, ctx) }
   await db.inbox.update(itemId, { aiPlan: { ...item.aiPlan, ...said, changes: describeChanges(said, ctx) }, updatedAt: nowIso() })
+  await carryEdit(itemId, item.aiPlan.commands as Command[], commands)
 }
 
 /** V0.28 : actions cochées + ce dont elles dépendent (liste ou projet « à créer » décochés par erreur). */

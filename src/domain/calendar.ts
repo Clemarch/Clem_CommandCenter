@@ -231,9 +231,10 @@ export async function updateEvent(id: string, patch: Partial<Pick<CalDraft, 'tit
 }
 
 /** Confirme un brouillon : il part vers le Calendrier. */
-export async function confirmEvent(id: string): Promise<void> {
+export async function confirmEvent(id: string): Promise<Undo> {
   await patchDraft(id, (d) => ({ ...d, status: 'pending' }))
   void pushCalendarSoon()
+  return async () => { await patchDraft(id, (d) => (d.status === 'pending' ? { ...d, status: 'draft' } : d)) }
 }
 
 /** Retire un événement (et ses tâches pas encore faites). S'il est déjà dans le Calendrier, le script l'efface. */
