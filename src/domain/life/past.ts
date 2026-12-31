@@ -2,33 +2,30 @@
  * V0.50 (vague 4) : mémoire et équilibre, sans IA.
  *
  * - Archive des rendez-vous passés : le Calendrier n'envoie que d'aujourd'hui à +35 jours ; chaque synchro garde
- *   ceux qui sont finis (13 mois), pour le journal et « quand suis-je allé chez le dentiste ? ».
+ *   ceux qui sont finis (sans limite depuis la V1.04), pour le journal et « quand suis-je allé chez le dentiste ? ».
  * - Journal de vie : une ligne par jour, tirée de ce qui s'est vraiment passé (rendez-vous, tâches faites, focus,
  *   suivis, notes, nuit et pas si le Raccourci Santé les envoie).
  * - Où va ton temps : minutes par projet et par suivi (focus, tâches faites avec leur durée, rendez-vous du projet).
  */
 import { differenceInCalendarDays, format, isSameDay, startOfDay, subDays } from 'date-fns'
 import { fr } from 'date-fns/locale'
-import type { Note, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
+import { pastRow } from '../../db/migrations'
+import type { Note, PastEvent, Project, Resolution, ResolutionEntry, Task, ThreadSession } from '../../db/types'
 import type { CalEvent } from '../rules/dashboard'
+import { offsetOf } from '../../lib/localTime'
 import { stripAccents } from '../../lib/text'
 
-export const PAST_KEY = 'calPast'
-const KEEP_DAYS = 400
-const MAX = 4000
-
 const fold = (s: string) => stripAccents(s.toLowerCase()).replace(/[’]/g, "'")
-const keyOf = (e: Pick<CalEvent, 'id' | 'start'>) => `${e.id}@${e.start.slice(0, 16)}`
 
-/** Ajoute à l'archive les rendez-vous finis (dédoublonnés), garde 13 mois. Fonction pure. */
-export function mergePast(archive: CalEvent[], events: CalEvent[], now: Date): CalEvent[] {
-  const limit = subDays(now, KEEP_DAYS).toISOString()
-  const by = new Map(archive.map((e) => [keyOf(e), e]))
+/** Les rendez-vous finis d'une copie du Calendrier, prêts à garder (une ligne par rendez-vous). Fonction pure. */
+export function finished(events: CalEvent[], now: Date): PastEvent[] {
+  const by = new Map<string, PastEvent>()
   for (const e of events) {
     if (new Date(e.end) > now || e.id.startsWith('deep:') || e.id.startsWith('task:')) continue
-    by.set(keyOf(e), { id: e.id, title: e.title, start: e.start, end: e.end, ...(e.allDay ? { allDay: true } : {}), ...(e.location ? { location: e.location } : {}), ...(e.calendar ? { calendar: e.calendar } : {}) })
+    const row = pastRow({ id: e.id, title: e.title, start: e.start, end: e.end, off: offsetOf(new Date(e.start)), ...(e.allDay ? { allDay: true } : {}), ...(e.location ? { location: e.location } : {}), ...(e.calendar ? { calendar: e.calendar } : {}) })
+    by.set(row.key, row)
   }
-  return [...by.values()].filter((e) => e.end >= limit).sort((a, b) => a.start.localeCompare(b.start)).slice(-MAX)
+  return [...by.values()]
 }
 
 export interface LifeData {

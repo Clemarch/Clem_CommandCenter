@@ -7,6 +7,7 @@
  * - En passant en arrière-plan : dernier dépôt.
  * Hors réseau, rien n'est marqué : tout repart au prochain essai.
  */
+import { startOfDay } from 'date-fns'
 import { currentDb, captureInbox, getMeta, setMeta } from '../domain/actions'
 import { nowIso } from '../lib/ids'
 import { commitExport, importFromReminders, prepareExport } from './bridgeService'
@@ -55,22 +56,24 @@ export function parseCalendar(text: string): CalEvent[] | null {
   } catch { return null }
 }
 
-/** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul), agenda (le plus récent) et captures en texte libre (une par dépôt). */
-export function splitEntries(entries: MailboxEntry[]): { packet?: string; plain: Array<{ externalId: string; text: string }>; calendar?: string; calBack: string[] } {
+/** Sépare les dépôts : paquets COCKPIT/1 (fusionnés en un seul), copies de l'agenda (de la plus ancienne à la plus récente) et captures en texte libre (une par dépôt). */
+export function splitEntries(entries: MailboxEntry[], now: Date = new Date()): { packet?: string; plain: Array<{ externalId: string; text: string; at?: string }>; calendars: Array<{ text: string; at?: string }>; calBack: string[] } {
   const lines: string[] = []
-  const plain: Array<{ externalId: string; text: string }> = []
+  const plain: Array<{ externalId: string; text: string; at?: string }> = []
   const calBack: string[] = []
-  let calendar: string | undefined
+  const calendars: Array<{ text: string; at?: string }> = []
   for (const e of entries) {
     const t = e.text.trim()
     if (!t) continue
-    if (t.startsWith(CAL_HEADER)) calendar = t
+    // V1.04 : l'heure du dépôt suit ce qu'il porte. Une case cochée ou une phrase dite hier soir compte pour hier soir
+    const at = e.at && Date.parse(e.at) < now.getTime() ? { at: new Date(e.at).toISOString() } : {}
+    if (t.startsWith(CAL_HEADER)) calendars.push({ text: t, ...at })
     else if (t.startsWith(CALS_HEADER)) calBack.push(t)
     else if (t.startsWith(ASIDE_HEADER)) continue
-    else if (t.startsWith(BRIDGE_HEADER)) lines.push(...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
-    else plain.push({ externalId: `ccin:mb${e.seq}`, text: t })
+    else if (t.startsWith(BRIDGE_HEADER)) lines.push(...(at.at || lines.some((l) => l.startsWith('#at ')) ? [`#at ${at.at ?? ''}`] : []), ...t.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith(BRIDGE_HEADER)))
+    else plain.push({ externalId: `ccin:mb${e.seq}`, text: t, ...at })
   }
-  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendar, calBack }
+  return { packet: lines.length ? [`${BRIDGE_HEADER} TO_COCKPIT`, ...lines].join('\n') : undefined, plain, calendars, calBack }
 }
 
 /** Empreinte d'un paquet sans sa ligne d'en-tête horodatée. */
@@ -102,31 +105,35 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
   if (!Array.isArray(entries)) throw new Error('Réponse inattendue de la boîte aux lettres : redéploie le Worker')
   const out: Omit<SyncSummary, 'pushed'> = { received: entries.length, captured: 0, added: 0, checked: 0 }
   if (!entries.length) return out
-  const { packet, plain, calendar, calBack } = splitEntries(entries)
+  const { packet, plain, calendars, calBack } = splitEntries(entries)
   // Retour du script (V0.13) : calendriers modifiables, événements créés ou en erreur
   if (calBack.length) {
     const { applyCalendarBack } = await import('../domain/calendar')
     for (const t of calBack) await applyCalendarBack(t)
   }
-  if (calendar) {
-    let events = parseCalendar(calendar)
+  const copies = calendars.flatMap((c) => { const events = parseCalendar(c.text); return events ? [{ events, morning: startOfDay(c.at ? new Date(c.at) : new Date()) }] : [] })
+  const latest = copies.at(-1)?.events
+  if (latest) {
+    const { getDrafts, taskEventIds, pullTaskMoves } = await import('../domain/calendar')
+    // V0.21 : un créneau de tâche déplacé dans le Calendrier déplace la tâche
+    const moved = await pullTaskMoves(latest).catch(() => [] as string[])
+    if (moved.length) out.movedFromCalendar = moved
+    // V0.73 : une visite déplacée dans le calendrier « Voyage » : le programme suit
+    await import('../domain/tripMirror').then((m) => m.pullMomentMoves(latest)).catch(() => [])
     // Les créneaux des tâches (V0.15) ne comptent pas comme des événements : la tâche est déjà là
-    if (events) {
-      const { getDrafts, taskEventIds, pullTaskMoves } = await import('../domain/calendar')
-      // V0.21 : un créneau de tâche déplacé dans le Calendrier déplace la tâche
-      const moved = await pullTaskMoves(events).catch(() => [] as string[])
-      if (moved.length) out.movedFromCalendar = moved
-      // V0.73 : une visite déplacée dans le calendrier « Voyage » : le programme suit
-      await import('../domain/tripMirror').then((m) => m.pullMomentMoves(events!)).catch(() => [])
-      const mine = taskEventIds(await getDrafts())
-      events = events.filter((e) => !mine.has(e.id))
-      // V0.50 : les rendez-vous finis sont gardés 13 mois (journal de vie, « quand suis-je allé chez… »)
-      const { mergePast, PAST_KEY } = await import('../domain/life/past')
-      const prev = (await currentDb().meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined
-      const past = ((await currentDb().meta.get(PAST_KEY))?.value as CalEvent[] | undefined) ?? []
-      await setMeta(PAST_KEY, mergePast(past, [...(prev?.events ?? []), ...events], new Date()))
-      await setMeta('calendar', { at: nowIso(), events })
+    const mine = taskEventIds(await getDrafts())
+    // V0.50 : les rendez-vous finis sont gardés (journal de vie, « quand suis-je allé chez… »), sans limite depuis la V1.04.
+    // Chaque copie part du matin où elle a été faite : ce qui était fini avant n'y est plus, ce qui a disparu après a été annulé.
+    // Celles du milieu comptent aussi : un rendez-vous ajouté puis passé entre deux ouvertures de l'app n'est que là
+    let events = ((await currentDb().meta.get('calendar'))?.value as { events?: CalEvent[] } | undefined)?.events ?? []
+    const over: CalEvent[] = []
+    for (const c of copies) {
+      over.push(...events.filter((e) => new Date(e.end) <= c.morning))
+      events = c.events.filter((e) => !mine.has(e.id))
     }
+    const { keepPast } = await import('../domain/life/pastStore')
+    await keepPast([...over, ...events])
+    await setMeta('calendar', { at: nowIso(), events })
   }
   if (packet) {
     const r = await importFromReminders(packet)
@@ -138,7 +145,7 @@ export async function pullInbox(cfg: SyncConfig): Promise<Omit<SyncSummary, 'pus
     const known = new Set((await currentDb().inbox.toArray()).map((i) => i.externalId).filter(Boolean))
     for (const p of plain) {
       if (known.has(p.externalId)) continue
-      const id = await captureInbox({ kind: 'text', text: p.text, source: 'reminders', externalId: p.externalId })
+      const id = await captureInbox({ kind: 'text', text: p.text, source: 'reminders', externalId: p.externalId, ...(p.at ? { createdAt: p.at } : {}) })
       const ahead = entries.find((e) => `ccin:mb${e.seq}` === p.externalId)?.ahead
       if (ahead?.content) await import('../domain/jarvis/workfile').then((w) => w.keepAhead(id, ahead)).catch(() => null)
       out.captured++

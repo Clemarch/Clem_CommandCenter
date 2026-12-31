@@ -2,6 +2,24 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V1.04 : ne rien perdre
+
+- **Une copie chaque jour**, au lieu d'une par semaine. Au-delà de 1,4 Mo elle part en morceaux, et une coupure de réseau n'oblige plus à tout refaire. Le serveur garde une copie par jour pendant 7 jours, une par semaine pendant 4 semaines, une par mois pendant 3 mois, puis une par trimestre.
+- **Elle ne rate plus en silence.** Réglages › Données dit pourquoi l'envoi a échoué et propose « Copier maintenant ». L'app réessaie seule toutes les demi-heures. Après trois jours sans copie, l'accueil le dit aussi.
+- **Tu choisis la date à restaurer** parmi les copies gardées, et plus seulement la dernière.
+- **Un +1 garde son jour, même en voyage.** Noté à 0 h 30 à Helsinki, il reculait d'un jour au retour, et changeait d'année le 1er janvier. Chaque fait garde maintenant le décalage de l'iPhone. Ce qui a déjà été noté pendant un voyage en cours est repris, une fois.
+- **Une case cochée dans Rappels compte une seule fois, le jour où elle est cochée.** Rappels la renvoie pendant 7 jours. Quand l'app relevait plusieurs envois d'un coup, elle notait deux séances pour une, et datait tout du jour de son ouverture. Une phrase dite à Siri, ou hors ligne, garde aussi son heure.
+- **Un élément décoché reste décoché.** Rappels le recochait à la synchro suivante.
+- **Le journal garde le nom de ce que tu as fait**, même après la corbeille : tâche, élément de liste, séance, projet terminé.
+- **Tes rendez-vous passés n'ont plus de limite.** Avant : 400 jours et 4 000 rendez-vous. Un rendez-vous annulé n'y entre plus ; un rendez-vous ajouté puis passé pendant que l'app était fermée y entre.
+
+**Comment c'est fait** :
+- `lib/localTime.ts` : `off`, le décalage de l'iPhone en minutes, et `here()`, qui replace un fait au jour de l'endroit où il a eu lieu. Les +1 se comptent toujours par `entriesHere()`. `guards.test.ts` le vérifie.
+- `bridge/backup.ts` et `worker/backup.js` : `/backup/part` envoie et rend une copie en morceaux. L'app et le serveur d'avant comprennent encore l'ancienne copie d'un seul bloc.
+- Base en version 5 : la table `past` (rendez-vous passés). L'ancien réglage `calPast` reste jusqu'à la première copie qui contient la table.
+- `remindersBridge.ts` : l'heure de chaque dépôt suit ses lignes (`#at`). Un élément décoché prend un nouveau rappel, comme une tâche remise à faire. Les scripts Scriptable ne changent pas.
+- `v104.test.ts` : une année inventée, avec un voyage, donne les mêmes comptes sous cinq fuseaux horaires, puis après une restauration sur un téléphone vide.
+
 ## V1.03 : le widget de l'écran d'accueil n'est plus figé
 
 - **La cause** : le connecteur Google Drive de Claude coupe la fin d'un fichier qui contient des emojis. Le « 🔁 » ajouté aux cartes Rappels en V0.96 rendait donc le résumé illisible, et le widget gardait son ancien contenu. La copie dans le Drive ne contient plus d'emoji, ni ce que le widget n'affiche pas (`worker/drive.js`).

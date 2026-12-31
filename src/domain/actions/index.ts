@@ -3,7 +3,7 @@
  * Chaque action journalise un événement et renvoie de quoi annuler.
  * C'est aussi l'API que Jarvis utilisera plus tard.
  */
-import { format } from 'date-fns'
+import { addDays, format } from 'date-fns'
 import { essentialTitle } from '../rules/title'
 import { db, type CockpitDB } from '../../db/schema'
 import type {
@@ -11,6 +11,7 @@ import type {
   AppEvent, Attachment, InboxItem, InboxKind, Level, ListItem, ListTheme, Note, Project, ProjectStage, Recurrence, StreakRule, Task, TaskKind, TriageTarget,
 } from '../../db/types'
 import { nowIso, uid } from '../../lib/ids'
+import { offsetOf } from '../../lib/localTime'
 import { domainOf, extractUrl } from '../../lib/text'
 import { applyMatrixRules, pressure, resetUrgency as rUrg, setImportance, setUrgency } from '../rules/matrix'
 import { canonicalTags, hashtagsIn, normalizeTag, tagKey, type TagAliases } from '../rules/tags'
@@ -33,8 +34,12 @@ let DB: CockpitDB = db
 export function useDb(d: CockpitDB) { DB = d }
 export function currentDb() { return DB }
 
-async function logEvent(type: string, entityType: string, entityId: string, payload?: unknown) {
-  const e: AppEvent = { id: uid(), at: nowIso(), type, entityType, entityId, payload }
+/**
+ * Le journal : ce qui s'est passé, quand, et l'heure qu'il était là où tu étais. Il ne s'efface jamais, donc un objectif
+ * créé en juin peut compter depuis janvier. V1.04 : ce qui est fait y laisse son nom (`title`), même effacé ensuite.
+ */
+export async function logEvent(type: string, entityType: string, entityId: string, payload?: unknown, at: Date = new Date()): Promise<void> {
+  const e: AppEvent = { id: uid(), at: at.toISOString(), off: offsetOf(at), type, entityType, entityId, payload }
   await DB.events.add(e)
 }
 
@@ -264,11 +269,11 @@ export async function logThreadSession(taskId: string, note?: string, at: Date =
   await log.track(DB.tasks, taskId)
   const id = uid()
   const resolutionEntryId = t.resolutionId ? await incrementResolution(t.resolutionId, 1, t.title, log, at) : undefined
-  await DB.threadSessions.add({ id, taskId, at: at.toISOString(), note: note?.trim() || undefined, resolutionEntryId })
+  await DB.threadSessions.add({ id, taskId, at: at.toISOString(), off: offsetOf(at), note: note?.trim() || undefined, resolutionEntryId })
   log.created(DB.threadSessions, id)
   const latest = t.lastSessionAt && t.lastSessionAt > at.toISOString() ? t.lastSessionAt : at.toISOString()
   await DB.tasks.update(taskId, { lastSessionAt: latest, dueAt: undefined, snoozeCount: 0, threadRun: (t.threadRun ?? 0) + 1, updatedAt: nowIso() })
-  await logEvent('thread.session', 'task', taskId)
+  await logEvent('thread.session', 'task', taskId, { title: t.title }, at)
   return () => log.undo()
 }
 
@@ -291,26 +296,28 @@ export async function deleteThreadSession(sessionId: string): Promise<Undo> {
   return () => log.undo()
 }
 
-export async function completeTask(id: string, at: Date = new Date()): Promise<{ nextId?: string; parentDone?: string; undo: Undo }> {
+/** Ce que le journal garde d'une tâche faite. */
+const doneTask = (t: Task) => ({ title: t.title, ...(t.projectId ? { projectId: t.projectId } : {}), ...(t.resolutionId ? { resolutionId: t.resolutionId } : {}) })
+
+/** `at` : quand elle a été faite. `now` : quand l'app l'apprend, si c'est plus tard (cochée dans Rappels) : la suite d'une série ne tombe jamais avant ce jour-là. */
+export async function completeTask(id: string, at: Date = new Date(), now: Date = at): Promise<{ nextId?: string; parentDone?: string; undo: Undo }> {
   const log = new UndoLog()
   await log.track(DB.tasks, id)
   const t = await DB.tasks.get(id)
   if (!t) throw new Error('Tâche introuvable')
   const iso = at.toISOString()
-  await DB.tasks.put({ ...t, status: 'done', completedAt: iso, updatedAt: iso })
+  const updatedAt = now.toISOString()
+  await DB.tasks.put({ ...t, status: 'done', completedAt: iso, updatedAt })
   let nextId: string | undefined
   if (t.recurrence) {
     nextId = uid()
-    await DB.tasks.add(buildNextOccurrence(t, at, nextId))
+    await DB.tasks.add(buildNextOccurrence(t, at, nextId, now))
     log.created(DB.tasks, nextId)
   }
   if (t.resolutionId) {
     await incrementResolution(t.resolutionId, 1, t.title, log, at)
   }
-  if (t.listItemId) {
-    await log.track(DB.listItems, t.listItemId)
-    await DB.listItems.update(t.listItemId, { done: true, doneAt: iso, updatedAt: iso })
-  }
+  if (t.listItemId) await setItemDone(t.listItemId, true, { at, log })
   // V0.22 : dernière étape cochée → la tâche découpée est faite aussi
   let parentDone: string | undefined
   if (t.parentId) {
@@ -318,11 +325,12 @@ export async function completeTask(id: string, at: Date = new Date()): Promise<{
     const parent = await DB.tasks.get(t.parentId)
     if (parent && parent.status === 'active' && sibs.every((x) => x.status === 'done')) {
       await log.track(DB.tasks, parent.id)
-      await DB.tasks.update(parent.id, { status: 'done', completedAt: iso, updatedAt: iso })
+      await DB.tasks.update(parent.id, { status: 'done', completedAt: iso, updatedAt })
+      await logEvent('task.completed', 'task', parent.id, doneTask(parent), at)
       parentDone = parent.title
     }
   }
-  await logEvent('task.completed', 'task', id, { snoozeCount: t.snoozeCount, nextId, seriesId: t.seriesId })
+  await logEvent('task.completed', 'task', id, { ...doneTask(t), snoozeCount: t.snoozeCount, nextId, seriesId: t.seriesId }, at)
   return { nextId, parentDone, undo: () => log.undo() }
 }
 
@@ -521,7 +529,7 @@ export async function reopenTask(id: string, outer?: UndoLog): Promise<Undo> {
     else patch.reopened = (t.reopened ?? 0) + 1
     const plus = t.resolutionId ? await DB.resolutionEntries.where('resolutionId').equals(t.resolutionId).filter((e) => e.at === t.completedAt).first() : undefined
     if (plus) { await log.track(DB.resolutionEntries, plus.id); await DB.resolutionEntries.delete(plus.id) }
-    if (t.listItemId) { await log.track(DB.listItems, t.listItemId); await DB.listItems.update(t.listItemId, { done: false, doneAt: undefined, updatedAt: now }) }
+    if (t.listItemId) await setItemDone(t.listItemId, false, { log })
     const parent = t.parentId ? await DB.tasks.get(t.parentId) : undefined
     if (parent?.status === 'done') { await log.track(DB.tasks, parent.id); await DB.tasks.update(parent.id, { status: 'active', completedAt: undefined, reopened: (parent.reopened ?? 0) + 1, updatedAt: now }) }
     if (t.recurrence) {
@@ -543,7 +551,8 @@ export async function setTaskStatus(id: string, status: Task['status']): Promise
   // V0.97 : un fil terminé garde sa date, comme une tâche cochée
   const now = nowIso()
   await DB.tasks.update(id, { status, ...(status === 'done' ? { completedAt: now } : {}), updatedAt: now })
-  await logEvent(`task.${status}`, 'task', id)
+  const t = status === 'done' ? await DB.tasks.get(id) : undefined
+  await logEvent(`task.${status}`, 'task', id, t && doneTask(t), new Date(now))
   return () => log.undo()
 }
 
@@ -585,8 +594,11 @@ export async function createProject(input: { name: string; emoji?: string; start
 }
 
 export async function updateProject(id: string, patch: Partial<Project>): Promise<void> {
+  const before = await DB.projects.get(id)
   await DB.projects.update(id, { ...patch, updatedAt: nowIso() })
   await logEvent('project.updated', 'project', id, Object.keys(patch))
+  // V1.04 : la fin d'un projet a enfin une date (« terminer 3 projets cette année »)
+  if (before && patch.status && patch.status !== before.status) await logEvent('project.status', 'project', id, { title: patch.name ?? before.name, from: before.status, to: patch.status })
 }
 
 /** Suppression douce : les tâches, notes et listes du projet restent, sans projet. */
@@ -759,7 +771,7 @@ export async function deleteList(id: string): Promise<Undo> {
   const log = new UndoLog()
   await log.track(DB.lists, id)
   await DB.lists.update(id, { deletedAt: nowIso(), updatedAt: nowIso() })
-  await logEvent('list.deleted', 'list', id)
+  await logEvent('list.deleted', 'list', id, { title: l.name })
   return () => log.undo()
 }
 
@@ -779,10 +791,25 @@ export async function addListItem(listId: string, text: string, extra: Partial<P
 
 export async function toggleListItem(id: string): Promise<void> {
   const it = await DB.listItems.get(id)
+  if (it) await setItemDone(id, !it.done)
+}
+
+/** Ce que le journal garde d'un élément coché : son texte et sa liste. */
+async function doneItem(it: ListItem) {
+  const list = await DB.lists.get(it.listId)
+  return { title: it.text, listId: it.listId, ...(list ? { list: list.name } : {}) }
+}
+
+/** Coche ou décoche un élément. Tous les chemins passent ici (écran, tâche liée, Rappels, Jarvis) : aucun n'oublie le journal. */
+export async function setItemDone(id: string, done: boolean, { at = new Date(), log }: { at?: Date; log?: UndoLog } = {}): Promise<void> {
+  const it = await DB.listItems.get(id)
   if (!it) return
-  const now = nowIso()
-  await DB.listItems.update(id, { done: !it.done, doneAt: !it.done ? now : undefined, updatedAt: now })
-  await logEvent(it.done ? 'listItem.unchecked' : 'listItem.checked', 'listItem', id)
+  await log?.track(DB.listItems, id)
+  const iso = at.toISOString()
+  // Décoché : un nouveau rappel sur l'iPhone. L'ancien reste coché dans Rappels, qui le renvoie 7 jours : il recocherait l'élément
+  const again = it.done && !done ? { reopened: (it.reopened ?? 0) + 1 } : {}
+  await DB.listItems.update(id, { done, doneAt: done ? iso : undefined, ...again, updatedAt: nowIso() })
+  if (it.done !== done) await logEvent(done ? 'listItem.checked' : 'listItem.unchecked', 'listItem', id, await doneItem(it), at)
 }
 
 export async function updateListItem(id: string, text: string, extra: Partial<Pick<ListItem, 'kind' | 'summary' | 'info' | 'url' | 'notes'>> = {}): Promise<void> {
@@ -841,9 +868,9 @@ export async function createResolution(input: { name: string; description?: stri
 
 export async function incrementResolution(resolutionId: string, delta: 1 | -1 = 1, comment?: string, log?: UndoLog, at: Date = new Date()): Promise<string> {
   const id = uid()
-  await DB.resolutionEntries.add({ id, resolutionId, at: at.toISOString(), delta, comment: comment?.trim() || undefined })
+  await DB.resolutionEntries.add({ id, resolutionId, at: at.toISOString(), off: offsetOf(at), delta, comment: comment?.trim() || undefined })
   log?.created(DB.resolutionEntries, id)
-  await logEvent('resolution.increment', 'resolution', resolutionId, { delta })
+  await logEvent('resolution.increment', 'resolution', resolutionId, { delta }, at)
   return id
 }
 
@@ -864,8 +891,9 @@ export async function undoEntry(entryId: string): Promise<void> {
 /** « Le Fil du Cockpit » : +1 au premier lancement de chaque jour (heure locale). */
 export async function trackAppUsage(now: Date = new Date()): Promise<boolean> {
   const day = format(now, 'yyyy-MM-dd')
-  const last = (await DB.meta.get('lastUsageDay'))?.value
-  if (last === day) return false
+  const last = (await DB.meta.get('lastUsageDay'))?.value as string | undefined
+  // V1.04 : en rentrant d'un pays plus à l'est, la date recule d'un jour : ce jour est déjà compté
+  if (last && last >= day && last <= format(addDays(now, 1), 'yyyy-MM-dd')) return false
   const fil = await DB.resolutions.filter((r) => r.autoTrack === 'appUsage').first()
   await DB.meta.put({ key: 'lastUsageDay', value: day })
   if (!fil) return false
@@ -1035,12 +1063,42 @@ export async function relatedNotesForTask(taskId: string, max = 3): Promise<Arra
 
 export const TRASH_DAYS = 30
 
+const DONE = ['task.completed', 'task.done', 'listItem.checked']
+const OPEN = ['task.reopened', 'task.active', 'listItem.unchecked']
+
+/**
+ * V1.04 : le dernier mot du journal, avant un effacement définitif. Une coche d'avant cette version n'y avait pas de titre, une
+ * coche venue d'ailleurs pouvait y manquer, et une coche annulée y passait encore pour faite. Le livre lu en janvier et retiré
+ * de sa liste compte donc toujours en décembre.
+ */
+async function lastWord(rows: Array<{ id: string; type: 'task' | 'listItem'; done: boolean; at?: string; keep: { title: string } }>, now: Date): Promise<void> {
+  if (!rows.length) return
+  const said = new Map<string, AppEvent[]>()
+  for (const e of await DB.events.where('entityId').anyOf(rows.map((r) => r.id)).sortBy('at')) said.set(e.entityId, [...(said.get(e.entityId) ?? []), e])
+  for (const r of rows) {
+    const mine = said.get(r.id) ?? []
+    for (const e of mine) {
+      if (!DONE.includes(e.type) && e.type !== 'thread.session') continue
+      if ((e.payload as { title?: string } | undefined)?.title) continue
+      await DB.events.update(e.id, { payload: { ...(e.payload as object | undefined), ...r.keep } })
+    }
+    const last = mine.filter((e) => DONE.includes(e.type) || OPEN.includes(e.type)).at(-1)
+    const known = Boolean(last && DONE.includes(last.type))
+    if (r.done && !known) await logEvent(r.type === 'task' ? 'task.completed' : 'listItem.checked', r.type, r.id, r.keep, new Date(r.at ?? now))
+    if (!r.done && known) await logEvent(r.type === 'task' ? 'task.reopened' : 'listItem.unchecked', r.type, r.id, undefined, now)
+  }
+}
+
 /** Supprime définitivement ce qui est à la corbeille depuis plus de 30 jours, puis les pièces jointes orphelines. */
 export async function purgeTrash(now: Date = new Date()): Promise<number> {
   const limit = new Date(now.getTime() - TRASH_DAYS * 86_400_000).toISOString()
   let n = 0
   // V0.48 : une note entrée dans un carnet n'est pas à la corbeille : c'est une source, gardée tant que le carnet vit
   const old = <T extends { deletedAt?: string; inNotebook?: string }>(x: T) => Boolean(x.deletedAt && x.deletedAt < limit && !x.inNotebook)
+  const tasks = await DB.tasks.filter(old).toArray()
+  await lastWord(tasks.map((t) => ({ id: t.id, type: 'task', done: t.status === 'done', at: t.completedAt ?? t.deletedAt, keep: doneTask(t) })), now)
+  const items = await DB.listItems.filter(old).toArray()
+  await lastWord(await Promise.all(items.map(async (i) => ({ id: i.id, type: 'listItem' as const, done: i.done, at: i.doneAt ?? i.deletedAt, keep: await doneItem(i) }))), now)
   for (const table of [DB.tasks, DB.listItems, DB.notes, DB.lists] as const) {
     const ids = (await (table as typeof DB.tasks).filter(old).primaryKeys()) as string[]
     await (table as typeof DB.tasks).bulkDelete(ids)

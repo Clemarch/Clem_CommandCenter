@@ -2,6 +2,7 @@
  * Inbox de Jarvis (découpé de run.ts) : rangement automatique des captures, partages, photos, liens seuls,
  * mémos vocaux, e-mails et carnets de voyage, et propositions à cocher.
  */
+import type { InboxItem } from '../../db/types'
 import { describeChanges } from './proposal'
 import { clashes, dropInvented } from './fiche'
 import { fetchSharedImage } from './sharedImage'
@@ -29,6 +30,9 @@ import {
   aiEndpoint, buildCtx, bumpAiCount, execute, executePlan, getAutonomy, held, heldText, inboxPlan, journalOutside, logJarvis,
   noteAiError, rememberLast, runJarvis, short, sureFor, validated, type JarvisResult, type JarvisSource,
 } from './run'
+/** V1.04 : quand la capture a été faite. Une séance dite le soir et rangée le lendemain compte pour le soir. */
+const saidAt = (i: InboxItem): Date | undefined => (Date.parse(i.createdAt) < Date.now() ? new Date(i.createdAt) : undefined)
+
 /** Applique la proposition IA gardée sur une capture de l'Inbox. */
 export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<JarvisResult> {
   const db = currentDb()
@@ -38,7 +42,7 @@ export async function applyInboxPlan(itemId: string, pick?: number[]): Promise<J
   const since = nowIso()
   const chosen = pick ? withDeps(all, pick) : all
   // V1.01 : ce qu'une autre proposition a créé entre-temps n'est pas recréé
-  const r = await executePlan({ commands: validated(await readyToApply(chosen)) })
+  const r = await executePlan({ commands: validated(await readyToApply(chosen)) }, saidAt(item))
   if (!r.ok) return r
   await linkMailFiles(item.text ?? '', since, r, pick ? withDeps(all, pick) : all)
   await db.inbox.update(itemId, { status: 'triaged', updatedAt: nowIso() })
@@ -275,7 +279,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
       // Hors ligne et rien de clair : on réessaiera au prochain passage
       if (!cmd && typeof navigator !== 'undefined' && navigator.onLine === false) continue
       const src: JarvisSource = item.source === 'app' ? 'capture' : 'shortcut'
-      const jr = await runJarvis(clean, { source: src, keepIfMissed: false, inboxId: item.id })
+      const jr = await runJarvis(clean, { source: src, keepIfMissed: false, inboxId: item.id, saidAt: saidAt(item) })
       if (jr.ok) {
         await db.inbox.update(item.id, { status: 'triaged', autoTried: true, updatedAt: nowIso() })
         const u = jr.undo
@@ -299,7 +303,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
           // Réseau coupé : on réessaiera au prochain passage, sans rien annoncer
           if (!cmd && !(e instanceof AiError && e.status)) continue
         }
-        if (plan?.commands.length && !held(plan) && plan.confidence >= sureFor(await getAutonomy()) && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan)
+        if (plan?.commands.length && !held(plan) && plan.confidence >= sureFor(await getAutonomy()) && (plan.commands.length > 1 || !cmd)) r = await executePlan(plan, saidAt(item))
         else if (plan?.commands.length && (!cmd || held(plan))) {
           await db.inbox.update(item.id, { autoTried: true, text: clean, aiPlan: inboxPlan(plan, ctx), updatedAt: nowIso() })
           const p: JarvisResult = { ok: false, ai: true, message: `${held(plan) ? '⚠️ ' : ''}À valider dans l’Inbox : ${plan.summary}${heldText(plan)}`, screen: { kind: 'inbox' }, proposal: item.id, apply: () => applyInboxPlan(item.id) }
@@ -309,7 +313,7 @@ async function runPendingOnce(onlyId?: string): Promise<JarvisResult[]> {
         }
       }
     }
-    if (!r && cmd) r = await execute(cmd)
+    if (!r && cmd) r = await execute(cmd, saidAt(item))
     if (!r) {
       await db.inbox.update(item.id, { autoTried: true, text: jarvis ? clean || item.text : item.text, updatedAt: nowIso() })
       if (jarvis) {

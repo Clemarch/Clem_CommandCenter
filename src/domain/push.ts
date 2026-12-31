@@ -7,6 +7,7 @@
  */
 import { addDays, addMinutes, setHours, setMinutes, startOfDay } from 'date-fns'
 import { getMeta, setMeta, currentDb } from './actions'
+import { entriesHere } from './entries'
 import type { CalEvent } from './rules/dashboard'
 import { differenceInCalendarDays } from 'date-fns'
 import type { Project, Task } from '../db/types'
@@ -134,7 +135,7 @@ async function depositPushes(cfg: { url: string; token: string }, now: Date, fet
   const D = await import('./jarvis/digest')
   const { replanConflicts } = await import('./rules/plan')
   const { loadGraph } = await import('./network')
-  const [events, tasks, notes, resolutions, entries, g, projects] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), loadGraph(now), db.projects.toArray()])
+  const [events, tasks, notes, resolutions, entries, g, projects] = await Promise.all([knownEvents(), db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), entriesHere(), loadGraph(now), db.projects.toArray()])
   const web = !prefs.on ? [] : planPushes({
     events, tasks, projects,
     briefing: (ev, at) => B.buildBriefing(ev, g, { tasks, notes }, at).text,

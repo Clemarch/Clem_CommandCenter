@@ -8,10 +8,10 @@
  * Rien ici ne modifie les données. Les documents verrouillés et les notes non partagées restent fermés.
  */
 import { stem, stripAccents } from '../../lib/text'
-import { currentDb, getMeta } from '../actions'
+import { currentDb } from '../actions'
+import { entriesHere } from '../entries'
 import { agendaEvents, getDrafts, knownEvents } from '../calendar'
-import { PAST_KEY } from '../life/past'
-import type { CalEvent } from '../rules/dashboard'
+import { pastEvents } from '../life/pastStore'
 import { aiBlocked, eventsForAi } from '../docLock'
 import { programEvents, sameMoment } from '../program'
 import { getTrips } from '../tripImport'
@@ -172,7 +172,7 @@ export class LookSession {
       db.tasks.toArray(), db.notes.toArray(), db.projects.filter((p) => !p.deletedAt).toArray(),
       db.lists.filter((l) => !l.deletedAt).toArray(), db.listItems.filter((i) => !i.deletedAt).toArray(),
       db.inbox.filter((i) => !i.deletedAt && i.status === 'new').toArray(), db.resolutions.filter((r) => !r.deletedAt).toArray(),
-      db.resolutionEntries.toArray(), db.threadSessions.toArray(), getDrafts(),
+      entriesHere(), db.threadSessions.toArray(), getDrafts(),
     ])
     const tasks = allTasks.filter((t) => !t.deletedAt)
     const notes = allNotes.filter((n) => !n.deletedAt)
@@ -199,7 +199,7 @@ export class LookSession {
     for (const i of items) add(score(i.text, `${i.summary ?? ''} ${i.notes ?? ''} ${i.url ?? ''} ${lName.get(i.listId) ?? ''} ${Object.values(i.info ?? {}).join(' ')}`) - 0.2, () => `${itemLine(i, this.toRef)} (liste ${lName.get(i.listId) ?? '?'})`)
     const eventNotes = new Map(drafts.map((d) => [d.id, d.notes ?? '']))
     for (const e of await eventsForAi(await agendaEvents())) add(score(e.title, `${e.location ?? ''} ${e.calendar ?? ''} ${eventNotes.get(e.id) ?? ''} ${e.notes ?? ''}`) - 0.1, () => `${this.ref('E', e.id)} événement « ${e.title} » (${e.allDay ? day(e.start).slice(0, 10) : day(e.start)}${e.location ? `, ${e.location}` : ''}${e.program ? ', programme du voyage' : ''})`)
-    for (const e of (await getMeta<CalEvent[]>(PAST_KEY)) ?? []) add(score(e.title, `${e.location ?? ''} ${e.calendar ?? ''}`) - 0.3, () => `Rendez-vous passé : ${e.title} (${e.allDay ? day(e.start).slice(0, 10) : day(e.start)}${e.location ? `, ${e.location}` : ''})`)
+    for (const e of await pastEvents()) add(score(e.title, `${e.location ?? ''} ${e.calendar ?? ''}`) - 0.3, () => `Rendez-vous passé : ${e.title} (${e.allDay ? day(e.start).slice(0, 10) : day(e.start)}${e.location ? `, ${e.location}` : ''})`)
     for (const x of [...allTasks.map((t) => ({ k: 'T' as const, ...t })), ...allNotes.map((n) => ({ k: 'N' as const, ...n }))]) if (x.deletedAt) add(score(x.title) - 0.5, () => `${this.ref(x.k, x.id)} dans la corbeille depuis ${day(x.deletedAt)} : ${x.k === 'T' ? 'tâche' : 'note'} « ${x.title} »`)
     for (const i of inbox) add(score(i.text ?? '', `${i.url ?? ''} ${i.aiPlan?.summary ?? ''}`), () => `Inbox, pas encore rangé : ${inboxLine(i, this.toRef)}`)
     for (const t of Object.values(await getTrips())) {

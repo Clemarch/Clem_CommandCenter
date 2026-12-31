@@ -14,10 +14,13 @@ function step(base: Date, unit: 'day' | 'week' | 'month', n: number): Date {
  * - fixed : depuis la date prévue ; les occurrences manquées ne s'empilent pas,
  *   on saute directement à la première date future après la validation.
  * - afterCompletion : jour de validation + délai, à l'heure d'origine (9 h par défaut).
+ * V1.04 : validée il y a quelques jours (cochée dans Rappels, l'app fermée), la suite ne tombe jamais avant aujourd'hui (`now`).
  */
-export function nextOccurrence(rec: Recurrence, scheduled: Date | undefined, completedAt: Date): Date {
+export function nextOccurrence(rec: Recurrence, scheduled: Date | undefined, completedAt: Date, now: Date = completedAt): Date {
+  const today = startOfDay(now)
   if (rec.mode === 'afterCompletion') {
-    const day = step(startOfDay(completedAt), rec.unit, rec.every)
+    const after = step(startOfDay(completedAt), rec.unit, rec.every)
+    const day = after < today ? today : after
     const h = scheduled ? scheduled.getHours() : 9
     const m = scheduled ? scheduled.getMinutes() : 0
     return atHour(day, h, m)
@@ -26,7 +29,7 @@ export function nextOccurrence(rec: Recurrence, scheduled: Date | undefined, com
   let k = 1
   let next = step(base, rec.unit, rec.every * k)
   // garde-fou : 10 000 itérations max
-  while (next <= completedAt && k < 10000) {
+  while ((next <= completedAt || next < today) && k < 10000) {
     k += 1
     next = step(base, rec.unit, rec.every * k)
   }
@@ -36,11 +39,11 @@ export function nextOccurrence(rec: Recurrence, scheduled: Date | undefined, com
 const shift = (iso: string | undefined, ms: number) => (iso ? new Date(new Date(iso).getTime() + ms).toISOString() : undefined)
 
 /** Construit la prochaine occurrence (nouvel id, même seriesId). Les dates liées sont décalées d'autant. */
-export function buildNextOccurrence(done: Task, completedAt: Date, newId: string): Task {
+export function buildNextOccurrence(done: Task, completedAt: Date, newId: string, at: Date = completedAt): Task {
   if (!done.recurrence) throw new Error('Tâche non récurrente')
   const scheduled = done.scheduledAt ?? done.dueAt
   const scheduledDate = scheduled ? new Date(scheduled) : undefined
-  const next = nextOccurrence(done.recurrence, scheduledDate, completedAt)
+  const next = nextOccurrence(done.recurrence, scheduledDate, completedAt, at)
   const delta = differenceInMilliseconds(next, scheduledDate ?? completedAt)
   const now = completedAt.toISOString()
   return {

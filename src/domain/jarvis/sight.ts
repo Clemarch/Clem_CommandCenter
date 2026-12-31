@@ -10,6 +10,7 @@ import { addDays, differenceInCalendarDays, format, startOfDay } from 'date-fns'
 import type { InboxItem, ListItem, Project, Resolution, Task } from '../../db/types'
 import { stripAccents } from '../../lib/text'
 import { currentDb, TRASH_DAYS } from '../actions'
+import { entriesHere } from '../entries'
 import { getDrafts } from '../calendar'
 import { aiBlocked } from '../docLock'
 import { cachedMail, listMail, readMail, senderName, STATE_LABEL, type MailMsg, type MailView } from '../mail'
@@ -100,7 +101,7 @@ export const stagesLine = (p: Pick<Project, 'stages'>): string => (p.stages?.len
 
 /** Un suivi : objectif, série, et chaque fois notée avec son commentaire. */
 export async function readResolution(r: Resolution, now: Date): Promise<string> {
-  const entries = (await currentDb().resolutionEntries.where('resolutionId').equals(r.id).toArray()).sort((a, b) => b.at.localeCompare(a.at))
+  const entries = (await entriesHere(r.id)).sort((a, b) => b.at.localeCompare(a.at))
   const streak = r.streak ? computeStreak(entries, r.streak, now) : undefined
   return [
     `Suivi « ${r.name} »${r.description ? ` : ${r.description}` : ''}`,
@@ -209,7 +210,7 @@ export async function lookWeather(date: string, place: string | undefined, now: 
 /** L'état de l'app : ce qui tourne, ce qui attend, ce qui est en panne. */
 export async function lookState(now: Date, ref: RefFn): Promise<string> {
   const db = currentDb()
-  const keys = ['lastSyncAt', 'lastSyncError', 'calPushError', 'calendar', 'aiLastError', 'jarvisQueue', 'lastBackupAt', 'cloudBackupAt', 'health', 'missions', 'weatherAlerts', 'lifeWatch', 'dataCheck'] as const
+  const keys = ['lastSyncAt', 'lastSyncError', 'calPushError', 'calendar', 'aiLastError', 'jarvisQueue', 'lastBackupAt', 'cloudBackupAt', 'cloudBackupError', 'health', 'missions', 'weatherAlerts', 'lifeWatch', 'dataCheck'] as const
   const rows = await db.meta.bulkGet([...keys])
   const m = Object.fromEntries(keys.map((k, i) => [k, rows[i]?.value])) as Record<(typeof keys)[number], unknown>
   const [{ currentFocus, focusWeek, getAllow }, D, { getPushPrefs }] = await Promise.all([import('../focus'), import('./deepwork'), import('../push')])
@@ -233,7 +234,7 @@ export async function lookState(now: Date, ref: RefFn): Promise<string> {
     mail ? `E-mails à traiter (dernière copie) : ${mail.messages?.length ?? 0} (détail avec "mail")` : 'E-mails : aucune copie sur l’iPhone.',
     missions.length ? `Missions : ${missions.slice(0, 8).map((x) => `${x.title} (${STATE[x.state] ?? x.state}${x.short || x.reason ? ` : ${clip(x.short ?? x.reason!, 200)}` : ''})`).join(' ; ')}` : '',
     `Calendrier : dernière copie ${day((m.calendar as { at?: string } | undefined)?.at) || 'jamais'}${waiting.length ? ` ; pas encore posés : ${waiting.slice(0, 15).map((d) => `${ref('E', d.id)} ${d.title} (${d.status === 'draft' ? 'à confirmer' : d.status === 'error' ? `erreur : ${d.error ?? '?'}` : d.status === 'remove' ? 'retrait en attente' : 'envoi en attente'})`).join(', ')}` : ''}${err(m.calPushError) ? ` ; erreur calendrier : ${err(m.calPushError)}` : ''}`,
-    `Synchro : ${day(m.lastSyncAt as string | undefined) || 'jamais'}${m.lastSyncError ? `, erreur : ${err(m.lastSyncError)}` : ''}. Sauvegardes : fichier ${day(m.lastBackupAt as string | undefined) || 'jamais'}, serveur ${day(m.cloudBackupAt as string | undefined) || 'jamais'}.`,
+    `Synchro : ${day(m.lastSyncAt as string | undefined) || 'jamais'}${m.lastSyncError ? `, erreur : ${err(m.lastSyncError)}` : ''}. Sauvegardes : fichier ${day(m.lastBackupAt as string | undefined) || 'jamais'}, serveur ${day(m.cloudBackupAt as string | undefined) || 'jamais'} (chaque jour)${m.cloudBackupError ? `, dernier envoi raté : ${(m.cloudBackupError as { why?: string }).why ?? ''}` : ''}.`,
     err(m.aiLastError) ? `Dernier raté de l'IA : ${err(m.aiLastError)}` : '',
     (m.jarvisQueue as Array<{ said: string }> | undefined)?.length ? `Demandes en attente de réseau : ${(m.jarvisQueue as Array<{ said: string }>).map((q) => `« ${clip(q.said, 80)} »`).join(', ')}` : '',
     `Notifications : ${push.on ? 'actives' : 'coupées'}.`,

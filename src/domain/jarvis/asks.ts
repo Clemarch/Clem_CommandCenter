@@ -4,6 +4,7 @@
  * Seul ce que Jarvis peut encore faire est proposé ; quand il ne reste rien, la question se ferme.
  */
 import { currentDb, getMeta, setMeta } from '../actions'
+import { entriesHere } from '../entries'
 import { getJournal, patchJournal, type JournalEntry } from './journal'
 import type { Command } from './parse'
 
@@ -94,7 +95,7 @@ async function refreshDigest(e: JournalEntry, now: Date): Promise<void> {
   }
   const db = currentDb()
   const { knownEvents } = await import('../calendar')
-  const [tasks, resolutions, entries, events] = await Promise.all([db.tasks.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), knownEvents()])
+  const [tasks, resolutions, entries, events] = await Promise.all([db.tasks.toArray(), db.resolutions.toArray(), entriesHere(), knownEvents()])
   const d = D.eveningDigest({ tasks, events, resolutions, entries }, now)
   await setMeta('digestLeft', d.leftIds)
   if (d.text !== e.reply) await patchJournal(e.id, { reply: d.text, clarify: { ...e.clarify!, options: d.options } })

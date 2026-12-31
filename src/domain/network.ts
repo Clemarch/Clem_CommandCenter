@@ -3,6 +3,7 @@
  * tant que rien n'a changé (empreinte : nombre d'objets + dernière modification).
  */
 import { currentDb } from './actions'
+import { entriesHere } from './entries'
 import { buildGraph, keyOf, notesFor, rankNotes, related, type AiLink, type Graph, type GraphNode, type NodeKey, type NodeType } from './rules/graph'
 
 let cache: { sig: string; day: string; graph: Graph } | null = null
@@ -35,7 +36,7 @@ export async function loadGraph(now: Date = new Date()): Promise<Graph> {
   if (cache && cache.sig === sig && cache.day === day && db === lastDb) return cache.graph
   const [tasks, notes, resolutions, projects, lists, entries, sessions, noteLinks, ai] = await Promise.all([
     db.tasks.toArray(), db.notes.toArray(), db.resolutions.toArray(), db.projects.toArray(), db.lists.toArray(),
-    db.resolutionEntries.toArray(), db.threadSessions.toArray(), db.noteLinks.toArray(), db.meta.get('aiLinks'),
+    entriesHere(), db.threadSessions.toArray(), db.noteLinks.toArray(), db.meta.get('aiLinks'),
   ])
   const aiLinks = (ai?.value as { links?: AiLink[] } | undefined)?.links ?? []
   const graph = buildGraph({ tasks, notes, resolutions, projects, lists, entries, sessions, noteLinks, aiLinks }, now)

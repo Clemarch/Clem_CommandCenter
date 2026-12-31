@@ -70,3 +70,43 @@ test('la copie automatique restaure notes et photos sur un iPhone neuf', async (
   expect(back.notes).toContain('Mont Saana')
   await phone.close()
 })
+
+test('V1.04 : une copie ratée se voit et repart d’un geste, et la date à restaurer se choisit', async ({ page }) => {
+  let down = true
+  const copies: Array<{ at: string; body: Buffer }> = []
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
+  await page.route(`${BOX}/**`, async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const json = (v: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(v), headers: cors })
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    if (!url.pathname.startsWith('/backup')) return route.fulfill({ status: 404, body: 'Introuvable', headers: cors })
+    if (down) return route.fulfill({ status: 500, body: 'non', headers: cors })
+    if (url.pathname === '/backup' && req.method() === 'POST') { copies.unshift({ at: new Date().toISOString(), body: req.postDataBuffer()! }); return json({ at: copies[0].at, size: copies[0].body.length }) }
+    if (url.pathname === '/backup') return json(copies.map((c) => ({ at: c.at, size: c.body.length, parts: 1 })))
+    if (url.pathname === '/backup/part') return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: copies.find((c) => c.at === url.searchParams.get('at'))!.body, headers: cors })
+    return json([])
+  })
+  const note = (title: string) => page.evaluate(async (t) => {
+    const A = (await import(/* @vite-ignore */ '/src/domain/actions/index.ts' as string)) as { saveNote: (n: unknown) => Promise<unknown> }
+    await A.saveNote({ title: t, body: 'x' })
+  }, title)
+  await openApp(page)
+  await note('Lundi')
+  await setMeta(page, { syncUrl: BOX, syncToken: 'k', installedAt: '2026-01-01T00:00:00.000Z', cloudBackupAt: new Date(Date.now() - 4 * 864e5).toISOString() })
+  await page.reload()
+  await expect(page.getByText('Pas de copie de tes données depuis 4 jours.')).toBeVisible()
+  await page.getByText('Pas de copie de tes données depuis 4 jours.').click()
+  await expect(page.getByText('Le dernier envoi a échoué. Boîte aux lettres : erreur 500.')).toBeVisible()
+  down = false
+  await page.getByRole('button', { name: 'Copier maintenant' }).click()
+  await expect(page.getByText('Copie envoyée')).toBeVisible()
+  await expect(page.getByText('Le dernier envoi a échoué')).toHaveCount(0)
+
+  await note('Mardi')
+  await page.evaluate(async () => { await ((await import(/* @vite-ignore */ '/src/bridge/backup.ts' as string)) as { cloudBackupNow: () => Promise<string> }).cloudBackupNow() })
+  await page.getByRole('button', { name: 'Restaurer la copie automatique…' }).click()
+  await expect(page.getByText(/^Elle contient .* 2 notes/)).toBeVisible()
+  await page.getByLabel('Copie du').selectOption({ index: 1 })
+  await expect(page.getByText(/^Elle contient .* 1 notes/)).toBeVisible()
+})

@@ -54,7 +54,7 @@
  *                                        index, actions dans la boîte, comptes Google (voir mailcenter.js).
  *   GET  /oauth/google/callback          (V0.31, public) retour de la connexion Google : un état à usage unique.
  *   GET  /f/<id> (public), POST /files/<id>/delete   (V0.31.2) billets liés aux événements : voir files.js.
- *   POST /backup, GET /backup, GET /backup/latest   (V0.31) copie hebdomadaire des données : voir backup.js.
+ *   POST /backup, GET /backup, GET /backup/latest   (V0.31) copie des données, chaque jour depuis la V1.04 : voir backup.js.
  *
  * V0.30 : secret facultatif SHORTCUT_TOKEN, une clé qui ne sait que déposer (/capture, POST /box/to-cockpit),
  * pour les raccourcis ; variable facultative ALLOWED_ORIGINS (autres domaines de l'app que github.io).

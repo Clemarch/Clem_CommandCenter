@@ -12,6 +12,7 @@ import { addDays, differenceInCalendarDays, endOfDay, format, isSameDay, startOf
 import { fr } from 'date-fns/locale'
 import type { Task } from '../../db/types'
 import { currentDb, createTask, updateProject, updateTask } from '../actions'
+import { entriesHere } from '../entries'
 import { planOpts } from './deepwork'
 import { UndoLog } from '../actions/undo'
 import { agendaOfDay, focusOfDay, radar } from '../rules/dashboard'
@@ -137,7 +138,7 @@ async function load() {
   const db = currentDb()
   const [tasks, projects, resolutions, entries, sessions, notes, lists] = await Promise.all([
     db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(),
-    db.resolutions.filter((r) => !r.deletedAt).toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(),
+    db.resolutions.filter((r) => !r.deletedAt).toArray(), entriesHere(), db.threadSessions.toArray(),
     db.notes.filter((n) => !n.deletedAt).toArray(), db.lists.filter((l) => !l.deletedAt).toArray(),
   ])
   // V0.51 : le programme du voyage compte dans l'agenda et les créneaux libres

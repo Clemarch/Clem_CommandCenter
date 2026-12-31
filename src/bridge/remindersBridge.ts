@@ -60,6 +60,8 @@ export interface IncomingReminder {
   ccid?: string
   ccin?: string
   title: string
+  /** V1.04 : l'heure du dépôt (ligne « #at »). Une case cochée compte ce jour-là, pas le jour où l'app s'ouvre. */
+  at?: string
 }
 
 /** FNV-1a 32 bits → 8 caractères hex. Sert à ne pas réexporter un rappel inchangé. */
@@ -86,6 +88,8 @@ const nextSlot = (now: Date) => REMINDER_HOURS.map((h) => atHour(now, h)).find((
 
 /** V0.97 : une tâche remise à faire prend un nouveau rappel, « <id>.r<fois> » : l'ancien reste coché dans Rappels. */
 export const taskCcid = (t: Pick<Task, 'id' | 'reopened'>, n = t.reopened ?? 0): string => (n ? `${t.id}.r${n}` : t.id)
+/** V1.04 : un élément de liste décoché aussi prend un nouveau rappel : l'ancien, coché, revenait le cocher pendant 7 jours. */
+export const itemCcid: (i: Pick<ListItem, 'id' | 'reopened'>, n?: number) => string = taskCcid
 /** L'identifiant Cockpit derrière celui d'un rappel. */
 export const idOfCcid = (ccid: string): string => ccid.replace(/\.[rs]\d+$/, '')
 
@@ -204,8 +208,12 @@ export function selectForExport(input: ExportInput, now: Date): OutgoingReminder
     if (it.deletedAt && !it.externalId) continue
     const done = it.done || Boolean(it.deletedAt)
     if (done && !it.externalId && !it.doneAt) continue
-    const base = { ccid: it.id, list: clean(l.name), priority: 'Aucune' as const, dueAt: undefined, done, title: clean(it.text) }
-    out.push({ ...base, hash: shortHash(JSON.stringify(base)) })
+    const make = (ccid: string, done: boolean): OutgoingReminder => {
+      const base = { ccid, list: clean(l.name), priority: 'Aucune' as const, dueAt: undefined, done, title: clean(it.text) }
+      return { ...base, hash: shortHash(JSON.stringify(base)) }
+    }
+    out.push(make(itemCcid(it), done))
+    if (it.reopened) out.push(make(itemCcid(it, it.reopened - 1), true))
   }
   return out
 }
@@ -260,7 +268,9 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
   const lines = trimmed.split(/\r?\n/)
   if (lines[0].startsWith(BRIDGE_HEADER)) {
     const items: IncomingReminder[] = []
+    let at: string | undefined
     for (const line of lines.slice(1)) {
+      if (line.startsWith('#at ')) at = line.slice(4).trim()
       if (!line.trim() || line.startsWith('#')) continue
       const parts = line.split('|')
       if (parts.length < 4) continue
@@ -268,7 +278,7 @@ export function parseImportPacket(text: string): { kind: 'packet' | 'plain'; ite
       // U+2029 : retour à la ligne d'un long rappel (PDF partagé), encodé par Cockpit Sync V0.12
       const title = rest.join('|').replace(/\u2029/g, '\n').trim()
       if (!title) continue
-      items.push({ list: reminderListName(list), done: TRUE.has(done.trim().toLowerCase()), title, ...parseId(id) })
+      items.push({ list: reminderListName(list), done: TRUE.has(done.trim().toLowerCase()), title, ...parseId(id), ...(at ? { at } : {}) })
     }
     return { kind: 'packet', items }
   }
@@ -282,40 +292,49 @@ export interface ImportContext {
   /** externalId déjà connus (Inbox + items de liste). */
   knownExternalIds: Set<string>
   tasks: Map<string, Pick<Task, 'id' | 'status'> & Partial<Pick<Task, 'kind' | 'threadRun' | 'reopened' | 'deletedAt'>>>
-  listItems: Map<string, Pick<ListItem, 'id' | 'done'>>
+  listItems: Map<string, Pick<ListItem, 'id' | 'done'> & Partial<Pick<ListItem, 'reopened' | 'deletedAt'>>>
   /** nom de liste Rappels (« Courses ») → id de liste Cockpit */
   listsByReminderName: Map<string, string>
 }
 
 export interface ImportPlan {
-  captures: Array<{ text: string; externalId?: string }>
+  captures: Array<{ text: string; externalId?: string; at?: string }>
   completeTasks: string[]
   /** Fils dont le rappel du tour en cours a été coché : une séance chacun. */
   sessions: string[]
   checkItems: string[]
   newListItems: Array<{ listId: string; text: string; externalId?: string }>
+  /** V1.04 : quand chaque case a été cochée, au plus tard : le premier dépôt qui la porte (identifiant de la tâche ou de l'élément → heure). */
+  at: Record<string, string>
   skipped: number
 }
 
 /** Fonction pure : décide quoi faire de chaque rappel, sans doublon. */
 export function planImport(items: IncomingReminder[], ctx: ImportContext): ImportPlan {
-  const plan: ImportPlan = { captures: [], completeTasks: [], sessions: [], checkItems: [], newListItems: [], skipped: 0 }
+  const plan: ImportPlan = { captures: [], completeTasks: [], sessions: [], checkItems: [], newListItems: [], at: {}, skipped: 0 }
   const seen = new Set<string>()
+  // V1.04 : Rappels renvoie une case cochée à chaque passage, pendant 7 jours, et l'app relève plusieurs dépôts d'un coup :
+  // la même case comptait alors deux fois (deux séances pour une, deux prochaines occurrences)
+  const once = (ids: string[], id: string, at?: string) => {
+    if (ids.includes(id)) { plan.skipped++; return }
+    ids.push(id)
+    if (at) plan.at[id] = at
+  }
   for (const it of items) {
     if (it.ccid) {
       const run = it.ccid.match(/^(.+)\.s(\d+)$/)
       if (run) {
         // Rappels renvoie un rappel coché pendant 7 jours : seul le tour en cours compte, une seule fois
         const th = ctx.tasks.get(run[1])
-        if (it.done && th?.kind === 'thread' && th.status === 'active' && (th.threadRun ?? 0) === Number(run[2]) && !plan.sessions.includes(th.id)) plan.sessions.push(th.id)
+        if (it.done && th?.kind === 'thread' && th.status === 'active' && (th.threadRun ?? 0) === Number(run[2])) once(plan.sessions, th.id, it.at)
         else plan.skipped++
         continue
       }
       const t = ctx.tasks.get(idOfCcid(it.ccid))
-      const li = ctx.listItems.get(it.ccid)
-      // Seul le dernier rappel d'une tâche compte, et une tâche supprimée ne revient pas
-      if (it.done && t && t.status !== 'done' && !t.deletedAt && taskCcid(t) === it.ccid) plan.completeTasks.push(t.id)
-      else if (it.done && li && !li.done) plan.checkItems.push(li.id)
+      const li = ctx.listItems.get(idOfCcid(it.ccid))
+      // Seul le dernier rappel d'une tâche ou d'un élément compte, et ce qui est supprimé ne revient pas
+      if (it.done && t && t.status !== 'done' && !t.deletedAt && taskCcid(t) === it.ccid) once(plan.completeTasks, t.id, it.at)
+      else if (it.done && li && !li.done && !li.deletedAt && itemCcid(li) === it.ccid) once(plan.checkItems, li.id, it.at)
       else plan.skipped++
       continue
     }
@@ -327,7 +346,7 @@ export function planImport(items: IncomingReminder[], ctx: ImportContext): Impor
       if (it.done) { plan.skipped++; continue }
       plan.newListItems.push({ listId, text: it.title, externalId: key })
     } else {
-      plan.captures.push({ text: it.title, externalId: key })
+      plan.captures.push({ text: it.title, externalId: key, ...(it.at ? { at: it.at } : {}) })
     }
   }
   return plan
