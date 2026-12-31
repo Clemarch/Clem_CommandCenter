@@ -1,7 +1,8 @@
 # Configuration du Worker « cockpit-mailbox ».
 #
 # Déploiement depuis GitHub (Workers Builds, faisable sur iPhone) :
-#   Worker › Settings › Build › Connect, dépôt Clem_CommandCenter, branche main,
+#   Worker › Settings › Builds › Connect, dépôt Clem_CommandCenter, branche main,
+#   (si le dépôt est remplacé par un autre du même nom : Disconnect puis Connect),
 #   Root directory = worker, Deploy command = npx wrangler deploy.
 #   La base D1 est créée automatiquement au premier déploiement (pas d'id à recopier).
 #   Le secret TOKEN se règle à part (Settings › Variables and Secrets) et n'est jamais écrasé.
