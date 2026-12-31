@@ -103,6 +103,8 @@ async function reply(itemId: string, said: string, fetchImpl: typeof fetch, tags
   const shown = [tagNames(tags), said].filter(Boolean).join(' : ')
   const ctx = await contextFor({ consigne: said, contenu })
   if (item.aiPlan) ctx.proposal = { open: true, lines: proposalText(plan) }
+  // Ses propres créations sont dans la proposition ; seules celles des autres sont à reprendre
+  ctx.pendingNew = ctx.pendingNew?.filter((x) => x.from !== itemId)
   ctx.replies = [...thread.map((t) => t.said), ...(said ? [said] : [])]
   if (thread.length) ctx.history = thread.map((t) => `Lui : ${t.said}\nToi : ${t.answer}`).join('\n')
   const photo = item.attachmentId ? await db.attachments.get(item.attachmentId) : undefined

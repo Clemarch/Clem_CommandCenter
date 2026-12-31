@@ -99,6 +99,8 @@ export function buildContext(ctx: Ctx): { text: string; refs: Refs } {
   }).join(' ; ') + cut(ctx.tasks.length, tasks.length))
   if (ctx.doneLately?.length) lines.push(`Faites depuis hier (ne les repropose jamais ; "reopen" si l'utilisateur veut en rouvrir une) : ${ctx.doneLately.map((t) => `${add('T', t.id)}=${t.title}`).join(' ; ')}`)
   if (ctx.inbox?.length) lines.push(`Inbox, à ranger : ${ctx.inbox.slice(0, 8).map((i) => `${add('X', i.id)}=${i.label}${i.plan ? ` [proposition : ${i.plan}]` : ''}`).join(' ; ')}${cut(ctx.inbox.length, 8)}`)
+  // V1.01 : deux contenus pour une même nouvelle liste : le même nom, donc une seule liste
+  if (ctx.pendingNew?.length) lines.push(`Déjà proposés dans l'Inbox, pas encore créés (si le contenu va au même endroit, refais l'action "list" ou "project" avec EXACTEMENT ce nom et ce projet, puis "NEW" : l'app ne le crée qu'une fois ; pas de nom voisin) : ${ctx.pendingNew.map((x) => `${x.kind === 'list' ? 'liste' : 'projet'} « ${x.name} »${x.newProject ? ` dans le nouveau projet « ${x.newProject} »` : inP(x.projectId)}`).join(' ; ')}`)
   if (ctx.nowLine) lines.push(ctx.nowLine)
   if (ctx.wordRules?.length) lines.push('Mots-règles : ' + wordRulesForAi(ctx.wordRules))
   const notes = first((ctx.notes ?? []).filter((n) => n.title)).slice(0, 40 + Math.min(40, (ctx.notes ?? []).filter((n) => named.has(n.projectId ?? '')).length))

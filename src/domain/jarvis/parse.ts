@@ -27,6 +27,8 @@ export interface Ctx {
   doneLately?: Array<{ id: string; title: string }>
   /** V0.91 : ce qui attend dans l'Inbox. */
   inbox?: Array<{ id: string; label: string; plan?: string }>
+  /** V1.01 : listes et projets que l'Inbox propose déjà de créer ; `from` : l'élément qui les propose. */
+  pendingNew?: Array<{ from: string; kind: 'list' | 'project'; name: string; projectId?: string; newProject?: string }>
   /** V0.91 : e-mails retrouvés par l'IA (leur nom, pour les propositions). */
   mails?: Array<{ id: string; label: string }>
   /** V0.91 : l'instant présent : focus en cours, e-mails à traiter. */
@@ -102,16 +104,16 @@ export type RichItem = Partial<Pick<ListItem, 'kind' | 'summary' | 'url' | 'info
 export interface MoveTarget { type: 'task' | 'note' | 'list'; id: string }
 
 export type Command =
-  | { kind: 'listAdd'; listId: string; items: string[]; /** V0.28 : éléments riches, alignés sur items. */ rich?: RichItem[]; /** rangés dans la liste créée par la même proposition */ newList?: boolean }
-  | { kind: 'list'; name: string; projectId?: string; newProject?: boolean }
+  | { kind: 'listAdd'; listId: string; items: string[]; /** V0.28 : éléments riches, alignés sur items. */ rich?: RichItem[]; /** rangés dans la liste créée par la même proposition */ newList?: boolean; /** V1.01 : la liste visée, pour la recréer si elle disparaît avant ton accord. */ made?: { name: string; projectId?: string } }
+  | { kind: 'list'; name: string; projectId?: string; newProject?: boolean; /** V1.01 : créée entre-temps par une autre proposition. */ is?: string }
   | { kind: 'listCheck'; itemId: string }
   | { kind: 'task'; title: string; details?: string; dueAt?: string; hardDeadline?: string; importance?: Level; urgency?: Level; projectId?: string; tags: string[]; thread?: boolean; nudgeEveryDays?: number; followUpMin?: number; alarm?: boolean; durationMin?: number; /** V0.26 : rangée dans le projet créé par la même proposition. */ newProject?: boolean; /** V0.49 : en attente de quelqu'un (délégation, réponse attendue). */ waitingOn?: { who: string; kind: 'delegated' | 'reply' }; /** V0.73 : rappel posé à l'arrivée dans cette ville : il suit le trajet. */ arrival?: string }
   | { kind: 'complete'; taskId: string }
   | { kind: 'snooze'; taskId: string; to: SnoozeKindOrDate }
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
   | { kind: 'session'; taskId: string; note?: string }
-  | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[]; newProject?: boolean }
-  | { kind: 'project'; name: string; startDate?: string }
+  | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[]; newProject?: boolean; /** V1.01 : la note créée entre-temps par une proposition jumelle : elle est complétée. */ is?: string }
+  | { kind: 'project'; name: string; startDate?: string; is?: string }
   | { kind: 'edit'; taskId: string; patch: TaskPatch }
   | { kind: 'tidy' }
   | { kind: 'delete'; target: { type: 'task' | 'note' | 'listItem'; id: string } }
