@@ -13,7 +13,7 @@ const site = (url: string) => { const d = domainOf(url); return /instagram/.test
 export function AdviceSteps({ id, advice: a, onGo, onDone }: { id: string; advice: Advice; onGo: () => void; onDone: (r: JarvisResult) => void }) {
   const { push } = useNav()
   const [busy, setBusy] = useState(false)
-  const plan = useLiveQuery(async () => { const t = a.planId ? await db.tasks.get(a.planId) : undefined; return t && !t.deletedAt ? t : undefined }, [a.planId])
+  const plan = useLiveQuery(async () => { const t = a.planId ? await (a.project ? db.projects : db.tasks).get(a.planId) : undefined; return t && !t.deletedAt ? t.id : undefined }, [a.planId, a.project])
   const ordered = a.kind === 'parcours' || a.kind === 'plan'
   const open = (k: Kept) => {
     onGo()
@@ -52,8 +52,8 @@ export function AdviceSteps({ id, advice: a, onGo, onDone }: { id: string; advic
       {a.now && <p className="border-t border-line py-2.5 text-[14.5px] leading-snug wrap-anywhere"><span className="font-semibold">Pour commencer : </span>{a.now}</p>}
       {a.aside && <p className="pb-2 text-[13px] leading-snug text-ink-3 wrap-anywhere">{a.aside}</p>}
       {ordered && a.steps.length >= 2 && (plan
-        ? <button className="mb-1.5 w-full rounded-xl bg-bg-3 px-3 py-2.5 text-[14.5px] font-semibold text-accent" onClick={() => { onGo(); push({ kind: 'task', id: plan.id }) }}>✓ Plan créé, l’ouvrir ›</button>
-        : <button disabled={busy} className="mb-1.5 w-full rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent disabled:opacity-50" onClick={() => void make()}>En faire un plan à cocher</button>)}
+        ? <button className="mb-1.5 w-full rounded-xl bg-bg-3 px-3 py-2.5 text-[14.5px] font-semibold text-accent" onClick={() => { onGo(); push({ kind: a.project ? 'project' : 'task', id: plan }) }}>✓ {a.project ? 'Dans tes projets' : 'Plan créé'}, l’ouvrir ›</button>
+        : <button disabled={busy} className="mb-1.5 w-full rounded-xl bg-accent/15 px-3 py-2.5 text-[14.5px] font-semibold text-accent disabled:opacity-50" onClick={() => void make()}>{a.project ? 'En faire un projet' : 'En faire un plan à cocher'}</button>)}
     </div>
   )
 }

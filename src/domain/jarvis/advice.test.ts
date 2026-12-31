@@ -4,6 +4,7 @@ import type { ListItem } from '../../db/types'
 import { airList } from '../../lib/text'
 import * as A from '../actions'
 import { resetGraphCache } from '../network'
+import { compareTasks } from '../rules/matrix'
 import { alsoActs, planFromAdvice } from './advice'
 import { asksAdvice, refinesAdvice } from './adviceAsk'
 import { answerQuestion, isQuestion, isQuestionFor } from './answer'
@@ -240,15 +241,36 @@ describe('V1.02 : la réponse à une demande de conseil', () => {
     const r = await planFromAdvice(id)
     expect(r.ok).toBe(true)
     await planFromAdvice(id)
-    const tasks = await db.tasks.toArray()
-    const parent = tasks.find((t) => !t.parentId)!
-    const steps = tasks.filter((t) => t.parentId).sort((x, y) => x.step! - y.step!)
-    expect(parent.title).toBe('Débuter la guitare')
+    const [project, ...more] = await db.projects.toArray()
+    expect(more).toEqual([])
+    expect(project).toMatchObject({ name: 'Débuter la guitare', status: 'active' })
+    const steps = (await db.tasks.toArray()).sort(compareTasks)
+    // Le but lui-même n'est jamais une tâche, et la page du projet garde l'ordre des étapes
+    expect(steps.every((t) => t.projectId === project.id && !t.parentId)).toBe(true)
     expect(steps.map((t) => t.title)).toEqual(['Jouer trois accords', 'Tenir un rythme', 'Apprendre un solo'])
     expect(steps[0].details).toContain('https://www.instagram.com/reel/GuitAcc/')
     expect(steps[1].blockedBy).toEqual([steps[0].id])
-    await undoJournal((await getJournal()).find((e) => e.touched?.id === parent.id)!.id)
-    expect(await db.tasks.count()).toBe(0)
+    await undoJournal((await getJournal()).find((e) => e.touched?.id === project.id)!.id)
+    expect([await db.tasks.count(), await db.projects.count()]).toEqual([0, 0])
+  })
+
+  it('le projet du sujet existe déjà : les étapes le rejoignent', async () => {
+    const id = await A.createProject({ name: 'Guitare' })
+    ai = guitar
+    await runJarvis(GUITAR, { source: 'app' })
+    const r = await planFromAdvice((await getJournal()).at(-1)!.id)
+    expect(r.message).toBe('3 étapes ajoutées à ton projet Guitare')
+    expect(await db.projects.count()).toBe(1)
+    expect((await db.tasks.toArray()).every((t) => t.projectId === id)).toBe(true)
+  })
+
+  it.each([
+    ['Menu de la semaine', false, 'task'], ['Préparer un marathon', false, 'project'], ['Refaire le balcon', true, 'project'],
+  ] as const)('un plan « %s » (long : %s) devient : %s', async (title, project, kind) => {
+    ai = () => ({ answer: 'Dans cet ordre.', advice: { kind: 'plan', title, ...(project ? { project } : {}), steps: [{ title: 'Première étape', why: 'x' }, { title: 'Deuxième étape', why: 'y' }] }, actions: [] })
+    await runJarvis('propose-moi un programme pour apprendre la photo', { source: 'app' })
+    const r = await planFromAdvice((await getJournal()).at(-1)!.id)
+    expect(r.ok && 'screen' in r && r.screen?.kind).toBe(kind)
   })
 
   it('la suite d’un conseil, sans avaler une nouvelle demande', async () => {

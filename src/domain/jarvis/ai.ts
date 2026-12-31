@@ -10,6 +10,8 @@
  * - Ici, ce JSON est vérifié et traduit en commandes du Cockpit (les mêmes que Jarvis local).
  *   Une référence inconnue fait tomber l'action et baisse la confiance.
  */
+import { relDay } from '../../lib/format'
+import { asProject } from './undertaking'
 import { airList } from '../../lib/text'
 import { KEYWORDS } from '../keywords'
 import { withHours } from '../eventTime'
@@ -558,10 +560,12 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   const raw = Array.isArray(obj.actions) ? obj.actions.slice(0, MAX_ACTIONS) : []
   // Rendez-vous de l'agenda : un passage à faire (colis, retrait) ne tombe pas dessus
   const busy: Busy[] = (ctx?.events ?? []).filter((e) => !e.allDay).map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) })).filter((b) => b.end > b.start)
+  // V1.02 : « Débuter la poterie » est un projet, même si l'IA l'écrit comme une tâche
+  const read = (a: Record<string, unknown>) => { const c = toCommand(a, refs, now, busy); return c && asProject(c, said, now) }
   const commands: Command[] = []
   let dropped = 0
   for (const a of namedNewList(raw)) {
-    const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now, busy) : null
+    const c = a && typeof a === 'object' ? read(a as Record<string, unknown>) : null
     if (c) commands.push(c)
     else dropped++
   }
@@ -574,7 +578,7 @@ export function parseAiReply(content: string, refs: Refs, now: Date, ctx?: Ctx, 
   for (const x of Array.isArray((obj as { choices?: unknown }).choices) ? (obj as { choices: unknown[] }).choices.slice(0, 3) : []) {
     const o = (x ?? {}) as { label?: unknown; actions?: unknown }
     const label = str(o.label, 28)
-    const made = (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).flatMap((a) => { const c = a && typeof a === 'object' ? toCommand(a as Record<string, unknown>, refs, now, busy) : null; return c ? [c] : [] })
+    const made = (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).flatMap((a) => { const c = a && typeof a === 'object' ? read(a as Record<string, unknown>) : null; return c ? [c] : [] })
     if (label && made.length) choices.push({ label, commands: made, lines: made.map((c) => summarize([c], ctx)), summary: summarize(made, ctx) })
   }
   if (choices.length > 1) commands.splice(0, commands.length, ...(choices[0].commands as Command[]))
@@ -660,7 +664,7 @@ export function summarize(cmds: Command[], ctx?: Ctx): string {
       case 'increment': return `${name(ctx?.resolutions, c.resolutionId, 'name')} +${c.n}`
       case 'session': return `Séance : ${name(ctx?.tasks, c.taskId, 'title')}`
       case 'note': return `Note : ${c.title}`
-      case 'project': return `Projet : ${c.name}`
+      case 'project': return `Projet : ${c.name}${c.targetDate ? ` (avant ${relDay(c.targetDate)})` : ''}`
       case 'edit': return `« ${clip(name(ctx?.tasks, c.taskId, 'title'))} » : ${editLabel(c.patch, ctx)}`
       case 'tidy': return 'Ranger les doublons'
       case 'formatNotes': return c.projectId ? `Mettre en forme les notes de ${name(ctx?.projects, c.projectId, 'name')}` : c.all ? 'Mettre en forme toutes les notes' : 'Mettre en forme la note'

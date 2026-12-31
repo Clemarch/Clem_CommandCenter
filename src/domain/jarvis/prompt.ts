@@ -20,7 +20,7 @@ Types d'action (champs optionnels entre crochets) :
 - {"type":"increment","resolution":"R1","n":1,"comment":"texte"?}
 - {"type":"session","task":"T1","note":"texte"?}
 - {"type":"note","title":"titre","body":"texte","project":"P1"|"NEW"?,"tags":[]?}  ("NEW" = le projet créé par une action "project" plus haut dans la même réponse)
-- {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}
+- {"type":"project","name":"nom","startDate":"AAAA-MM-JJ"?}  (dont apprendre ou débuter X)
 - {"type":"edit","task":"T1","followUpMin":5?,"alarm":true?,"importance":0-3?,"urgency":0-3?,"title":"nouveau titre"?,"thread":true|false?,"nudgeEveryDays":2?,"due":"AAAA-MM-JJTHH:MM"|null?,"project":"P1"|null?,"every":{"n":1,"unit":"day"|"week"|"month"}|null?,"deadline":"AAAA-MM-JJTHH:MM"|null?,"addDetails":"texte à ajouter aux détails"?,"details":"remplace tous les détails"?,"durationMin":90?,"tags":["liste complète"]?,"stage":"nom d'une étape du projet"|null?,"waitingOn":"Paul"|null?}  (modifier une tâche existante ; followUpMin 0 = retirer la relance ; thread true = devient un fil continu, nudgeEveryDays = relance du fil tous les N jours ; every = répétition d'une tâche)
 - {"type":"delete","task":"T1"} ou {"type":"delete","item":"I1"} ou {"type":"delete","note":"N1"}  (supprimer)
 - {"type":"toNote","task":"T1"}  (la tâche devient une note)

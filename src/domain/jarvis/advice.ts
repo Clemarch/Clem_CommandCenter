@@ -9,12 +9,13 @@
  */
 import type { List, ListItem, ListItemKind, Note } from '../../db/types'
 import { stripAccents, tokenize } from '../../lib/text'
-import { breakdownTask, createTask, currentDb } from '../actions'
+import { breakdownTask, createProject, createTask, currentDb } from '../actions'
 import { UndoLog } from '../actions/undo'
 import type { Refs } from './ai'
 import { getJournal, patchJournal } from './journal'
 import { LookSession, type LookRef } from './lookup'
 import { unexplained } from './gate'
+import { isUndertaking, projectFor } from './undertaking'
 
 export type AdviceKind = 'parcours' | 'choix' | 'plan' | 'idees'
 /** Ce que tu avais gardé, et que l'étape ouvre. */
@@ -31,13 +32,16 @@ export interface Advice {
   /** Gardé mais laissé de côté, et pourquoi. */
   aside?: string
   ask?: { question: string; options: string[] }
-  /** La tâche créée par « En faire un plan à cocher ». */
+  /** Un apprentissage ou un but de fond : le bouton en fait un projet, jamais une tâche. */
+  project?: true
+  /** Le projet ou la tâche créé par le bouton. */
   planId?: string
 }
 
 export const ADVICE_RULES = `CETTE DEMANDE EST UNE DEMANDE DE CONSEIL. Ces règles passent avant les autres.
-Réponds avec : {"answer":"…","advice":{"kind":"parcours"|"choix"|"plan"|"idees","title":"Débuter la poterie","steps":[{"ref":"I3","title":"Modeler un bol pincé","why":"…","level":1,"min":30}],"now":"…","aside":"…"?,"ask":{"question":"…","options":["…","…"]}?},"refs":[],"actions":[]}
+Réponds avec : {"answer":"…","advice":{"kind":"parcours"|"choix"|"plan"|"idees","title":"Débuter la poterie","steps":[{"ref":"I3","title":"Modeler un bol pincé","why":"…","level":1,"min":30}],"now":"…","aside":"…"?,"project":true?,"ask":{"question":"…","options":["…","…"]}?},"refs":[],"actions":[]}
 "kind" : parcours = apprendre, débuter, progresser ; choix = il faut en prendre un (film, livre, resto, cadeau) ; plan = répartir ou enchaîner (repas de la semaine, visites) ; idees = il veut des pistes.
+"project":true si tout l'ensemble prend des semaines ou plus (apprendre, s'entraîner pour un but, lancer ou construire quelque chose) : l'app en fera un projet et tes étapes en seront les tâches. Chaque étape doit donc pouvoir se finir et se cocher (« Jouer trois accords », jamais « Progresser » ni « Pratiquer régulièrement »).
 SUR QUOI T'APPUYER
 - D'abord ce qu'il a gardé (« Ce qu'il a gardé sur le sujet ») : lis chaque élément, son résumé et ses notes, pas seulement son titre. Il manque une liste ou un détail : "look" avant de répondre.
 - Ton savoir sert à trier, ordonner, expliquer et combler un trou. Une étape indispensable qu'il n'a pas gardée s'ajoute sans "ref" (l'app la marque comme ton idée) : le moins possible quand il a déjà de quoi faire.
@@ -56,7 +60,7 @@ COMMENT L'ÉCRIRE
 - "now" : la toute première chose à faire, précise et courte (quoi, avec quoi, combien de temps). Pas pour "idees".
 - "ask" : UNE question, seulement si la réponse changerait vraiment ton conseil (niveau, temps, avec qui, budget) et n'est pas déjà connue ; 2 à 4 réponses de 1 à 4 mots. Réponds d'abord avec l'hypothèse la plus probable (il débute s'il dit commencer), sans attendre. Si la phrase contient « (précision : …) », il a déjà répondu : tiens-en compte et ne redemande rien.
 - Santé, argent, droit : reste prudent, et dis quand un professionnel doit trancher.
-NE TOUCHE À RIEN : il demande un avis, pas un rangement. "actions" reste [] sauf si la phrase demande AUSSI une action (« … et mets-le samedi »). Jamais d'ajout à une liste, de doublon à supprimer ni de tâche de ta propre initiative : l'app propose elle-même d'en faire un plan à cocher.
+NE TOUCHE À RIEN : il demande un avis, pas un rangement. "actions" reste [] sauf si la phrase demande AUSSI une action (« … et mets-le samedi »). Jamais d'ajout à une liste, de doublon à supprimer ni de tâche de ta propre initiative : l'app propose elle-même d'en faire un projet ou un plan à cocher.
 Ex. « j'aimerais me mettre à la poterie, je commence comment ? » avec I4=Vase au tour, I5=Bol pincé à la main, I6=Émaillage → {"answer":"Commence à la main, sans tour : tu sentiras la terre avant d'ajouter la vitesse. L'émail vient quand tu as des pièces à décorer.","advice":{"kind":"parcours","title":"Débuter la poterie","steps":[{"ref":"I5","title":"Modeler un bol pincé","why":"Tes doigts apprennent l'épaisseur, et tu repars avec une vraie pièce.","level":1,"min":45},{"ref":"I6","title":"Émailler ce premier bol","why":"Tu testes les couleurs sur une pièce sans enjeu.","level":2,"min":30},{"ref":"I4","title":"Monter un vase au tour","why":"Le centrage est plus simple quand tu connais déjà la terre.","level":4,"min":60}],"now":"Prends une boule de terre grosse comme une orange et creuse-la au pouce, 15 minutes.","ask":{"question":"Tu as accès à un four ?","options":["Oui","Non","Pas encore"]}},"refs":[],"actions":[]}`
 
 // ───────────── Ce qui a été gardé sur le sujet ─────────────
@@ -172,6 +176,7 @@ export async function readAdvice(content: string, refs: Refs, said: string, plai
   const options = [...new Set((Array.isArray(q.options) ? q.options : []).map((o) => str(o, 40)).filter(Boolean))].slice(0, 4)
   return {
     kind, title: str(plain(str(raw.title, 200)), 60) || 'Mon plan', steps: steps.map(({ level: _, ...s }) => s),
+    ...(kind === 'parcours' || (kind === 'plan' && (raw.project === true || isUndertaking(str(raw.title, 200)))) ? { project: true as const } : {}),
     ...(now ? { now } : {}), ...(aside ? { aside } : {}),
     // Il vient de répondre : pas de seconde question
     ...(question && options.length >= 2 && !/\(précision :/.test(said) ? { ask: { question, options } } : {}),
@@ -190,26 +195,50 @@ export const alsoActs = (said: string): boolean => /(?:[,.;?!] ?|\b(?:et|puis|en
 
 export const canPlan = (a: Advice): boolean => (a.kind === 'parcours' || a.kind === 'plan') && a.steps.length >= 2
 
-/** Une tâche et ses étapes, chacune avec sa raison et son lien. Deux appuis n'en créent qu'une ; « Annuler » retire tout. */
+/**
+ * Un apprentissage devient un projet dont les étapes sont les tâches (ou rejoint le projet du sujet, s'il existe) ;
+ * un menu ou des visites, une tâche et ses étapes. Deux appuis n'en créent qu'un ; « Annuler » retire tout.
+ */
 export async function planFromAdvice(entryId: string) {
   const { journaled } = await import('./run')
   const db = currentDb()
   const a = (await getJournal()).find((e) => e.id === entryId)?.advice
   if (!a || !canPlan(a)) return { ok: false, message: 'Je ne retrouve plus ce conseil' }
-  const old = a.planId ? await db.tasks.get(a.planId) : undefined
-  if (old && !old.deletedAt) return { ok: true, message: `« ${old.title} » est déjà dans tes tâches`, screen: { kind: 'task' as const, id: old.id } }
+  const old = a.planId ? await (a.project ? db.projects : db.tasks).get(a.planId) : undefined
+  if (old && !old.deletedAt) return 'name' in old
+    ? { ok: true, message: `« ${old.name} » est déjà dans tes projets`, screen: { kind: 'project' as const, id: old.id } }
+    : { ok: true, message: `« ${old.title} » est déjà dans tes tâches`, screen: { kind: 'task' as const, id: old.id } }
   const lists = new Map((await db.lists.toArray()).map((l) => [l.id, l.name]))
+  const steps = a.steps.map((s) => ({
+    title: s.title, ...(s.min ? { durationMin: s.min } : {}),
+    details: [s.why, s.kept ? `Gardé : ${s.kept.label}${s.kept.listId && lists.has(s.kept.listId) ? ` (liste ${lists.get(s.kept.listId)})` : ''}` : '', s.kept?.url ?? ''].filter(Boolean).join('\n'),
+  }))
+  if (a.project) return journaled(`Fais-en un projet : ${a.title}`, { source: 'app' }, async () => {
+    const log = new UndoLog()
+    const twin = projectFor(await db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), a.title)
+    const id = twin?.id ?? await createProject({ name: a.title })
+    if (!twin) log.created(db.projects, id)
+    const start = Date.now()
+    let prev: string | undefined
+    for (const [i, s] of steps.entries()) {
+      const details = i === 0 && a.now ? `${s.details}\nPour commencer : ${a.now}` : s.details
+      const t = await createTask({ title: s.title, details, projectId: id, tags: [] }, log)
+      // À niveau égal, la page du projet range par date de création : elle suit l'ordre des étapes
+      await db.tasks.update(t, { createdAt: new Date(start + i).toISOString(), ...(s.durationMin ? { durationMin: s.durationMin } : {}), ...(a.kind === 'parcours' && prev ? { blockedBy: [prev] } : {}) })
+      prev = t
+    }
+    await patchJournal(entryId, { advice: { ...a, planId: id } })
+    const name = twin?.name ?? a.title
+    return { ok: true, message: twin ? `${steps.length} étapes ajoutées à ton projet ${name}` : `Projet créé : ${name}, ${steps.length} étapes à cocher`, undo: () => log.undo(), screen: { kind: 'project' as const, id }, touched: { type: 'project' as const, id, created: !twin, title: name } }
+  })
   return journaled(`Fais-en un plan : ${a.title}`, { source: 'app' }, async () => {
     const log = new UndoLog()
     const owners = new Set(a.steps.flatMap((s) => (s.kept ? [s.kept.projectId] : [])))
     const [projectId] = owners.size === 1 ? owners : [undefined]
     const id = await createTask({ title: a.title, tags: [], ...(projectId ? { projectId } : {}), ...(a.now ? { details: `Pour commencer : ${a.now}` } : {}) }, log)
-    await breakdownTask(id, a.steps.map((s) => ({
-      title: s.title, ...(s.min ? { durationMin: s.min } : {}),
-      details: [s.why, s.kept ? `Gardé : ${s.kept.label}${s.kept.listId && lists.has(s.kept.listId) ? ` (liste ${lists.get(s.kept.listId)})` : ''}` : '', s.kept?.url ?? ''].filter(Boolean).join('\n'),
-    })), { sequential: a.kind === 'parcours' }, log)
+    await breakdownTask(id, steps, { sequential: false }, log)
     await patchJournal(entryId, { advice: { ...a, planId: id } })
     const title = (await db.tasks.get(id))!.title
-    return { ok: true, message: `Plan créé : ${title}, ${a.steps.length} étapes à cocher`, undo: () => log.undo(), screen: { kind: 'task' as const, id }, touched: { type: 'task' as const, id, created: true, title } }
+    return { ok: true, message: `Plan créé : ${title}, ${steps.length} étapes à cocher`, undo: () => log.undo(), screen: { kind: 'task' as const, id }, touched: { type: 'task' as const, id, created: true, title } }
   })
 }

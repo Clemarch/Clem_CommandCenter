@@ -113,7 +113,7 @@ export type Command =
   | { kind: 'increment'; resolutionId: string; n: number; comment?: string }
   | { kind: 'session'; taskId: string; note?: string }
   | { kind: 'note'; title: string; body: string; projectId?: string; tags: string[]; newProject?: boolean; /** V1.01 : la note créée entre-temps par une proposition jumelle : elle est complétée. */ is?: string }
-  | { kind: 'project'; name: string; startDate?: string; is?: string }
+  | { kind: 'project'; name: string; startDate?: string; is?: string; /** V1.02 : un apprentissage demandé comme une tâche : sa date limite et ses détails suivent. */ targetDate?: string; description?: string }
   | { kind: 'edit'; taskId: string; patch: TaskPatch }
   | { kind: 'tidy' }
   | { kind: 'delete'; target: { type: 'task' | 'note' | 'listItem'; id: string } }
@@ -748,6 +748,21 @@ function parseCorrection(raw: string, ctx: Ctx, now: Date, strong: boolean): Com
       return task ? { kind: 'batch', commands: [{ kind: 'delete', target: { type: 'listItem', id: last.id } }, task] } : null
     }
     return null
+  }
+
+  // V1.02 : « non, c'est une tâche », « non, un fil tous les 2 jours » : le projet que Jarvis vient de créer change de forme
+  if (last.type === 'project') {
+    if (!last.created || !last.title || !/\b(?:tache|fil|rappel)\b/.test(r)) return null
+    const thread = /\bfil\b/.test(r)
+    const ev = thread ? parseEvery(t) : { text: t }
+    const task = buildTask(`${last.title} ${ev.text.replace(/\b(?:en |une |un )?(?:t[âa]che(?: simple| normale)?|fil(?: continu)?|(?:avec |sans )?rappel)\b/gi, '')}`, ctx, now, thread)
+    if (task?.kind !== 'task') return null
+    const nudge = ev.every ? daysOf(ev.every) : undefined
+    const word = thread ? keyWord(last.title) : undefined
+    return { kind: 'batch', commands: [
+      { kind: 'projectEdit', projectId: last.id, remove: true }, { ...task, title: last.title, ...(nudge ? { nudgeEveryDays: nudge } : {}) },
+      ...(word ? [{ kind: 'learn' as const, rule: { word, thread: true, ...(nudge ? { nudgeEveryDays: nudge } : {}), at: now.toISOString() }, label: `« ${word} » = un fil continu` }] : []),
+    ] }
   }
 
   if (last.type !== 'task') return null

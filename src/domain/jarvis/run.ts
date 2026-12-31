@@ -40,6 +40,7 @@ import { deWho } from '../waiting'
 import { normalizePhrase } from '../../lib/text'
 import { guessProject } from '../projectGuess'
 import { asksAdvice } from './adviceAsk'
+import { asProject } from './undertaking'
 import type { Mention } from './answer'
 import { isDebrief, localDebriefNote } from '../debrief'
 
@@ -358,9 +359,9 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
       // V1.01 : un projet en cours du même nom sert, sans doublon
       const twin = sameName(await db.projects.filter((p) => !p.deletedAt && p.status !== 'done').toArray(), cmd.name)
       if (twin) return { ok: true, message: `Projet déjà là : ${twin.name}`, undo, screen: { kind: 'project', id: twin.id }, command: cmd, touched: { type: 'project', id: twin.id, created: false, title: twin.name } }
-      const id = await createProject({ name: cmd.name, startDate: cmd.startDate })
+      const id = await createProject({ name: cmd.name, startDate: cmd.startDate, targetDate: cmd.targetDate, description: cmd.description })
       log.created(db.projects, id)
-      return { ok: true, message: `Projet créé : ${cmd.name}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
+      return { ok: true, message: `Projet créé : ${cmd.name}${cmd.targetDate ? ` · avant ${relDay(cmd.targetDate)}` : ''}`, undo, screen: { kind: 'project', id }, command: cmd, touched: { type: 'project', id, created: true, title: cmd.name } }
     }
     case 'edit': {
       const t = await db.tasks.get(cmd.taskId)
@@ -1512,7 +1513,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     // V0.91 : un changement de plans ne se devine pas sans l'IA : la demande attend, l'agenda ne bouge pas
     else if (clean && newPlans(clean) && aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && newPlans(clean) && aiStumbled) result = stumbled()
-    else if (cmd) result = await execute(cmd)
+    else if (cmd) result = await execute(asProject(cmd, clean, opts.now ?? new Date()))
     else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
     else if (clean && aiStumbled && (soundsLikeCommand(text) || looksMulti(clean) || opts.fallback === 'ask')) result = stumbled()
     else if (clean && soundsLikeCommand(text)) {
@@ -1526,7 +1527,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       result = { ok: false, keepText: false, message: `Je ne suis pas sûr de ce que tu veux avec « ${short(clean)} ».`, clarify: { question: 'C’est une tâche à créer ?', options: [OPT_MAKE_TASK, OPT_ANSWER, OPT_NO] } }
     } else if (clean && opts.fallback === 'task') {
       // Barre « Nouvelle tâche » du Cockpit : une phrase sans commande reste une tâche simple
-      result = await execute(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] })
+      result = await execute(asProject(parseTask(clean, ctx, opts.now) ?? { kind: 'task', title: clean[0].toUpperCase() + clean.slice(1), tags: [] }, clean, opts.now ?? new Date()))
     } else if (opts.keepIfMissed !== false && clean) {
       const id = await captureInbox({ kind: 'text', text: clean })
       result = { ok: false, message: 'Pas compris : je l’ai mis dans l’Inbox', undo: async () => { await currentDb().inbox.delete(id) }, screen: { kind: 'inbox' } }
