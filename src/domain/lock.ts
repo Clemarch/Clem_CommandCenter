@@ -35,7 +35,7 @@ export function lockItems(tasks: Task[], now: Date): LockItem[] {
     const ends = [t.hardDeadline ? new Date(t.hardDeadline) : undefined, due ? startOfDay(addDays(due, 1)) : undefined].filter((x): x is Date => Boolean(x))
     all.push({ task: t, from, ...(ends.length ? { late: new Date(Math.min(...ends.map(Number))) } : {}) })
   }
-  const item = ({ task, from, late }: (typeof all)[number]): LockItem => ({ t: task.title.slice(0, 60), ...(from > now ? { f: from.toISOString() } : {}), ...(late ? { d: late.toISOString() } : {}), ...(task.kind === 'thread' ? { k: 1 as const } : {}), ...(task.alarm ? {} : { i: task.kind === 'thread' ? threadCcid(task) : taskCcid(task) }), ...(task.alarm ? {} : { c: `${typeSign(task)} ${cardTitle(task.title)}` }) })
+  const item = ({ task, from, late }: (typeof all)[number]): LockItem => ({ t: task.title.slice(0, 120), ...(from > now ? { f: from.toISOString() } : {}), ...(late ? { d: late.toISOString() } : {}), ...(task.kind === 'thread' ? { k: 1 as const } : {}), ...(task.alarm ? {} : { i: task.kind === 'thread' ? threadCcid(task) : taskCcid(task) }), ...(task.alarm ? {} : { c: `${typeSign(task)} ${cardTitle(task.title)}` }) })
   const isLate = (x: (typeof all)[number]) => Number(Boolean(x.late && x.late <= now))
   const shown = all.filter((x) => x.from <= now).sort((a, b) => isLate(b) - isLate(a) || compareTasks(a.task, b.task))
   const later = all.filter((x) => x.from > now).sort((a, b) => Number(a.from) - Number(b.from))
