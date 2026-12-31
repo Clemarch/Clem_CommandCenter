@@ -1023,7 +1023,9 @@ export default {
       const g = mailGate(env)
       // V0.79 : puis Jarvis regarde ce qui a changé, e-mails compris
       ctx.waitUntil((g ? g.fetch('https://boites-mail/gate/poll', { method: 'POST' }) : pollMail(env, undefined, new Date(), fetch, true)).catch(() => null)
-        .then(() => (g ? g.fetch('https://boites-mail/gate/work', { method: 'POST' }) : workOnce(env))).catch(() => null))
+        .then(() => (g ? g.fetch('https://boites-mail/gate/work', { method: 'POST' }) : workOnce(env))).catch(() => null)
+        // V1.03 : et le widget Claude suit, même Cockpit fermé
+        .then(() => import('./drive.js')).then((d) => d.refreshMirror(env)).catch(() => null))
       // V0.80 : une mission restée en plan repart
       ctx.waitUntil(missionRunning(env.DB).then((on) => (on && g ? g.fetch('https://boites-mail/gate/mission', { method: 'POST' }) : null)).catch(() => null))
     }

@@ -87,7 +87,7 @@ Utilise **le même projet** que pour la connexion Gmail du Cockpit.
 - Les compteurs : focus, en retard, mails, en attente.
 - Puis le tableau de la journée : rendez-vous à venir, focus, fins de projet, tâches en attente, fils à reprendre et e-mails à traiter.
 
-**Quand il se met à jour :** le widget relit le fichier toutes les 30 minutes environ (iOS décide du moment exact), ou quand tu touches ↻. Le fichier, lui, change quand tu ouvres le Cockpit, et dès qu'une tâche change (V0.91). Tu viens de cocher une tâche et le widget la montre encore : touche ↻. « Pas à jour » veut dire que le Cockpit n'a pas été ouvert aujourd'hui.
+**Quand il se met à jour :** le widget relit le fichier toutes les 15 minutes au mieux (iOS décide du moment exact), ou quand tu touches ↻. Le fichier, lui, change quand tu ouvres le Cockpit, et dès qu'une tâche change (V0.91). Tu viens de cocher une tâche et le widget la montre encore : touche ↻. « Pas à jour » veut dire que le Cockpit n'a pas été ouvert aujourd'hui.
 
 ## 4. La Poste : ne plus faire bloquer le compte (V0.43)
 

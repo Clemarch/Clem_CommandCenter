@@ -2,6 +2,12 @@
 
 Jarvis comprend des phrases en français et les exécute dans le Cockpit, **sans réseau et à 0 €**. Chaque action affiche un bandeau avec **Annuler**. Ce qu'il ne comprend pas n'est jamais perdu : la phrase devient une tâche (barre du Cockpit) ou part dans l'Inbox (Siri, capture).
 
+## V1.03 : le widget de l'écran d'accueil n'est plus figé
+
+- **La cause** : le connecteur Google Drive de Claude coupe la fin d'un fichier qui contient des emojis. Le « 🔁 » ajouté aux cartes Rappels en V0.96 rendait donc le résumé illisible, et le widget gardait son ancien contenu. La copie dans le Drive ne contient plus d'emoji, ni ce que le widget n'affiche pas (`worker/drive.js`).
+- **Cockpit fermé** : le serveur vérifie la copie tous les quarts d'heure. Elle suit les e-mails relevés, et un dépôt raté est refait.
+- **Le lendemain** : le widget montre ce qui devient à faire ce jour-là, sans attendre l'ouverture du Cockpit. Il redemande ses données toutes les 15 minutes au lieu de 30 (iOS choisit le moment exact).
+
 ## V1.02 : un vrai conseil quand tu demandes un conseil
 
 « Par quoi commencer la guitare ? », « quel film ce soir ? », « un menu avec mes recettes », « que visiter en Finlande ? » : toutes ces demandes attendent un avis, pas une action.
