@@ -9,6 +9,7 @@ import { DataHealthCard, LoadCard, NewResolutionButton, WeekCard } from './Suivi
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { incrementResolution, setResolutionStreak, undoEntry } from '../../domain/actions'
+import { entriesHere } from '../../domain/entries'
 import { computeStreak, describeStreak, dueLabel, STREAK_UNITS, type StreakState } from '../../domain/rules/streak'
 import type { StreakRule } from '../../db/types'
 import { useNow } from '../../app/lifecycle'
@@ -58,7 +59,7 @@ export function ResolutionsView() {
     const w = startOfWeek(now, { weekStartsOn: 1 }).toISOString()
     const m = startOfMonth(now).toISOString()
     return Promise.all(rs.map(async (r) => {
-      const entries = (await db.resolutionEntries.where('resolutionId').equals(r.id).toArray()).sort((a, b) => b.at.localeCompare(a.at))
+      const entries = (await entriesHere(r.id)).sort((a, b) => b.at.localeCompare(a.at))
       const sum = (since?: string) => entries.filter((e) => !since || e.at >= since).reduce((s, e) => s + e.delta, 0)
       return { ...r, total: sum(), week: sum(w), month: sum(m), entries, fire: r.streak ? computeStreak(entries, r.streak, now) : undefined }
     }))

@@ -12,6 +12,7 @@ import { Button, SectionTitle } from '../../ui/primitives'
 import { Sheet } from '../../ui/Sheet'
 import { useToast } from '../../ui/Toast'
 import { createResolution } from '../../domain/actions'
+import { entriesHere } from '../../domain/entries'
 import { computeDataCheck, type DataCheck } from '../../domain/jarvis/checkup'
 import { fixDataNow } from '../../domain/jarvis/run'
 import { removeHygieneSteps } from '../../domain/jarvis/hygiene'
@@ -146,7 +147,7 @@ export function WeekCard() {
   const { push } = useNav()
   const data = useLiveQuery(async () => {
     const [tasks, projects, resolutions, entries, sessions, notes] = await Promise.all([
-      db.tasks.toArray(), db.projects.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), db.threadSessions.toArray(), db.notes.toArray(),
+      db.tasks.toArray(), db.projects.toArray(), db.resolutions.toArray(), entriesHere(), db.threadSessions.toArray(), db.notes.toArray(),
     ])
     return weekReview({ tasks, projects, resolutions, entries, sessions, notes }, new Date())
   }, [], null)

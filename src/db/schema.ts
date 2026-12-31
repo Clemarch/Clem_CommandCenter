@@ -1,9 +1,9 @@
 import Dexie, { type Table } from 'dexie'
 import type {
-  AppEvent, Attachment, DocPassage, KeptVec, InboxItem, List, ListItem, Meta, Note, NoteLink,
+  AppEvent, Attachment, DocPassage, KeptVec, InboxItem, List, ListItem, Meta, Note, NoteLink, PastEvent,
   Project, Resolution, ResolutionEntry, Task, ThreadSession,
 } from './types'
-import { migrateTaskV1, migrateNoteV1 } from './migrations'
+import { migrateTaskV1, migrateNoteV1, OLD_PAST, pastRow } from './migrations'
 
 export class CockpitDB extends Dexie {
   inbox!: Table<InboxItem, string>
@@ -21,6 +21,7 @@ export class CockpitDB extends Dexie {
   threadSessions!: Table<ThreadSession, string>
   passages!: Table<DocPassage, string>
   kept!: Table<KeptVec, string>
+  past!: Table<PastEvent, string>
 
   constructor(name = 'cockpit') {
     super(name)
@@ -53,6 +54,12 @@ export class CockpitDB extends Dexie {
     this.version(3).stores({ passages: 'id, docId' })
     // v4 (Cockpit 0.77) : le sens de ce que tu as gardé, pour y relier ce qui arrive.
     this.version(4).stores({ kept: 'id' })
+    // v5 (Cockpit 1.04) : les rendez-vous passés ont leur table, sans limite. Ils tenaient dans un réglage réécrit à chaque
+    // synchro, 400 jours et 4 000 au plus. L'ancien réglage reste là jusqu'à la première copie qui contient la table.
+    this.version(5).stores({ past: 'key, start' }).upgrade(async (tx) => {
+      const old = (await tx.table('meta').get(OLD_PAST))?.value
+      if (Array.isArray(old)) await tx.table('past').bulkPut(old.map(pastRow))
+    })
   }
 }
 

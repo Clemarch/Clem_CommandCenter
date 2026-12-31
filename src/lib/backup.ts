@@ -1,9 +1,10 @@
 import { currentDb } from '../domain/actions'
 import { nowIso } from './ids'
 import { SCHEMA_VERSION } from '../db/schema'
-import { migrateNoteV1, migrateTaskV1 } from '../db/migrations'
+import { migrateNoteV1, migrateTaskV1, OLD_PAST, pastRow } from '../db/migrations'
+import type { PastEvent } from '../db/types'
 
-const TABLES = ['inbox', 'tasks', 'lists', 'listItems', 'notes', 'noteLinks', 'resolutions', 'resolutionEntries', 'events', 'meta', 'projects', 'threadSessions'] as const
+const TABLES = ['inbox', 'tasks', 'lists', 'listItems', 'notes', 'noteLinks', 'resolutions', 'resolutionEntries', 'events', 'meta', 'projects', 'threadSessions', 'past'] as const
 type TableName = (typeof TABLES)[number] | 'attachments'
 
 export interface BackupFile {
@@ -27,16 +28,37 @@ async function dataUrlToBlob(url: string): Promise<Blob> {
   return (await fetch(url)).blob()
 }
 
+/** Lignes lues à la fois : une année de journal ne fige pas l'écran, la copie part maintenant chaque jour (V1.04). */
+const PAGE = 1000
+
 export async function exportBackup(withAttachments: boolean): Promise<Blob> {
   const db = currentDb()
-  const tables: BackupFile['tables'] = {}
-  for (const t of TABLES) tables[t] = await db.table(t).toArray()
-  if (withAttachments) {
-    const atts = await db.attachments.toArray()
-    tables.attachments = await Promise.all(atts.map(async (a) => ({ ...a, blob: await blobToDataUrl(a.blob) })))
+  const head: Omit<BackupFile, 'tables'> = { format: 'cockpit-backup', schema: SCHEMA_VERSION, exportedAt: nowIso(), withAttachments }
+  const out: BlobPart[] = [JSON.stringify(head).slice(0, -1), ',"tables":{']
+  for (const [i, t] of TABLES.entries()) {
+    const table = db.table(t)
+    const key = table.schema.primKey.keyPath as string
+    out.push(`${i ? ',' : ''}"${t}":[`)
+    for (let last: string | undefined, more = true; more;) {
+      const rows = await (last === undefined ? table.orderBy(':id') : table.where(':id').above(last)).limit(PAGE).toArray() as Record<string, string>[]
+      if (rows.length) out.push(last === undefined ? '' : ',', JSON.stringify(rows).slice(1, -1))
+      more = rows.length === PAGE
+      last = rows.at(-1)?.[key]
+    }
+    out.push(']')
   }
-  const file: BackupFile = { format: 'cockpit-backup', schema: SCHEMA_VERSION, exportedAt: nowIso(), withAttachments, tables }
-  return new Blob([JSON.stringify(file)], { type: 'application/json' })
+  if (withAttachments) {
+    out.push(',"attachments":[')
+    // Une pièce jointe à la fois : les photos n'ont pas à tenir toutes ensemble en mémoire
+    let n = 0
+    for (const id of await db.attachments.toCollection().primaryKeys()) {
+      const a = await db.attachments.get(id)
+      if (a) out.push(new Blob([n++ ? ',' : '', JSON.stringify({ ...a, blob: await blobToDataUrl(a.blob) })]))
+    }
+    out.push(']')
+  }
+  out.push('}}')
+  return new Blob(out, { type: 'application/json' })
 }
 
 /**
@@ -77,25 +99,42 @@ async function makeRoom(t: TableName, row: Record<string, unknown>): Promise<voi
   await db.table(t).delete(twin.id)
 }
 
-/** Fusion par id : la version la plus récente (updatedAt) gagne. */
+/** Les tables d'une sauvegarde, telles que cette version les attend : une copie d'avant est mise à jour à la volée. */
+function rowsOf(file: BackupFile, t: TableName): Record<string, unknown>[] {
+  const rows = (file.tables[t] ?? []) as Record<string, unknown>[]
+  if (file.schema < 2 && t === 'tasks') return rows.map((r) => migrateTaskV1({ ...r }))
+  if (file.schema < 2 && t === 'notes') return rows.map((r) => migrateNoteV1({ ...r }))
+  // Jusqu'à la V1.03, les rendez-vous passés étaient un réglage : ils rejoignent leur table
+  const meta = (file.tables.meta ?? []) as Array<{ key: string; value: unknown }>
+  // Un envoi raté par l'ancien iPhone ne concerne pas celui-ci
+  if (t === 'meta') return rows.filter((r) => r.key !== OLD_PAST && r.key !== 'cloudBackupError')
+  if (t === 'past') return [...((meta.find((m) => m.key === OLD_PAST)?.value ?? []) as PastEvent[]).map(pastRow), ...rows as unknown as PastEvent[]] as unknown as Record<string, unknown>[]
+  return rows
+}
+
+/** Fusion par id : la version la plus récente (updatedAt) gagne. Par paquets : une année de journal se restaure en secondes. */
 export async function importBackup(file: BackupFile): Promise<number> {
   const db = currentDb()
   let written = 0
   for (const t of [...TABLES, 'attachments'] as TableName[]) {
-    const rows = file.tables[t] as Array<Record<string, unknown>> | undefined
-    if (!rows) continue
     const table = db.table(t)
-    for (const raw of rows) {
-      // Une sauvegarde d'une version antérieure est migrée à la volée.
-      const row = file.schema < 2 && t === 'tasks' ? migrateTaskV1({ ...raw }) : file.schema < 2 && t === 'notes' ? migrateNoteV1({ ...raw }) : raw
-      const key = (t === 'meta' ? row.key : row.id) as string
-      const existing = (await table.get(key)) as Record<string, unknown> | undefined
-      if (existing && t !== 'meta' && String(existing.updatedAt ?? '') >= String(row.updatedAt ?? '')) continue
-      if (t === 'meta' && existing) continue
-      const value = t === 'attachments' && typeof row.blob === 'string' ? { ...row, blob: await dataUrlToBlob(row.blob) } : row
-      await makeRoom(t, row)
-      await table.put(value)
-      written++
+    const keyOf = (r: Record<string, unknown>) => r[table.schema.primKey.keyPath as string] as string
+    // La même ligne deux fois : la dernière gagne, comme avant
+    const rows = [...new Map(rowsOf(file, t).map((r) => [keyOf(r), r])).values()]
+    // Une à une quand une ligne peut en déloger une autre (makeRoom), et pour les photos, lourdes
+    const size = ['lists', 'resolutions', 'attachments'].includes(t) ? 1 : 500
+    for (let i = 0; i < rows.length; i += size) {
+      const page = rows.slice(i, i + size)
+      const known = (await table.bulkGet(page.map(keyOf))) as Array<Record<string, unknown> | undefined>
+      const fresh: Record<string, unknown>[] = []
+      for (const [j, row] of page.entries()) {
+        const existing = known[j]
+        if (existing && (t === 'meta' || String(existing.updatedAt ?? '') >= String(row.updatedAt ?? ''))) continue
+        await makeRoom(t, row)
+        fresh.push(t === 'attachments' && typeof row.blob === 'string' ? { ...row, blob: await dataUrlToBlob(row.blob) } : row)
+      }
+      await table.bulkPut(fresh)
+      written += fresh.length
     }
   }
   return written

@@ -4,6 +4,7 @@
  * et propose de corriger. En autonomie « Autonome », il corrige tout seul (avec Annuler).
  */
 import { currentDb, getMeta, setMeta, tidyTasks } from '../actions'
+import { entriesHere } from '../entries'
 import { nowIso, uid } from '../../lib/ids'
 import type { CalEvent } from '../rules/dashboard'
 import type { CalDraft } from '../calendar'
@@ -21,7 +22,7 @@ export async function loadCheckInput() {
   const db = currentDb()
   const [tasks, notes, projects, inbox, sessions, resolutions, entries, meta] = await Promise.all([
     db.tasks.toArray(), db.notes.toArray(), db.projects.toArray(), db.inbox.toArray(),
-    db.threadSessions.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(),
+    db.threadSessions.toArray(), db.resolutions.toArray(), entriesHere(),
     db.meta.bulkGet(['calendar', 'calOut']),
   ])
   const cal = meta[0]?.value as { events?: CalEvent[] } | undefined

@@ -13,6 +13,7 @@ import { agendaOfDay, focusOfDay, radar, streakCards, type CalEvent } from '../d
 import { threadGauges } from '../domain/rules/matrix'
 import { isWaitingTask } from '../domain/situation'
 import { currentDb, getMeta, setMeta } from '../domain/actions'
+import { entriesHere } from '../domain/entries'
 import { shortHash } from './remindersBridge'
 import type { SyncConfig } from './mailbox'
 import { hereSnapshot, type Here } from '../domain/here'
@@ -121,7 +122,7 @@ async function deposit(cfg: SyncConfig, now: Date, keepalive: boolean): Promise<
   const db = currentDb()
   const [tasks, projects, resolutions, entries, inbox, cal, lists, items, wx, trips] = await Promise.all([
     db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.filter((p) => !p.deletedAt).toArray(), db.resolutions.filter((r) => !r.deletedAt).toArray(),
-    db.resolutionEntries.toArray(), db.inbox.where('status').equals('new').count(), db.meta.get('calendar'),
+    entriesHere(), db.inbox.where('status').equals('new').count(), db.meta.get('calendar'),
     db.lists.filter((l) => !l.deletedAt).toArray(), db.listItems.filter((i) => !i.deletedAt && !i.done).toArray(), db.meta.get('weatherAlerts'), db.meta.get('trips'),
   ])
   const weather = ((wx?.value as { alerts?: Array<{ start: string; what: string; title: string; icon: string }> } | undefined)?.alerts ?? [])

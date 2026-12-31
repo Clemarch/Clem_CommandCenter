@@ -27,8 +27,9 @@ import { keepLink } from './keepLink'
 import { findLink, pageAsContent, pageLabel, readLink, wellRead } from './link'
 import {
   addListItem, captureInbox, createList, completeTask, createProject, createTask, currentDb, getMeta, incrementResolution,
-  addProjectStage, canonicalizeTags, createResolution, deleteProject, deleteProjectStage, updateProject, updateProjectStage, deleteTask, logThreadSession, saveNote, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
+  addProjectStage, canonicalizeTags, createResolution, deleteProject, deleteProjectStage, updateProject, updateProjectStage, deleteTask, logEvent, logThreadSession, saveNote, setItemDone, setMeta, setNoteMeta, snoozeTask, tidyTasks, updateTask,
 } from '../actions'
+import { entriesHere } from '../entries'
 import { cleanTaskTitle, parseCommand, parseTask, stripTaskOrder, stripWake, stripCorrection, type Command, type Ctx, type LangRule, type LastAction, type Lesson } from './parse'
 import { guessTarget, parseFocused, refersBack, soundsLikeCommand, type Target } from './focused'
 import { askAi, looksMulti, newPlans, localIso, summarize, AiError, SURE, type AiEndpoint, type AiEngine, type AiPlan } from './ai'
@@ -220,7 +221,11 @@ async function guessProjectFor(text: string) {
 let watcher: ((cmd: Command) => void) | null = null
 export function watchCommands(fn: (cmd: Command) => void): () => void { watcher = fn; return () => { watcher = null } }
 
-export async function execute(cmd: Command): Promise<JarvisResult> {
+/**
+ * Exécute une commande. `saidAt` (V1.04) : quand la phrase a été dite, si ce n'est pas maintenant (Siri ou Rappels, l'app fermée ;
+ * demande gardée hors ligne). Un « +1 sport » dit le soir et rangé le lendemain compte pour le soir.
+ */
+export async function execute(cmd: Command, saidAt?: Date): Promise<JarvisResult> {
   if (watcher) {
     watcher(cmd)
     return { ok: true, message: 'Essai', command: cmd, ...(cmd.kind === 'project' || cmd.kind === 'list' ? { touched: { type: cmd.kind, id: 'new', created: true, title: cmd.name } } : {}) }
@@ -261,8 +266,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     case 'listCheck': {
       const it = await db.listItems.get(cmd.itemId)
       if (!it) break
-      await log.track(db.listItems, it.id)
-      await db.listItems.update(it.id, { done: true, doneAt: nowIso(), updatedAt: nowIso() })
+      await setItemDone(it.id, true, { log, at: saidAt })
       return { ok: true, message: `Coché : ${it.text}`, undo, screen: { kind: 'list', id: it.listId }, command: cmd }
     }
     case 'task': {
@@ -322,7 +326,7 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'complete': {
       const t = await db.tasks.get(cmd.taskId)
-      const r = await completeTask(cmd.taskId)
+      const r = await completeTask(cmd.taskId, saidAt, new Date())
       return { ok: true, message: `Fait : ${t?.title ?? ''}${r.nextId ? ' · prochaine occurrence prévue' : ''}`, undo: r.undo, command: cmd }
     }
     case 'snooze': {
@@ -339,12 +343,12 @@ export async function execute(cmd: Command): Promise<JarvisResult> {
     }
     case 'increment': {
       const r = await db.resolutions.get(cmd.resolutionId)
-      for (let i = 0; i < cmd.n; i++) await incrementResolution(cmd.resolutionId, 1, cmd.comment, log)
+      for (let i = 0; i < cmd.n; i++) await incrementResolution(cmd.resolutionId, 1, cmd.comment, log, saidAt)
       return { ok: true, message: `${r?.name ?? 'Suivi'} +${cmd.n}${cmd.comment ? ` · ${cmd.comment}` : ''}`, undo, command: cmd }
     }
     case 'session': {
       const t = await db.tasks.get(cmd.taskId)
-      const u = await logThreadSession(cmd.taskId, cmd.note)
+      const u = await logThreadSession(cmd.taskId, cmd.note, saidAt)
       return { ok: true, message: `Séance notée : ${t?.title ?? ''}`, undo: u, screen: { kind: 'task', id: cmd.taskId }, command: cmd }
     }
     case 'note': {
@@ -931,7 +935,7 @@ export async function journalOutside(said: string, source: JarvisSource, r: Jarv
 }
 
 export async function logJarvis(text: string, source: string, result: JarvisResult) {
-  await currentDb().events.add({ id: uid(), at: nowIso(), type: result.ok ? 'jarvis.done' : 'jarvis.missed', entityType: 'jarvis', entityId: result.command?.kind ?? 'none', payload: { text, source, ...(result.ai ? { ai: true } : {}) } })
+  await logEvent(result.ok ? 'jarvis.done' : 'jarvis.missed', 'jarvis', result.command?.kind ?? 'none', { text, source, ...(result.ai ? { ai: true } : {}) })
 }
 
 /**
@@ -981,7 +985,7 @@ export async function noteAiError(e: unknown) {
 }
 
 /** Exécute toutes les actions d'un plan IA, avec un seul Annuler pour l'ensemble. */
-export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<JarvisResult> {
+export async function executePlan(plan: Pick<AiPlan, 'commands'>, saidAt?: Date): Promise<JarvisResult> {
   // V0.52 : les dates d'un document se relisent toujours avant d'être ajoutées
   if (plan.commands.length === 1 && ['docDates', 'tripSync'].includes(plan.commands[0].kind)) return { ...(await execute(plan.commands[0])), ai: true }
   const results: JarvisResult[] = []
@@ -999,7 +1003,7 @@ export async function executePlan(plan: Pick<AiPlan, 'commands'>): Promise<Jarvi
       c = { ...c, listId: createdList }
     }
     const from = rec?.length ?? 0
-    const r = await execute(c)
+    const r = await execute(c, saidAt)
     if (r.ok && c.kind === 'project' && r.touched?.type === 'project') created = r.touched.id
     if (r.ok && c.kind === 'list' && r.touched?.type === 'list') createdList = r.touched.id
     // Chaque état d'avant garde le numéro de son action : on pourra n'annuler qu'elle (V0.23)
@@ -1107,7 +1111,7 @@ export async function flushJarvisQueue(): Promise<JarvisResult[]> {
   await currentDb().meta.put({ key: 'jarvisQueue', value: [] })
   const out: JarvisResult[] = []
   for (const q of list) {
-    const r = await runJarvis(q.said, { focus: q.focus, source: q.source, keepIfMissed: true })
+    const r = await runJarvis(q.said, { focus: q.focus, source: q.source, keepIfMissed: true, saidAt: new Date(q.at) })
     out.push({ ...r, message: `${r.queued ? '' : `« ${short(q.said)} » → `}${r.message}` })
   }
   return out
@@ -1128,7 +1132,7 @@ export async function bumpAiCount() {
  * 3. Sinon : tâche simple (barre du Cockpit) ou Inbox.
  */
 export type JarvisSource = 'app' | 'siri' | 'shortcut' | 'share' | 'capture' | 'trip' | 'auto'
-type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task' | 'ask'; now?: Date; focus?: Target[]; inboxId?: string; answer?: string; /** V0.23 : actions cochées dans l'écran de revue (indices). */ pick?: number[]; /** V0.25 : contenu joint (PDF lu, page lue). */ attached?: AttachedContent }
+type RunOpts = { source?: JarvisSource; keepIfMissed?: boolean; fallback?: 'inbox' | 'task' | 'ask'; now?: Date; /** V1.04 : quand la phrase a été dite, si elle a attendu (app fermée, hors ligne). */ saidAt?: Date; focus?: Target[]; inboxId?: string; answer?: string; /** V0.23 : actions cochées dans l'écran de revue (indices). */ pick?: number[]; /** V0.25 : contenu joint (PDF lu, page lue). */ attached?: AttachedContent }
 /** Contenu joint à une demande : son texte (envoyé à l'IA) et sa trace dans la conversation. */
 export interface AttachedContent extends Attached { text: string }
 export function runJarvis(text: string, opts: RunOpts = {}): Promise<JarvisResult> {
@@ -1403,7 +1407,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     result = plan ? aiOutcome(plan) ?? (plan.commands.length >= 3 || plan.commands.some((c) => c.kind === 'event' || c.kind === 'delete') && plan.commands.length > 1 || autonomy === 'suggest' || plan.confidence < sureFor(autonomy)
       ? { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'D’après ce contenu, je propose'), plan) }
       : withPlanText(await executePlan(plan), plan))
-      : aiUnreachable ? await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
+      : aiUnreachable ? await queueAsk({ said: text.trim(), at: nowIso(opts.saidAt), focus, source: opts.source })
       : aiStumbled ? stumbled(attached)
       : { ok: false, ai: true, message: (await aiEndpoint()) ? `Je n’ai rien trouvé d’utile à faire avec « ${short(attached.label)} ». Dis-moi ce que tu veux en tirer (événements, tâches, note…).` : 'Il me faut l’IA pour exploiter ce contenu (Réglages › Jarvis)' }
     result.attached = { kind: attached.kind, label: attached.label, ...(attached.url ? { url: attached.url } : {}), ...(attached.noteId ? { noteId: attached.noteId } : {}) }
@@ -1417,21 +1421,21 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
   else if (noteFor && ni) result = await execute(ni === 'extract' ? { kind: 'extractTasks', noteId: noteFor.id } : { kind: 'noteSynth', noteId: noteFor.id, mode: ni })
   else if (siteFor) result = await findSiteForTask(siteFor)
   else if (block) result = await planBlock(block, objects.filter((o) => o.type === 'task'))
-  else if (softCmd) result = await execute(softCmd)
+  else if (softCmd) result = await execute(softCmd, opts.saidAt)
   else if (objects.length && !soft && clean) {
     // 1. Une tâche ou une note citée : la phrase parle d'elle, l'intention peut être n'importe où
     const cmd = parseFocused(clean, objects, ctx, opts.now)
-    if (cmd && (!aiReady || plainCommand(clean, cmd))) result = await execute(cmd)
+    if (cmd && (!aiReady || plainCommand(clean, cmd))) result = await execute(cmd, opts.saidAt)
     else {
       // 2. L'IA, avec les objets cités en évidence ; jamais de nouvelle tâche qui reprend la phrase
       const plan = await tryAi(clean, ctx, opts.now)
       const early = plan ? aiOutcome(plan) : null
       if (plan?.advice) { UndoLog.recorder = null; return adviseNow(text, opts, true) }
       if (early) result = early
-      else if (plan && plan.confidence >= sureFor(autonomy) && (autonomy === 'auto' || plan.commands.length < BIG_PLAN)) result = withPlanText(await executePlan(plan), plan)
+      else if (plan && plan.confidence >= sureFor(autonomy) && (autonomy === 'auto' || plan.commands.length < BIG_PLAN)) result = withPlanText(await executePlan(plan, opts.saidAt), plan)
       else if (plan) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
-      else if (cmd) result = await execute(cmd)
-      else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), focus, source: opts.source })
+      else if (cmd) result = await execute(cmd, opts.saidAt)
+      else if (aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(opts.saidAt), focus, source: opts.source })
       else if (aiStumbled) result = stumbled()
       else {
         // 3. Rien de sûr : on demande, la phrase reste dans la barre pour la reformuler
@@ -1497,7 +1501,7 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
       if (early) result = early
       else if (plan && big) result = { ok: false, ai: true, keepText: false, ...pickOne(plan), message: withExtras(proposalText(plan, 'Je propose'), plan) }
       else if (plan && risky) result = { ok: false, ai: true, keepText: true, ...pickOne(plan), message: withExtras(proposalText(plan, plan.ask ? 'Je propose' : 'À confirmer, avant de supprimer'), plan) }
-      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi || nuanced)) result = withPlanText(await executePlan(plan), plan)
+      else if (plan && plan.confidence >= sureFor(autonomy) && (plan.commands.length > 1 || !cmd || preferAi || nuanced)) result = withPlanText(await executePlan(plan, opts.saidAt), plan)
       else if (plan && autonomy === 'suggest' && !rule) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !rule && plan.alt?.commands.length) result = { ok: false, ai: true, keepText: true, ...pickOne(plan) }
       else if (plan && !rule) {
@@ -1511,10 +1515,10 @@ async function runJarvisNow(text: string, opts: RunOpts = {}): Promise<JarvisRes
     }
     if (result) { /* déjà traité par l'IA */ }
     // V0.91 : un changement de plans ne se devine pas sans l'IA : la demande attend, l'agenda ne bouge pas
-    else if (clean && newPlans(clean) && aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
+    else if (clean && newPlans(clean) && aiUnreachable) result = await queueAsk({ said: text.trim(), at: nowIso(opts.saidAt), source: opts.source })
     else if (clean && newPlans(clean) && aiStumbled) result = stumbled()
-    else if (cmd) result = await execute(asProject(cmd, clean, opts.now ?? new Date()))
-    else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(), source: opts.source })
+    else if (cmd) result = await execute(asProject(cmd, clean, opts.now ?? new Date()), opts.saidAt)
+    else if (clean && aiUnreachable && (soundsLikeCommand(text) || looksMulti(clean))) result = await queueAsk({ said: text.trim(), at: nowIso(opts.saidAt), source: opts.source })
     else if (clean && aiStumbled && (soundsLikeCommand(text) || looksMulti(clean) || opts.fallback === 'ask')) result = stumbled()
     else if (clean && soundsLikeCommand(text)) {
       // Une consigne (« tu peux supprimer ») ne devient jamais une tâche : on demande de quoi il s'agit
@@ -1650,7 +1654,7 @@ export async function placeHabit(resolutionId: string, minutes = 60, now: Date =
   const r = await db.resolutions.get(resolutionId)
   if (!r) return { ok: false, message: 'Suivi introuvable' }
   if (r.goal?.per !== 'week') return { ok: false, message: `« ${r.name} » n’a pas d’objectif par semaine. Donne-lui en un (« objectif ${r.name.toLowerCase()} 3 fois par semaine »), puis je place les séances.` }
-  const [entries, tasks] = await Promise.all([db.resolutionEntries.where('resolutionId').equals(r.id).toArray(), db.tasks.filter((t) => !t.deletedAt).toArray()])
+  const [entries, tasks] = await Promise.all([entriesHere(r.id), db.tasks.filter((t) => !t.deletedAt).toArray()])
   const { habitSlots, missingThisWeek } = await import('../life/habits')
   const left = missingThisWeek(r, entries, tasks, now)
   if (!left) return { ok: true, message: `${r.name} : rien à placer, l’objectif de la semaine est atteint ou déjà prévu` }
@@ -1966,7 +1970,7 @@ export async function runDigest(now: Date = new Date(), force?: 'morning' | 'eve
   if (!kind) return null
   const db = currentDb()
   const { knownEvents } = await import('../calendar')
-  const [tasks, resolutions, entries, events] = await Promise.all([db.tasks.toArray(), db.resolutions.toArray(), db.resolutionEntries.toArray(), knownEvents()])
+  const [tasks, resolutions, entries, events] = await Promise.all([db.tasks.toArray(), db.resolutions.toArray(), entriesHere(), knownEvents()])
   const d = kind === 'morning' ? D.morningDigest({ tasks, events, resolutions, entries }, now) : D.eveningDigest({ tasks, events, resolutions, entries }, now)
   await setMeta('digestDone', { ...last, [kind]: now.toDateString() })
   await setMeta('digestLeft', d.leftIds)

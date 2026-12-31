@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi, afterEach } from 'vitest'
 import { CockpitDB } from '../../db/schema'
 import { seed } from '../../db/seed'
+import { pastRow } from '../../db/migrations'
 import * as A from '../actions'
 import { resetGraphCache } from '../network'
 import { buildAnswerContext } from './answer'
@@ -41,7 +42,7 @@ it('voit tout ce que l’app contient', async () => {
   await db.events.add({ id: 'f', at: at(9), type: 'focus.session', entityType: 'task', entityId: t, payload: { actual: 47, title: 'Focuszz' } })
   await A.setMeta('focus', { id: 'x', start: at(10, 9), end: at(10, 12), minutes: 180, title: 'Encourszz', allow: ['Appzz'] })
   await A.setMeta('health', { '2027-03-10': { sleepMin: 341, steps: 8437 } })
-  await A.setMeta('calPast', [{ id: 'pe', title: 'Osteopathe passezz', start: at(2, 9), end: at(2, 10), location: 'Lyon' }])
+  await db.past.put(pastRow({ id: 'pe', title: 'Osteopathe passezz', start: at(2, 9), end: at(2, 10), location: 'Lyon' }))
   await A.setMeta('calendar', { at: at(10), events: [{ id: 'e1', title: 'Concert', start: at(12, 20), end: at(12, 22), location: 'lieuzz', notes: 'invitezz', calendar: 'Perso' }] })
   await A.setMeta('calOut', [{ id: 'd1', title: 'Visite', start: at(13, 14), end: at(13, 15), notes: 'evnotezz', status: 'draft' }])
   await A.setMeta('calPushError', 'erreurzz')

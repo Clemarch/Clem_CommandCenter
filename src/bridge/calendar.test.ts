@@ -9,10 +9,10 @@ describe('agenda venu du script Cockpit Sync', () => {
     { t: 'cassé', s: 'n’importe quoi', e: 'x' },
   ])
 
-  it('le dépôt d’agenda n’est pas une capture ; le plus récent gagne', () => {
+  it('le dépôt d’agenda n’est pas une capture ; le plus récent arrive en dernier', () => {
     const r = splitEntries([{ seq: 1, text: cal.replace('Réunion', 'Ancienne') }, { seq: 2, text: 'acheter du pain' }, { seq: 3, text: cal }])
     expect(r.plain).toEqual([{ externalId: 'ccin:mb2', text: 'acheter du pain' }])
-    expect(r.calendar).toContain('Réunion')
+    expect(r.calendars.map((c) => /Ancienne|Réunion/.exec(c.text)?.[0])).toEqual(['Ancienne', 'Réunion'])
   })
 
   it('lit les événements et ignore les lignes cassées', () => {

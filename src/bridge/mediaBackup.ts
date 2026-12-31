@@ -1,5 +1,5 @@
 /**
- * V0.58 : photos, PDF et vocaux copiés hors de l'iPhone, à la suite de la copie hebdomadaire des textes.
+ * V0.58 : photos, PDF et vocaux copiés hors de l'iPhone, à la suite de la copie quotidienne des textes.
  *
  * Chaque fichier part une seule fois vers la boîte aux lettres, en morceaux, les PDF d'abord. Au plus 40 Mo par jour :
  * en voyage ou en 4G, le premier envoi s'étale au lieu de vider le forfait. Ce qui est envoyé est relu dans la liste
@@ -8,6 +8,7 @@
 import { currentDb, getMeta, setMeta } from '../domain/actions'
 import type { Attachment } from '../db/types'
 import type { BackupFile } from '../lib/backup'
+import type { CopyFailure } from './backup'
 import { getSyncConfig } from './mailbox'
 
 const PART = 1_400_000
@@ -124,8 +125,8 @@ export async function restoreMedia(file: BackupFile, onProgress?: (done: number,
   if (!cfg) return { restored: 0, failed: 0 }
   const db = currentDb()
   const here = new Set((await db.attachments.toCollection().primaryKeys()) as string[])
-  // « cloudMedia » liste tous les fichiers envoyés : seul ce que les notes, listes et captures citent compte
-  const tables = { ...file.tables, meta: (file.tables.meta as Array<{ key: string }> | undefined)?.filter((m) => m.key !== 'cloudMedia') }
+  // « cloudMedia » liste tous les fichiers envoyés : seul ce que les notes, listes et captures citent compte (le journal, long, n'en cite pas)
+  const tables = { ...file.tables, events: [], past: [], meta: (file.tables.meta as Array<{ key: string }> | undefined)?.filter((m) => m.key !== 'cloudMedia') }
   const cited = JSON.stringify(tables)
   const ids = (await remoteIds(cfg)).filter((id) => !here.has(id) && cited.includes(id))
   let restored = 0
@@ -147,6 +148,10 @@ export async function restoreMedia(file: BackupFile, onProgress?: (done: number,
 }
 
 const RECENT = 14 * 864e5
+/** Au-delà, une copie quotidienne qui rate se voit sur l'accueil. */
+const LATE_DAYS = 3
+/** Un envoi commencé depuis moins longtemps est peut-être encore en cours. */
+const SENDING = 10 * 60_000
 
 export interface BackupStatus {
   /** Tout est copié quelque part hors de l'iPhone, depuis moins de 14 jours. */
@@ -159,20 +164,27 @@ export interface BackupStatus {
   error?: string
   /** Rien n'a encore été sauvegardé, mais l'app est installée depuis moins de 14 jours. */
   young: boolean
+  /** V1.04 : la copie quotidienne ne part plus : pourquoi, et depuis combien de jours il n'y en a pas. */
+  failing?: { why: string; days: number }
+  /** V1.04 : elle ne part plus depuis trois jours ou plus. */
+  late: boolean
 }
 
 export async function backupStatus(now = Date.now()): Promise<BackupStatus> {
   const db = currentDb()
-  const [full, text, media, installed, cfg, ids] = await Promise.all([
-    getMeta<string>('fullBackupAt'), getMeta<string>('cloudBackupAt'), getMeta<MediaState>('cloudMedia'), getMeta<string>('installedAt'),
+  const [full, text, media, installed, failure, cfg, ids] = await Promise.all([
+    getMeta<string>('fullBackupAt'), getMeta<string>('cloudBackupAt'), getMeta<MediaState>('cloudMedia'), getMeta<string>('installedAt'), getMeta<CopyFailure>('cloudBackupError'),
     getSyncConfig(), db.attachments.toCollection().primaryKeys() as Promise<string[]>,
   ])
   const recent = (at?: string) => Boolean(at) && now - Date.parse(at!) < RECENT
   const known = new Set(media?.ids ?? [])
   const missing = ids.filter((id) => !known.has(id)).length
+  const failing = cfg && failure && !(failure.cut && now - Date.parse(failure.at) < SENDING)
+    ? { why: failure.why, days: Math.floor((now - Date.parse(text ?? failure.since)) / 864e5) } : undefined
   return {
     safe: recent(full) || (Boolean(cfg) && recent(text) && !missing), missing, total: ids.length, auto: Boolean(cfg),
     ...(media?.error ? { error: media.error } : {}), young: recent(installed) || !installed,
+    ...(failing ? { failing } : {}), late: (failing?.days ?? 0) >= LATE_DAYS,
   }
 }
 

@@ -1,4 +1,4 @@
-import { currentDb, captureInbox, completeTask, logThreadSession, addListItem } from '../domain/actions'
+import { currentDb, captureInbox, completeTask, logThreadSession, addListItem, setItemDone } from '../domain/actions'
 import { nowIso } from '../lib/ids'
 import { buildExportPacket, parseImportPacket, planImport, selectForExport, type ImportPlan, type OutgoingReminder } from './remindersBridge'
 
@@ -20,7 +20,7 @@ export async function commitExport(prep: { items: OutgoingReminder[]; taskIds: S
     for (const r of prep.items) {
       const id = r.ccid.replace(/\.r\d+$/, '')
       if (prep.taskIds.has(id)) await db.tasks.update(id, { remindersHash: r.hash })
-      else await db.listItems.update(r.ccid, { externalId: `ccid:${r.ccid}` })
+      else await db.listItems.update(id, { externalId: `ccid:${id}` })
     }
     await db.meta.put({ key: 'lastRemindersExportAt', value: nowIso(now) })
   })
@@ -33,7 +33,7 @@ export async function exportForReminders(now = new Date()): Promise<{ text: stri
   return { text: prep.text, count: prep.items.length }
 }
 
-export interface ImportReport extends Omit<ImportPlan, 'captures' | 'newListItems'> {
+export interface ImportReport extends Omit<ImportPlan, 'captures' | 'newListItems' | 'at'> {
   captured: number
   added: number
 }
@@ -52,10 +52,12 @@ export async function importFromReminders(text: string): Promise<ImportReport> {
     listItems: new Map(items.map((i) => [i.id, i])),
     listsByReminderName: new Map(lists.filter((l) => !l.deletedAt).map((l) => [l.name.trim(), l.id])),
   })
-  for (const c of plan.captures) await captureInbox({ kind: 'text', text: c.text, source: parsed.kind === 'packet' ? 'reminders' : 'clipboard', externalId: c.externalId })
-  for (const id of plan.completeTasks) await completeTask(id)
-  for (const id of plan.sessions) await logThreadSession(id, 'Coché dans Rappels')
-  for (const id of plan.checkItems) await db.listItems.update(id, { done: true, doneAt: nowIso(), updatedAt: nowIso() })
+  for (const c of plan.captures) await captureInbox({ kind: 'text', text: c.text, source: parsed.kind === 'packet' ? 'reminders' : 'clipboard', externalId: c.externalId, ...(c.at ? { createdAt: c.at } : {}) })
+  // V1.04 : la case compte le jour où elle a été cochée (l'heure du dépôt), pas le jour où l'app s'ouvre
+  const at = (id: string) => (plan.at[id] ? new Date(plan.at[id]) : undefined)
+  for (const id of plan.completeTasks) await completeTask(id, at(id), new Date())
+  for (const id of plan.sessions) await logThreadSession(id, 'Coché dans Rappels', at(id))
+  for (const id of plan.checkItems) await setItemDone(id, true, { at: at(id) })
   for (const n of plan.newListItems) await addListItem(n.listId, n.text, { externalId: n.externalId })
   return { captured: plan.captures.length, added: plan.newListItems.length, completeTasks: plan.completeTasks, sessions: plan.sessions, checkItems: plan.checkItems, skipped: plan.skipped }
 }

@@ -67,7 +67,7 @@ function SettingsHome() {
   }, [])
   const copy = useLiveQuery(() => backupStatus(), [])
   const go = (page: SettingsPage) => () => push({ kind: 'settings', page })
-  const data = !s || !copy ? '' : !s.synced ? 'Synchro à brancher' : copy.missing ? `${copy.missing} fichier${copy.missing > 1 ? 's' : ''} à copier` : copy.safe ? 'Tout est copié' : ''
+  const data = !s || !copy ? '' : !s.synced ? 'Synchro à brancher' : copy.late ? 'Copie en panne' : copy.missing ? `${copy.missing} fichier${copy.missing > 1 ? 's' : ''} à copier` : copy.safe ? 'Tout est copié' : ''
   return (
     <>
       <Header title="Réglages" onBack={pop} />
@@ -83,7 +83,7 @@ function SettingsHome() {
           <LinkRow label="E-mails" onClick={() => push({ kind: 'mail' })} />
         </nav>
         <nav className="card divide-y divide-line" aria-label="Données et aide">
-          <LinkRow label="Données" value={data} warn={Boolean(s && !s.synced)} onClick={go('donnees')} />
+          <LinkRow label="Données" value={data} warn={Boolean((s && !s.synced) || copy?.late)} onClick={go('donnees')} />
           <LinkRow label="État et coûts" onClick={go('etat')} />
           <LinkRow label="Raccourcis et guides" onClick={go('guides')} />
         </nav>

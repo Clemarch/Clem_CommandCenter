@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { db } from '../../db/schema'
+import { entriesHere } from '../../domain/entries'
 import { useNav } from '../../app/nav'
 import { Header, SectionTitle, Empty } from '../../ui/primitives'
 import { weekReview } from '../../domain/rules/plan'
@@ -13,7 +14,7 @@ export function ReviewView() {
   const w = useLiveQuery(async () => {
     const [tasks, projects, resolutions, entries, sessions, notes] = await Promise.all([
       db.tasks.filter((t) => !t.deletedAt).toArray(), db.projects.toArray(), db.resolutions.toArray(),
-      db.resolutionEntries.toArray(), db.threadSessions.toArray(), db.notes.toArray(),
+      entriesHere(), db.threadSessions.toArray(), db.notes.toArray(),
     ])
     return weekReview({ tasks, projects, resolutions, entries, sessions, notes }, new Date())
   }, [])

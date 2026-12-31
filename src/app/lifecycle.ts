@@ -45,16 +45,21 @@ export function useBoot(): { ready: boolean; error?: string } {
         void import('../domain/intake').then((m) => m.runIntake()).catch(() => {}).then(readTitles)
       })
       // Tâches de fond légères, espacées
-      // V0.31 : copie hebdomadaire hors de l'iPhone (boîte aux lettres)
-      void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).then(() => import('../bridge/mediaBackup')).then((m) => m.sendMedia()).catch(() => {})
+      // V0.31 : copie hors de l'iPhone (boîte aux lettres), chaque jour depuis la V1.04, une fois l'écran affiché
+      setTimeout(() => void import('../bridge/backup').then((m) => m.cloudBackupIfDue()).then(() => import('../bridge/mediaBackup')).then((m) => m.sendMedia()).catch(() => {})
         // V0.74 : ce que le dossier « Cockpit » de Fichiers doit contenir
-        .then(() => import('../bridge/folder')).then((m) => m.sendFolder()).catch(() => {})
+        .then(() => import('../bridge/folder')).then((m) => m.sendFolder()).catch(() => {}), 2500)
       // V0.74 : une fois, les versions d'un même voyage rangées à part se fondent
       void import('../domain/tripCatchup').then((m) => m.catchUp()).catch(() => {})
       const today = new Date().toDateString()
       if ((await getMeta('lastPurgeDay')) !== today) {
         await purgeTrash()
         await setMeta('lastPurgeDay', today)
+      }
+      // V1.04 : une fois, ce qui a été noté pendant le voyage en cours garde son jour
+      if (!(await getMeta('tripDays104'))) {
+        await import('../domain/tripDays').then((m) => m.keepTripDays())
+        await setMeta('tripDays104', nowIso())
       }
       // V0.17 : une fois, les titres existants vont à l'essentiel (« Réserver le bateau »), avec Annuler
       if (!(await getMeta('titlesEssential'))) {

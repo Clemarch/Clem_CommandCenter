@@ -29,6 +29,7 @@ import { useAttachmentUrl } from '../../ui/Attachment'
 import { SnoozeSheet } from '../cockpit/SnoozeSheet'
 import { useTaskActions } from '../cockpit/useTaskActions'
 import { incrementResolution, snoozeMany, tidyTasks, undoEntry } from '../../domain/actions'
+import { entriesHere } from '../../domain/entries'
 import {
   activeProjects, agendaOfDay, dayPart, dayReview, focusOfDay, introLines, radar, streakCards,
   type Agenda, type CalEvent, type DayPart, type IntroLine, type ProjectCard, type RadarItem, type StreakCard,
@@ -111,7 +112,7 @@ export function DashboardView() {
       db.tasks.filter((t) => !t.deletedAt).toArray(),
       db.projects.filter((p) => !p.deletedAt).toArray(),
       db.resolutions.filter((r) => !r.deletedAt).toArray(),
-      db.resolutionEntries.toArray(),
+      entriesHere(),
       db.inbox.where('status').equals('new').toArray(),
       db.meta.bulkGet(['calendar', 'calOut', 'nowCard', 'trips']),
     ])

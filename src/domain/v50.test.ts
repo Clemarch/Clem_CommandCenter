@@ -6,7 +6,8 @@ import { resetGraphCache } from './network'
 import { runJarvis, placeHabit } from './jarvis/run'
 import { answerQuestion, isQuestionFor } from './jarvis/answer'
 import { mergeHealth, parseHealth, shortNight, HEALTH_KEY, LIGHT_DAY_MAX } from './life/health'
-import { agoLabel, dayLog, mergePast, parsePastQuestion, searchPast, timeShare, PAST_KEY, type LifeData } from './life/past'
+import { agoLabel, dayLog, finished, parsePastQuestion, searchPast, timeShare, type LifeData } from './life/past'
+import { keepPast } from './life/pastStore'
 import { habitSlots, missingThisWeek, usualHour } from './life/habits'
 import { planOpts } from './jarvis/deepwork'
 
@@ -57,9 +58,8 @@ describe('V0.50 : santé (Raccourci Santé)', () => {
 describe('V0.50 : mémoire du passé et journal de vie', () => {
   const ev = (id: string, title: string, d: number, h: number) => ({ id, title, start: at(d, h), end: at(d, h + 1) })
 
-  it('archive les rendez-vous finis, sans doublon ni bloc de deep work, 13 mois', () => {
-    const old = { id: 'x', title: 'Très vieux', start: '2025-06-01T10:00:00.000Z', end: '2025-06-01T11:00:00.000Z' }
-    const past = mergePast([old, ev('a', 'Dentiste', 18, 10)], [ev('a', 'Dentiste', 18, 10), ev('b', 'Point équipe', 21, 7), ev('c', 'Plus tard', 21, 14), { ...ev('d', 'Deep', 20, 9), id: 'deep:1' }], NOW)
+  it('archive les rendez-vous finis, sans doublon ni bloc de deep work', () => {
+    const past = finished([ev('a', 'Dentiste', 18, 10), ev('a', 'Dentiste', 18, 10), ev('b', 'Point équipe', 21, 7), ev('c', 'Plus tard', 21, 14), { ...ev('d', 'Deep', 20, 9), id: 'deep:1' }], NOW)
     expect(past.map((e) => e.id)).toEqual(['a', 'b'])
   })
 
@@ -112,7 +112,7 @@ describe('V0.50 : mémoire du passé et journal de vie', () => {
     })
     afterEach(() => vi.useRealTimers())
     it('répond au passé, au journal et au temps, sans IA', async () => {
-      await A.setMeta(PAST_KEY, [ev('a', 'Dentiste', 3, 10)])
+      await keepPast([ev('a', 'Dentiste', 3, 10)])
       expect(await isQuestionFor('quand suis-je allé chez le dentiste', NOW)).toBe(true)
       expect((await answerQuestion('quand suis-je allé chez le dentiste ?', { now: NOW })).text).toMatch(/^La dernière fois : jeudi 3 décembre \(il y a 18 jours\) \(rendez-vous « Dentiste »\)/)
       const id = await A.createTask({ title: 'Payer le loyer' })

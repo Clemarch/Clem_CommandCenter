@@ -1,6 +1,6 @@
 /** Les gestes de moreActions.ts, exécutés (V0.91), et les noms de ce que l'IA a trouvé en cherchant. */
 import { nowIso } from '../../lib/ids'
-import { currentDb, clearDoneItems, deleteList, dismissInbox, promoteListItem, reopenTask, updateTask } from '../actions'
+import { currentDb, clearDoneItems, deleteList, dismissInbox, promoteListItem, reopenTask, setItemDone, updateTask } from '../actions'
 import { UndoLog } from '../actions/undo'
 import { actMail, cachedMail } from '../mail'
 import type { Refs } from './ai'
@@ -21,8 +21,8 @@ export async function runMore(cmd: MoreCommand): Promise<JarvisResult> {
       if (type === 'listItem') {
         const i = await db.listItems.get(id)
         if (!i) return gone('cet élément')
-        await log.track(db.listItems, id)
-        await db.listItems.update(id, { done: false, doneAt: undefined, deletedAt: undefined, updatedAt: now })
+        await setItemDone(id, false, { log })
+        await db.listItems.update(id, { deletedAt: undefined })
         return { ok: true, message: `Remis dans la liste : ${i.text}`, undo, screen: { kind: 'list', id: i.listId }, command: cmd }
       }
       if (type === 'note') {

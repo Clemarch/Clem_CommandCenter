@@ -156,6 +156,8 @@ export interface ListItem extends Base {
   doneAt?: ISO
   promotedTaskId?: ID
   externalId?: string
+  /** V1.04 : nombre de fois décoché. Chaque fois prend un nouveau rappel iPhone : l'ancien, coché, reviendrait le cocher. */
+  reopened?: number
   order: number
 }
 
@@ -227,6 +229,8 @@ export interface ThreadSession {
   id: ID
   taskId: ID
   at: ISO
+  /** Décalage de l'iPhone à ce moment, en minutes (V1.04) : voir lib/localTime.ts. */
+  off?: number
   note?: string
   /** Entrée de suivi créée par cette séance, pour pouvoir la retirer avec. */
   resolutionEntryId?: ID
@@ -262,6 +266,8 @@ export interface ResolutionEntry {
   id: ID
   resolutionId: ID
   at: ISO
+  /** Décalage de l'iPhone à ce moment, en minutes (V1.04) : le jour noté reste le même au retour d'un voyage. */
+  off?: number
   delta: 1 | -1
   comment?: string
 }
@@ -298,10 +304,27 @@ export interface KeptVec { id: ID; stamp: string; vec?: Uint8Array }
 export interface AppEvent {
   id: ID
   at: ISO
+  /** Décalage de l'iPhone à ce moment, en minutes (V1.04). */
+  off?: number
   type: string
   entityType: string
   entityId: ID
   payload?: unknown
+}
+
+/** V1.04 : un rendez-vous fini, gardé sans limite de durée ni de nombre. */
+export interface PastEvent {
+  /** Son identifiant du Calendrier et son début : un rendez-vous qui se répète a une ligne par fois. */
+  key: string
+  id: ID
+  title: string
+  start: ISO
+  end: ISO
+  /** Décalage de l'iPhone le jour même, en minutes. */
+  off?: number
+  allDay?: boolean
+  location?: string
+  calendar?: string
 }
 
 export interface Meta {

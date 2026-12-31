@@ -8,7 +8,7 @@
  *   Scriptable « Cockpit Focus », appelé par une automatisation Raccourcis à l'ouverture d'une app, renvoie
  *   « bloquer » pour une app hors liste. Une app web ne peut rien bloquer elle-même : c'est ce montage qui le fait.
  */
-import { currentDb, getMeta, logThreadSession, setMeta } from './actions'
+import { currentDb, getMeta, logEvent, logThreadSession, setMeta } from './actions'
 import { nowIso, uid } from '../lib/ids'
 import { stripAccents } from '../lib/text'
 
@@ -213,7 +213,7 @@ export async function startFocus(input: { minutes?: number; taskId?: string; tit
   }
   await setMeta('focus', s)
   await setMeta('focusLastMinutes', minutes)
-  await currentDb().events.add({ id: uid(), at: nowIso(), type: 'focus.started', entityType: 'task', entityId: s.taskId ?? 'none', payload: { minutes, ...(profile ? { profile: profile.name } : {}) } })
+  await logEvent('focus.started', 'task', s.taskId ?? 'none', { minutes, ...(profile ? { profile: profile.name } : {}) })
   announce('start', s)
   void pushFocus()
   return s
@@ -227,7 +227,7 @@ export async function stopFocus(now: Date = new Date(), opts: { origin?: 'iphone
   const actualMin = workedMinutes(s, new Date(endAt))
   const completed = now.getTime() >= new Date(s.end).getTime() - 30_000
   const planned = s.minutes * (s.cycle?.rounds ?? 1)
-  await currentDb().events.add({ id: uid(), at: new Date(endAt).toISOString(), type: 'focus.session', entityType: 'task', entityId: s.taskId ?? 'none', payload: { planned, actual: actualMin, completed, title: s.title, ...(s.profile ? { profile: s.profile } : {}), ...(s.cycle ? { rounds: s.cycle.rounds } : {}), ...(s.origin === 'iphone' ? { origin: 'iphone' } : {}) } })
+  await logEvent('focus.session', 'task', s.taskId ?? 'none', { planned, actual: actualMin, completed, title: s.title, ...(s.profile ? { profile: s.profile } : {}), ...(s.cycle ? { rounds: s.cycle.rounds } : {}), ...(s.origin === 'iphone' ? { origin: 'iphone' } : {}) }, new Date(endAt))
   if (s.taskId && actualMin >= 5) {
     const t = await currentDb().tasks.get(s.taskId)
     if (t?.kind === 'thread' && !t.deletedAt) await logThreadSession(t.id, `Focus ${actualMin} min`, new Date(endAt))
@@ -390,7 +390,7 @@ export async function adoptFocus(box: BoxState | null, now: Date = new Date()): 
     ...(box.cycle && box.cycle.rounds > 1 ? { cycle: box.cycle } : {}),
   }
   await setMeta('focus', s)
-  await currentDb().events.add({ id: uid(), at: start, type: 'focus.started', entityType: 'task', entityId: 'none', payload: { minutes: s.minutes, origin: 'iphone' } })
+  await logEvent('focus.started', 'task', 'none', { minutes: s.minutes, origin: 'iphone' }, new Date(start))
   announce('start', s, 'iphone')
   return 'started'
 }
