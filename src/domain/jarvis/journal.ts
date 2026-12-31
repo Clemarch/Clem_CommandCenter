@@ -8,6 +8,7 @@ import { currentDb, getMeta, setMeta } from '../actions'
 import type { Snapshot } from '../actions/undo'
 import type { CalInverse } from '../calendar'
 import { archiveEntries } from './recall'
+import type { Advice } from './advice'
 
 export interface JournalEntry {
   id: string
@@ -39,6 +40,8 @@ export interface JournalEntry {
   attached?: Attached
   /** V0.25 : Jarvis a relevé une incohérence (affichée à part, en évidence). */
   warning?: string
+  /** V1.02 : un conseil : ses étapes et leurs liens, relisibles même après avoir fermé l'app. */
+  advice?: Advice
 }
 
 export interface Attached { kind: 'pdf' | 'url' | 'image'; label: string; url?: string; noteId?: string }

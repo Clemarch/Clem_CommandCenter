@@ -335,7 +335,7 @@ export function stepLevels(parent: Pick<Task, 'importance' | 'urgency'>, index: 
   return { importance: parent.importance, urgency: (index === 0 ? parent.urgency : Math.min(parent.urgency, 1)) as Task['urgency'], importanceSource: 'rule', urgencySource: 'rule' }
 }
 
-export async function breakdownTask(parentId: string, steps: Array<{ title: string; durationMin?: number }>, opts: { sequential?: boolean } = {}, outer?: UndoLog): Promise<{ ids: string[]; undo: Undo }> {
+export async function breakdownTask(parentId: string, steps: Array<{ title: string; durationMin?: number; details?: string }>, opts: { sequential?: boolean } = {}, outer?: UndoLog): Promise<{ ids: string[]; undo: Undo }> {
   const log = outer ?? new UndoLog()
   const parent = await DB.tasks.get(parentId)
   if (!parent) throw new Error('Tâche introuvable')
@@ -346,7 +346,7 @@ export async function breakdownTask(parentId: string, steps: Array<{ title: stri
     // V0.46.2 : seule la première étape hérite de l'urgence ; les suivantes attendent leur tour (urgence 1 au plus).
     // Niveaux « par règle », pas « choisis » : six étapes critiques pour une seule tâche noyaient le Cockpit.
     const levels = stepLevels(parent, i)
-    const id = await createTask({ title: st.title, projectId: parent.projectId, tags: [] }, log)
+    const id = await createTask({ title: st.title, projectId: parent.projectId, tags: [], ...(st.details ? { details: st.details } : {}) }, log)
     const patch: Partial<Task> = { parentId, step: existing + i + 1, ...levels, ...(st.durationMin ? { durationMin: st.durationMin } : {}) }
     if (opts.sequential !== false && prev) patch.blockedBy = [prev]
     // La première étape hérite de la date de la tâche

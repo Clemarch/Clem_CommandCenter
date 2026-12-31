@@ -41,7 +41,7 @@ describe('V0.75 : banc d’essai par le vrai chemin de l’app', () => {
   const go = (c: BenchCase) => { current = c; return runCase(c, opts, seen) }
 
   it('jeu de base : inventé, assez large, identifiants uniques', () => {
-    expect(PHRASES.length + ENTRIES.length).toBe(72)
+    expect(PHRASES.length + ENTRIES.length).toBe(75)
     expect(new Set(BASE_CASES.map((c) => c.id)).size).toBe(BASE_CASES.length)
     expect(benchCost('sonnet', 10)).toBeGreaterThan(benchCost('auto', 10))
   })
@@ -68,6 +68,14 @@ describe('V0.75 : banc d’essai par le vrai chemin de l’app', () => {
     expect(r.got).toMatchObject([{ do: 'listAdd', list: 'Restaurants à tester' }])
     expect(r).toMatchObject({ action: true, wrong: [] })
     expect(JSON.stringify(bodies[0])).toContain('quai des Brumes')
+  })
+
+  it('un conseil : ordre, liens et absence d’action jugés', async () => {
+    const answer = (labels: string[], actions: unknown[] = []) => (ref: (l: string) => string | undefined) => ({ answer: 'x', advice: { kind: 'plan', title: 'Guitare', steps: labels.map((l) => ({ ref: ref(l), title: l, why: 'x' })) }, actions })
+    ai = answer(['Trois accords ouverts', 'Réussir le fa barré', 'Solo de blues rapide'])
+    expect(await go(byId('conseil-ordre'))).toMatchObject({ action: true, right: 3, asked: 3, wrong: [] })
+    ai = answer(['Solo de blues rapide', 'Trois accords ouverts', 'Réussir le fa barré'])
+    expect(await go(byId('conseil-ordre'))).toMatchObject({ action: true, right: 2, wrong: ['ordre'] })
   })
 
   it('l’IA ne répond pas : à part, jamais compté comme une incompréhension', async () => {
